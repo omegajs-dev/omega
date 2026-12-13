@@ -1,23 +1,12 @@
 /**
- * Test: the GA4 Measurement Protocol helper's `user_data` match block
- * ([#388](https://github.com/Omega-JS-Stack/omega/issues/388), the email
- * normalization pin of [#397](https://github.com/Omega-JS-Stack/omega/issues/397),
- * and the name normalization pin of
- * [#403](https://github.com/Omega-JS-Stack/omega/issues/403)).
+ * Test: the GA4 Measurement Protocol helper's `user_data` match block.
  *
- * `sha256_phone_number` had never been sent by any event flowing through the
- * helper: it read `personal.telephone.number`, and the account schema's field is
- * `personal.telephone.national`. A key that is silently always absent looks
- * exactly like a user with no phone, so nothing ever complained.
- *
- * The authenticated user is a REAL resolved account doc (`User` is the
- * production resolver) rather than a hand-written stand-in — which is what makes
- * the phoneless case honest: it carries the schema's own `0` default, the value
+ * The authenticated user is a REAL resolved account doc (`User` is the production
+ * resolver), so the phoneless case carries the schema's own `0` default, the value
  * whose hash would hand every phoneless account one shared junk match key.
  *
- * `self.userData` IS the payload's `user_data` — `event()` passes it straight
- * into the Measurement Protocol body — so the assertions read it directly rather
- * than firing an event at Google.
+ * `event()` passes `self.userData` straight into the Measurement Protocol body, so
+ * the assertions read it directly rather than firing an event at Google.
  */
 
 const crypto = require('crypto');
@@ -34,12 +23,12 @@ const NATIONAL = 5550102030;
 // The same address as it might sit in an account doc, and the digest of its
 // canonical form (`ada.lovelace@example.com`). The expected value is hard-coded
 // rather than hashed here, so the pin fails if the helper's normalization ever
-// drifts from the one every platform agrees on (#397).
+// drifts from the one every platform agrees on.
 const MESSY_EMAIL = '  Ada.Lovelace@Example.COM ';
 const MESSY_EMAIL_DIGEST = 'e814ff3dc480a94c7ce9334062ec4733c75a002f4bcec0197f62ffea64059e2f';
 
 // The same deal for the names GA4's user-data spec normalizes the same way, with
-// the digests of `ada` and `lovelace` hard-coded (#403).
+// the digests of `ada` and `lovelace` hard-coded.
 const MESSY_FIRST = '  Ada ';
 const MESSY_FIRST_DIGEST = 'fdee430d40bd57deeac186cd9790033d0f06f909a8806e7ce6e717ab7c7d5029';
 const MESSY_LAST = ' LOVELACE ';

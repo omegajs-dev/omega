@@ -1,7 +1,6 @@
 /**
  * The failed-delete orphan backstop (`core/js/libs/auth/orphan.js`) — the three
- * halves of one mechanism, driven as the real modules
- * ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)):
+ * halves of one mechanism, driven as the real modules:
  *
  *   - `libs/auth/oauth.js` MARKS the uid when the reversal's .delete() fails,
  *   - `core/auth.js` RETRIES the delete at auth-ready on a later visit,
@@ -169,7 +168,7 @@ function makeFirebaseAuth({ uid = ORPHAN_UID, deleteFails = false } = {}) {
 }
 
 describe('auth-orphan', () => {
-  test('orphan: a marked account is deleted on return, and the marker is dropped (#703)', async () => {
+  test('orphan: a marked account is deleted on return, and the marker is dropped', async () => {
     const storage = makeStorage(MARKED);
     const firebaseAuth = makeFirebaseAuth();
     const { client, navigations, fire } = await bootPolicy({
@@ -188,7 +187,7 @@ describe('auth-orphan', () => {
     assert.strictEqual(client.notificationsShown.length, 1, 'the user is told why they are not signed in');
   });
 
-  test('orphan: a second delete failure signs the user out and reports it, marker held (#703)', async () => {
+  test('orphan: a second delete failure signs the user out and reports it, marker held', async () => {
     const storage = makeStorage(MARKED);
     const firebaseAuth = makeFirebaseAuth({ deleteFails: true });
     const { client, navigations, fire } = await bootPolicy({
@@ -208,7 +207,7 @@ describe('auth-orphan', () => {
     assert.deepStrictEqual(navigations, []);
   });
 
-  test('orphan: an unmarked mid-signup user is never touched (#703)', async () => {
+  test('orphan: an unmarked mid-signup user is never touched', async () => {
     const storage = makeStorage();
     const firebaseAuth = makeFirebaseAuth({ uid: 'fresh-uid' });
     const { client, fire } = await bootPolicy({
@@ -228,7 +227,7 @@ describe('auth-orphan', () => {
     assert.strictEqual(client.requests.length, 1, 'the signup metadata post still goes out');
   });
 
-  test('orphan: a marked account that HAS legal consent is left alone and unmarked (#703)', async () => {
+  test('orphan: a marked account that HAS legal consent is left alone and unmarked', async () => {
     const storage = makeStorage(MARKED);
     const firebaseAuth = makeFirebaseAuth();
     const { client, fire } = await bootPolicy({
@@ -250,7 +249,7 @@ describe('auth-orphan', () => {
     assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'the stale marker is dropped');
   });
 
-  test('orphan: a reversal whose delete fails marks the uid for the next visit (#703)', async () => {
+  test('orphan: a reversal whose delete fails marks the uid for the next visit', async () => {
     const storage = makeStorage();
     const client = makeClient({ storage });
     makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
@@ -268,7 +267,7 @@ describe('auth-orphan', () => {
     assert.strictEqual(client.sentryCaptures.length, 1, 'the failure is still reported');
   });
 
-  test('orphan: a reversal that deletes cleanly marks nothing (#703)', async () => {
+  test('orphan: a reversal that deletes cleanly marks nothing', async () => {
     const storage = makeStorage();
     const client = makeClient({ storage });
     makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
@@ -285,7 +284,7 @@ describe('auth-orphan', () => {
     assert.strictEqual(storage.get(`temporary.orphanedAccount.${ORPHAN_UID}`, null), null, 'nothing survived to clean up');
   });
 
-  test('orphan: a deliberate signup clears the markers before the account is touched (#703)', async () => {
+  test('orphan: a deliberate signup clears the markers before the account is touched', async () => {
     const storage = makeStorage(MARKED);
     const client = makeClient({ policy: 'unauthenticated', storage });
     makeBrowser({ href: 'https://brand.test/signup', pagePath: '/signup' });

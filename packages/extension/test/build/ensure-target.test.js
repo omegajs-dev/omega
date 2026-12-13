@@ -49,7 +49,7 @@ function stageBrand(config) {
   return { root, target, configPath: path.join(root, 'config', 'omega.json5') };
 }
 
-describe('ensure-target: the local half every verb runs (#675)', () => {
+describe('ensure-target: the local half every verb runs', () => {
   test('writes on a fresh target, no-op on the rerun', async () => {
     const tmp = stageConsumer();
 
@@ -64,7 +64,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
 
       const manifest = jetpack.read(path.join(tmp, 'package.json'), 'json');
       assert.strictEqual(manifest.private, true);
-      // The synced scripts never mention the retired command
+      // There is no `omega setup`, so no synced script calls it
       assert.strictEqual(JSON.stringify(manifest.scripts).includes('omega setup'), false);
 
       // Pass two syncs one file: the firefox id pin reads the config the fresh
@@ -81,7 +81,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
     }
   });
 
-  test('refuses a workspace root, loudly, without writing a single file (#699)', async () => {
+  test('refuses a workspace root, loudly, without writing a single file', async () => {
     // A workspace root must never get a whole extension target scaffolded into
     // it (src/, hooks/, workflows, rewritten root scripts). Parity with the
     // same case in @omega.js/desktop's suite.
@@ -113,7 +113,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
     }
   });
 
-  test('pins the DERIVED firefox add-on id into the brand config, once (#893)', async () => {
+  test('pins the DERIVED firefox add-on id into the brand config, once', async () => {
     // The id is ours, not AMO's: the store adopts whatever gecko id the
     // packaged manifest carries. So the local scaffold writes the derived
     // value into the brand config before anything packages or publishes,
@@ -145,7 +145,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
     }
   });
 
-  test('a DECLARED firefox listing id is left alone, byte for byte (#893)', async () => {
+  test('a DECLARED firefox listing id is left alone, byte for byte', async () => {
     const source = `{\n  brand: { id: 'staged-brand', name: 'Staged', url: 'https://staged.example.com' },\n  targets: { extension: { type: 'extension', listings: { firefox: { id: 'addon@declared.example.com' } } } },\n}\n`;
     const { root, target, configPath } = stageBrand(source);
 

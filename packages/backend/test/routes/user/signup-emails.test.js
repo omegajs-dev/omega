@@ -31,7 +31,7 @@ async function queuedFor(admin, uid) {
     .filter((data) => data?.settings?.to === uid);
 }
 
-describe('Signup sends the welcome email and schedules the follow-ups (#774)', () => {
+describe('Signup sends the welcome email and schedules the follow-ups', () => {
   const step = steps();
 
   test('signup-captures-the-welcome-and-the-nudge-and-queues-the-follow-ups', step(async () => {

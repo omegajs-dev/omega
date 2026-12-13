@@ -1,5 +1,5 @@
 /**
- * #619 — the runtime half of the ONE icon system: the watcher that upgrades
+ * the runtime half of the ONE icon system: the watcher that upgrades
  * any `fa-*` (or `omega-flag-*`) element JS creates after the build, by
  * fetching that one icon out of the site's own emitted set.
  *
@@ -70,7 +70,7 @@ const { setTimeout: settle } = require('node:timers/promises');
 const SVG = '<svg viewBox="0 0 512 512"><path d="M0 0h512v512H0z"/></svg>';
 
 describe('icons-runtime', () => {
-  test('#619: the resolver fetches one icon out of the site\'s own emitted set', () => {
+  test('the resolver fetches one icon out of the site\'s own emitted set', () => {
     return withFetch(() => ok(SVG), async (urls) => {
       const svg = await createIconResolver({ development: false })('rocket', 'solid');
 
@@ -79,7 +79,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: flags ride the same URL shape, one namespace over', () => {
+  test('flags ride the same URL shape, one namespace over', () => {
     return withFetch(() => ok(SVG), async (urls) => {
       await createIconResolver({ development: false })('us', 'flags');
 
@@ -87,7 +87,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: a missing icon is LOUD in development and silent in production', (t) => {
+  test('a missing icon is LOUD in development and silent in production', (t) => {
     const lines = captureConsole(t, ['error']);
     return withFetch(() => notFound, async () => {
       const dev = await createIconResolver({ development: true })('not-a-real-glyph', 'solid');
@@ -103,7 +103,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: the watcher upgrades an icon JS created after the build', () => {
+  test('the watcher upgrades an icon JS created after the build', () => {
     return withFetch(() => ok(SVG), async (urls) => {
       // Exactly what a page module does: build an <i> in JS and put it in the DOM.
       const icon = makeIcon('fa-solid fa-bell fa-sm me-1');
@@ -118,7 +118,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: the watcher upgrades a JS-created flag too', () => {
+  test('the watcher upgrades a JS-created flag too', () => {
     return withFetch(() => ok(SVG), async (urls) => {
       const flag = makeIcon('omega-flag omega-flag-us');
 
@@ -131,7 +131,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: a brand mark falls back to brands/, so fa-solid fa-github renders', () => {
+  test('a brand mark falls back to brands/, so fa-solid fa-github renders', () => {
     const responder = (url) => (url.endsWith('/brands/github.svg') ? ok(SVG) : notFound);
 
     return withFetch(responder, async (urls) => {
@@ -149,7 +149,7 @@ describe('icons-runtime', () => {
     });
   });
 
-  test('#619: an icon the build already inlined costs zero fetches', () => {
+  test('an icon the build already inlined costs zero fetches', () => {
     return withFetch(() => ok(SVG), async (urls) => {
       const inlined = makeIcon('fa-solid fa-rocket');
       inlined.dataset.omegaFa = 'solid/rocket';

@@ -30,18 +30,42 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-12: every test time limit is a timeout, in milliseconds ([#1260](https://github.com/omegajs-dev/omega/issues/1260))
+
+- Omega's test doors stand on workkit-core 0.119, which renamed its time limits and kept no old name. `@omega.js/web/test`, `@omega.js/backend/test`, `@omega.js/desktop/test`, `@omega.js/extension/test` and `@omega.js/manager/test` hand out the new names alone.
+- It hits every brand with a suite, a test helper, a script or a CI step that names one of them. An ES suite that imports an old name by name fails as it loads.
+- In any other file an old name reads as `undefined`: a sum of two fails as the file loads, and a wait on one ends after Node's own 1 second, with no word of why. Rename every one rather than wait for a failure.
+- By hand, in every file under a target's `test/` and the brand's `test/e2e/`, its helper files included: `SPAWN_DEADLINE` becomes `SPAWN_TIMEOUT`, `CASE_DEADLINE` becomes `CASE_TIMEOUT` and `SUITE_DEADLINE` becomes `SUITE_TIMEOUT`, with the same values. `VERB_DEADLINE` becomes `VERB_TIMEOUT`.
+- By hand, before the rename above, in a `test/e2e/` file on `@omega.js/manager/test`: the harness's `CASE_TIMEOUT` (300000) becomes `E2E_CASE_TIMEOUT`. `CASE_TIMEOUT` still loads from that door, but is now the runner's own 120000.
+- By hand: the `deadline` option of `run`, `start`, `runOk`, `startTestVerb` and `runTestVerb` becomes `timeout`.
+- By hand: drop any other option a call passes that its helper does not take, since an unknown one now throws at the call. `run` and `runOk` take `cwd`, `env`, `input` and `timeout`; `start` takes those, `stdin` and `detached`; `toolCase` takes `cwd`, `env` and `skip`; `appCases` takes `timeout`.
+- By hand: `TEST_DEADLINE=<seconds>` in a script or a CI step becomes `WORKKIT_SUITE_TIMEOUT=<milliseconds>`, so `TEST_DEADLINE=1200` becomes `WORKKIT_SUITE_TIMEOUT=1200000`. Where one slow file is the reason, drop the variable and state that file's own limit in it: `suiteTimeout(1_200_000)` from the door, once, at the top level before any case.
+- By hand: a `package.json` of the brand that lists `workkit-core` (a custom target with suites of its own, say) takes `^0.119.0`, then `npm install`. A suite there that takes its words from `workkit-core/test` makes the same renames.
+
+## 2026-12-12: every command reads a typed path from the folder it runs in ([#1203](https://github.com/omegajs-dev/omega/issues/1203))
+
+- A path typed after an omega command is read from the folder the command runs in, as git, eslint and Node read one, and from nowhere else. A path that picks nothing ends the run on 1 and names the right one when it can: `Did you mean "test/build/config.test.js"?`.
+- It hits a brand whose own scripts, CI steps or notes pass a path to `omega test` or `omega customize`.
+- By hand, a test path with no `test/`: `omega test build/config.test.js` becomes `omega test test/build/config.test.js`.
+- By hand, a framework's own test: `omega test --scope=framework <path>` becomes the path to where that test is, with no `--scope`: `omega test ../../node_modules/@omega.js/backend/test/rules` in a target. `--scope=framework` with no path still runs them all.
+- By hand, a path at a brand root: `omega test --target=backend rules` becomes `omega test targets/backend/test/rules`, since the path picks the target. A file of the brand's own lane is `omega test test/e2e/<file>`.
+- By hand, a file to own: `omega customize _includes/core/head.html` becomes `omega customize src/_includes/core/head.html`, the string `omega customize --list` prints. At a brand root both are `targets/web/src/_includes/core/head.html`, with `--target=web`. A page URL (`omega customize /pricing`) is no path and stays as it was.
+- By hand, at a brand root, the paths `launch`, `sign-windows`, `finalize-release` and `cdp` take: `omega launch --target=desktop release/mac-arm64/App.app` becomes `omega launch --target=desktop targets/desktop/release/mac-arm64/App.app`.
+
 ## 2026-12-11: every suite takes `describe` and `test`; `defineCases` and `expect` are gone ([#1159](https://github.com/omegajs-dev/omega/issues/1159))
 
 - devkit's old runner is gone, and with it `defineCases`, `ctx.expect` and the case object (`{ name, run(ctx) }`). Every suite runs on the kit's runner (`workkit test`), each file in its own process.
-  - A suite registers its cases with `describe` and `test` from its framework's test door: `@omega.js/web/test`, `@omega.js/backend/test`, `@omega.js/desktop/test`, `@omega.js/extension/test`, or `@omega.js/devkit/test` for a brand's own `test/e2e/` file.
+  - A suite registers its cases with `describe` and `test` from its framework's test door: `@omega.js/web/test`, `@omega.js/backend/test`, `@omega.js/desktop/test`, `@omega.js/extension/test`, or `@omega.js/manager/test` for a brand's own `test/e2e/` file. Each takes `import { describe, test } from` and `require()` alike.
   - Checks come from Node's own `node:assert/strict`.
 - It hits every brand with a suite of its own: a target's `test/` and a brand's `test/e2e/`. A `defineCases` file fails to load, and `npx omega migrate` names each one in a web target.
 - The monorepo's root `test:*` scripts and the `omega test` prefix words (`framework:`, `full:`, `web:` and the rest) are gone; `--scope=framework|all` picks the framework's suites.
 - By hand: run `node scripts/convert-suites.js <folder>` from an omega checkout on each target's `test/` and on the brand's `test/e2e/`. It rewrites each suite it can in place and prints one line per file: `converted`, `left <path>:<line> <why>` for a file it left untouched, `note` for a line to check and `hand` for an in-app check to lift by hand.
 - By hand, for each `left` file: `module.exports = defineCases({ description, tests })` becomes `describe(description, () => { ... })`, each case `test(name, async (t) => { ... })`, `setup` and `cleanup` a `before` and an `after`; `ctx.expect(a).toBe(b)` becomes `assert.strictEqual(a, b)`, `toEqual` `assert.deepStrictEqual`, and so on; a wait is the case's own `t.waitFor`.
   - A backend suite reaches the emulator through `emulator()` from `@omega.js/backend/test` (`http.as('<persona>')`, `firestore`, `rules`); a desktop or extension case that runs inside the app is listed through `inApp(layer, [options], fn)` and checked in Node ([desktop](../desktop/test-framework.md), [extension](../extension/test-framework.md)).
-- By hand, for a brand's `test/e2e/` file: rename it `<concern>.serial.test.js`, give its `describe` `skip: e2eSkipReason(process.env)`, await the harness's `boot()` in a `before` and `teardown()` in an `after`, and give each case `timeout: CASE_TIMEOUT`, all three from `@omega.js/devkit/test/e2e-harness` ([manager/brand.md](../manager/brand.md)).
+- By hand, for a brand's `test/e2e/` file: rename it `<concern>.serial.test.js`, give its `describe` `skip: e2eSkipReason(process.env)`, await the harness's `boot()` in a `before` and `teardown()` in an `after`, and give each case `timeout: E2E_CASE_TIMEOUT` ([manager/brand.md](../manager/brand.md)).
+  - `E2eHarness`, `e2eSkipReason`, `E2E_CASE_TIMEOUT` and `callPage` come from `@omega.js/manager/test`, beside `describe` and `test`: a brand installs the manager and never devkit.
 - By hand: drop any prefix word from a script that passes one (`omega test framework:` becomes `omega test --scope=framework`).
+- By hand: write a filter's text after `=`. `omega test --filter refund` becomes `omega test --filter=refund`; the spaced form is refused, and so is any flag no run takes.
 
 ## 2026-12-09: an extension boot test attaches the live service worker ([#975](https://github.com/omegajs-dev/omega/issues/975))
 

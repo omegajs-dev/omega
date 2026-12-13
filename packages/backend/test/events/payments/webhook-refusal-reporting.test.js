@@ -1,30 +1,14 @@
 /**
  * Test: a REFUSED webhook event reports itself to Sentry, at warning level
  *
- * A refusal is an attack signal — a forged owner, a resource the provider never
- * had, a refund id pointing at someone else's record — and the whole family used
- * to live in Cloud Logging and a Firestore stamp, which are only ever read by
- * someone already looking. Ian's call (2026-08-24, closing #506's open question):
- * it surfaces on the dashboard ([#550](https://github.com/Omega-JS-Stack/omega/issues/550)).
+ * A refusal is an attack signal, so it surfaces on the dashboard, through the SHARED
+ * refusal path (`acknowledgeRefusal`): exactly one report per terminal decision,
+ * carrying IDS only, never the payload (docs/shared/monitoring.md).
  *
- * The report rides the SHARED refusal path (`acknowledgeRefusal`), not the
- * individual catches, so every terminal decision taken before processing reports
- * exactly once and a new refusal reason inherits it for free. WARNING, not an
- * exception: nothing failed — the pipeline decided, correctly.
- *
- * The monitoring contract is the other half ([docs/shared/monitoring.md]):
- * `omega.sentry` is the backend's ONE capture handle and is null whenever no
- * DSN is configured, so an unconfigured brand reports nothing, and only IDS ride
- * — the refusal stamp's own fields plus the event's, never the payload.
- *
- * Stripe is the provider under test for both refusals: `provider=test` is a
- * pass-through of Stripe's shape, so neither a mismatch nor a not-found lookup
- * can arise there. The SDK is the ONE thing stubbed — everything inward (the
- * library, the trigger, the writes) runs for real.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js),
- * whose Sentry stand-in records what a real transport would have sent.
+ * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
+ * thing stubbed (`provider=test` passes Stripe's shape through, so neither refusal
+ * can arise there), and the real trigger module runs against the shared in-memory
+ * stand-in (_webhook-harness.js), whose Sentry stand-in records each report.
  */
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
@@ -81,8 +65,8 @@ function runSubscriptionUpdated({ sdk, payloadUid = OWNER_UID, reporting = true 
     eventType: EVENT_TYPE,
     provider: 'stripe',
     payload: subscriptionPayload({ uid: payloadUid, orderId: ORDER_ID, resourceId: RESOURCE_ID }),
-    // Both uids are real accounts here — what is forged is the CLAIM, so the
-    // #399 auth guard (which reports on its own path) never fires
+    // Both uids are real accounts here: what is forged is the CLAIM, so the
+    // unknown-uid auth guard (which reports on its own path) never fires
     authUids: [OWNER_UID, FORGED_UID],
     reporting: reporting,
   }));
@@ -134,7 +118,7 @@ describe('A refused payment webhook reports one Sentry warning; a processed one 
     // reason needs no capture of its own.
     const { captures } = await runSubscriptionUpdated({ sdk: sdkThrowing(resourceMissing()) });
 
-    assert.strictEqual(captures.length, 1, `The #506 refusal reports too, got ${JSON.stringify(captures)}`);
+    assert.strictEqual(captures.length, 1, `The not-found refusal reports too, got ${JSON.stringify(captures)}`);
     assert.strictEqual(captures[0].tags.refusal, 'resource-not-found', `The tag names this reason, got ${JSON.stringify(captures[0].tags)}`);
     assert.strictEqual(captures[0].extra.resourceId, RESOURCE_ID, `The stamp's resource rides, got ${JSON.stringify(captures[0].extra)}`);
   });

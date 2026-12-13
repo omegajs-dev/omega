@@ -9,9 +9,9 @@
  * hang-server.js already uses) for ONE reason: the test pins WHICH bound fired,
  * and the SDK's own load is ~100ms of the child's startup — enough, under lane
  * load, to spend the whole handshake budget and answer the refresh on the
- * connect deadline instead of the read one. A dependency-free child answers
+ * connect timeout instead of the read one. A dependency-free child answers
  * initialize on its first stdin chunk, so only the read can ever run out of
- * budget. tools/list is simply never answered: nothing but a request deadline
+ * budget. tools/list is simply never answered: nothing but a request timeout
  * ends that read, which is what the router's own budget has to answer instead
  * of the client waiting out the SDK's 60s default. This process stays alive
  * meanwhile (stdin holds the loop open), so a refresh that does not close its

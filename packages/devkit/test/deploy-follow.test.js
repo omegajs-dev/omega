@@ -1,6 +1,6 @@
 /**
- * The ONE run follower every dispatched deploy uses
- * ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)). Pins: finding
+ * The ONE run follower every dispatched deploy uses.
+ * Pins: finding
  * the run this dispatch started (never the one before it), the job log arriving
  * 404-then-partial-then-complete with each byte printed once, the banner
  * printing only on a transition, a skipped job rendering as a skip, a poll
@@ -72,7 +72,7 @@ const base = (fetchFn, logger) => ({
 });
 
 describe('deploy-follow', () => {
-  test('followRun: the run it follows is the one this dispatch started, never the one before it (#873)', async () => {
+  test('followRun: the run it follows is the one this dispatch started, never the one before it', async () => {
     const logger = recorder();
     const fetchFn = scriptedFetch({
       lookup: [json({
@@ -94,7 +94,7 @@ describe('deploy-follow', () => {
     assert.ok(logger.lines.some((line) => line.includes('Run started: https://github.com/acme/acme-omega/actions/runs/2')));
   });
 
-  test('followRun: no run at all within the lookup budget fails naming the workflow and the runs page (#873)', async () => {
+  test('followRun: no run at all within the lookup budget fails naming the workflow and the runs page', async () => {
     const fetchFn = scriptedFetch({
       lookup: [json({ workflow_runs: [{ id: 1, created_at: '2026-09-12T23:00:00.000Z' }] })],
       run: [missing()],
@@ -109,7 +109,7 @@ describe('deploy-follow', () => {
       });
   });
 
-  test('followRun: a job log 404s, then arrives in chunks, and every byte prints exactly once (#873)', async () => {
+  test('followRun: a job log 404s, then arrives in chunks, and every byte prints exactly once', async () => {
     const logger = recorder();
     const job = (status, conclusion) => json({ jobs: [{ id: 9, name: 'Build macOS', status, conclusion }] });
     const fetchFn = scriptedFetch({
@@ -129,7 +129,7 @@ describe('deploy-follow', () => {
     assert.deepStrictEqual(streamed, ['[Build macOS] first', '[Build macOS] second', '[Build macOS] third'], 'the 404 printed nothing and the second chunk printed only what the first did not carry');
   });
 
-  test('followRun: the status banner prints on a transition and never twice for one state (#873)', async () => {
+  test('followRun: the status banner prints on a transition and never twice for one state', async () => {
     const logger = recorder();
     const job = (status, conclusion) => json({ jobs: [{ id: 9, name: 'Build', status, conclusion }] });
     const fetchFn = scriptedFetch({
@@ -152,7 +152,7 @@ describe('deploy-follow', () => {
     ], 'two states, two banners: the repeated poll said nothing');
   });
 
-  test('followRun: a job GitHub marked skipped renders as a skip, never a failure (#873)', async () => {
+  test('followRun: a job GitHub marked skipped renders as a skip, never a failure', async () => {
     const logger = recorder();
     const jobs = json({
       jobs: [
@@ -181,7 +181,7 @@ describe('deploy-follow', () => {
     assert.strictEqual(jobSymbol({ status: 'queued' }), '·');
   });
 
-  test('followRun: a poll failure is retried, and only MAX_TRANSIENT_POLLS in a row give up (#873)', async () => {
+  test('followRun: a poll failure is retried, and only MAX_TRANSIENT_POLLS in a row give up', async () => {
     const logger = recorder();
     let runReads = 0;
     const fetchFn = scriptedFetch({
@@ -206,7 +206,7 @@ describe('deploy-follow', () => {
     assert.ok(warnings[2].includes(`(1/${MAX_TRANSIENT_POLLS}`), 'and the successful read reset it');
   });
 
-  test('followRun: a non-success conclusion throws with the run URL, so the verb exits 1 (#873)', async () => {
+  test('followRun: a non-success conclusion throws with the run URL, so the verb exits 1', async () => {
     const fetchFn = scriptedFetch({
       lookup: [json({ workflow_runs: [{ id: 2, created_at: '2026-09-13T00:00:04.000Z', html_url: 'https://github.com/acme/acme-omega/actions/runs/2' }] })],
       run: [json({ id: 2, status: 'completed', conclusion: 'failure', html_url: 'https://github.com/acme/acme-omega/actions/runs/2' })],
@@ -221,10 +221,9 @@ describe('deploy-follow', () => {
       });
   });
 
-  test('followRun: a run whose head is NOT this deploy\'s sha is refused before it is followed (#902)', async () => {
-    // The live shape (playground, 2026-09-12): the desktop leg pushed d09a5882
-    // and GitHub started the run on cf6718cd, the extension's earlier snapshot.
-    // It went green and republished the version before this one.
+  test('followRun: a run whose head is NOT this deploy\'s sha is refused before it is followed', async () => {
+    // This deploy's push is d09a5882, and the run GitHub answers sits on cf6718cd,
+    // another leg's snapshot: it could go green having published another version.
     const fetchFn = scriptedFetch({
       lookup: [json({
         workflow_runs: [
@@ -246,7 +245,7 @@ describe('deploy-follow', () => {
     assert.strictEqual(fetchFn.calls.length, 1, 'the lookup, and not one poll of a run that is not this deploy\'s');
   });
 
-  test('followRun: a run whose head IS this deploy\'s sha is followed, and the head is in the line (#902)', async () => {
+  test('followRun: a run whose head IS this deploy\'s sha is followed, and the head is in the line', async () => {
     const logger = recorder();
     const fetchFn = scriptedFetch({
       lookup: [json({

@@ -1,30 +1,13 @@
 /**
- * /payment/checkout — a code that covers the WHOLE total takes the PayPal and
- * crypto buttons away ([#786](https://github.com/Omega-JS-Stack/omega/issues/786)).
+ * /payment/checkout: a code that covers the WHOLE total takes the PayPal and
+ * crypto buttons away, and they come back when the code goes.
  *
- * PayPal and Coinbase are the two providers whose amount THIS framework
- * computes and sends, and neither API accepts a zero one — so the backend now
- * refuses that checkout before it reaches them (`chargeableAmount()` in the
- * backend's libraries/payment/discount-codes.js). A button that could only ever
- * end in that refusal is not offered: the same reasoning #642 hid the crypto
- * button on a subscription with. Card checkout is untouched — Stripe and
- * Chargebee take a real coupon and decide for themselves.
+ * PayPal and Coinbase take the amount this framework computes, and neither
+ * accepts a zero one, so the backend refuses that checkout and the page never
+ * offers it. Card checkout stays: Stripe and Chargebee take a real coupon.
  *
- * The buttons come back the moment the code does: the page rebuilds its whole
- * bindings object on every discount change, so this is one flag inside
- * `buildBindingsState()` and no new state.
- *
- * Also pinned: the terms note. "not available with PayPal" stopped being true
- * with [#759](https://github.com/Omega-JS-Stack/omega/issues/759) — a PayPal
- * subscription takes the code as a discounted first period — so the sentence
- * now says only what is still true of every code.
- *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL discount module and the
- * REAL state module it mutates through esbuild — the convention
- * checkout-discount.test.js and checkout-crypto.test.js set. The buttons
- * themselves are `@show` bindings on those flags, which the last case reads out
- * of the shipped layout.
+ * The harness drives the REAL discount and state modules through esbuild. The
+ * terms note and the `@show` bindings are read out of the shipped layout.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -103,7 +86,7 @@ async function openCheckout(product, { providers = ALL_PROVIDERS, capabilities =
 }
 
 describe('checkout-zero-total', () => {
-  test('#786: a code that covers the whole one-time price takes PayPal and crypto away', async () => {
+  test('a code that covers the whole one-time price takes PayPal and crypto away', async () => {
     const page = await openCheckout(CHEAP_ONE_TIME);
 
     const before = page.bindings();
@@ -119,7 +102,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.discount.hasDiscount, true, 'and the receipt still shows the code that did it');
   });
 
-  test('#786: removing the code brings both buttons straight back', async () => {
+  test('removing the code brings both buttons straight back', async () => {
     const page = await openCheckout(CHEAP_ONE_TIME);
 
     await page.apply('welcome10off', FULL_PRICE_CODE);
@@ -134,7 +117,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.paymentMethods.crypto, true, 'and so is crypto');
   });
 
-  test('#786: a code that only discounts leaves every button alone', async () => {
+  test('a code that only discounts leaves every button alone', async () => {
     const page = await openCheckout(CHEAP_ONE_TIME);
 
     const bound = await page.apply('save10', PARTIAL_CODE);
@@ -144,7 +127,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.paymentMethods.crypto, true, 'and crypto with it');
   });
 
-  test('#786: a fully discounted plan hides PayPal too', async () => {
+  test('a fully discounted plan hides PayPal too', async () => {
     // A subscription's zero total is the setup-fee half of the same rule: the
     // discounted first period rides the create call as a $0.00 setup fee.
     const page = await openCheckout(CHEAP_PLAN);
@@ -156,7 +139,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.paymentMethods.card, true, 'the card button still sells it');
   });
 
-  test('#786: a free trial charges $0.00 today and keeps its buttons', async () => {
+  test('a free trial charges $0.00 today and keeps its buttons', async () => {
     // A trial charges nothing today through PayPal's OWN plan cycle, not through
     // an amount we send, so the trial's $0.00 total must never be read as a
     // fully discounted checkout. The eligibility is the SERVER's answer, and the
@@ -170,7 +153,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.paymentMethods.paypal, true, 'PayPal takes a trial subscription: the plan cycle charges the $0.00, not us');
   });
 
-  test('#786: a full-covering code on a TRIAL checkout still keeps both buttons', async () => {
+  test('a full-covering code on a TRIAL checkout still keeps both buttons', async () => {
     // The two ends have to agree: the backend skips the zero-charge guard while a
     // trial is being taken (`takingTrial` in intent/providers/paypal.js), since the
     // code comes off the first PAID period, not today. Hiding the button here
@@ -185,16 +168,16 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.discount.error, false, 'and nothing is refused on the discount line');
   });
 
-  test('#759: the discount note no longer claims PayPal cannot take a code', async () => {
+  test('the discount note never claims PayPal cannot take a code', async () => {
     const page = await openCheckout(CHEAP_PLAN);
 
     const bound = await page.apply('save10', PARTIAL_CODE);
 
-    assert.match(bound.order.termsText, /Discount code applies to first payment only\./, 'the half that is still true is still said');
-    assert.doesNotMatch(bound.order.termsText, /PayPal/, 'a PayPal subscription takes the code as a discounted first period (#759)');
+    assert.match(bound.order.termsText, /Discount code applies to first payment only\./, 'what a code does to a first payment is said');
+    assert.doesNotMatch(bound.order.termsText, /PayPal/, 'a PayPal subscription takes the code as a discounted first period');
   });
 
-  test('#786: a PayPal-only brand says why the grid emptied, and takes it back', async () => {
+  test('a PayPal-only brand says why the grid emptied, and takes it back', async () => {
     // The page's "no payment methods" sentence reads only the provider CONFIG, so
     // a PayPal-and-crypto brand would see an empty grid and nothing else. The
     // message goes where the remedy is: the discount field's own error line,
@@ -217,7 +200,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(cleared.checkout.discount.errorMessage, 'Invalid discount code', 'and the blocked message is gone with it');
   });
 
-  test('#786: a card brand with a full code keeps a way to pay, and no refusal', async () => {
+  test('a card brand with a full code keeps a way to pay, and no refusal', async () => {
     // The message is for an EMPTY grid only: a brand with a card provider still
     // sells this checkout, and Stripe decides what a $0.00 total means there.
     const page = await openCheckout(CHEAP_ONE_TIME);
@@ -229,7 +212,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual(bound.checkout.discount.success, true, 'and the applied code still reads as applied');
   });
 
-  test('#849: the $0 hide-set is the capability table, never a provider name', async () => {
+  test('the $0 hide-set is the capability table, never a provider name', async () => {
     // Flip the table and the same $0 checkout keeps both buttons: nothing in the
     // page knows PayPal or Coinbase by name, only what their rows say
     const acceptsZero = Object.fromEntries(Object.entries(CAPABILITIES).map(([id, row]) => [id, { ...row, acceptsZeroCharge: true }]));
@@ -248,7 +231,7 @@ describe('checkout-zero-total', () => {
     assert.strictEqual((await strict.apply('welcome10off', FULL_PRICE_CODE)).checkout.paymentMethods.card, false, 'the card button follows its row');
   });
 
-  test('#786: the buttons this flag governs are the ones the layout binds to it', async () => {
+  test('the buttons this flag governs are the ones the layout binds to it', async () => {
     // The flags above are only real because the shipped buttons are `@show`
     // bindings on exactly these paths: the seam between this state and the DOM.
     const layout = fs.readFileSync(CHECKOUT_LAYOUT, 'utf8');

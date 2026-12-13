@@ -1,5 +1,5 @@
 // Unit tests for src/pack-local.js: the ONE pack step every snapshot deploy
-// rides ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+// rides.
 //
 // Real npm in throwaway dirs, no mocks. What is being pinned is npm's own
 // resolution of the staged shape (a `file:` tarball spec per manifest, an
@@ -118,7 +118,7 @@ describe('pack-local', () => {
     await staging.restore(); // harmless no-op
   });
 
-  test('#331: a linked @omega.js dep of a packed package rides too, so the lock never asks the registry', async () => {
+  test('a linked @omega.js dep of a packed package rides too, so the lock never asks the registry', async () => {
     const tmp = mkTmp('omega-pack-local-');
 
     // A local @omega.js package that exists NOWHERE but this disk: the
@@ -167,7 +167,7 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
   });
 
-  test('#331: a failing stage restores first and throws, so nothing deploys from a half-staged folder', async () => {
+  test('a failing stage restores first and throws, so nothing deploys from a half-staged folder', async () => {
     const tmp = mkTmp('omega-pack-local-');
 
     writePackage(path.join(tmp, 'fakepkg'), { name: '@omega.js/fakepkg', version: '1.0.0' });

@@ -1,6 +1,5 @@
 /**
- * Test: a persisted discount belongs to the subscription it was applied to
- * ([#333](https://github.com/Omega-JS-Stack/omega/issues/333)).
+ * Test: a persisted discount belongs to the subscription it was applied to.
  *
  * The winback claim writes `users/{uid}.subscription.discount` and nothing ever
  * cleared it. The unified webhook write carries no discount key at all, so the

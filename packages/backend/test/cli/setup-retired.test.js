@@ -1,10 +1,9 @@
 /**
- * Test: `omega setup` is retired
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * Test: there is no `omega setup`.
  *
  * Nothing dispatches it, nothing lists it, and a bare `omega` at a backend
  * target prints the help listing instead of running a command nobody asked
- * for. The work it did rides the verbs now: the local scaffold in
+ * for. The verbs set a target up themselves: the local scaffold in
  * `ensureTarget()` (every verb, through ensureStaged) and the target checks
  * in `omega test`.
  *
@@ -14,7 +13,7 @@ const { COMMANDS, tokensOf, matchCommand, defaultCommand, buildHelpText } = requ
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole } = require('@omega.js/backend/test');
 
-describe('The setup command is retired — the verbs carry its work', () => {
+describe('There is no setup command: the verbs set a target up', () => {
   test('no-setup-entry-in-the-table', async () => {
     const tokens = COMMANDS.flatMap(tokensOf);
 

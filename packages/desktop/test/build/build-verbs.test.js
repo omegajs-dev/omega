@@ -74,7 +74,7 @@ describe('build verbs: the CLI owns the pipeline and its env flags', () => {
   // runner, so publish refuses FIRST, before a minute of build time, naming
   // the key, the declaration that requires it, and the walk that collects it.
   // The SAME JS runs in both lanes: CI's `npm run release:local` is this verb.
-  test('publish refuses a declared format with no ship credential, naming the key and the walk (#867)', step(() => {
+  test('publish refuses a declared format with no ship credential, naming the key and the walk', step(() => {
     const { assertShipKeys } = require(path.join(__dirname, '..', '..', 'dist', 'utils', 'ship-keys.js'));
     const config = { targets: { desktop: { type: 'desktop' } }, platforms: { linux: { formats: { snap: { channels: ['stable'] } } } } };
     const shipEnv = { SNAPCRAFT_STORE_CREDENTIALS: 'blob', WIN_EV_TOKEN_PATH: '/token', WIN_CSC_KEY_PASSWORD: 'secret' };

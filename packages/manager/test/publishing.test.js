@@ -1,4 +1,4 @@
-// Tests for the publishing service ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)):
+// Tests for the publishing service:
 // the manage walk's owner of every SHIP credential, which is the store API
 // keys, the snap login, the Windows signing set, and the per-listing ids.
 //
@@ -188,7 +188,7 @@ describe('publishing', () => {
       assert.strictEqual(entry.gates, false, `${entry.name} is optional: preflight never gates a walk on a ship credential`);
     }
 
-    // The human half comes from the schema, never from the registry (#867)
+    // The human half comes from the schema, never from the registry
     const spec = serviceInputSpec('publishing');
     const chrome = spec.inputs.find((input) => input.name === 'CHROME_CLIENT_ID');
     assert.strictEqual(chrome.label, 'Chrome Web Store OAuth client ID');

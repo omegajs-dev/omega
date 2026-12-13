@@ -7,7 +7,7 @@
  * copies drifted (the cleanup, then the read budget, landed on the router side
  * only), so the sequence lives here ONCE and both callers import it.
  *
- * The connect deadline is shared wider still: the router's lazy cold spawn
+ * The connect timeout is shared wider still: the router's lazy cold spawn
  * connects through the same helper, on the same budget.
  */
 
@@ -15,7 +15,7 @@
 // the stdio wire never answers initialize, and an unbounded connect would leave
 // the router's `spawning` promise pending: every later call would await that
 // dead promise and die at the caller's own tool timeout, for the rest of the
-// session. The deadline bounds it so the NEXT call spawns fresh. It bounds the
+// session. The timeout bounds it so the NEXT call spawns fresh. It bounds the
 // one-shot refresh connect AND its tools/list read too, on the same budget.
 // MCP_ROUTER_SPAWN_TIMEOUT_MS is the test seam, alongside the two in paths.js.
 const SPAWN_TIMEOUT_MS = Number(process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS) || 30000;
@@ -23,11 +23,11 @@ const SPAWN_TIMEOUT_MS = Number(process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS) || 3000
 /**
  * Connect a client over its transport, bounded by SPAWN_TIMEOUT_MS.
  *
- * The deadline abandons a connect the SDK has not settled (the SDK's own
+ * The timeout abandons a connect the SDK has not settled (the SDK's own
  * request timeout answers much later); Promise.race already attaches the
  * rejection handler, so the explicit catch on `connected` only documents the
  * abandonment. On ANY rejection the transport is closed — a stuck handshake,
- * or one that lands after the deadline, would otherwise leave its child
+ * or one that lands after the timeout, would otherwise leave its child
  * running for the rest of the session — then the rejection is rethrown.
  *
  * @param {object} client - Proxy client to connect
@@ -35,16 +35,16 @@ const SPAWN_TIMEOUT_MS = Number(process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS) || 3000
  * @returns {Promise<void>} Resolves once the handshake lands
  * @throws {Error} When the handshake does not finish within SPAWN_TIMEOUT_MS
  */
-const connectWithDeadline = async (client, transport) => {
+const connectWithTimeout = async (client, transport) => {
   const connected = client.connect(transport);
   connected.catch(() => {});
 
-  let deadline;
+  let timer;
   try {
     await Promise.race([
       connected,
       new Promise((_, reject) => {
-        deadline = setTimeout(
+        timer = setTimeout(
           () => reject(new Error(`handshake did not finish within ${SPAWN_TIMEOUT_MS}ms`)),
           SPAWN_TIMEOUT_MS,
         );
@@ -54,7 +54,7 @@ const connectWithDeadline = async (client, transport) => {
     await transport.close().catch(() => {});
     throw err;
   } finally {
-    clearTimeout(deadline);
+    clearTimeout(timer);
   }
 };
 
@@ -64,7 +64,7 @@ const connectWithDeadline = async (client, transport) => {
  * A child that finishes the handshake can still fail the tools/list read (an
  * error answer, or a stall). The read carries the router's own budget because
  * the SDK would otherwise hold the caller for its 60s default.
- * connectWithDeadline is done with the transport by then, so nothing else would
+ * connectWithTimeout is done with the transport by then, so nothing else would
  * close it and the one-shot child would run for the rest of the session. The
  * success path closes through the client instead, so the transport is never
  * closed twice.
@@ -75,7 +75,7 @@ const connectWithDeadline = async (client, transport) => {
  * @throws {Error} Whatever the connect or the read rejected with
  */
 const readToolsOnce = async (client, transport) => {
-  await connectWithDeadline(client, transport);
+  await connectWithTimeout(client, transport);
 
   let result;
   try {
@@ -113,4 +113,4 @@ const listToolsOnce = async (spawn) => {
   return readToolsOnce(client, transport);
 };
 
-module.exports = { SPAWN_TIMEOUT_MS, connectWithDeadline, readToolsOnce, listToolsOnce };
+module.exports = { SPAWN_TIMEOUT_MS, connectWithTimeout, readToolsOnce, listToolsOnce };

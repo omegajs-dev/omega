@@ -102,18 +102,18 @@ const targetName = (inTarget) => (typeof inTarget === 'string' ? inTarget : inTa
 
 describe('brand-state', () => {
   // ─── The names ───────────────────────────────────────────────────────────────
-  test('#1031 names: STATES are the six states', () => {
+  test('STATES are the six states', () => {
     assert.deepStrictEqual([...STATES].sort(), ['brand', 'empty', 'half-done', 'legacy', 'template', 'unrelated']);
   });
 
   // ─── One test per state ──────────────────────────────────────────────────────
-  test('#1031 case 1: an empty folder is empty', async () => {
+  test('an empty folder is empty', async () => {
     const report = await brandState(folder('empty'));
 
     assert.strictEqual(report.state, 'empty');
   });
 
-  test('#1031 case 1: a folder holding only .DS_Store is empty', async () => {
+  test('a folder holding only .DS_Store is empty', async () => {
     const root = folder('empty');
     fs.writeFileSync(path.join(root, '.DS_Store'), Buffer.from([0, 0, 0, 1]));
 
@@ -122,7 +122,7 @@ describe('brand-state', () => {
     assert.strictEqual(report.state, 'empty');
   });
 
-  test('#1031 case 2: files with no brand config and no template mark are unrelated', async () => {
+  test('files with no brand config and no template mark are unrelated', async () => {
     const root = folder('my-app');
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'my-app', private: true }));
     fs.writeFileSync(path.join(root, 'index.js'), 'console.log("hello");\n');
@@ -132,14 +132,14 @@ describe('brand-state', () => {
     assert.strictEqual(report.state, 'unrelated');
   });
 
-  test('#1031 case 3: a package.json carrying the template mark, with no brand config, is a template whose next command is npm start', async () => {
+  test('a package.json carrying the template mark, with no brand config, is a template whose next command is npm start', async () => {
     const report = await brandState(stageTemplate(folder('acme-omega')));
 
     assert.strictEqual(report.state, 'template');
     assert.strictEqual(report.next, 'npm start');
   });
 
-  test('#1031 case 4: a brand config with a scaffold file missing is half-done, and the file is listed', async (t) => {
+  test('a brand config with a scaffold file missing is half-done, and the file is listed', async (t) => {
     const root = await completeBrand(t);
     fs.rmSync(path.join(root, '.gitignore'));
 
@@ -149,7 +149,7 @@ describe('brand-state', () => {
     assert.deepStrictEqual(report.missing.files, ['.gitignore']);
   });
 
-  test('#1031 case 4: a declared target with no folder is half-done, and the target is listed', async (t) => {
+  test('a declared target with no folder is half-done, and the target is listed', async (t) => {
     const root = await completeBrand(t);
     fs.rmSync(path.join(root, 'targets', 'backend'), { recursive: true });
 
@@ -159,14 +159,14 @@ describe('brand-state', () => {
     assert.deepStrictEqual(report.missing.targets, ['backend']);
   });
 
-  test('#1031 case 4: a brand whose dependencies are not installed is half-done, and the install is listed', async (t) => {
+  test('a brand whose dependencies are not installed is half-done, and the install is listed', async (t) => {
     const report = await brandState(await onboarded(t));
 
     assert.strictEqual(report.state, 'half-done');
     assert.ok(listed(report.missing.install), `install is listed: ${JSON.stringify(report.missing)}`);
   });
 
-  test('#1031 case 4: a config that does not load is half-done, and the config is listed', async (t) => {
+  test('a config that does not load is half-done, and the config is listed', async (t) => {
     const root = await completeBrand(t);
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), '{ brand: { id: "acme",\n');
 
@@ -176,7 +176,7 @@ describe('brand-state', () => {
     assert.ok(listed(report.missing.config), `config is listed: ${JSON.stringify(report.missing)}`);
   });
 
-  test('#1031 case 5: a complete brand is a brand, and nothing is listed as missing', async (t) => {
+  test('a complete brand is a brand, and nothing is listed as missing', async (t) => {
     const root = await completeBrand(t);
 
     const report = await brandState(root);
@@ -189,7 +189,7 @@ describe('brand-state', () => {
     }
   });
 
-  test('#1031 case 5: a finished brand freshly cloned, its gitignored files absent, is a brand with nothing missing', async (t) => {
+  test('a finished brand freshly cloned, its gitignored files absent, is a brand with nothing missing', async (t) => {
     const root = await clonedBrand(t);
     assert.strictEqual(fs.existsSync(path.join(root, '.env')), false, 'the clone carries no .env');
 
@@ -201,7 +201,7 @@ describe('brand-state', () => {
     }
   });
 
-  test('#1031 case 6: a brand config with a retired key is legacy, and the next command is npx omega migrate', async (t) => {
+  test('a brand config with a retired key is legacy, and the next command is npx omega migrate', async (t) => {
     const root = withRetiredKey(await completeBrand(t));
 
     const report = await brandState(root);
@@ -210,7 +210,7 @@ describe('brand-state', () => {
     assert.strictEqual(report.next, 'npx omega migrate');
   });
 
-  test('#1056: a seo sidecar item carrying the retired org is legacy, its file read as the seo section', async (t) => {
+  test('a seo sidecar item carrying the retired org is legacy, its file read as the seo section', async (t) => {
     const root = await completeBrand(t);
     fs.writeFileSync(path.join(root, 'config', 'seo.json5'), "{ github: { content: [{ name: 'tool', org: 'Acme-Org' }] } }\n");
 
@@ -223,7 +223,7 @@ describe('brand-state', () => {
     assert.strictEqual(report.next, 'npx omega migrate');
   });
 
-  test('#1031 case 7: inside a target, the report is the brand root\'s and inTarget names the target', async (t) => {
+  test('inside a target, the report is the brand root\'s and inTarget names the target', async (t) => {
     const root = await completeBrand(t);
     const targetDir = path.join(root, 'targets', 'web');
     const deep = path.join(targetDir, 'src', 'pages');
@@ -237,7 +237,7 @@ describe('brand-state', () => {
     }
   });
 
-  test('#1031 case 9: a read in any state leaves every file and folder as it was, adding not even an empty folder', async (t) => {
+  test('a read in any state leaves every file and folder as it was, adding not even an empty folder', async (t) => {
     const brand = await completeBrand(t);
     const deep = path.join(brand, 'targets', 'web', 'src');
     fs.mkdirSync(deep, { recursive: true });
@@ -271,7 +271,7 @@ describe('brand-state', () => {
   });
 
   // ─── The missing keys ────────────────────────────────────────────────────────
-  test('#1029 case 11: a brand with reCAPTCHA on and an empty env lists RECAPTCHA_SECRET_KEY; a brand with no backend lists no backend-only key', async (t) => {
+  test('a brand with reCAPTCHA on and an empty env lists RECAPTCHA_SECRET_KEY; a brand with no backend lists no backend-only key', async (t) => {
     t.after(applyEnv(['RECAPTCHA_SECRET_KEY']));
 
     const withBackend = await brandState(await completeBrand(t, 'web,backend'));
@@ -283,7 +283,7 @@ describe('brand-state', () => {
   });
 
   // ─── Optional keys ───────────────────────────────────────────────────────────
-  test('#1031 status: a fresh website-alone brand with an empty env is ready for npm start, its operator-only keys optional', async (t) => {
+  test('status: a fresh website-alone brand with an empty env is ready for npm start, its operator-only keys optional', async (t) => {
     const report = await stateWithEmptyEnv(await completeBrand(t, 'web'));
 
     assert.strictEqual(report.state, 'brand');
@@ -291,7 +291,7 @@ describe('brand-state', () => {
     assert.deepStrictEqual(OPERATOR_ONLY_KEYS.filter((key) => !envKeys(report, true).includes(key)), [], `each operator-only key is optional: ${JSON.stringify(report.missing.env)}`);
   });
 
-  test('#1031 status: a brand with a backend and an empty env is ready for npm start, the minted keys never asked', async (t) => {
+  test('status: a brand with a backend and an empty env is ready for npm start, the minted keys never asked', async (t) => {
     const report = await stateWithEmptyEnv(await completeBrand(t, 'web,backend'));
 
     assert.strictEqual(report.state, 'brand');
@@ -300,7 +300,7 @@ describe('brand-state', () => {
     assert.deepStrictEqual(MINTED_KEYS.filter((key) => listedKeys.includes(key)), [], JSON.stringify(report.missing.env));
   });
 
-  test('#1031 status: a key with its own provider switch is optional, the answer manage gives', async (t) => {
+  test('status: a key with its own provider switch is optional, the answer manage gives', async (t) => {
     const report = await stateWithEmptyEnv(await completeBrand(t, 'web,backend'));
 
     // Each provider token sits behind its own `analytics.providers.<x>` switch, so
@@ -308,7 +308,7 @@ describe('brand-state', () => {
     assert.deepStrictEqual(['META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN'].filter((key) => !envKeys(report, true).includes(key)), [], JSON.stringify(report.missing.env));
   });
 
-  test('#1031 status: a brand that turns a gating service on and lacks its key is still ready for npm start, the key listed as not optional', async (t) => {
+  test('status: a brand that turns a gating service on and lacks its key is still ready for npm start, the key listed as not optional', async (t) => {
     const report = await stateWithEmptyEnv(withSentry(await completeBrand(t, 'web')));
 
     assert.strictEqual(report.state, 'brand');
@@ -317,7 +317,7 @@ describe('brand-state', () => {
   });
 
   // ─── Machine tools ───────────────────────────────────────────────────────────
-  test('#1032 case 9: a brand whose backend misses the Firebase CLI lists it in missing.tools', async (t) => {
+  test('a brand whose backend misses the Firebase CLI lists it in missing.tools', async (t) => {
     const root = await completeBrand(t, 'web,backend');
 
     const report = await brandState(root, { execFn: toolProbe('firebase') });

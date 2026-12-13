@@ -7,7 +7,7 @@
  * included), layered sass through omega:theme, dev-mode stable names, and the
  * PurgeCSS pass.
  *
- * The rule page and layout assets follow (#624): EVERY layer that ships a file
+ * The rule page and layout assets follow: EVERY layer that ships a file
  * for a key is built and loads, in layer order, JS and CSS alike. The one
  * replace-with-extend lane is the site-wide main bundle — `omega:main` on both
  * sides.
@@ -19,7 +19,7 @@ const { describe, test, after, mkTmp, captureConsole } = require('@omega.js/web/
 const { buildAssets, purgeCss, resolvePageAsset } = require('../dist/assets.js');
 
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
-// #182: several tests here clear their out dir mid-run to count freshly built
+// several tests here clear their out dir mid-run to count freshly built
 // files, so the dir belongs to THIS process. A fixed path let a second suite
 // run (parallel agent, second terminal) wipe the first one's assets mid-flight.
 const OUT = path.join(WEB, '.omega', `assets-test-out-${process.pid}`);
@@ -39,7 +39,7 @@ function build(themeIds) {
       CORE_DIR,
     ],
     themeRoots,
-    // §7 lanes: the fixture site doubles as the consumer dir (its _sections
+    // Section asset lanes: the fixture site doubles as the consumer dir (its _sections
     // carries the demo/probe entry); real theme roots ride behind it.
     sectionRoots: [path.join(__dirname, 'fixtures', 'site-assets'), ...themeRoots],
     themesDir: THEMES_DIR,
@@ -91,7 +91,7 @@ describe('assets', () => {
     const manifest = await build(['classy', 'base']);
 
     // Site layer's flat index.js + the real UJM core modules under dir-index
-    // keys + wildcard filenames (blog/[slug] serves every post URL, spec §7)
+    // keys + wildcard filenames (blog/[slug] serves every post URL)
     for (const key of ['index', 'pricing/index', 'signin/index', 'signup/index', 'payment/checkout/index', 'blog/[slug]']) {
       assert.ok(manifest.js.pages[key] && manifest.js.pages[key].length, `manifest has ${key}`);
       for (const url of manifest.js.pages[key]) {
@@ -110,7 +110,7 @@ describe('assets', () => {
   // loads, in layer order (core → theme → consumer). The newsflash chain is the
   // real case: its js/pages/blog/[slug].js layers over core's blog script, never
   // replaces it.
-  test('#624: every layer\'s page JS loads, in layer order: core, then theme, then consumer', async () => {
+  test('every layer\'s page JS loads, in layer order: core, then theme, then consumer', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const manifest = await build(['newsflash', 'base']);
 
@@ -123,11 +123,11 @@ describe('assets', () => {
     assert.ok(consumer.includes('consumer wins'), 'the consumer adds last');
   });
 
-  test('#624: page CSS follows the same one rule: no themePages namespace left', async () => {
+  test('page CSS follows the same one rule: one bucket, no themePages namespace', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const manifest = await build(['newsflash', 'base']);
 
-    assert.ok(!manifest.css.themePages, 'the theme page-css namespace is gone: one bucket, one rule');
+    assert.ok(!manifest.css.themePages, 'there is no theme page-css namespace: one bucket, one rule');
 
     // One key, every layer's sheet, in load order: each is either a hashed file
     // or the css text itself when it is small enough to inline.
@@ -157,7 +157,7 @@ describe('assets', () => {
     assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'css', 'pages', 'empty-probe')), 'and no file on disk');
   });
 
-  test('#624: layout-keyed assets resolve like page assets, hashed, from every layer', async () => {
+  test('layout-keyed assets resolve like page assets, hashed, from every layer', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const manifest = await build(['classy', 'base']);
 
@@ -176,11 +176,11 @@ describe('assets', () => {
     assert.ok(css[0].inline.includes('.consumer-redirect-probe'), 'the consumer layout sheet compiled');
   });
 
-  test('#624: the modules lane is deleted: no second esbuild pass, no fixed-URL bundles', async () => {
+  test('there is no modules lane: no second esbuild pass, no fixed-URL bundles', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     await build(['classy', 'base']);
 
-    assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'js', 'modules')), 'nothing emits at /assets/js/modules/ any more');
+    assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'js', 'modules')), 'nothing emits at /assets/js/modules/');
     assert.ok(!fs.existsSync(path.join(CORE_DIR, 'js', 'modules')), 'and the core layer ships no modules/ dir');
   });
 
@@ -216,7 +216,7 @@ describe('assets', () => {
   test('the asset_path families resolve by URL alone against the real manifest', async () => {
     const manifest = await build(['classy', 'base']);
 
-    // The dead frontmatter's old exact keys are gone…
+    // No bucket sits under a page's exact path…
     for (const dead of ['blog/post', 'updates/update', 'alternatives/alternative/index', 'legal/document/index']) {
       assert.ok(!manifest.js.pages[dead] && !manifest.css.pages[dead], `no manifest bucket carries dead key ${dead}`);
     }
@@ -236,7 +236,7 @@ describe('assets', () => {
     assert.ok(termsGraph.includes('data-legal-toc'), 'terms entry reaches the shared legal-document module');
   });
 
-  test('§7 asset lanes: section.scss joins the main sheet, section.js boots behind DOM presence', async () => {
+  test('section asset lanes: section.scss joins the main sheet, section.js boots behind DOM presence', async () => {
     const manifest = await build(['classy', 'base']);
 
     // css lane: the fixture's section.scss compiled in via omega:sections
@@ -273,7 +273,7 @@ describe('assets', () => {
     const graph = readGraph(manifest.js.main);
     assert.ok(graph.includes('Global module loaded successfully'), 'core runtime module in the graph');
     // The theme's dev-only "loaded successfully" log is STRIPPED from this
-    // production build (cp268): assert on durable theme code instead.
+    // production build: assert on durable theme code instead.
     assert.ok(graph.includes('window.bootstrap'), 'active theme _theme.js inlined via __theme__');
     assert.ok(!graph.includes('Classy theme loaded successfully'), 'theme dev-only block stripped in production');
     assert.ok(graph.includes('Global module error:'), 'boot runtime (bootMain) in the graph');
@@ -295,7 +295,7 @@ describe('assets', () => {
     assert.deepStrictEqual(urls.filter((url) => url.endsWith('.map')), [], 'no source map is an entry or a preload');
   });
 
-  test('tooltips: one shared initializer on the core layer, wired by every theme (#99)', async () => {
+  test('tooltips: one shared initializer on the core layer, wired by every theme', async () => {
     // One home on the core layer, imported through __main_assets__ like the
     // chart helper beside it, never a byte-identical copy under every theme's js/.
     const SHARED = path.join(CORE_DIR, 'js', 'libs', 'initialize-tooltips.js');
@@ -353,20 +353,20 @@ describe('assets', () => {
     assert.ok(classyCss.includes('.btn'), 'bootstrap compiled in via the theme config');
     assert.notStrictEqual(classy.css.main, newsflash.css.main, 'content hash differs per theme');
 
-    // cp190 floor: sibling themes carry classy's token-pure app/auth
-    // vocabulary so fall-through pages render styled (Lane B)
+    // Sibling themes carry classy's token-pure app/auth vocabulary, so
+    // fall-through pages render styled
     assert.ok(newsflashCss.includes('.omega-auth'), 'newsflash bundle carries the classy auth floor');
     assert.ok(newsflashCss.includes('.omega-statgrid'), 'newsflash bundle carries the classy app floor');
-    // cp192: the shared footer include speaks omega-footer vocabulary on every
+    // The shared footer include speaks omega-footer vocabulary on every
     // page: the floor supplies its structure, the theme re-inks it
     assert.ok(newsflashCss.includes('.omega-footer'), 'newsflash bundle carries the classy footer floor');
-    // …and speaks the shared token contract after the cp187 rebase
+    // …and speaks the shared token contract
     assert.ok(newsflashCss.includes('--omega-ground: #F7F2E7') || newsflashCss.includes('--omega-ground: #f7f2e7'), 'newsflash re-values the omega sheet (paper ground)');
 
     // One page-css bucket, layered: the core sheet and the active theme's
     // both land under the same key, in load order.
     assert.strictEqual(newsflash.css.pages['blog/[slug]'].length, 3, 'core + newsflash + consumer sheets for blog/[slug]');
-    // classy ships blog/[slug] page css since the cp170 editorial extras
+    // classy ships blog/[slug] page css for its editorial extras
     // (reading progress + article rail): it layers over core's the same way
     assert.strictEqual(classy.css.pages['blog/[slug]'].length, 3, 'core + classy + consumer sheets for blog/[slug]');
   });
@@ -432,7 +432,7 @@ describe('assets', () => {
     assert.ok(!fs.existsSync(path.join(outDir, 'assets', 'css')), 'no css files written');
   });
 
-  test('fonts: the layer union is pruned to css-referenced faces: sibling themes ship no base-layer fat (cp243)', async () => {
+  test('fonts: the layer union is pruned to css-referenced faces: sibling themes ship no base-layer fat', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     await build(['newsflash', 'base']);
     const fonts = path.join(OUT, 'assets', 'fonts');
@@ -444,7 +444,7 @@ describe('assets', () => {
     assert.ok(fs.existsSync(path.join(OUT, 'assets', 'fonts', 'newsreader-normal-latin.woff2')), 'the classy chain keeps its own faces');
   });
 
-  test('fonts: a face named only by an INLINED page sheet survives the prune (#767)', async () => {
+  test('fonts: a face named only by an INLINED page sheet survives the prune', async () => {
     // A small page/layout sheet rides the manifest as css text, never a file, so
     // the prune (reading the emitted css) cannot see it, and must not delete a
     // face it declares. No packaged sheet declares a face in a page lane; a
@@ -488,7 +488,7 @@ describe('assets', () => {
   // The site-wide main bundle is the one REPLACE-with-extend lane, and JS spells
   // the extend exactly as CSS does: `omega:main` resolves the same name from the
   // layers BELOW the importing file (sass's `@use 'omega:main'`).
-  test('#624: a consumer main.js extends the framework main through `omega:main`', async () => {
+  test('a consumer main.js extends the framework main through `omega:main`', async () => {
     const tmp = mkTmp('omega-main-extend-');
     const siteLayer = path.join(tmp, 'assets');
     fs.mkdirSync(path.join(siteLayer, 'js'), { recursive: true });
@@ -531,7 +531,7 @@ describe('assets', () => {
   // `omega:` means BELOW, not "anything but me": the scan starts one layer under
   // the importer's own, so a theme's own main.js reaches CORE and can never
   // resolve UPWARD into the consumer layer that extends it.
-  test('#624: `omega:main` from a THEME layer resolves down to core, never up to the consumer', async () => {
+  test('`omega:main` from a THEME layer resolves down to core, never up to the consumer', async () => {
     const tmp = mkTmp('omega-main-below-');
     const siteLayer = path.join(tmp, 'assets');
     const themeLayer = path.join(tmp, 'themes', 'probe');
@@ -585,7 +585,7 @@ describe('assets', () => {
   // A `js/modules/` dir is not an asset lane: nothing builds it. Shared code
   // goes in `js/libs/`, and the build says so instead of ignoring the directory
   // in silence.
-  test('#249: a js/modules/ dir is built by nothing, and says so once', async () => {
+  test('a js/modules/ dir is built by nothing, and says so once', async () => {
     const tmp = mkTmp('omega-consumer-modules-');
     const siteLayer = path.join(tmp, 'assets');
     fs.mkdirSync(path.join(siteLayer, 'js', 'modules'), { recursive: true });
@@ -626,7 +626,7 @@ describe('assets', () => {
   // collected as a HELPER, so the page would ship with no JS and a green build.
   // Real helpers (checkout modules/, account sections/) reach a bundle through
   // their page entry; an orphan reaches nothing, and says so.
-  test('#469: a page module no entry reaches warns loudly; helpers and partials stay silent', async () => {
+  test('a page module no entry reaches warns loudly; helpers and partials stay silent', async () => {
     const tmp = mkTmp('omega-orphan-page-');
     const siteLayer = path.join(tmp, 'assets');
     const pageDir = path.join(siteLayer, 'js', 'pages', 'dashboard', 'agents');
@@ -653,7 +653,7 @@ describe('assets', () => {
       const warning = warnings.filter((line) => line.includes('js/pages'));
       assert.strictEqual(warning.length, 1, `exactly one warning: ${warnings.join(' | ')}`);
       assert.ok(warning[0].includes(path.join(pageDir, 'edit.js')), 'the warning names the orphaned file');
-      assert.ok(warning[0].includes('[slug]'), 'the warning names the [name] wildcard family file (#470)');
+      assert.ok(warning[0].includes('[slug]'), 'the warning names the [name] wildcard family file');
       assert.ok(warning[0].indexOf('[slug]') < warning[0].indexOf('index.js'), 'the family file comes FIRST, the single-page spellings after');
       assert.ok(warning[0].includes('index.js'), 'the warning names the accepted per-page-dir spelling');
       assert.ok(warning[0].includes('3 segments'), 'the warning names the accepted flat spelling');
@@ -670,7 +670,7 @@ describe('assets', () => {
   // boot stub must never read `.default` off its namespace (esbuild warns). The
   // guard is the COUNT rather than one message: every esbuild warning this lane
   // can raise is a real import that resolves to nothing.
-  test('#742: the js build over the real layer chain emits zero esbuild warnings', async (t) => {
+  test('the js build over the real layer chain emits zero esbuild warnings', async (t) => {
     const outDir = path.join(WEB, '.omega', `assets-warning-free-${process.pid}`);
     fs.rmSync(outDir, { recursive: true, force: true });
     const themeRoots = [path.join(THEMES_DIR, 'classy'), BASE_THEME];

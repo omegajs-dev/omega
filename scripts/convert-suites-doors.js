@@ -11,8 +11,10 @@ const DEVKIT_DOOR = '@omega.js/devkit/test';
 const doorOf = (framework) => `@omega.js/${framework}/test`;
 const FRAMEWORK_DOORS = FRAMEWORKS.map(doorOf);
 const BACKEND_DOOR = doorOf('backend');
+// A brand root's door, for its own `test/e2e` and any custom target: a brand installs no devkit.
+const MANAGER_DOOR = doorOf('manager');
 // Every door a suite takes its test words from.
-const DOORS = [DEVKIT_DOOR, 'workkit-core/test', ...FRAMEWORK_DOORS];
+const DOORS = [DEVKIT_DOOR, 'workkit-core/test', MANAGER_DOOR, ...FRAMEWORK_DOORS];
 // The old shape's `defineCases` module and devkit's own `expect`, by any path ending in its name: the door's, or a vendored copy.
 const DEFINE_CASES = /(^|\/)define-cases(\.js)?$/;
 const EXPECT_MODULE = /(^|\/)devkit\/test\/expect(\.js)?$/;
@@ -23,7 +25,13 @@ const EMULATOR = ['http', 'accounts', 'firestore', 'pubsub', 'admin', 'omega', '
 const HELPERS = ['omega', 'page', 'extension', 'projectRoot', 'appRoot', 'exits', 'frameworkDistRoot', 'distSnapshotBefore'];
 const unhanded = (name, layer) => `reads ${name}, which the ${layer} layer does not hand`;
 
-/** The door a suite imports: its framework's when it lives in one or in a brand target of one, else devkit's. */
+/**
+ * The door a suite imports: its framework's when it lives in one or in a target of
+ * one, the manager's elsewhere in a brand, else devkit's. The nearest manifest up the
+ * tree that depends on one of them decides.
+ * @param {string} file - The suite's absolute path.
+ * @returns {string}
+ */
 function doorFor(file) {
   const found = [...file.split(path.sep).join('/').matchAll(new RegExp(`(?:^|/)packages/(${FRAMEWORKS.join('|')})/`, 'g'))];
   if (found.length > 0) return doorOf(found[found.length - 1][1]);
@@ -34,7 +42,8 @@ function doorFor(file) {
     if (String(manifest.name || '').startsWith('@omega.js/')) return DEVKIT_DOOR;
     const deps = { ...manifest.dependencies, ...manifest.devDependencies };
     const owned = FRAMEWORKS.filter((fw) => `@omega.js/${fw}` in deps);
-    return owned.length === 1 ? doorOf(owned[0]) : DEVKIT_DOOR;
+    if (owned.length === 1) return doorOf(owned[0]);
+    if ('@omega.js/manager' in deps) return MANAGER_DOOR;
   }
   return DEVKIT_DOOR;
 }

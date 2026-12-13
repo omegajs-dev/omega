@@ -37,7 +37,7 @@ const { isPortFree } = require('@omega.js/config');
 // ONE snapshot of every process on the machine, read once: two `ps` calls describe
 // two moments. STOP_GRACE_MS lives in devkit's process-tree, where the emulator command reads it too,
 // so both grant SIGTERM the same grace.
-const { readProcessTableText, parseProcessTable, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
+const { readProcessTableText, readProcessRow, parseProcessTable, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
 const DEFAULT_PORT_RELEASE_TIMEOUT_MS = 5000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
@@ -202,23 +202,29 @@ function publishedPorts(command) {
   return [...String(command || '').matchAll(/--[\w-]*port[=\s](\d+)/g)].map((match) => Number(match[1]));
 }
 
+// What a pid whose read failed is taken for: standing, and nobody's. It matches
+// no identity proof, so a sweep neither counts it gone nor signals it.
+const UNREADABLE = Object.freeze({ pid: null, ppid: -1, uid: null, command: '' });
+
 /**
- * One pid's row right now, for the re-read that precedes a SIGKILL.
- * @param {number|string} pid - The pid to read.
- * @returns {{pid: number, ppid: number, uid: number, command: string}|null}
+ * A one-process read for a sweep, which goes on past a pid it cannot read:
+ * each is said once and answered as UNREADABLE.
+ * @param {Function} readProcess - readProcessRow, or its seam.
+ * @param {Function} say - Prints one line.
+ * @returns {Function} `(pid) => row`, null for a pid that is gone.
  */
-function readProcessRow(pid) {
-  const { execSync } = require('child_process');
+function sweepReader(readProcess, say) {
+  const said = new Set();
 
-  try {
-    const text = execSync(`ps -o pid=,ppid=,uid=,command= -p ${Number(pid)} 2>/dev/null`, { encoding: 'utf8' });
-
-    return parseProcessTable(text)[0] || null;
-  } catch (error) {
-    // Unreadable is not "gone": the escalation re-proves identity from this
-    // row, and no row is no proof, so the pid is spared either way.
-    return null;
-  }
+  return (pid) => {
+    try {
+      return readProcess(pid);
+    } catch (error) {
+      if (!said.has(Number(pid))) say(`Left pid ${pid} alone: ${error.message}`);
+      said.add(Number(pid));
+      return UNREADABLE;
+    }
+  };
 }
 
 /**
@@ -227,10 +233,17 @@ function readProcessRow(pid) {
  * and a per-pid read would fork a hundred times on every pass of the grace wait.
  * @param {number[]} pids - The pids to look for.
  * @param {Function} readTable - The `ps -A` snapshot seam.
- * @returns {number[]} The pids the snapshot still lists.
+ * @returns {number[]} The pids the snapshot still lists, every one when it could not be read.
  */
 function stillRunning(pids, readTable) {
-  const running = new Set(parseProcessTable(readTable()).map((row) => row.pid));
+  let rows;
+  try {
+    rows = parseProcessTable(readTable());
+  } catch (error) {
+    // Unreadable is not "gone": the escalation re-proves each pid by its own row.
+    return pids;
+  }
+  const running = new Set(rows.map((row) => row.pid));
 
   return pids.filter((pid) => running.has(Number(pid)));
 }
@@ -304,7 +317,16 @@ async function reapMachineOrphans({
   portReleaseTimeoutMs = DEFAULT_PORT_RELEASE_TIMEOUT_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 } = {}) {
-  const targets = parseProcessTable(readTable())
+  let table;
+  try {
+    table = readTable();
+  } catch (error) {
+    // The boot goes on: an orphan it could not see costs a bumped port, never the run.
+    log(`No look for orphaned emulators: ${error.message}`);
+    return { reaped: [], killed: [] };
+  }
+
+  const targets = parseProcessTable(table)
     .filter((row) => isOrphanedEmulatorFamily(row, uid))
     // The sweep is the only signaller here with no ownership proof at all, so
     // the two numbers it must never send a signal to are named outright.
@@ -314,11 +336,12 @@ async function reapMachineOrphans({
     return { reaped: [], killed: [] };
   }
 
+  const read = sweepReader(readProcess, log);
   const { forced: killed, spared } = await endProcesses(targets.map((target) => target.pid), {
     grace: graceMs,
     kill: kill,
     alive: (pids) => stillRunning(pids, readTable),
-    mayForce: (pid) => isOrphanedEmulatorFamily(readProcess(pid), uid),
+    mayForce: (pid) => isOrphanedEmulatorFamily(read(pid), uid),
   });
 
   // Only what actually went down: a target that outlived the grace window and
@@ -349,4 +372,6 @@ module.exports = {
   waitForPortsReleased: waitForPortsReleased,
   readProcessTableText: readProcessTableText,
   readProcessRow: readProcessRow,
+  sweepReader: sweepReader,
+  UNREADABLE: UNREADABLE,
 };

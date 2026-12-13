@@ -156,7 +156,7 @@ describe('vendor', () => {
     assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'config', 'edit.js')));
   });
 
-  test('the closure walk ignores relative requires inside comments (#354)', (t) => {
+  test('the closure walk ignores relative requires inside comments', (t) => {
     // The real case: a JSDoc @example in packages/devkit/src/local.js quoted
     // require('../dist/…'); the walk chased it as a real module and killed
     // @omega.js/backend's prepare mid-session. The vendorable package is a
@@ -180,15 +180,14 @@ describe('vendor', () => {
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    // Used to throw: "'@omega.js/account' has no module '../dist/block-comment-only.js'"
     const result = vendorDevkit({ cwd: root });
 
-    // Only the real require walks — the commented paths never become dependencies
+    // Only the real require walks: a commented path is never a dependency or an error.
     assert.deepStrictEqual(result.vendored, { account: ['index.js', 'real.js'] });
     assert.strictEqual(require(path.join(root, 'dist', 'a.js')), 'real');
   });
 
-  test('the comment strip is string-literal aware: // and /* inside strings hide nothing (#354)', (t) => {
+  test('the comment strip is string-literal aware: // and /* inside strings hide nothing', (t) => {
     const root = makeFixture('vendor-comment-strings', {
       packageJSON: { name: 'fixture-comment-strings', version: '1.0.0', dependencies: HOST_DEPS },
       files: {
@@ -257,6 +256,53 @@ describe('vendor', () => {
     assert.deepStrictEqual(require(path.join(root, 'dist', 'a.js')), { name: 'stand-in', version: '9.9.9' });
   });
 
+  // A vendorable package whose directory module `door` is an ES file importing <dependency>.
+  const withEsDoor = (dependency) => ({
+    'node_modules/@omega.js/account/package.json': JSON.stringify({ name: '@omega.js/account', version: '0.0.1', main: './src/index.js' }),
+    'node_modules/@omega.js/account/src/index.js': `module.exports = 'index';`,
+    'node_modules/@omega.js/account/src/door/index.mjs': `import '${dependency}';\nexport { word } from './word.js';`,
+    'node_modules/@omega.js/account/src/door/word.js': `exports.word = 'from the door';`,
+  });
+
+  test('a directory module whose index is .mjs vendors that file, and the rewritten require loads it', (t) => {
+    const root = makeFixture('vendor-es-door', {
+      packageJSON: { name: 'fixture-es-door', version: '1.0.0' },
+      files: { 'dist/a.js': `module.exports = require('@omega.js/account/door');`, ...withEsDoor('node:fs') },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    vendorDevkit({ cwd: root });
+
+    assert.deepStrictEqual(fs.readdirSync(path.join(root, 'dist', 'vendor', 'account', 'door')).sort(), ['index.mjs', 'word.js']);
+    fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+    assert.strictEqual(require(path.join(root, 'dist', 'a.js')).word, 'from the door');
+  });
+
+  test('a raw specifier in a host .mjs is rewritten, so the file loads with the package gone', async (t) => {
+    const root = makeFixture('vendor-es-host', {
+      packageJSON: { name: 'fixture-es-host', version: '1.0.0' },
+      files: { 'dist/test/index.mjs': `export * from '@omega.js/account/door';`, ...withEsDoor('node:fs') },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    const result = vendorDevkit({ cwd: root });
+
+    assert.strictEqual(result.rewritten, 1);
+    fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+    const loaded = await import(pathToFileURL(path.join(root, 'dist', 'test', 'index.mjs')).href);
+    assert.strictEqual(loaded.word, 'from the door');
+  });
+
+  test('throws when a vendored .mjs needs a runtime dep the host is missing', (t) => {
+    const root = makeFixture('vendor-es-missing-dep', {
+      packageJSON: { name: 'fixture-es-missing', version: '1.0.0' },
+      files: { 'dist/a.js': `module.exports = require('@omega.js/account/door');`, ...withEsDoor('undeclared-package') },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /undeclared-package/ });
+  });
+
   test("a shipped test/ folder's dist/vendor requires seed the vendoring nothing in dist reaches", (t) => {
     const root = makeFixture('vendor-test-seeds', {
       packageJSON: { name: 'fixture-test-seeds', version: '1.0.0', files: ['dist/', 'test/'], dependencies: HOST_DEPS },
@@ -290,13 +336,11 @@ describe('vendor', () => {
     assert.strictEqual(fs.existsSync(path.join(root, 'dist', 'vendor')), false);
   });
 
-  test('is idempotent: running twice leaves dist identical, dist/vendor included (#393)', (t) => {
+  test('is idempotent: running twice leaves dist identical, dist/vendor included', (t) => {
     // The real case: the after-hook run standalone (node -e
     // "require('@omega.js/devkit/vendor')()") against an ALREADY-prepared dist.
-    // The scan finds zero raw @omega.js specifiers — they were rewritten by the
-    // first run — and the tool used to remove dist/vendor wholesale, leaving
-    // every rewritten dist file importing from a directory that no longer
-    // exists (@omega.js/client, 2026-08-20).
+    // The scan finds zero raw @omega.js specifiers, all rewritten by the first
+    // run, and dist/vendor must stay: every rewritten dist file imports from it.
     const root = makeFixture('vendor-idem', {
       packageJSON: { name: 'fixture-idem', version: '1.0.0', dependencies: HOST_DEPS, preparePackage: { output: './dist' } },
       files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/logger');` },
@@ -313,11 +357,10 @@ describe('vendor', () => {
     assert.strictEqual(typeof require(path.join(root, 'dist', 'a.js')), 'function');
   });
 
-  test('a MIXED dist (one watch-mode raw specifier beside rewritten files) keeps the already-vendored modules (#393)', (t) => {
+  test('a MIXED dist (one watch-mode raw specifier beside rewritten files) keeps the already-vendored modules', (t) => {
     // Watch mode's single-file copies skip hooks, so a freshly-saved file lands in
     // an already-rewritten dist carrying a RAW @omega.js specifier. The standalone
-    // hook then sees one seed — enough to look like work to do — and the full
-    // vendor reset used to wipe the modules every ALREADY-rewritten file imports.
+    // hook then sees one seed, and must keep the modules every rewritten file imports.
     const root = makeFixture('vendor-mixed', {
       packageJSON: { name: 'fixture-mixed', version: '1.0.0', dependencies: HOST_DEPS, preparePackage: { output: './dist' } },
       files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/logger');` },
@@ -364,7 +407,7 @@ describe('vendor', () => {
     assert.throws(() => vendorDevkit({ cwd: root }), { message: /has no module/ });
   });
 
-  test('rewrites require.resolve() forms too (used to inline devkit module source)', (t) => {
+  test('rewrites require.resolve() forms too', (t) => {
     const root = makeFixture('vendor-resolve', {
       packageJSON: { name: 'fixture-resolve', version: '1.0.0', dependencies: HOST_DEPS },
       files: { 'dist/deep/reader.js': `module.exports = require.resolve('@omega.js/devkit/logger');` },
@@ -446,7 +489,7 @@ describe('vendor', () => {
     // @omega.js/backend's self-test fixture ships a circular self-symlink (@omega.js/backend -> package root)
     fs.symlinkSync(root, path.join(root, 'dist', 'test', 'fixtures', 'project', 'node_modules', 'circular'));
 
-    const result = vendorDevkit({ cwd: root }); // used to die with ENAMETOOLONG
+    const result = vendorDevkit({ cwd: root });
 
     assert.deepStrictEqual(result.vendored, { devkit: ['logger.js'] }); // fixture dep's safe-install ref NOT honored
     assert.strictEqual(result.rewritten, 1);
@@ -585,11 +628,9 @@ describe('vendor', () => {
     assert.match(rewritten, /require\('\.\.\/vendor\/template-kit\/filters\.js'\)/);
     assert.ok(!rewritten.includes('@omega.js/template-kit'));
 
-    // The vendored closure carries no raw reference to a private package. (It
-    // carries none to @omega.js/client either since #619 moved icon-core's
-    // build-side reads to @omega.js/devkit — a client reference here would
-    // survive as a PACKAGE require, client being a published runtime dep of
-    // every host, but template-kit no longer makes one.)
+    // The vendored closure carries no raw reference to a private package. (Nor to
+    // @omega.js/client, a published runtime dep of every host that would survive
+    // as a PACKAGE require: template-kit makes none.)
     const vendorRoot = path.join(root, 'dist', 'vendor', 'template-kit');
     assert.ok(fs.existsSync(vendorRoot), 'missing vendored template-kit tree');
     const walk = (dir) => {
@@ -606,7 +647,7 @@ describe('vendor', () => {
     walk(vendorRoot);
   });
 
-  test('#713: the self-containment scan covers EVERY vendorable — a planted analytics require is detected', (t) => {
+  test('the self-containment scan covers EVERY vendorable: a planted analytics require is detected', (t) => {
     // analytics and monitoring joined VENDORABLE_PACKAGES after the scan's
     // alternation was written, so a raw require of either could have ridden a
     // published dist out undetected and broken the install on `npm i`.
@@ -656,7 +697,7 @@ describe('vendor', () => {
     assert.deepStrictEqual(Object.keys(vendored.adapters).sort(), Object.values(ANALYTICS_PROVIDERS).map((row) => row.id).sort());
   });
 
-  test('#739: cross-vendor requires INSIDE dist/vendor are rewritten, and a vendorable only a vendored file needs is vendored too', (t) => {
+  test('cross-vendor requires INSIDE dist/vendor are rewritten, and a vendorable only a vendored file needs is vendored too', (t) => {
     // The real case: every framework vendored devkit's target-secrets.js and
     // license.js verbatim, so the copies kept requiring '@omega.js/config',
     // '@omega.js/config/env-delivery' and '@omega.js/account'. Those resolved in

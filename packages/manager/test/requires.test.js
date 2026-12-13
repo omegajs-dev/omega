@@ -25,7 +25,7 @@ function properties(value, at = '') {
 }
 
 describe('requires', () => {
-  test('case 9: REQUIRES keeps only its own fields, no "when" and no key name', () => {
+  test('REQUIRES keeps only its own fields, no "when" and no key name', () => {
     const keyNames = new Set(ENV_SCHEMA.filter((entry) => entry.name).map((entry) => entry.name));
 
     for (const [service, row] of Object.entries(REQUIRES)) {
@@ -37,7 +37,7 @@ describe('requires', () => {
     }
   });
 
-  test('case 9: every key manage asks for has a REQUIRES row for its service, with a label and a Disable path', () => {
+  test('every key manage asks for has a REQUIRES row for its service, with a label and a Disable path', () => {
     // One brand with every asking feature on
     const config = {
       brand: { id: 'b', name: 'B' },

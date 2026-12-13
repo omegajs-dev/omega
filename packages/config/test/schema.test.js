@@ -12,7 +12,7 @@ describe('schema', () => {
     assert.deepStrictEqual(SHARED_SECTIONS, ['brand', 'cloud', 'repo', 'edge', 'captcha', 'search', 'forms', 'inbound', 'analytics', 'advertising', 'features', 'payment', 'monitoring', 'connections', 'theme', 'translation']);
   });
 
-  test('SHARED_SECTIONS carries the #23 role homes — disperse enumerates them like any other shared section', () => {
+  test('SHARED_SECTIONS carries the role homes, so disperse enumerates them like any other shared section', () => {
     for (const section of ['repo', 'edge', 'captcha', 'search', 'forms', 'inbound']) {
       assert.ok(SHARED_SECTIONS.includes(section), `${section} is a shared section and must be enumerated`);
     }
@@ -24,24 +24,24 @@ describe('schema', () => {
 
     assert.ok(paths.includes('advertising.providers.adsense.client'));
     assert.ok(paths.includes('advertising.providers.inhouse.source'));
-    assert.ok(paths.includes('company.id'), 'the in-house company source derives its api from the RESOLVED company.url, whose one typed input is company.id (#677)');
+    assert.ok(paths.includes('company.id'), 'the in-house company source derives its api from the RESOLVED company.url, whose one typed input is company.id');
     for (const slot of ['displaySlot', 'inArticleSlot', 'inFeedSlot', 'multiplexSlot']) {
       assert.ok(paths.includes(`advertising.providers.adsense.${slot}`), `missing ${slot}`);
     }
 
-    // The vendor prefix and the kebab spellings are gone for good (#23/#35)
+    // The vendor prefix and the kebab spellings are gone for good
     assert.ok(!paths.some((path) => path.includes('google-adsense')), 'no vendor-prefixed provider id survives');
     assert.ok(!paths.some((path) => /^advertising\..*-/.test(path)), 'no kebab-case key survives under advertising');
   });
 
-  // #527 — adsense is case 1 of the gating doctrine (docs/shared/config.md):
+  // adsense is case 1 of the gating doctrine (docs/shared/config.md):
   // a DATA-bearing feature switches on its data's presence, one polarity and
   // one switch. `client` set = the manager manages the account, the site
   // renders units, ads.txt carries the record; `client` absent = all of it off.
   // The split gates that once lived beside it (`units`, `enabled`) are deleted:
   // a second switch is how a config says "managed but ad-free" to one half of
   // the stack and "serve ads" to the other.
-  test('advertising: adsense is pure client-presence — no second switch (#527)', () => {
+  test('advertising: adsense is pure client-presence — no second switch', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'advertising.providers.adsense.client');
@@ -67,13 +67,13 @@ describe('schema', () => {
     assert.deepStrictEqual(validateConfig({ ...base, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } }).errors, [], 'the one expressible ON state is a client id');
   });
 
-  // #642 — the crypto provider is back as a real one, so its config switch owes
+  // the crypto provider is back as a real one, so its config switch owes
   // the schema a rule like every other. Coinbase Commerce's ONLY credential is a
   // secret (COINBASE_COMMERCE_API_KEY), and a secret can never live in config, so
   // there is no case-1 datum to gate on: the switch is an explicit `enabled`,
   // default OFF. Default OFF because an accidental ON puts a Crypto button on the
   // checkout that no key can complete.
-  test('payment: coinbase is an explicit enabled switch, default OFF (#642)', () => {
+  test('payment: coinbase is an explicit enabled switch, default OFF', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
 
@@ -90,17 +90,16 @@ describe('schema', () => {
       assert.ok(paths.includes(path), `missing ${path}`);
     }
 
-    // A brand carrying the block validates clean — it stopped doing so when #636
-    // deleted the stub out from under every config that had one
+    // A brand carrying the block validates clean
     const base = { brand: { id: 'mini', name: 'MiniCo' } };
     assert.deepStrictEqual(validateConfig({ ...base, payment: { providers: { coinbase: { enabled: true } } } }).errors, [], 'an enabled crypto provider is expressible');
   });
 
-  // #850: the price currency had two homes (targets.web.currency for the pricing
+  // the price currency had two homes (targets.web.currency for the pricing
   // page, a bare 'USD' fallback in the backend's order history) and one of them was
   // undeclared. It is a payment fact: every reader now names payment.currency, and
   // the default states the answer they each carried.
-  test('payment: the price currency is declared, ISO 4217, default USD (#850)', () => {
+  test('payment: the price currency is declared, ISO 4217, default USD', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const { schemaDefaults } = require('../src/defaults.js');
@@ -123,13 +122,13 @@ describe('schema', () => {
         .some((e) => e.includes('config.payment.currency has wrong type')), 'a currency is the ISO code, never the numeric one');
   });
 
-  test('monitoring declares every knob the monitoring package resolves (#380)', () => {
+  test('monitoring declares every knob the monitoring package resolves', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const paths = SHARED_SCHEMA.map((entry) => entry.path);
 
     // Undeclared keys pass validation silently, so a typo (scrubemail) would
-    // vanish instead of failing — every documented knob is declared here. The
-    // knobs hang off the PROVIDER since #425; only `enabled` is role-level.
+    // vanish instead of failing: every documented knob is declared here. The
+    // knobs hang off the PROVIDER; only `enabled` is role-level.
     assert.ok(paths.includes('monitoring.enabled'), 'missing monitoring.enabled');
     for (const key of ['org', 'dsn', 'environment', 'sampleRate', 'tracesSampleRate', 'scrubEmail', 'attachScreenshot', 'bundlePatterns',
       'replaysSessionSampleRate', 'replaysOnErrorSampleRate']) {
@@ -137,7 +136,7 @@ describe('schema', () => {
     }
   });
 
-  test('the de-branded role sections are declared (#23)', () => {
+  test('the de-branded role sections are declared', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const paths = SHARED_SCHEMA.map((entry) => entry.path);
 
@@ -167,11 +166,10 @@ describe('schema', () => {
     assert.ok(!paths.some((path) => path.includes('-')), 'no hyphenated config key survives');
   });
 
-  // #466 — the web target owns no redirect map any more: a templated redirect is
-  // a Cloudflare redirect RULE the edge service reconciles, and an enumerable one
-  // is a redirect PAGE. The rules block is where the retired key now points, so
-  // it owes the schema a rule of its own.
-  test('edge.providers.cloudflare.rules.redirect is declared — the templated-redirect home (#466)', () => {
+  // The web target owns no redirect map: a templated redirect is a Cloudflare
+  // redirect RULE the edge service reconciles, and an enumerable one is a redirect
+  // PAGE. So the rules block owes the schema a rule of its own.
+  test('edge.providers.cloudflare.rules.redirect is declared — the templated-redirect home', () => {
     const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
 
@@ -205,11 +203,11 @@ describe('schema', () => {
     assert.strictEqual(validateConfig({ ...base, edge: { providers: { cloudflare: { rules: { redirect: { '/c/:id': '/code' } } } } } }).errors.length, 1, 'a map is not a rules list — Cloudflare evaluates them in order');
   });
 
-  // #524 — every key a real brand config carries owes the schema a rule, the
-  // #272 precedent: an undeclared key validates only by not being looked at, so
+  // Every key a real brand config carries owes the schema a rule: an
+  // undeclared key validates only by not being looked at, so
   // a typo in one of these reads as nothing and the validator cannot say what it
   // means. Each one is carried by a converted brand or read by a service.
-  test('the carried keys brand configs already use are declared (#524)', () => {
+  test('the carried keys brand configs already use are declared', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const rules = new Map(SHARED_SCHEMA.map((entry) => [entry.path, entry]));
@@ -246,7 +244,7 @@ describe('schema', () => {
         .some((e) => e.includes('config.analytics.providers.google.propertyId has wrong type')), 'a GA property id is the string the Admin API returns');
   });
 
-  test('socials is declared — the block @omega.js/web generates shortlink pages from (#429)', () => {
+  test('socials is declared — the block @omega.js/web generates shortlink pages from', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'socials');
@@ -263,15 +261,11 @@ describe('schema', () => {
     assert.strictEqual(validateConfig({ ...base, socials: ['twitter'] }).errors.length, 1, 'a list is not a socials block');
   });
 
-  // #546: the service switches the manager READS and the schema never declared:
-  // an undeclared key validates clean, so `enbaled: false` reads as ON forever
-  // and the validator cannot say what the real key does. Both are
-  // case 2 of the gating doctrine (docs/shared/config.md): a zero-data feature
-  // the framework runs for every brand, switched by `enabled`, default ON, read
-  // `!== false` at the service. The repo service left the list in #883: its
-  // switch is the PRESENCE of the `repo` block, so there is no `enabled` key to
-  // declare or to default.
-  test('the service enabled switches the manager reads are declared, default ON (#546)', () => {
+  // Case 2 of the gating doctrine (docs/shared/config.md): a zero-data feature the
+  // framework runs for every brand, switched by `enabled`, default ON, read
+  // `!== false` at the service. The repo service is not on the list: its switch is
+  // the PRESENCE of the `repo` block.
+  test('the service enabled switches the manager reads are declared, default ON', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const { schemaDefaults } = require('../src/defaults.js');
@@ -304,15 +298,10 @@ describe('schema', () => {
         .some((e) => e.includes('config.search.providers.searchConsole.enabled has wrong type')), 'a truthy string would read as ON — the switch is a boolean');
   });
 
-  // #553 — the same hole one case over: the manager reads `devlog.enabled ===
-  // true` and the schema declared only the parent `devlog` object, so a typo
-  // validated clean and the validator could not say what the key does. Devlog is
-  // case 3 of the doctrine (docs/shared/config.md): it publishes AI-written posts
-  // to the brand's LIVE site, so the literal `true` is the only ON, absence is
-  // off, and NO default is materialized — writing a devlog block into every
-  // brand's omega.json5 is exactly the invitation a consequential feature must
-  // not extend.
-  test('devlog.enabled is declared — case 3, no materialized default (#553)', () => {
+  // Devlog publishes AI-written posts to the brand's LIVE site, so the literal
+  // `true` is the only ON, absence is off, and no devlog block is written into
+  // a brand's omega.json5 (the gating doctrine, docs/shared/config.md).
+  test('devlog.enabled is declared, with no materialized default', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const { schemaDefaults } = require('../src/defaults.js');
@@ -333,14 +322,11 @@ describe('schema', () => {
         .some((e) => e.includes('config.devlog.enabled has wrong type')), 'the switch is a boolean, so the near-miss is loud instead of ON');
   });
 
-  // #636 — the per-key sweep found live config paths the schema never declared:
-  // the certificates service reads the whole `certificates` block, the captcha
-  // and search services WRITE their confirmations back into the brand file, the
-  // domain service picks the registrar by the KEY under `domain.providers`, the
-  // TikTok mint reads the developer app id (#635), and the client's verts read
-  // the advertising fallback + tags. Undeclared means no type, no description,
-  // and no validator finding when one of them is misspelled.
-  test('the paths services read and write back are declared (#636)', () => {
+  // Every path a service reads (`certificates`, the KEY under `domain.providers`,
+  // the TikTok app id, the verts' fallback and tags) or WRITES back (the captcha
+  // and search confirmations) is declared: an undeclared one has no type, no
+  // description, and no validator finding when it is misspelled.
+  test('the paths services read and write back are declared', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { schemaDefaults } = require('../src/defaults.js');
     const rules = new Map(SHARED_SCHEMA.map((entry) => [entry.path, entry]));
@@ -375,11 +361,11 @@ describe('schema', () => {
     assert.strictEqual(schemaDefaults('web').domain, undefined, 'nothing domain lands in the defaults layer');
   });
 
-  // #649 — the seven SendGrid unsubscribe (ASM) group ids the backend's send path
+  // the seven SendGrid unsubscribe (ASM) group ids the backend's send path
   // attaches. They were hardcoded in the backend, so a brand on any other SendGrid
   // account sent with ids that do not exist there. The ids are per ACCOUNT: the
   // campaigns service provisions each group by name and writes its id here.
-  test('the SendGrid unsubscribe group ids are declared, one row per group (#649)', () => {
+  test('the SendGrid unsubscribe group ids are declared, one row per group', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const { schemaDefaults } = require('../src/defaults.js');
@@ -408,12 +394,12 @@ describe('schema', () => {
         .some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.groups.orders has wrong type')), 'a stringified id is caught — SendGrid answers ids as numbers');
   });
 
-  // #650 — three @omega.js/client keys that WORK (they reach the client payload
+  // three @omega.js/client keys that WORK (they reach the client payload
   // and change behaviour: no auth policy, no exit popup, no service worker) and
   // the schema never declared, so every validate run told a brand that turned
   // one off it might be a typo. The client blob stays un-enumerated by design;
   // these three are declared because a brand AUTHORS them.
-  test('the client keys a brand authors are declared (#650)', () => {
+  test('the client keys a brand authors are declared', () => {
     const { SHARED_SCHEMA } = require('../src/schema.js');
     const { validateConfig } = require('../src/validate.js');
     const { schemaDefaults } = require('../src/defaults.js');
@@ -451,12 +437,11 @@ describe('schema', () => {
         .some((e) => e.includes('config.client.auth.config.policy "authed" is not allowed')), 'a near-miss policy is loud instead of silently no-policy');
   });
 
-  // ─── backendProjectType (#584) ───
-  // #883: the repo block is TWO keys, and the schema is where a second provider
-  // lands. `github` (the old identity block), `repo.providers.github.*` and the
-  // desktop releases owner/repo are gone from the schema entirely: each is a
-  // retired row instead, so a brand still carrying one hears about it.
-  test('the repo block is provider + owner, and nothing else is declared (#883)', () => {
+  // ─── backendProjectType ───
+  // The repo block is TWO keys, and the schema is where a second provider lands.
+  // `github`, `repo.providers.github.*` and the desktop releases owner/repo are
+  // `omega migrate` rows instead, so a brand still carrying one hears about it.
+  test('the repo block is provider + owner, and nothing else is declared', () => {
     const { SHARED_SCHEMA, REPO_PROVIDERS } = require('../src/schema.js');
     const rules = new Map(SHARED_SCHEMA.map((entry) => [entry.path, entry]));
     const repoPaths = [...rules.keys()].filter((path) => path === 'repo' || path.startsWith('repo.'));
@@ -474,7 +459,7 @@ describe('schema', () => {
     assert.ok(!rules.has('github'), 'the separate GitHub identity block is retired, not declared');
   });
 
-  test('hosting is declared on the WEB target only (#883)', () => {
+  test('hosting is declared on the WEB target only', () => {
     const { TARGET_SCHEMAS, HOSTING_PROVIDERS } = require('../src/schema.js');
     const web = new Map(TARGET_SCHEMAS.web.map((entry) => [entry.path, entry]));
 
@@ -487,7 +472,7 @@ describe('schema', () => {
     }
   });
 
-  test('the desktop releases block is a presence switch, with no repo to name (#883)', () => {
+  test('the desktop releases block is a presence switch, with no repo to name', () => {
     const { TARGET_SCHEMAS } = require('../src/schema.js');
     const paths = TARGET_SCHEMAS.desktop.map((rule) => rule.path);
 
@@ -497,11 +482,11 @@ describe('schema', () => {
     assert.ok(!paths.includes('releases.repo'), 'the releases repo derives: `<brand.id>-releases` under repo.owner');
   });
 
-  // #911: the schema was behind the desktop runtime. Every key the annotated
+  // the schema was behind the desktop runtime. Every key the annotated
   // default carries (plus omega.authPersistence, which the client bridge reads)
   // owes a rule, so a typo in one of them is loud again instead of passing as a
   // feature nobody declared.
-  test('the desktop target declares every key its runtime reads (#911)', () => {
+  test('the desktop target declares every key its runtime reads', () => {
     const { TARGET_SCHEMAS, SHARED_SCHEMA } = require('../src/schema.js');
     const paths = new Set(TARGET_SCHEMAS.desktop.map((rule) => rule.path));
 
@@ -526,13 +511,13 @@ describe('schema', () => {
       assert.ok(paths.has(key), `targets.desktop.${key} owes a schema rule`);
     }
 
-    // `type` is EVERY target entry's key (#886), so its one home is the shared
+    // `type` is EVERY target entry's key, so its one home is the shared
     // schema: declaring it per target would be four copies of one contract.
     assert.ok(SHARED_SCHEMA.some((rule) => rule.path === 'type'), 'every target entry declares its type');
 
-    // No beta/update channels exist (Ian 2026-09-02) and nothing in the desktop
-    // runtime reads one: `autoUpdate.channel` stays undeclared, and the
-    // annotated default no longer offers it.
+    // No beta/update channels exist and nothing in the desktop runtime reads
+    // one: `autoUpdate.channel` stays undeclared, and the annotated default
+    // never offers it.
     assert.ok(!paths.has('autoUpdate.channel'), 'there are no update channels to declare');
   });
 

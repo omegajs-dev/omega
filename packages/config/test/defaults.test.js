@@ -1,5 +1,5 @@
 /**
- * Schema-derived defaults ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)):
+ * Schema-derived defaults:
  * the schema is the ONE home of every config default, the merge chain's lowest
  * layer derives from it, and `missingDefaults()` names the blocks a brand file
  * has yet to materialize (the manage-walk heal reads exactly this list).
@@ -21,7 +21,7 @@ const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../src/schema.js');
 /** A brand fixture holding only <contents> as its config/omega.json5. */
 const makeBrand = (name, contents) => writeTree({ 'config/omega.json5': contents }, `omega-config-${name}-`);
 
-// ─── connections: the packaged card table (#793) ───
+// ─── connections: the packaged card table ───
 
 // The provider files @omega.js/backend ships: config is vendored into surfaces
 // that never install the backend, so the card table cannot be read from them
@@ -36,15 +36,14 @@ describe('defaults', () => {
     assert.strictEqual(defaults.marketing.campaigns.enabled, true);
     assert.deepStrictEqual(defaults.search.providers.searchConsole.sitemapPaths, ['/sitemap.xml']);
 
-    // The `repo` block carries none (#883): its PRESENCE enables the repo
+    // The `repo` block carries none: its PRESENCE enables the repo
     // service, so a defaulted provider would say a brand hosts its source
     // somewhere when it declared nothing at all.
     assert.strictEqual(defaults.repo, undefined);
   });
 
-  test('schemaDefaults: marketing.prune.enabled defaults TRUE (Ian 2026-08-22)', () => {
-    // The #422 follow-up: pruning is ON by default, visible in config, per-brand
-    // disableable — never the old opt-in silence.
+  test('schemaDefaults: marketing.prune.enabled defaults TRUE', () => {
+    // Pruning is ON by default, visible in config, per-brand disableable.
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'marketing.prune.enabled');
 
     assert.strictEqual(rule.default, true);
@@ -105,7 +104,7 @@ describe('defaults', () => {
     }
 
     assert.strictEqual(schemaDefaults('web').categories, undefined, "a target never inherits a sibling's refinements");
-    assert.deepStrictEqual(schemaDefaults('extension').categories, ['alerts-updates'], 'the AMO default a first Firefox publish lists under (#884)');
+    assert.deepStrictEqual(schemaDefaults('extension').categories, ['alerts-updates'], 'the AMO default a first Firefox publish lists under');
   });
 
   // ─── The merge chain's lowest layer ───
@@ -121,7 +120,7 @@ describe('defaults', () => {
 
     assert.strictEqual(config.marketing.prune.enabled, false, 'the brand file wins');
     assert.strictEqual(config.marketing.campaigns.enabled, true, 'the untouched default still lands');
-    assert.strictEqual(config.repo, undefined, 'a brand that declares no repo block resolves none (#883)');
+    assert.strictEqual(config.repo, undefined, 'a brand that declares no repo block resolves none');
   });
 
   test('loadConfig: framework defaults still layer ON TOP of the schema defaults', () => {
@@ -136,18 +135,17 @@ describe('defaults', () => {
     assert.strictEqual(config.marketing.prune.enabled, false, 'a genuine framework difference overrides the schema default');
   });
 
-  // ─── translation.include (#858) ───
-  // Ian 2026-09-13: the translation route list is an INCLUDE list of globs now,
-  // and its framework answer lives in the DEFAULTS layer like every other
-  // default. A brand list REPLACES it: arrays replace at every level of the
-  // merge chain (src/merge.js), so no brand ever inherits half of it.
-  test('#858: `translation.include` defaults to everything but the blog, in the defaults layer', () => {
+  // ─── translation.include ───
+  // The route list is an INCLUDE list of globs, its framework answer in the
+  // DEFAULTS layer. A brand list REPLACES it: arrays replace at every level of
+  // the merge chain (src/merge.js), so no brand ever inherits half of it.
+  test('`translation.include` defaults to everything but the blog, in the defaults layer', () => {
     assert.deepStrictEqual(schemaDefaults().translation.include, ['**', '!blog/**']);
     assert.deepStrictEqual(schemaDefaults('web').translation.include, ['**', '!blog/**']);
   });
 
-  test('#858: the include default RESOLVES but is never materialized into a brand file', () => {
-    // A framework presentation fact (#793): writing it into every brand config
+  test('the include default RESOLVES but is never materialized into a brand file', () => {
+    // A framework presentation fact: writing it into every brand config
     // would hand each one a copy to drift from the framework's own answer.
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'translation.include');
 
@@ -158,7 +156,7 @@ describe('defaults', () => {
     assert.strictEqual(block.value.include, undefined, 'but never with the include list inside it');
   });
 
-  test('#858: a brand include list REPLACES the default rather than merging with it', () => {
+  test('a brand include list REPLACES the default rather than merging with it', () => {
     const root = makeBrand('translation-include', `{
   brand: { id: 'mini', name: 'MiniCo' },
   translation: { languages: ['es'], include: ['docs/**'] },
@@ -221,7 +219,7 @@ describe('defaults', () => {
     assert.deepStrictEqual(missingDefaults(config), []);
   });
 
-  test('#793: the connections defaults carry a card for each packaged provider', () => {
+  test('the connections defaults carry a card for each packaged provider', () => {
     const connections = schemaDefaults().connections;
     const packaged = fs.readdirSync(PACKAGED_PROVIDERS_DIR)
       .filter((file) => file.endsWith('.js'))
@@ -234,14 +232,13 @@ describe('defaults', () => {
       assert.ok(entry.name, `${provider} names itself`);
       assert.ok(entry.description, `${provider} carries the line under its card`);
       assert.strictEqual(entry.enabled, false, `${provider} is OFF until a brand turns it on — a card with no client id could connect nothing`);
-      // The logo is a mark NAME (@omega.js/web draws it inline), never a URL: the
-      // CDN files the old template rows pointed at 404
+      // The logo is a mark NAME (@omega.js/web draws it inline), never a URL a CDN can drop
       assert.ok(!entry.logo.includes('/'), `${provider}'s logo is a mark name, not a path: ${entry.logo}`);
       assert.ok(!entry.logo.includes(':'), `${provider}'s logo is a mark name, not a url: ${entry.logo}`);
     }
   });
 
-  test('#793: the validator accepts the connections defaults, and a brand overrides them per key', () => {
+  test('the validator accepts the connections defaults, and a brand overrides them per key', () => {
     // The section is FREE-FORM (a brand ships providers the schema cannot know),
     // so the defaults have to pass the same validation a brand's own entries do
     const defaults = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
@@ -276,7 +273,7 @@ describe('defaults', () => {
   });
 
   // ─── materialize: false — a default that resolves but is never written ───
-  test('#793: a `materialize: false` default feeds resolution and is never written into a brand file', () => {
+  test('a `materialize: false` default feeds resolution and is never written into a brand file', () => {
     // Framework PRESENTATION, not an owner decision: the connection cards' names,
     // logos and descriptions belong to the framework, and a copy in every brand's
     // omega.json5 is a copy that drifts. It resolves like any other default…
@@ -315,7 +312,7 @@ describe('defaults', () => {
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /webAnalytics/);
   });
 
-  test('#793: a brand that authored a connections block still heals its OTHER holes', () => {
+  test('a brand that authored a connections block still heals its OTHER holes', () => {
     const paths = missingDefaults({
       brand: { id: 'mini', name: 'MiniCo' },
       connections: { google: { enabled: true } },

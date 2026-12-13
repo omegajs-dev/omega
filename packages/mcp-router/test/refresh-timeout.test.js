@@ -4,7 +4,7 @@
  * tools/list read.
  *
  * The connect phase has always carried the router's own budget
- * (refresh-deadline.test.js), and a read that FAILS is answered and cleaned up
+ * (refresh-connect-timeout.test.js), and a read that FAILS is answered and cleaned up
  * at once (refresh-cleanup.test.js). A read that neither answers nor fails is
  * the remaining shape: with no request timeout the caller holds for the SDK's
  * 60s default before anything terminates the child. The read runs on the same
@@ -82,7 +82,7 @@ describe('refresh-timeout', () => {
     refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
 
     assert.strictEqual(refresh.isError, true);
-    // The SDK's own words for a request that hit its deadline. The child
+    // The SDK's own words for a request that hit its timeout. The child
     // handshaked and stayed on the wire, so nothing here is a transport failure.
     assert.match(refresh.text, /Refresh failed for "fixture-stall-list": .*Request timed out/);
   });

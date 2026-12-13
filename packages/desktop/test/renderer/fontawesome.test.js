@@ -73,7 +73,7 @@ describe('fontawesome bridge + auto-render', () => {
       return omegaFa;
     }), (value) => assert.strictEqual(value, 'brands/github')); // not 'fw'
 
-    test('Pro family/weight classes request the composed style: never a wrong-style fallback (cp111)', step(async () => {
+    test('Pro family/weight classes request the composed style: never a wrong-style fallback', step(async () => {
       // Without a Pro set, `fa-light fa-play` must stay EMPTY (style 'light'
       // resolves null), never the SOLID glyph. With Pro supplied it lights up
       // for real; either way an SVG here may only be a non-solid one.
@@ -105,7 +105,7 @@ describe('fontawesome bridge + auto-render', () => {
       assert.strictEqual(sharpRendered, sharpResolved);
     });
 
-    test('changing fa-* classes on a RENDERED element re-renders it in place (cp112)', step(async () => {
+    test('changing fa-* classes on a RENDERED element re-renders it in place', step(async () => {
       const el = document.createElement('i');
       el.className = 'fa-solid fa-play';
       document.body.appendChild(el);

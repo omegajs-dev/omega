@@ -1,23 +1,13 @@
 /**
- * The hard-to-forget enforcement behind #342: the dev palette is the ONE home
- * for the dev testing experience. A `_dev_*` param or a `window.<helper>` that
- * only a person who already knows the name can reach is the thing this rule
- * exists to stop — hidden functions get forgotten in six months, and the ones
- * this sweep found (`window.showDownloadModal`, `window.triggerExtensionInstall`,
- * `?_dev_prefill`, `?_dev_simulateRedirect`) had all been shipping to
- * production besides.
- *
- * Static by design, exactly like config-reads-guard.test.js: the guard greps
- * the client sources, so it fails the moment a new hook appears, without
- * needing a browser to reach the surface it hides behind. Exceptions are named
- * HERE, not in the source, each with the reason it is not a hidden hook.
- *
- * Three rules, and each one has teeth:
+ * The dev palette is the ONE home for the dev testing experience, so no
+ * `_dev_*` param or `window.<helper>` may hide outside it:
  *   1. Every `_dev_*` param in client code is listed below.
  *   2. Its entry names the palette section file that OFFERS it, and that file
- *      really carries the control — a table entry cannot rubber-stamp a hook.
+ *      really carries the control.
  *   3. The read sits inside a `@dev-only` block, so production ships neither
- *      the param nor what it unlocks (#226/#235/#245 were all this bug).
+ *      the param nor what it unlocks.
+ *
+ * Static by design. Exceptions are named HERE, each with its reason.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -52,7 +42,7 @@ const SCAN_EXCLUDES = [
 // `exception` is the other kind of entry: a param that is NOT a dev affordance,
 // with the reason.
 const DEV_HOOKS = {
-  // The checkout's controls, all six on one registered section (#234).
+  // The checkout's controls, all six on one registered section.
   _dev_preDelay: { offeredBy: 'core/js/pages/payment/checkout/modules/dev-section.js' },
   _dev_trialEligible: { offeredBy: 'core/js/pages/payment/checkout/modules/dev-section.js' },
   _dev_cardProvider: { offeredBy: 'core/js/pages/payment/checkout/modules/dev-section.js' },
@@ -73,9 +63,8 @@ const ALLOWED_GLOBALS = {
   Sentry: 'the vendor SDK\'s own documented global (@omega.js/client/modules/sentry.js)',
   bootstrap: 'the vendor UMD bundle\'s own documented global, published by every theme entry and read in production (core/js/core/exit-popup.js)',
   adsbygoogle: 'AdSense\'s own queue, pushed the way Google documents it',
-  // The consent-gated loader installs each provider's own documented globals
-  // (#383) — the queues the vendor snippets used to create inline in foot.html,
-  // moved into JS so consent decides whether they exist at all.
+  // The consent-gated loader installs each provider's own documented globals in JS,
+  // never as a snippet inline in foot.html, so consent decides whether they exist.
   gtag: 'Google\'s own documented command queue (core/js/core/analytics-loader.js)',
   fbq: 'the Meta pixel snippet\'s own global, verbatim from the vendor bootstrap',
   dataLayer: 'Google\'s own documented queue (core/js/core/analytics-loader.js)',
@@ -85,11 +74,11 @@ const ALLOWED_GLOBALS = {
   onbeforeunload: 'a standard window handler, not a helper',
   __OMEGA_SIGNOUT_IN_PROGRESS: 'auth flow coordination across modules, production behaviour',
   // The first-paint bundle hands the running motion instance to the main
-  // bundle (#585) — window is the only channel between separate entries.
+  // bundle — window is the only channel between separate entries.
   __omegaMotion: 'the first-paint → main-bundle motion handoff, production behaviour (core/js/first-paint.js)',
   __OMEGA_REVERSING_SIGNUP: 'auth flow coordination across modules, production behaviour',
   __OMEGA_CUSTOM_TOKEN_SIGNIN: 'auth flow coordination across modules, production behaviour',
-  // Kept deliberately (#342): the e2e flows lane reads `window._checkout.state`
+  // Kept deliberately: the e2e flows lane reads `window._checkout.state`
   // to assert the checkout bound the URL's product (test/e2e/flows.serial.test.js). It
   // is a machine seam behind omega.isDevelopment(), not a console helper.
   _checkout: 'the e2e flows lane\'s read seam, dev-gated (test/e2e/flows.serial.test.js)',
@@ -158,7 +147,7 @@ function scan() {
 }
 
 describe('dev-hooks-guard', () => {
-  test('#342: every `_dev_*` hook in client code is one the palette offers', () => {
+  test('every `_dev_*` hook in client code is one the palette offers', () => {
     const unknown = [];
 
     for (const file of scan()) {
@@ -174,7 +163,7 @@ describe('dev-hooks-guard', () => {
     assert.deepStrictEqual(unknown, [], 'a new `_dev_*` hook must be a palette control, and listed in DEV_HOOKS with the section that offers it');
   });
 
-  test('#342: each listed hook really is wired to a palette section, and is really still read', () => {
+  test('each listed hook really is wired to a palette section, and is really still read', () => {
     const files = scan();
     const byRel = new Map(files.map((file) => [file.rel, file]));
     const used = new Set();
@@ -198,7 +187,7 @@ describe('dev-hooks-guard', () => {
     }
   });
 
-  test('#342: every hook read sits inside a `@dev-only` block, so production ships none of it', () => {
+  test('every hook read sits inside a `@dev-only` block, so production ships none of it', () => {
     const leaked = [];
 
     for (const file of scan()) {
@@ -219,7 +208,7 @@ describe('dev-hooks-guard', () => {
     assert.deepStrictEqual(leaked, [], 'a dev hook read outside a `@dev-only` block survives the strip and ships to production');
   });
 
-  test('#342: no debug helper is hung on window: the palette is the way in', () => {
+  test('no debug helper is hung on window: the palette is the way in', () => {
     const helpers = [];
 
     for (const file of scan()) {

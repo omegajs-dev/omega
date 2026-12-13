@@ -1,6 +1,5 @@
 /**
- * signing-env tests: the ONE derivation of CSC_LINK and APPLE_API_KEY
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+ * signing-env tests: the ONE derivation of CSC_LINK and APPLE_API_KEY.
  *
  * Real material only: openssl makes the key, the certificate and a real `.p12`
  * export, so the password gate is the actual container check the build runs,

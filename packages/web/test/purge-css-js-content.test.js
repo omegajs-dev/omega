@@ -1,5 +1,5 @@
 /**
- * #66 — a class that first appears in JS-rendered markup (a client-rendered
+ * a class that first appears in JS-rendered markup (a client-rendered
  * app builds its own DOM, so the class exists in no .html file) must survive
  * the purge pass: the built JS is content too. Zero config — a consumer's own
  * classes survive `omega build` without a safelist.
@@ -35,7 +35,7 @@ describe('purge-css-js-content', () => {
     await purgeCss({ outDir, manifest: { css: { main: '/assets/css/main.css' } } });
 
     const purged = fs.readFileSync(path.join(cssDir, 'main.css'), 'utf8');
-    assert.ok(purged.includes('.js-rendered-card'), 'class from JS-built markup survives (#66)');
+    assert.ok(purged.includes('.js-rendered-card'), 'class from JS-built markup survives');
     assert.ok(purged.includes('.statically-used'), 'statically referenced rule survives');
     assert.ok(!purged.includes('.never-referenced'), 'genuinely unused rule still purges');
   });

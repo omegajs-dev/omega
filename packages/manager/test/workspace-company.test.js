@@ -1,5 +1,5 @@
 /**
- * The workspace service's company operation (#677): the ONE key that joins a
+ * The workspace service's company operation: the ONE key that joins a
  * brand to its company is asked on the manage walk when the brand's file
  * carries none, in the same words the onboard wizard uses, and the answer
  * lands as the top-level `company: { id }` with the file's comments intact.

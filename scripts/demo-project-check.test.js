@@ -29,7 +29,7 @@ const HAND_WRITTEN = [
 
 describe('demo-project-check', () => {
   for (const file of FILES) {
-    test(`case 12: ${file} reads isDemoProject from @omega.js/config, with no demo- test of its own`, () => {
+    test(`${file} reads isDemoProject from @omega.js/config, with no demo- test of its own`, () => {
       const text = fs.readFileSync(path.join(PACKAGES, file), 'utf8');
 
       assert.deepStrictEqual(HAND_WRITTEN.filter((pattern) => pattern.test(text)).map(String), [], 'a hand-written demo- test');

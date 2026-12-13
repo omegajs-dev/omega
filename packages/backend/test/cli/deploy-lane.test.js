@@ -164,7 +164,7 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
   return { sent, followed, prechecked, error, lines: lines.slice(start) };
 }
 
-describe('deploy lane (#872): the default is a CI dispatch, --direct is the firebase deploy', () => {
+describe('deploy lane: the default is a CI dispatch, --direct is the firebase deploy', () => {
   test('the bare verb dispatches the workflow and stages nothing', async (t) => {
     const { dir } = targetDir();
 
@@ -187,7 +187,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
     assert.strictEqual(fs.existsSync(path.join(root, '.github', 'workflows', 'backend-deploy.yml')), true, 'the verb composes it on the way past, so the dispatch can never name a file that is not there');
   });
 
-  test('a gcloud failure under CI FAILS the deploy by name instead of being swallowed (#872)', async (t) => {
+  test('a gcloud failure under CI FAILS the deploy by name instead of being swallowed', async (t) => {
     const { dir } = targetDir();
     const lines = captureConsole(t);
 
@@ -209,7 +209,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
     assert.strictEqual(lines.join('\n'), '', 'a laptop stays as quiet as it was');
   });
 
-  test('--direct --dry-run prints the plan and deploys nothing, like the other three (#872)', async (t) => {
+  test('--direct --dry-run prints the plan and deploys nothing, like the other three', async (t) => {
     const { dir } = targetDir();
     const run = await runDeploy(t, dir, { direct: true, 'dry-run': true });
 
@@ -226,9 +226,9 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.js')), true, 'and stages the upload first');
   });
 
-  // The scaffold is the LOCAL half of the retired `omega setup` and belongs to
-  // every lane: web, desktop and extension all run it before they split on
-  // `--direct`, and this verb's own header says every run starts with it.
+  // The local scaffold belongs to every lane: web, desktop and extension all run
+  // it before they split on `--direct`, and this verb's own header says every run
+  // starts with it.
   test('--direct runs the local scaffold too, exactly as the other three targets do', async (t) => {
     const { dir } = targetDir();
 
@@ -242,7 +242,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
 
   // A dispatch is no answer on its own: a run that goes red minutes later
   // must not leave the deploy reported green.
-  test('a dispatched deploy FOLLOWS its run, and a red run fails the verb (#873, #847)', async (t) => {
+  test('a dispatched deploy FOLLOWS its run, and a red run fails the verb', async (t) => {
     const { dir } = targetDir({ brandRoot: true });
     const green = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
 
@@ -273,7 +273,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
   // The brand root pushes the snapshot ONCE and hands every target of the run
   // the sha, so this verb dispatches against it and pushes nothing. The flag
   // is the root's word to the verb, never typed by a human.
-  test('--snapshot=<sha> reaches the executor as the run\'s snapshot (#901)', async (t) => {
+  test('--snapshot=<sha> reaches the executor as the run\'s snapshot', async (t) => {
     const { dir } = targetDir({ brandRoot: true });
     const run = await runFollowedDeploy(
       t,
@@ -294,7 +294,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
     assert.strictEqual(run.followed[0].headSha, 'abc1234567890');
   });
 
-  test('a target whose version drifted from the brand root is refused, before either lane (#869)', async (t) => {
+  test('a target whose version drifted from the brand root is refused, before either lane', async (t) => {
     const { dir } = targetDir({ brandRoot: true, version: '0.0.3' });
 
     // The check is a READ, so it sits ahead of the lane split: neither the
@@ -313,7 +313,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
   // A shared cloud project belongs to several brands at once, so no brand
   // deploys into it. An intentional SKIP, in the shape every other
   // intentional skip in this lane takes: one line, exit 0, nothing run.
-  test('cloud.shared: true skips the deploy on every lane, exit 0 (#882)', async (t) => {
+  test('cloud.shared: true skips the deploy on every lane, exit 0', async (t) => {
     const { dir } = targetDir({ shared: true });
 
     // The dispatch lane, the direct lane (what CI runs) and a dry run of
@@ -334,7 +334,7 @@ describe('deploy lane (#872): the default is a CI dispatch, --direct is the fire
   // The same skip, watched from the network seams: the gate sits ahead of the
   // precheck, so a shared project never pushes its secrets and never
   // dispatches a workflow that would deploy into the shared project.
-  test('a shared project runs no precheck and dispatches nothing (#882)', async (t) => {
+  test('a shared project runs no precheck and dispatches nothing', async (t) => {
     const { dir } = targetDir({ brandRoot: true, shared: true });
     const run = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
 

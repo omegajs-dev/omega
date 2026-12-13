@@ -17,7 +17,7 @@ const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const OURS = 'demo-sandbox-brand';
 const FIRESTORE_JAR = `java -jar cloud-firestore-emulator-v1.21.0.jar --host 127.0.0.1 --port 8080 --project_id ${OURS}`;
@@ -57,7 +57,7 @@ describe('emulator stop path: the second grace after a force', () => {
       await t.waitFor(async () => {
         const written = await jetpack.read(state);
         assert.ok(written);
-      }, { timeout: SPAWN_DEADLINE });
+      }, { timeout: SPAWN_TIMEOUT });
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       const port = server.address().port;
 

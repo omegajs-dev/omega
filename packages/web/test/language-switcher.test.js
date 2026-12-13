@@ -1,8 +1,8 @@
 /**
- * The footer language switcher (#80 audit fix 4) — it renders CLIENT-SIDE from
- * the page's own `link[rel=alternate][hreflang]` tags, which the translate pass
- * stitches AFTER a page's copies are written, so the menu can only ever offer a
- * language that was actually produced ("hreflang never lies").
+ * The footer language switcher: it renders CLIENT-SIDE from the page's own
+ * `link[rel=alternate][hreflang]` tags, which the translate pass stitches AFTER
+ * a page's copies are written, so the menu can only ever offer a language that
+ * was actually produced ("hreflang never lies").
  *
  * The DOM here is the hand-rolled minimum the module touches (the same
  * convention @omega.js/client's suite uses: node has no DOM and web pulls in no

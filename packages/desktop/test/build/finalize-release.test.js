@@ -44,7 +44,7 @@ function stageBrand(config) {
   return { brandRoot, targetDir };
 }
 
-describe('finalize-release (#810): the release lookup sees drafts, and same-name assets are replaced', () => {
+describe('finalize-release: the release lookup sees drafts, and same-name assets are replaced', () => {
   const step = steps();
 
   test('findRelease: the NEWEST draft with the matching tag wins over an older draft and a published one', step(async () => {

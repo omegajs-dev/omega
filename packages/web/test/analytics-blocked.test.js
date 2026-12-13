@@ -1,29 +1,14 @@
 /**
- * Every analytics call in web core is GUARDED
- * ([#306](https://github.com/Omega-JS-Stack/omega/issues/306)) and CANONICAL
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * Every analytics call in web core is GUARDED and CANONICAL.
  *
- * `gtag`, `fbq` and `ttq` are page-level snippets. An ad blocker does not stub
- * them, it keeps them from ever being defined, so a bare call throws a
- * ReferenceError — and because the counting runs BEFORE the work on every one
- * of these paths, the throw takes the customer's action with it.
- * [#283](https://github.com/Omega-JS-Stack/omega/issues/283) fixed that inside
- * the billing card; 19 other files carried the same shape, the refund form
- * among them: its submit handler counts and only then calls the refund route,
- * so a blocked page means the money never moves.
+ * An ad blocker keeps `gtag`, `fbq` and `ttq` from ever being defined, and the
+ * counting runs BEFORE the work, so a bare call would throw and take the
+ * customer's action with it. The refund form stands in for every call site: it
+ * refunds with all three absent. The census keeps `core/js` free of any bare
+ * provider call or provider name.
  *
- * Three things hold here:
- *  - the refund form, the representative call site, still refunds with all
- *    three globals absent — and still counts every provider the CATALOG maps;
- *  - `core/js` contains no bare provider call at all, so the pattern cannot
- *    regrow one file at a time;
- *  - and no file names a provider at all any more: the guarded wrappers retired
- *    with the rewire, so a call site speaks canonical events or nothing.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention billing-actions.test.js sets — and through the REAL catalog,
- * adapters and transport, which is what decides who hears an event.
+ * The harness drives the REAL file through esbuild, and the REAL catalog,
+ * adapters and transport, which decide who hears an event.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -159,7 +144,7 @@ async function wireRefund({ analyticsBlocked }) {
 }
 
 describe('analytics-blocked', () => {
-  test('#306: a blocked analytics global never stops the refund', async () => {
+  test('a blocked analytics global never stops the refund', async () => {
     // The repro: `gtag` is not a function that fails, it is a name that does not
     // exist. trackRefund() runs first, so the throw meant the customer's refund
     // request was never sent at all.
@@ -174,7 +159,7 @@ describe('analytics-blocked', () => {
     assert.strictEqual(form.successes.length, 1, 'and the customer is told it went through');
   });
 
-  test('#328: with the scripts present, every provider the CATALOG maps is counted', async () => {
+  test('with the scripts present, every provider the CATALOG maps is counted', async () => {
     // The guard must not become a silent opt-out: an unblocked page still counts
     // the refund action. WHO hears it is the catalog's call, and
     // `user_refund_request` is a GA4-only action bucket by ruling: an ad platform
@@ -187,7 +172,7 @@ describe('analytics-blocked', () => {
     assert.deepStrictEqual(tracked[0], ['gtag', 'event', 'user_refund_request', { action: 'submit' }], 'gtag is called exactly as before');
   });
 
-  test('#306: a half-blocked page counts what it can and still refunds', async () => {
+  test('a half-blocked page counts what it can and still refunds', async () => {
     // Blockers are per-provider: one list blocks Meta and leaves Google alone.
     // Each provider is checked on its own inside the transport, which a single
     // try/catch around all three would not do.
@@ -202,11 +187,11 @@ describe('analytics-blocked', () => {
     assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/refund'], 'and the refund went through');
   });
 
-  test('#328: no call site names a provider: the guarded wrappers are gone', () => {
+  test('no call site names a provider', () => {
     // A call site that knows a provider's name can drift from the catalog (a
     // `track` where the platform defines no such event, a payload in the wrong
-    // dialect). The ONE canonical call replaces the per-provider wrappers, and
-    // this keeps a new page from reaching past it.
+    // dialect). Every page makes the ONE canonical call, and this keeps a new one
+    // from reaching past it.
     const RETIRED = /\btrack(Google|Meta|TikTok)\b|\bidentifyTikTok\b/;
 
     const offenders = [];
@@ -237,10 +222,10 @@ describe('analytics-blocked', () => {
     walk(CORE_JS);
     walk(THEMES_DIR);
 
-    assert.deepStrictEqual(offenders, [], `fire the canonical event instead: event('<catalog name>', params) from __main_assets__/js/libs/analytics.js (#328):\n${offenders.join('\n')}`);
+    assert.deepStrictEqual(offenders, [], `fire the canonical event instead: event('<catalog name>', params) from __main_assets__/js/libs/analytics.js:\n${offenders.join('\n')}`);
   });
 
-  test('#306: no file in core/js or the theme layer calls a provider global bare', async () => {
+  test('no file in core/js or the theme layer calls a provider global bare', async () => {
     // Static by design: one guarded helper is only the SSOT while nothing walks
     // around it, and the shape regrows one new page module at a time.
     const BARE_CALL = /\bgtag\(|\bfbq\(|\bttq\./;
@@ -283,10 +268,10 @@ describe('analytics-blocked', () => {
     walk(CORE_JS);
     walk(THEMES_DIR);
 
-    assert.deepStrictEqual(offenders, [], `fire the canonical event instead, event('<catalog name>', params) from __main_assets__/js/libs/analytics.js, so a blocked provider cannot take the action with it (#306):\n${offenders.join('\n')}`);
+    assert.deepStrictEqual(offenders, [], `fire the canonical event instead, event('<catalog name>', params) from __main_assets__/js/libs/analytics.js, so a blocked provider cannot take the action with it:\n${offenders.join('\n')}`);
   });
 
-  test('#606: no TEMPLATE names a provider global either: no stubs, no inline pixels', () => {
+  test('no TEMPLATE names a provider global either: no stubs, no inline pixels', () => {
     // The guarded transport reads a missing global as a silent skip, so a stub
     // only makes a pixel that never loaded look present, and an inline snippet
     // in the chrome makes the cookie banner decorative. The template surfaces
@@ -316,6 +301,6 @@ describe('analytics-blocked', () => {
 
     for (const surface of ['core', 'defaults', 'themes', 'scaffold']) walk(path.join(WEB, surface));
 
-    assert.deepStrictEqual(offenders, [], `a provider global has no home in a template (#606): the loader installs it after consent, and the transport guards every call:\n${offenders.join('\n')}`);
+    assert.deepStrictEqual(offenders, [], `a provider global has no home in a template: the loader installs it after consent, and the transport guards every call:\n${offenders.join('\n')}`);
   });
 });

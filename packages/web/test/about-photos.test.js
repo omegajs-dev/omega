@@ -1,10 +1,10 @@
 /**
- * The about page's picture surfaces (#44 item 14): `about/hero` flips to the
+ * The about page's picture surfaces: `about/hero` flips to the
  * photo lead when a brand supplies image:, `about/letter` grows an aside
- * photo the same way — and BOTH render exactly the old markup when the arg is
- * absent (an unset image is nothing, never an empty frame). Pinned at the
- * mini-site seam through the showcase gallery's per-variant frame pages
- * (#463), where every demo variant renders live through the real tag.
+ * photo the same way, and BOTH render their plain markup when the arg is absent
+ * (an unset image is nothing, never an empty frame). Pinned at the
+ * mini-site seam through the showcase gallery's per-variant frame pages,
+ * where every demo variant renders live through the real tag.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');

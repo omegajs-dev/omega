@@ -52,7 +52,7 @@ const keyOf = (p) => p.type === 'Property' && !p.computed && (p.key.name || p.ke
  */
 function inAppOf({ spec, door, text, ast, editor, wrote, note }) {
   const named = door.match(/@omega\.js\/(\w+)\//)[1];
-  const framework = named === 'devkit' ? 'node' : named;
+  const framework = ['devkit', 'manager'].includes(named) ? 'node' : named;
   const props = spec.type === 'ObjectExpression' ? spec.properties : [];
   const [layerProp, view, context, second] = ['layer', 'view', 'context', 'secondLaunch'].map((key) => props.find((p) => keyOf(p) === key));
   const taken = new Set([layerProp, view, context, second].filter(Boolean));

@@ -1,5 +1,5 @@
 /**
- * marketing/cta — the family `enabled` gate (#473).
+ * marketing/cta — the family `enabled` gate.
  *
  * Every other band in the family gained a gate; the ink CTA never did, and the
  * base index layout composed it unconditionally. A page with no CTA of its own
@@ -44,7 +44,7 @@ function makeEngine() {
 const COPY = 'headline: "Ready to ship"\nsubheadline: "Start free today."\nprimary_button:\n  text: "Start free"\n  href: "/signup"\n';
 
 describe('sections-cta', () => {
-  test('#473: enabled: false removes the band entirely', async () => {
+  test('enabled: false removes the band entirely', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(`{% section "marketing/cta" %}\nenabled: false\n${COPY}{% endsection %}`, {});
 
@@ -52,17 +52,17 @@ describe('sections-cta', () => {
     assert.deepStrictEqual(warnings, [], 'the gate is a declared arg, not an unknown one');
   });
 
-  test('#473: an absent enabled keeps today\'s default: the band renders whole', async () => {
+  test('an absent enabled is on: the band renders whole', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(`{% section "marketing/cta" %}\n${COPY}{% endsection %}`, {});
 
-    assert.ok(html.includes('class="omega-cta omega-ink-panel"'), 'the ink panel renders as before');
+    assert.ok(html.includes('class="omega-cta omega-ink-panel"'), 'the ink panel renders');
     assert.ok(html.includes('Ready to ship'), 'with its copy');
     assert.ok(html.includes('href="/signup"'), 'and its button');
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#473: the base index layout composes the band through the gate', async () => {
+  test('the base index layout composes the band through the gate', async () => {
     const consumerDir = path.join(mkTmp('omega-cta-gate-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(consumerDir, 'src.11tydata.json'), JSON.stringify({ cta: { enabled: false } }));

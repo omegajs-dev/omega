@@ -1,14 +1,12 @@
 /**
  * Unit tests for src/deploy-precheck.js — the shared runner behind every
- * framework's `omega deploy` network precheck
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * framework's `omega deploy` network precheck.
  *
  * The STEPS are each framework's; the guarantees tested here are the runner's:
  * the `--no-secrets` opt-out, list order, a soft failure (a throwing step warns
  * and the run continues, because a precheck reports), a FATAL step that stops
- * the run instead ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)),
- * and the `dryRun` every step receives
- * ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)).
+ * the run instead,
+ * and the `dryRun` every step receives.
  */
 
 const assert = require('node:assert/strict');
@@ -83,7 +81,7 @@ describe('deploy-precheck', () => {
     assert.deepStrictEqual(lines.warn, ['careful']);
   });
 
-  test('a FATAL step STOPS the run: the deploy never reaches its dispatch (#891)', async () => {
+  test('a FATAL step STOPS the run: the deploy never reaches its dispatch', async () => {
     const { logger } = recorder();
     const ran = [];
     const list = [
@@ -97,7 +95,7 @@ describe('deploy-precheck', () => {
     assert.deepStrictEqual(ran, ['first'], 'nothing after the fatal step runs');
   });
 
-  test('dryRun reaches every step, and defaults to false (#895)', async () => {
+  test('dryRun reaches every step, and defaults to false', async () => {
     const { logger } = recorder();
     const seen = [];
     const list = [{ name: 'probe', run: ({ dryRun }) => seen.push(dryRun) }];

@@ -12,7 +12,7 @@ const service = require('../src/services/captcha/index.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 
 // Tests must never see real credentials from the shell environment; non-skip
-// tests set fixture values explicitly. The SITE key is config now (#893), so
+// tests set fixture values explicitly. The SITE key is config now, so
 // only the secret half is ever read from the environment.
 after(applyEnv({ RECAPTCHA_SITE_KEY: undefined, RECAPTCHA_SECRET_KEY: undefined }));
 
@@ -23,7 +23,7 @@ const SITE_KEY = '6LfixtureFixtureFixtureFixture';
 
 // A fully-keyed brand by default: the public half in config (what the client
 // renders), the secret half in the .env runService sets. `siteKey: null` is
-// the unkeyed brand — the sanctioned green state (#17, #507).
+// the unkeyed brand — the sanctioned green state.
 function brandConfig({ url = `https://${DOMAIN}`, siteKey = SITE_KEY } = {}) {
   const recaptcha = structuredClone(DEFAULTS.captcha.providers.recaptcha);
   if (siteKey) recaptcha.siteKey = siteKey;
@@ -36,7 +36,7 @@ function brandConfig({ url = `https://${DOMAIN}`, siteKey = SITE_KEY } = {}) {
   };
 }
 
-// The domain confirm writes into omega.json5 (#434), so confirm-path runs get
+// The domain confirm writes into omega.json5, so confirm-path runs get
 // a real brand root; a stamped fixture carries the confirmed list on disk too
 function fixtureConfigSource({ domainsConfirmed } = {}) {
   const stamp = domainsConfirmed ? `, domainsConfirmed: ${JSON.stringify(domainsConfirmed)}` : '';
@@ -82,7 +82,7 @@ function runService(t, config, { recaptcha, options = {}, env = true, brandRoot 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
-// ─── De-ITW pins (cp257): the ask is the ONLY path to a key ──────────────────
+// ─── The ask is the ONLY path to a key ──────────────────
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -94,8 +94,8 @@ describe('captcha', () => {
     const result = await runService(t, brandConfig({ siteKey: null }), { env: false });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /RECAPTCHA_SECRET_KEY/);
-    // cp114: the skip is machine-readable (the 🔑 summary aggregates it). The
-    // site key is never in that list: it is config, not a credential (#893)
+    // The skip is machine-readable (the 🔑 summary aggregates it). The
+    // site key is never in that list: it is config, not a credential
     assert.deepStrictEqual(result.missingEnv, ['RECAPTCHA_SECRET_KEY']);
   });
 
@@ -143,7 +143,7 @@ describe('captcha', () => {
     assert.deepStrictEqual(recaptcha.calls, []);
   });
 
-  // ─── Half-keyed brand (#507) ─────────────────────────────────────────────────
+  // ─── Half-keyed brand ─────────────────────────────────────────────────
   // A setup-time throw is how a service fails the walk: manage.js's runService
   // catches it into { status: 'error', error } for the run summary
   test('captcha: the secret without the config site key WARNS: the orphan half nothing else sees', async (t) => {
@@ -163,7 +163,7 @@ describe('captcha', () => {
     assert.strictEqual(result.status, 'success');
   });
 
-  test('captcha: the config site key without the secret is the SHARED rule now — this service skips (#626)', async (t) => {
+  test('captcha: the config site key without the secret is the SHARED rule\'s to warn of, so this service skips', async (t) => {
     // The secret-required-when-siteKey direction is the env schema's
     // `requiredWhen` rule, warned brand-wide by the workspace env-rules op. This
     // service just has no secret to prove, so it skips with the missing key named
@@ -188,7 +188,7 @@ describe('captcha', () => {
     assert.deepStrictEqual(result.missingEnv, ['RECAPTCHA_SECRET_KEY']);
   });
 
-  test('captcha: neither half is the sanctioned unkeyed brand — it skips, never fails (#17)', async (t) => {
+  test('captcha: neither half is the sanctioned unkeyed brand — it skips, never fails', async (t) => {
     const result = await runService(t, brandConfig({ siteKey: null }), { env: false });
 
     assert.strictEqual(result.status, 'skipped');
@@ -202,7 +202,7 @@ describe('captcha', () => {
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(result.output.siteKey.secretValid, true);
-    // #444: the bare domain only — the www twin is never recommended
+    // the bare domain only — the www twin is never recommended
     assert.deepStrictEqual(result.output.siteKey.domains, [DOMAIN]);
     assert.strictEqual(api.calls.length, 1);
     assert.strictEqual(api.calls[0].method, 'verify');
@@ -217,10 +217,10 @@ describe('captcha', () => {
     assert.match(result.error, /RECAPTCHA_SECRET_KEY is invalid/);
   });
 
-  // ─── The site key is CONFIG (#893) ───────────────────────────────────────────
+  // ─── The site key is CONFIG ───────────────────────────────────────────
   test('captcha: the site key comes from config, and a stale env var is not read', async (t) => {
-    // The env key is retired: a brand that still exports the old name gets the
-    // config value anyway, because there is no dual-read anywhere in OMEGA.
+    // A brand that still exports the env name gets the config value anyway,
+    // because there is no dual-read anywhere in OMEGA.
     // The deep link is built FROM the site key, so the console URL is where the
     // value the service resolved is visible
     const config = brandConfig();
@@ -252,7 +252,7 @@ describe('captcha', () => {
   });
 
   test('captcha: cloud.config.projectId deep-links by default, with no captcha project set', async (t) => {
-    // #444: the key lives in the brand's own cloud project — the deep link must
+    // the key lives in the brand's own cloud project — the deep link must
     // build without anyone setting a second copy of the project id
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
@@ -285,8 +285,8 @@ describe('captcha', () => {
     assert.strictEqual(api.calls.length, 1);
   });
 
-  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5 (#893)', async (t) => {
-    // "nothing like this should be left for the consumer to remember" (#867):
+  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5', async (t) => {
+    // "nothing like this should be left for the consumer to remember":
     // the value has a config home, so the service asks for it there and writes
     // it, rather than printing a key name and skipping.
     const api = fakeRecaptcha();
@@ -338,7 +338,7 @@ describe('captcha', () => {
       }
 
       assert.strictEqual(result.status, 'success');
-      // The confirm's ONE home is omega.json5 (#434)
+      // The confirm's ONE home is omega.json5
       assert.match(readConfigSource(brandRoot), new RegExp(`domainsConfirmed:\\s*\\[\\s*['"]${DOMAIN}['"],?\\s*\\]`));
       assert.deepStrictEqual(opened, ['https://www.google.com/recaptcha/admin']);
     } finally {
@@ -349,14 +349,13 @@ describe('captcha', () => {
 
   test("requires: RECAPTCHA_* walkthrough mints at the GCP reCAPTCHA console (the brand's own project)", () => {
     const env = serviceInputs('captcha');
-    // The SITE key left the env registry with #893: it is config now, asked for
-    // through the config flow, so the only credential here is the secret half
+    // The SITE key is config, asked for through the config flow, so the only credential here is the secret half
     assert.deepStrictEqual(env.map((e) => e.name), ['RECAPTCHA_SECRET_KEY']);
     for (const entry of env) {
       assert.strictEqual(entry.prompted, true);
     }
 
-    // The mint page is the env SCHEMA's, its one home (#867): the registry keeps
+    // The mint page is the env SCHEMA's, its one home: the registry keeps
     // the manager's own fields and the spec is where the two halves meet
     for (const input of serviceInputSpec('captcha').inputs) {
       assert.strictEqual(input.url, 'https://console.cloud.google.com/security/recaptcha');
@@ -411,7 +410,7 @@ describe('captcha', () => {
   });
 
   test('site-key: a stamp carrying the old www twin confirms without churn and narrows to bare', async (t) => {
-    // #444: dropping the www recommendation must not re-prompt every brand that
+    // dropping the www recommendation must not re-prompt every brand that
     // already confirmed [domain, www.domain] — the bare domain is already listed
     const api = fakeRecaptcha();
     const opened = [];

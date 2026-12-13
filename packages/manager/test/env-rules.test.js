@@ -1,23 +1,10 @@
-// The workspace env-rules op (#626) — the manage-time half of the schema's
-// presence rules. A brand's config can make an env key mandatory (a GA4
-// Measurement ID needs its Measurement Protocol secret; a reCAPTCHA site key
-// needs its secret half), and every target used to discover that on its own,
-// late: the extension's build threw, the backend 403'd every protected POST,
-// the captcha service paired the halves by hand. The schema declares each rule
-// once and this op says it at MANAGE time, naming the key and the config path
-// that requires it.
+// The workspace env-rules op: the schema's presence rules (a GA4 Measurement ID
+// needs its secret), said at MANAGE time, naming the key and the config path.
 //
-// PER ENABLED TARGET (#627 review, C1): the rule-bearing values live where the
-// services write them — the analytics service writes a GA4 stream id to
-// targets.<t>.analytics.providers.google.id and leaves the shared slot null —
-// so a brand-ROOT evaluation saw nothing for the canonical brand shape and
-// over-fired (every per-target secret at once) for the shared-id one. Each
-// enabled target is evaluated against its own resolved config; entries no
-// enabled target claims are never evaluated at all.
+// Evaluated PER ENABLED TARGET on its own resolved config: the services write the
+// rule-bearing values to targets.<t>, where a brand-ROOT evaluation sees nothing.
 //
-// It WARNS, never fails: a half-configured brand is a normal step on the way to
-// a configured one, and a manage run that refuses to reconcile a brand over a
-// key nobody has pasted yet is a hostage note.
+// It WARNS, never fails: a half-configured brand is a normal step on the way.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -26,7 +13,7 @@ const path = require('node:path');
 const { execSync } = require('node:child_process');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const envRulesOp = require('../src/services/workspace/ensure/env-rules.js');
@@ -79,10 +66,10 @@ const GA_KEYS = {
   GOOGLE_ANALYTICS_SECRET: null,
 };
 
-// ─── The DERIVED signing keys (#910) ────────────────────────────────────────
+// ─── The DERIVED signing keys ────────────────────────────────────────
 //
 // CSC_LINK and APPLE_API_KEY are never pasted: the repo service's secrets op
-// derives both from the brand's signing tree (#891), the same derivation the
+// derives both from the brand's signing tree, the same derivation the
 // desktop env load runs. This op asked `process.env` raw, so the two ops
 // disagreed on every company brand: one published CSC_LINK while the other
 // called it missing. Real material only, the way signing-env's own tests
@@ -136,7 +123,7 @@ describe('env-rules', () => {
 
     // The flagship rule, on the shape brands actually carry: the id lives at
     // targets.<t>.analytics.providers.google.id, so a brand-ROOT evaluation
-    // (what this op did before #627's review) found nothing to warn about.
+    // would find nothing to warn about.
     assert.deepStrictEqual(keys.sort(), [
       'GOOGLE_ANALYTICS_SECRET_BACKEND',
       'GOOGLE_ANALYTICS_SECRET_WEB',
@@ -173,7 +160,7 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_BACKEND']);
   });
 
-  // The target is addressed by NAME and typed by its `type` (#886): the schema's
+  // The target is addressed by NAME and typed by its `type`: the schema's
   // rules are scoped by TYPE, so a renamed target still owes its type's key.
   test('env-rules op: a web target NAMED site still owes GOOGLE_ANALYTICS_SECRET_WEB', async (t) => {
     const { keys, lines } = await runOp(t, {
@@ -198,7 +185,7 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
-  test('env-rules op: a target-less entry sees the PER-TARGET value too (#683)', async (t) => {
+  test('env-rules op: a target-less entry sees the PER-TARGET value too', async (t) => {
     // The canonical Sentry shape: the monitoring service provisions one project
     // per surface and writes the DSN to targets.<t>.monitoring.providers.sentry.dsn,
     // leaving the shared slot null (brands/playground-omega is exactly this). A
@@ -236,13 +223,13 @@ describe('env-rules', () => {
     assert.match(lines.join('\n'), /✓/, 'the clean state still says so');
   });
 
-  test('env-rules op: a signing tree ANSWERS CSC_LINK and APPLE_API_KEY, so neither is owed (#910)', async (t) => {
+  test('env-rules op: a signing tree ANSWERS CSC_LINK and APPLE_API_KEY, so neither is owed', async (t) => {
     const { keys } = await runOp(t, APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV }, stage: stageSigningTree });
 
     assert.deepStrictEqual(keys, [], `the derivation answers both: ${keys.join(', ')}`);
   });
 
-  test('env-rules op: with no signing tree, both derived keys are still owed (#910)', async (t) => {
+  test('env-rules op: with no signing tree, both derived keys are still owed', async (t) => {
     const { keys, lines } = await runOp(t, APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV } });
 
     assert.deepStrictEqual(keys.sort(), ['APPLE_API_KEY', 'CSC_LINK']);

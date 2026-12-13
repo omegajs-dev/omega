@@ -1,14 +1,12 @@
 /**
- * #515: marketing/prose — the head-plus-lede band.
+ * marketing/prose — the head-plus-lede band.
  *
  * A heading over one or two paragraphs of copy, no items, is one of the most
- * common band shapes there is, and OMEGA had no section for it: the operst port
- * faked it with `marketing/showcase` carrying `enabled: true, items: []`, which
- * happens to render head-only. That accident stays UNRATIFIED; this is the
- * contract. Pins: head plus paragraphs render, an absent body renders the head
+ * common band shapes there is. `marketing/showcase` with `enabled: true, items: []`
+ * happens to render head-only; that accident is UNRATIFIED, and this section is
+ * the contract. Pins: head plus paragraphs render, an absent body renders the head
  * alone, and the gallery entry ships with its variants.
  */
-const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
@@ -46,7 +44,7 @@ function bodyParagraphs(html) {
 }
 
 describe('sections-prose', () => {
-  test('#515: the band renders the head cluster over its body paragraphs', async () => {
+  test('the band renders the head cluster over its body paragraphs', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/prose" %}\n'
@@ -73,7 +71,7 @@ describe('sections-prose', () => {
     assert.deepStrictEqual(warnings, [], 'every arg is declared: no unknown-arg warning');
   });
 
-  test('#515: an absent body renders the head alone', async () => {
+  test('an absent body renders the head alone', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/prose" %}\nheadline: "How it works"\n{% endsection %}',
@@ -85,7 +83,7 @@ describe('sections-prose', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#515: neutral defaults: an unauthored call puts no words on the page', async () => {
+  test('neutral defaults: an unauthored call puts no words on the page', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender('{% section "marketing/prose" %}', SITE);
 
@@ -93,7 +91,7 @@ describe('sections-prose', () => {
     assert.ok(!html.includes('omega-prose'), 'and carries no body of its own');
   });
 
-  test('#515: the gallery ships the entry and its variants', async () => {
+  test('the gallery ships the entry and its variants', async () => {
     const pages = await buildWith(miniData);
 
     const entry = pages.get('/test/sections/marketing/prose');

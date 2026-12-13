@@ -22,7 +22,7 @@ const { writeRunFacts, RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-fact
 
 const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
 const { mintPersonaToken } = require('../../scripts/roster-persona');
-const { e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 const EXTENSION_DIST = path.join(ROOT, 'packages', 'extension', 'dist');
@@ -191,7 +191,7 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     fs.writeFileSync(path.join(LOG_DIR, 'page.log'), `${pageConsole.join('\n')}\n`);
   });
 
-  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: CASE_TIMEOUT }, step(async (t) => {
+  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: E2E_CASE_TIMEOUT }, step(async (t) => {
     // --no-https: with mkcert present hosting would be fronted with TLS, and
     // Chrome would then have to trust the mkcert root for every SW fetch,
     // which this lane does not set up. Plain http keeps the wire under test.
@@ -329,7 +329,7 @@ describe('extension auth e2e (real Chrome, real extension, syncAuth to backend)'
     t.diagnostic(`uid ${result.tokenUid}`);
   }));
 
-  test('a popup opened now signs its own page in, and its bindings show it', step(async () => {
+  test('a popup opened after the sign-in signs its own page in, and its bindings show it', step(async () => {
     // The page's OWN sync on load: its @omega.js/client asks background, takes
     // the relayed custom token, and the playground popup's @show bindings flip.
     await watchWorker();

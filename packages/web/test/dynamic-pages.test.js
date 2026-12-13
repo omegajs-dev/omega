@@ -1,6 +1,6 @@
 /**
  * dynamic-pages.js — the generated listing/category pages of a brand's own
- * collections (#207, `targets.web.collections`):
+ * collections (`targets.web.collections`):
  *  1. the config read: a built-in collection name, a missing/bad field, a bad
  *     size or permalink are ERRORS — a collection that silently fails to
  *     register generates no pages, and an empty section of a site reads
@@ -12,8 +12,8 @@
  *     documents themselves under the same base — and a consumer page at any of
  *     those permalinks takes the URL over
  *  5. every generated page carries its OWN meta — a category page that falls
- *     back to the site title/description is indexable duplication (#312)
- *  6. and so does every DOCUMENT, which also opens with its own h1 (#317)
+ *     back to the site title/description is indexable duplication
+ *  6. and so does every DOCUMENT, which also opens with its own h1
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -66,7 +66,7 @@ describe('dynamic-pages', () => {
     assert.throws(() => readCollections({ team: { field: 'member.role' } }), { message: /already an OMEGA collection/ });
   });
 
-  test('a reserved name is a hard error too: a site build fact, or a config section (#593)', () => {
+  test('a reserved name is a hard error too: a site build fact, or a config section', () => {
     // A declared collection publishes as `site.<name>`, so a name the build owns
     // silently WIPES that fact: `pricing` replaces the payment view-model with [],
     // `data` the json-in-_includes system, `targets` the curated view. `time`,
@@ -123,7 +123,7 @@ describe('dynamic-pages', () => {
     assert.strictEqual(docs.description, 'Read them.');
   });
 
-  test('a document names itself even when it wrote nothing to name itself with (#317)', () => {
+  test('a document names itself even when it wrote nothing to name itself with', () => {
     const [docs] = readCollections({ docs: { field: 'doc.category' } });
     const bare = { page: { fileSlug: 'getting-started' } };
     applyDocumentData(docs, bare, 'CollectionsCo');
@@ -145,7 +145,7 @@ describe('dynamic-pages', () => {
     assert.strictEqual(owned.meta.description, 'Install it.', 'and the document\'s own description is the description');
   });
 
-  test('a document may spell its name `<namespace>.name` (#596)', () => {
+  test('a document may spell its name `<namespace>.name`', () => {
     const [docs] = readCollections({ docs: { field: 'doc.category' } });
 
     // soundgrail's products spell it `product.name`; the derived title fell all
@@ -209,7 +209,7 @@ describe('dynamic-pages', () => {
     assert.ok(guides.includes('href="/docs"'), 'and links back to the listing');
   });
 
-  test('every category page titles AND describes its own term (#312)', () => {
+  test('every category page titles AND describes its own term', () => {
     const guides = head(pages.get('/docs/categories/guides'));
     const reference = head(pages.get('/docs/categories/reference'));
     const listing = head(pages.get('/docs'));
@@ -225,7 +225,7 @@ describe('dynamic-pages', () => {
     assert.notStrictEqual(guides.description, listing.description, 'and never the listing\'s: a category page is its own page');
   });
 
-  test('a generated category page is noindex, and the listing it belongs to is not (#564)', () => {
+  test('a generated category page is noindex, and the listing it belongs to is not', () => {
     // The blog taxonomy's posture, on a brand's own collection: a category page
     // is a list of links to pages that are themselves indexed. The generator
     // sets the flag both the robots tag and sitemap.xml read, so a declared
@@ -238,7 +238,7 @@ describe('dynamic-pages', () => {
     assert.strictEqual(robots('/docs/api'), 'index', 'the documents are the content');
   });
 
-  test('every document page titles, describes and headlines ITSELF (#317)', () => {
+  test('every document page titles, describes and headlines ITSELF', () => {
     const api = head(pages.get('/docs/api'));
     const cli = head(pages.get('/docs/cli'));
     const listing = head(pages.get('/docs'));
@@ -262,7 +262,7 @@ describe('dynamic-pages', () => {
     assert.strictEqual(h1.trim(), 'The API');
   });
 
-  test('a declared collection publishes as site.<name>, like the built-ins (#593)', () => {
+  test('a declared collection publishes as site.<name>, like the built-ins', () => {
     // A UJM consumer iterates `{% for product in site.products %}`. Reaching the
     // brand's own collection only as `collections.docs` (frontmatter under
     // `.data`) rendered that loop EMPTY on a green build: six blank grid cells
@@ -307,7 +307,7 @@ describe('dynamic-pages', () => {
       assert.ok(!sitemap.includes(`${url}<`), `${url} is not a sitemap url`);
       assert.ok(!index.includes(`"${url}"`), `${url} is not a page-index entry`);
     }
-    assert.ok(sitemap.includes('/docs<'), 'the listing itself IS a sitemap url (#564)');
+    assert.ok(sitemap.includes('/docs<'), 'the listing itself IS a sitemap url');
     assert.ok(sitemap.includes('/docs/api<'), 'the documents themselves DO ship in the sitemap');
   });
 

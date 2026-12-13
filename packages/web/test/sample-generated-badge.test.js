@@ -1,5 +1,5 @@
 /**
- * The generated-content tell (#208): sample content renders on the real posts
+ * The generated-content tell: sample content renders on the real posts
  * lane and reads exactly like real writing, so it must SAY what it is.
  *  1. the marker: every generated sample document carries `generated: true`,
  *     added by the generator — never by a corpus file, so none can forget
@@ -10,7 +10,7 @@
  *     reason no environment check is needed in the templates
  *  4. the dates stay RECENT: the rolling anchor keeps a virgin blog looking
  *     alive, never months stale
- *  5. the SHAPE (#322): a chip-sized pill above the row's title, never a
+ *  5. the SHAPE: a chip-sized pill above the row's title, never a
  *     full-width row of its own
  */
 const fs = require('node:fs');
@@ -49,9 +49,8 @@ function postHeader(html) {
 }
 
 /**
- * The first listing ROW unit whose markup carries the badge — the block the
- * #322 placement claim is about (the badge above the row's title), scoped so
- * "somewhere on the page" cannot pass for it.
+ * The first listing ROW unit whose markup carries the badge, scoped so "somewhere
+ * on the page" cannot pass for "above the row's title".
  * @param {string} html - a rendered listing page
  * @param {RegExp} open - matches the row unit's opening tag (global)
  * @param {string} end - the row unit's closing tag
@@ -137,7 +136,7 @@ describe('sample-generated-badge', () => {
     assert.doesNotMatch(declarations, /#[0-9a-fA-F]{3,8}\b/, 'no raw hex in the badge declarations: status tokens only');
   });
 
-  test('#322: the badge is a chip-sized pill ABOVE the row title, never a full-width row', async () => {
+  test('the badge is a chip-sized pill ABOVE the row title, never a full-width row', async () => {
     // `.omega-post-card__body` is a flex COLUMN, so a badge dropped in as a plain
     // item stretches across the cross axis and eats a row. The placement is
     // structural, so it is pinned twice: the sheet may never let a flex parent

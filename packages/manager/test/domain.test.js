@@ -3,7 +3,7 @@
  * recording fakes for both APIs (Cloudflare zone lookup + Namecheap DNS).
  * Proves skip semantics, the converged zero-mutation no-op, drift updates,
  * the psl SLD/TLD split (multi-part TLDs), manual-registrar handling, the
- * IP-whitelist walkthrough (#698), and the dry-run guarantee.
+ * IP-whitelist walkthrough, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -73,7 +73,7 @@ function whitelistRejection() {
 /**
  * Recording fake NamecheapAPI. Records every call; getDns can be made to
  * throw (domain not in the account), or to refuse the first `rejections`
- * reads with the IP-whitelist rejection (#698).
+ * reads with the IP-whitelist rejection.
  */
 function fakeNamecheap({ current = [], getDnsError = null, rejections = 0 } = {}) {
   const api = { calls: [] };
@@ -236,7 +236,7 @@ describe('domain', () => {
     assert.strictEqual(namecheap.mutations().length, 0);
   });
 
-  test('domain: subdomain project manages the PARENT domain\'s nameservers (cp113)', async () => {
+  test('domain: subdomain project manages the PARENT domain\'s nameservers', async () => {
     // playground.omegajs.dev-style brand: the zone AND the registrar entry are
     // the registrable parent — never the subdomain.
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
@@ -304,8 +304,8 @@ describe('domain', () => {
     assert.strictEqual(namecheap.mutations().length, 0);
   });
 
-  // ─── The IP-whitelist walkthrough (#698) ─────────────────────────────────────
-  test('domain: the client tags a whitelist rejection with its code and the caller IP (#698)', async (t) => {
+  // ─── The IP-whitelist walkthrough ─────────────────────────────────────
+  test('domain: the client tags a whitelist rejection with its code and the caller IP', async (t) => {
     t.mock.method(global, 'fetch', async (url) => (String(url).includes('ipify')
       ? { json: async () => ({ ip: CLIENT_IP }) }
       : { text: async () => '<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="ERROR"><Errors><Error Number="1011102">API Key is invalid or API access has not been enabled</Error></Errors></ApiResponse>' }));
@@ -321,7 +321,7 @@ describe('domain', () => {
     assert.strictEqual(isWhitelistError(new Error('Namecheap API error: Domain not found')), false);
   });
 
-  test('domain: a whitelist rejection opens the API access page with the IP and rechecks until it passes (#698)', async () => {
+  test('domain: a whitelist rejection opens the API access page with the IP and rechecks until it passes', async () => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     // Refused twice: the first read AND the walkthrough's first recheck, so the
     // loop has to run a second recheck before it passes
@@ -348,7 +348,7 @@ describe('domain', () => {
     }
   });
 
-  test('domain: a recheck that fails for a NEW reason reports THAT error, not the stale whitelist one (#698)', async (t) => {
+  test('domain: a recheck that fails for a NEW reason reports THAT error, not the stale whitelist one', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     // The whitelist stops the first read; by the recheck the IP is on the list
     // and Namecheap answers with the real problem — the domain isn't in the account
@@ -376,7 +376,7 @@ describe('domain', () => {
     }
   });
 
-  test('domain: declining the whitelist walkthrough warns and continues (#698)', async () => {
+  test('domain: declining the whitelist walkthrough warns and continues', async () => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ rejections: Infinity });
     const opened = [];
@@ -399,7 +399,7 @@ describe('domain', () => {
     }
   });
 
-  test('domain: a whitelist rejection on a non-interactive run warns and continues, never prompting (#698)', async () => {
+  test('domain: a whitelist rejection on a non-interactive run warns and continues, never prompting', async () => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ rejections: Infinity });
     const opened = [];
@@ -418,7 +418,7 @@ describe('domain', () => {
     }
   });
 
-  test('domain: an accepted API call never opens the whitelist walkthrough (#698)', async () => {
+  test('domain: an accepted API call never opens the whitelist walkthrough', async () => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'active', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ current: [...CF_NS] });
     const opened = [];
@@ -491,10 +491,10 @@ describe('domain', () => {
     assert.strictEqual(namecheap.calls.length, 0);
   });
 
-  // #662: the edge service creates the zone earlier in the SAME walk, so a bare
+  // the edge service creates the zone earlier in the SAME walk, so a bare
   // zone here is seconds-old — the registrar write waits for Cloudflare to
   // assign the nameservers instead of leaving it to a second run.
-  test('domain: a zone still assigning nameservers is waited out and set in the SAME walk (#662)', async () => {
+  test('domain: a zone still assigning nameservers is waited out and set in the SAME walk', async () => {
     const bare = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
     const assigned = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const cloudflare = fakeCloudflare([bare, bare, assigned]);
@@ -515,7 +515,7 @@ describe('domain', () => {
     }
   });
 
-  test('domain: skipping the nameserver wait warns with the reason the summary prints (#662)', async () => {
+  test('domain: skipping the nameserver wait warns with the reason the summary prints', async () => {
     const bare = { id: 'zone-1', name: DOMAIN, status: 'initializing', name_servers: [] };
     const cloudflare = fakeCloudflare(bare);
     const namecheap = fakeNamecheap();

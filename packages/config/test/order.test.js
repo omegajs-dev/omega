@@ -38,8 +38,7 @@ const SCRAMBLED = `// File header — stays at the very top.
 
 // The canonical list's ONLY legitimate members with no schema rule: top-level
 // blocks a manager service owns and reads directly. Every other entry must be
-// schema-known, so a key nothing reads can never sit here unnoticed (#484 —
-// `testing` did, for the whole life of the list).
+// schema-known, so a key nothing reads can never sit here unnoticed.
 const MANAGER_OWNED_NON_SCHEMA_KEYS = [
   'enabled',      // target enable flag — loadConfig reads it, not a validated value
   'local',        // the local layer's own block

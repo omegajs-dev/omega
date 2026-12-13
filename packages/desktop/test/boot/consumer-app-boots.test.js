@@ -82,7 +82,7 @@ describe('fixture consumer app: boots end-to-end (real bundle)', () => {
     // it boots was BUILT production. The proof is a gate that writes to the log:
     // main.js moves userData to its `(Testing)` path in a test run alone, and
     // records the move as `(testing mode, ...)`.
-    test('the booted app runs in the lane environment, not the one baked into its bundle (#925)', async () => {
+    test('the booted app runs in the lane environment, not the one baked into its bundle', async () => {
       const fs = require('fs');
       const path = require('path');
 
@@ -130,7 +130,7 @@ describe('fixture consumer app: boots end-to-end (real bundle)', () => {
       // A page has no `process`, so its instance reads the baked word. The preload
       // hands the running one over on `window.desktop`, and the renderer bootstrap
       // applies it, so this window answers what main answers.
-      test('the main window renderer answers the lane environment too (#925)', async () => {
+      test('the main window renderer answers the lane environment too', async () => {
         const { BrowserWindow } = require('electron');
 
         // The window is created in the consumer's initialize().then(), and its

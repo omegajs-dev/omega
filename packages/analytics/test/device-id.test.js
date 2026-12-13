@@ -1,6 +1,6 @@
 /**
- * device-id tests — the ONE derivation every surface's client_id starts from
- * ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)): the stored value
+ * device-id tests — the ONE derivation every surface's client_id starts from:
+ * the stored value
  * wins, the host's seed strategy is next, and a UUID is the floor.
  */
 const assert = require('node:assert/strict');

@@ -61,7 +61,7 @@ describe('auth', () => {
       assert.strictEqual(typeof auth.signOut, 'function');
     });
 
-    test('Auth Module > should carry no retired readers: auth.user is the one account surface', async () => {
+    test('Auth Module > should carry no other reader: auth.user is the one account surface', async () => {
       await beforeHook();
       await beforeEachHook();
       const auth = getOmega().auth;
@@ -99,7 +99,7 @@ describe('auth', () => {
     });
   }
 
-  // #945: `omega.auth.user` is a User built from the account document plus the
+  // `omega.auth.user` is a User built from the account document plus the
   // sign-in's identity, replaced before any callback runs, and the bindings read
   // it live under the one `auth.user` root.
   {
@@ -114,7 +114,7 @@ describe('auth', () => {
 
     const PRO_DOC = { subscription: { product: { id: 'pro' }, status: 'active' } };
 
-    test('Auth Module: the User state (#945) > should deliver a User built from the account document and the identity, as auth.user', async () => {
+    test('Auth Module: the User state > should deliver a User built from the account document and the identity, as auth.user', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -137,7 +137,7 @@ describe('auth', () => {
       assert.strictEqual(auth.user, user, 'auth.user is the very instance the callback received');
     });
 
-    test('Auth Module: the User state (#945) > should hand the bindings the live User under auth.user, getters working', async () => {
+    test('Auth Module: the User state > should hand the bindings the live User under auth.user, getters working', async () => {
       await beforeEachHook();
       const { auth, omega, bindingsUpdates, storageWrites } = createHarness();
 
@@ -162,7 +162,7 @@ describe('auth', () => {
       assert.strictEqual(stored.denied, false);
     });
 
-    test('Auth Module: the User state (#945) > should carry a brand\'s own key of the stored document onto auth.user', async () => {
+    test('Auth Module: the User state > should carry a brand\'s own key of the stored document onto auth.user', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -179,7 +179,7 @@ describe('auth', () => {
       assert.strictEqual(auth.user.plan, 'pro', 'the framework keys still resolve beside it');
     });
 
-    test('Auth Module: the User state (#945) > should enrich a missing displayName and photoURL from the provider entries', async () => {
+    test('Auth Module: the User state > should enrich a missing displayName and photoURL from the provider entries', async () => {
       await beforeEachHook();
       const { auth } = createHarness();
 
@@ -202,14 +202,14 @@ describe('auth', () => {
     });
   }
 
-  // #196: a signed-in emission awaits the account fetch, a signed-out one fires
+  // a signed-in emission awaits the account fetch, a signed-out one fires
   // instantly — so a slow fetch could deliver a STALE signed-in state after a
   // newer signed-out one and make consumers redirect a signed-out page.
   {
     const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
     const PREMIUM_DOC = { subscription: { product: { id: 'premium' }, status: 'active' } };
 
-    test('Auth Module — auth state emission ordering (#196) > should drop a stale signed-in emission superseded by a signed-out one', async () => {
+    test('Auth Module — auth state emission ordering > should drop a stale signed-in emission superseded by a signed-out one', async () => {
       await beforeEachHook();
       const { auth, omega, states, bindingsUpdates, storageWrites } = createHarness();
 
@@ -245,7 +245,7 @@ describe('auth', () => {
       assert.strictEqual(storageWrites[0][1].user.authenticated, false);
     });
 
-    test('Auth Module — auth state emission ordering (#196) > should still deliver a signed-in emission when no newer state supersedes it', async () => {
+    test('Auth Module — auth state emission ordering > should still deliver a signed-in emission when no newer state supersedes it', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -267,7 +267,7 @@ describe('auth', () => {
       assert.strictEqual(states[0].user.plan, 'premium');
     });
 
-    test('Auth Module — auth state emission ordering (#196) > should settle a once listener with the NEWEST state when its first build is superseded', async () => {
+    test('Auth Module — auth state emission ordering > should settle a once listener with the NEWEST state when its first build is superseded', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -297,14 +297,14 @@ describe('auth', () => {
     });
   }
 
-  // #945: ONE `User` per auth state change, built once before anything reads it,
+  // ONE `User` per auth state change, built once before anything reads it,
   // and every consumer (persistent listeners, once listeners, `auth.user`, the
   // bindings) holds that same instance.
   {
     const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
     const PRO_DOC = { subscription: { product: { id: 'pro' }, status: 'active' } };
 
-    test('Auth Module: one state build per change (#945) > should fetch the account once and hand every listener the same User', async () => {
+    test('Auth Module: one state build per change > should fetch the account once and hand every listener the same User', async () => {
       await beforeEachHook();
       const { auth, omega, bindingsUpdates, storageWrites } = createHarness();
 
@@ -335,7 +335,7 @@ describe('auth', () => {
       assert.strictEqual(storageWrites.length, 1, 'the storage writes once');
     });
 
-    test('Auth Module: one state build per change (#945) > should catch a late persistent listener up with the landed state, once and asynchronously', async () => {
+    test('Auth Module: one state build per change > should catch a late persistent listener up with the landed state, once and asynchronously', async () => {
       await beforeEachHook();
       const { auth, omega } = createHarness();
 
@@ -358,7 +358,7 @@ describe('auth', () => {
       assert.strictEqual(fetches, 1, 'catching up builds nothing new');
     });
 
-    test('Auth Module: one state build per change (#945) > should settle a once listener with the first landed state, and a later one with the newest', async () => {
+    test('Auth Module: one state build per change > should settle a once listener with the first landed state, and a later one with the newest', async () => {
       await beforeEachHook();
       const { auth, omega } = createHarness();
 
@@ -391,14 +391,14 @@ describe('auth', () => {
     });
   }
 
-  // #945: a page that wrote something the backend lands (a purchase, a cancel)
+  // a page that wrote something the backend lands (a purchase, a cancel)
   // re-reads the account through `omega.auth.reload()`: the same build as an auth
   // state change, so the bindings, the storage and every listener move with it.
   {
     const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
     const PRO_DOC = { subscription: { product: { id: 'pro' }, status: 'active' } };
 
-    test('Auth Module: reload() re-reads the account (#945) > should rebuild auth.user from a fresh fetch and deliver it to every persistent listener', async () => {
+    test('Auth Module: reload() re-reads the account > should rebuild auth.user from a fresh fetch and deliver it to every persistent listener', async () => {
       await beforeEachHook();
       const { auth, omega, states, bindingsUpdates, storageWrites } = createHarness();
 
@@ -428,7 +428,7 @@ describe('auth', () => {
       assert.strictEqual(storageWrites[1][1], state, 'the storage holds the rebuilt state');
     });
 
-    test('Auth Module: reload() re-reads the account (#945) > should land a signed-out User when no Firebase user is signed in', async () => {
+    test('Auth Module: reload() re-reads the account > should land a signed-out User when no Firebase user is signed in', async () => {
       await beforeEachHook();
       const { auth, states } = createHarness();
 
@@ -445,7 +445,7 @@ describe('auth', () => {
       assert.strictEqual(states.length, 1);
     });
 
-    test('Auth Module: reload() re-reads the account (#945) > should resolve with the newer landed state when a state change supersedes it mid-fetch', async () => {
+    test('Auth Module: reload() re-reads the account > should resolve with the newer landed state when a state change supersedes it mid-fetch', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -474,7 +474,7 @@ describe('auth', () => {
       assert.strictEqual(auth.user.authenticated, false, 'and it never replaced auth.user');
     });
 
-    test('Auth Module: reload() re-reads the account (#945) > should follow a superseding build that is itself still fetching', async () => {
+    test('Auth Module: reload() re-reads the account > should follow a superseding build that is itself still fetching', async () => {
       await beforeEachHook();
       const { auth, omega, states } = createHarness();
 
@@ -576,7 +576,7 @@ describe('auth', () => {
     });
   }
 
-  // #700: a doc that is not written yet is the NORMAL state for the seconds after
+  // a doc that is not written yet is the NORMAL state for the seconds after
   // a signup, and a rules permission-denied on the account read is a real
   // failure. Consumers branch on the SIGNAL (`state.denied`), never on the
   // account being empty, since the web listener's deleted consent guard collapsed the
@@ -653,7 +653,7 @@ describe('auth', () => {
       stubFirestoreModule();
     })()));
 
-    test('Auth Module — pending vs denied account reads (#700) > should return an empty document when the doc is not written yet', async () => {
+    test('Auth Module — pending vs denied account reads > should return an empty document when the doc is not written yet', async () => {
       await beforeHook2();
       await beforeEachHook();
       const { auth } = createHarness();
@@ -665,7 +665,7 @@ describe('auth', () => {
       assert.deepStrictEqual(document, {}, 'a missing doc is pending, not a failure: the User resolves it to the empty shape');
     });
 
-    test('Auth Module — pending vs denied account reads (#700) > should return the raw stored document, leaving resolution to the User', async () => {
+    test('Auth Module — pending vs denied account reads > should return the raw stored document, leaving resolution to the User', async () => {
       await beforeHook2();
       await beforeEachHook();
       const { auth } = createHarness();
@@ -675,7 +675,7 @@ describe('auth', () => {
       assert.strictEqual(await auth._getAccountData('user-1'), PREMIUM_DOC);
     });
 
-    test('Auth Module — pending vs denied account reads (#700) > should rethrow a permission-denied read so the caller can tell it from pending', async () => {
+    test('Auth Module — pending vs denied account reads > should rethrow a permission-denied read so the caller can tell it from pending', async () => {
       await beforeHook2();
       await beforeEachHook();
       const { auth, captured } = createHarness();
@@ -686,7 +686,7 @@ describe('auth', () => {
       assert.strictEqual(captured.length, 1, 'and it still reaches monitoring');
     });
 
-    test('Auth Module — pending vs denied account reads (#700) > should deliver denied on a permission-denied read, with a signed-in User still built', async () => {
+    test('Auth Module — pending vs denied account reads > should deliver denied on a permission-denied read, with a signed-in User still built', async () => {
       await beforeHook2();
       await beforeEachHook();
       const { auth, omega } = createHarness();
@@ -708,7 +708,7 @@ describe('auth', () => {
       assert.strictEqual(states[0].user.plan, 'basic');
     });
 
-    test('Auth Module — pending vs denied account reads (#700) > should degrade a non-permission failure to the empty account with denied false', async () => {
+    test('Auth Module — pending vs denied account reads > should degrade a non-permission failure to the empty account with denied false', async () => {
       await beforeHook2();
       await beforeEachHook();
       const { auth, omega, captured } = createHarness();

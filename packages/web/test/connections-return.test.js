@@ -1,21 +1,13 @@
 /**
- * Where the connections callback page lands
- * ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)).
+ * Where the connections callback page lands.
  *
- * The page used to hardcode `/dashboard/account#connections` on both of its
- * exits, so a brand page that started a connect from its own surface — the
- * issue's case is a dashboard listing the platform connections — could never
- * get the visitor back to it. `authorize` takes a `returnUrl` path now, it rides
- * the encrypted state, and `tokenize` answers it; this suite is the browser
- * half: the page lands on what came back, and only when it is a path on this
- * site.
+ * A brand page can start a connect from its own surface and get the visitor back:
+ * `authorize` takes a `returnUrl` path, it rides the encrypted state, and `tokenize`
+ * answers it. This suite is the browser half: the page lands on what came back, and
+ * only when it is a path on this site. That re-check is not redundant with the
+ * backend's: the value arrives over the wire and is assigned to `location`.
  *
- * The re-check is not redundant with the backend's. That value arrives over the
- * wire and is assigned to `location`, so the page proves it is a path itself
- * before it navigates — the same rule, in the one place that does the navigating.
- *
- * Same convention as wakeup-ping.test.js: the REAL page module through esbuild
- * behind its bundler aliases, with the client stubbed at its boundary.
+ * The REAL page module through esbuild, the client stubbed at its boundary.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -131,19 +123,19 @@ async function bootCallback({ answer, rejection, search = '?code=auth-code-784&s
 }
 
 describe('connections-return', () => {
-  test('#784: a returned returnUrl is where the success exit lands', async () => {
+  test('a returned returnUrl is where the success exit lands', async () => {
     const { navigations } = await bootCallback({ answer: { success: true, returnUrl: RETURN_URL } });
 
     assert.deepStrictEqual(navigations, [RETURN_URL], 'the page lands on the path the connect started from (query and hash included) and nowhere else');
   });
 
-  test('#784: an answer with no returnUrl keeps the default landing', async () => {
+  test('an answer with no returnUrl keeps the default landing', async () => {
     const { navigations } = await bootCallback({ answer: { success: true } });
 
     assert.deepStrictEqual(navigations, [DEFAULT_LANDING], 'nothing named a destination, so the account page answers');
   });
 
-  test('#784: an off-site returnUrl is refused and the default answers', async () => {
+  test('an off-site returnUrl is refused and the default answers', async () => {
     // Which values break the rule is the client's site-path table; this is
     // the page applying it to the wire's value before it navigates.
     const { navigations } = await bootCallback({ answer: { success: true, returnUrl: 'https://evil.test/steal' } });
@@ -151,7 +143,7 @@ describe('connections-return', () => {
     assert.deepStrictEqual(navigations, [DEFAULT_LANDING], 'an absolute URL never becomes a navigation: the page checks the wire\'s value itself');
   });
 
-  test('#784: the error exit offers the same landing the success exit would have', async () => {
+  test('the error exit offers the same landing the success exit would have', async () => {
     // The page's own guard on an answer that came back without success: the
     // destination was already read off it, so the way back is the way in.
     const { navigations, elements } = await bootCallback({
@@ -163,14 +155,14 @@ describe('connections-return', () => {
     assert.strictEqual(elements['error-message'].textContent, 'Token exchange failed', 'with the reason on the page');
   });
 
-  test('#784: an error before any answer keeps the default landing', async () => {
+  test('an error before any answer keeps the default landing', async () => {
     const { navigations, elements } = await bootCallback({ rejection: new Error('Invalid OAuth state') });
 
     assert.deepStrictEqual(navigations, [], 'still no navigation');
     assert.strictEqual(elements['return-button'].href, DEFAULT_LANDING, 'nothing ever named a destination, so the page invents none');
   });
 
-  test('#784: a provider that denied the authorization keeps the default landing', async () => {
+  test('a provider that denied the authorization keeps the default landing', async () => {
     const { navigations, elements } = await bootCallback({ search: '?error=access_denied&error_description=Denied' });
 
     assert.deepStrictEqual(navigations, []);

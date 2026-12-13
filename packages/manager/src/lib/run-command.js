@@ -23,6 +23,7 @@
  */
 const { spawn } = require('node:child_process');
 const chalk = require('chalk').default;
+const { signalExitCode, passStopTo } = require('@omega.js/devkit/stop-signals');
 const { resolveTargetNode, nodeEnvFor } = require('./node-version.js');
 
 /**
@@ -55,11 +56,11 @@ function prefixStream(source, sink, prefix) {
   };
 }
 
-function spawnOnce(command, args, cwd, env, prefix) {
+function spawnOnce(command, args, cwd, env, { prefix, passStop }) {
   return new Promise((resolve) => {
     const child = prefix
       ? spawn(command, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
-      : spawn(command, args, { cwd, shell: false, stdio: 'inherit', env });
+      : spawn(command, args, { cwd, shell: false, stdio: 'inherit', env, detached: Boolean(passStop) && process.platform !== 'win32' });
 
     const flush = prefix
       ? [
@@ -67,16 +68,20 @@ function spawnOnce(command, args, cwd, env, prefix) {
         prefixStream(child.stderr, process.stderr, `[${prefix}] `),
       ]
       : [];
+    const stopHeard = passStop ? passStopTo(child) : async () => null;
 
-    child.on('close', (code) => {
+    child.on('close', async (exit) => {
       for (const flushOne of flush) flushOne();
+      const stopped = await stopHeard();
+      const code = stopped === null ? exit : signalExitCode(stopped);
       resolve(code === 0
         ? { success: true, code }
-        : { success: false, code, error: `exit code ${code}` });
+        : { success: false, code, error: `exit code ${code}`, ...(stopped === null ? {} : { stopped }) });
     });
 
-    child.on('error', (error) => {
+    child.on('error', async (error) => {
       for (const flushOne of flush) flushOne();
+      await stopHeard();
       resolve({ success: false, error: error.message });
     });
   });
@@ -84,17 +89,15 @@ function spawnOnce(command, args, cwd, env, prefix) {
 
 /**
  * Run a command in a directory under that directory's own Node, streaming
- * output. Resolves { success, error?, code? }.
- *
+ * output.
  * @param {string} command - Executable (no shell)
  * @param {string[]} args - Arguments
  * @param {string} cwd - Working directory (its .nvmrc picks the Node)
  * @param {object} [extraEnv] - Env this run carries on top of the caller's own
- *   (the test fan-out's OMEGA_TEST_FANOUT signal, #814)
- * @param {object} [options] - Run options
- * @param {string} [options.prefix] - Label every line of the child's output
- *   carries, which also pipes its streams instead of inheriting them (#901)
- * @returns {Promise<{ success: boolean, error?: string, code?: number }>}
+ * @param {{prefix?: string, passStop?: boolean}} [options] - `prefix`: a label every line of the
+ *   output carries, its streams piped. `passStop`: a stop signal is passed on to the child and
+ *   waited out, answered as `stopped`, its exit code as `code`.
+ * @returns {Promise<{ success: boolean, error?: string, code?: number, stopped?: string }>}
  */
 async function runCommand(command, args, cwd, extraEnv, options = {}) {
   let resolved = resolveTargetNode(cwd);
@@ -107,8 +110,8 @@ async function runCommand(command, args, cwd, extraEnv, options = {}) {
   }
 
   const specBefore = resolved?.spec || null;
-  const result = await spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options.prefix);
-  if (result.success) {
+  const result = await spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
+  if (result.success || result.stopped) {
     return result;
   }
 
@@ -121,7 +124,7 @@ async function runCommand(command, args, cwd, extraEnv, options = {}) {
   }
 
   console.log(`      ${chalk.dim(`↪ .nvmrc changed to ${resolved.spec} — retrying under Node ${resolved.version || `v${resolved.major}`}`)}`);
-  return spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options.prefix);
+  return spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
 }
 
 module.exports = { runCommand };

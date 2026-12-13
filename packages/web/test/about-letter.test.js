@@ -1,17 +1,11 @@
 /**
- * #456 — the about page's letter band. Two consumer holes, one file each:
- * the layout rendered the band unconditionally (only the gallery had a gate),
- * and the section hardcoded a demo ops feed, so every brand's /about claimed
- * "v2.4 shipped to production" with no way out. The band now takes the
- * gallery's `letter: false` gate, and the feed rides args whose defaults are
- * the placeholder copy (the photo-band idiom). Pinned over real builds: the
- * packaged default page for the untouched rendering, a consumer sidecar
- * (#269, the page-level data lane) for both overrides.
- *
- * #520 closed the third hole: emptying the feed still framed it — an empty
- * fragment box and a chip holding a bare dot. The aside now GATES on having
- * something to say (feed items, or the aside photo), and a letter with
+ * The about page's letter band: `letter: false` removes it, and its ops feed
+ * rides args whose defaults are the placeholder copy. The aside renders only
+ * when it has something to say (feed items, or the aside photo); a letter with
  * neither runs full width with no aside markup at all.
+ *
+ * Pinned over real builds: the packaged default page for the untouched
+ * rendering, a consumer sidecar (the page-level data lane) for the overrides.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,7 +33,7 @@ function makeConsumer(sidecar) {
 }
 
 describe('about-letter', () => {
-  test('#456: letter: false kills the band: the gallery gate, on the letter', async () => {
+  test('letter: false kills the band: the gallery gate, on the letter', async () => {
     const { tmp, consumerDir } = makeConsumer({ letter: false });
     try {
       const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'about-letter-off');
@@ -56,7 +50,7 @@ describe('about-letter', () => {
     }
   });
 
-  test('#456: a brand\'s own feed items and status chip replace the placeholder copy', async () => {
+  test('a brand\'s own feed items and status chip replace the placeholder copy', async () => {
     const { tmp, consumerDir } = makeConsumer({
       letter: {
         feed_items: [
@@ -82,7 +76,7 @@ describe('about-letter', () => {
     }
   });
 
-  test('#520: an emptied feed renders NO aside at all: no frame, no chip, no label', async () => {
+  test('an emptied feed renders NO aside at all: no frame, no chip, no label', async () => {
     const { tmp, consumerDir } = makeConsumer({ letter: { feed_items: [] } });
     try {
       const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'about-letter-nofeed');
@@ -103,7 +97,7 @@ describe('about-letter', () => {
     }
   });
 
-  test('#520: an emptied feed with an aside PHOTO keeps the aside: the picture is content', async () => {
+  test('an emptied feed with an aside PHOTO keeps the aside: the picture is content', async () => {
     const { tmp, consumerDir } = makeConsumer({
       letter: {
         feed_items: [],
@@ -125,7 +119,7 @@ describe('about-letter', () => {
     }
   });
 
-  test('#520: the gallery shows the feedless form: the letter, full width', async () => {
+  test('the gallery shows the feedless form: the letter, full width', async () => {
     const pages = await buildWith(miniData, {}, 'about-letter-frames');
     const frame = pages.get('/test/sections/about/letter/frames/no-feed-the-full-width-letter');
     assert.ok(frame, 'the feedless variant frame built');
@@ -135,7 +129,7 @@ describe('about-letter', () => {
     assert.ok(frame.includes('omega-statement'), 'the statements are the whole band now');
   });
 
-  test('#456: no letter data: the packaged about page renders the placeholder feed, unchanged', async () => {
+  test('no letter data: the packaged about page renders the placeholder feed, unchanged', async () => {
     const pages = await buildSite(BARE, bareData, { environment: 'development' }, 'about-letter-default');
     const html = pages.get('/about');
     assert.ok(html, 'the packaged about page built');

@@ -26,7 +26,7 @@ describe('site-global', () => {
     assert.strictEqual(site.theme.id, 'classy');
     assert.strictEqual(site.socials.twitter, 'somiibo');
     assert.strictEqual(site.customKey.anything, true); // any-key passthrough
-    // Raw machinery never passes through — site.targets is the CURATED view (#85)
+    // Raw machinery never passes through — site.targets is the CURATED view
     assert.notStrictEqual(site.targets, resolved.targets);
     assert.deepStrictEqual(site.targets, { web: { enabled: true }, backend: { enabled: true } });
     assert.strictEqual(site.enabled, undefined);
@@ -47,7 +47,7 @@ describe('site-global', () => {
     assert.strictEqual(JSON.stringify(resolved), before);
   });
 
-  // ── curated site.targets (#85) ────────────────────────────────────────────
+  // ── curated site.targets ────────────────────────────────────────────
   test('exposes curated site.targets: presence + enabled, machinery absent', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme' },
@@ -66,7 +66,7 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.desktop.app, undefined);
   });
 
-  test('derives the desktop releases URL: the brand\'s ONE releases repo (#799)', () => {
+  test('derives the desktop releases URL: the brand\'s ONE releases repo', () => {
     const site = toSiteGlobal({
       brand: { id: 'omega-playground' },
       repo: { owner: 'Omega-JS-Stack' },
@@ -78,7 +78,7 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/Omega-JS-Stack/omega-playground-releases/releases/latest');
   });
 
-  test('desktop releases URL: the address derives, with no override left to disagree with it (#883)', () => {
+  test('desktop releases URL: the address derives, with no override left to disagree with it', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme', name: 'Acme App' },
       repo: { owner: 'Acme-Org' },
@@ -99,7 +99,7 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.desktop.releasesUrl, undefined);
   });
 
-  // ── per-format direct downloads (#620, #867) ─────────────────────────────
+  // ── per-format direct downloads ─────────────────────────────
   test('derives a download URL per FORMAT, beside the releases hub', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme', name: 'Acme App' },
@@ -108,7 +108,7 @@ describe('site-global', () => {
     });
 
     // /releases/latest/download/<asset> resolves only because the asset name
-    // carries no version — the whole point of #620.
+    // carries no version.
     assert.deepStrictEqual(site.targets.desktop.downloads, {
       mac: { dmg: 'https://github.com/Acme-Org/acme-releases/releases/latest/download/Acme-App-mac-dmg.dmg' },
       windows: { nsis: 'https://github.com/Acme-Org/acme-releases/releases/latest/download/Acme-App-windows-nsis.exe' },
@@ -161,7 +161,7 @@ describe('site-global', () => {
     assert.deepStrictEqual(twice, once);
   });
 
-  // ── the releases opt-in gate (#124) ───────────────────────────────────────
+  // ── the releases opt-in gate ───────────────────────────────────────
   test('a bare desktop target derives nothing — no releases config, no links', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme' },
@@ -207,7 +207,7 @@ describe('site-global', () => {
     }
   });
 
-  test('#886: the curated facts key off the entry TYPE, not the name', () => {
+  test('the curated facts key off the entry TYPE, not the name', () => {
     // A brand may name its desktop target anything; the type is what says which
     // facts it carries, so the renamed target still derives its downloads.
     const config = {
@@ -250,8 +250,8 @@ describe('site-global', () => {
     assert.strictEqual(site.targets.extension.listings.firefox.url, 'https://addons.mozilla.org/x');
   });
 
-  // ── the curated view is the ONE home (#610): no derived page maps ──
-  test('#610: the site data carries NO download or extension page map — site.targets is the only home', () => {
+  // ── the curated view is the ONE home: no derived page maps ──
+  test('the site data carries NO download or extension page map — site.targets is the only home', () => {
     const site = toSiteGlobal({
       brand: { id: 'omega-playground' },
       repo: { owner: 'Omega-JS-Stack' },
@@ -261,15 +261,15 @@ describe('site-global', () => {
       },
     });
 
-    // Two homes for one fact is what #610 closed: the /download page, the
-    // /extension page and the shortlink generator all read site.targets now.
+    // One home for one fact: the /download page, the /extension page and the
+    // shortlink generator all read site.targets.
     assert.strictEqual(site.download, undefined, 'no derived download map');
     assert.strictEqual(site.extension, undefined, 'no derived extension map');
     assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/Omega-JS-Stack/omega-playground-releases/releases/latest', 'the desktop releases URL is the ONE download fact');
     assert.deepStrictEqual(site.targets.extension.listings, { chrome: { url: 'https://chromewebstore.google.com/detail/x', state: 'live' } }, 'the store listings are the ONE extension fact');
   });
 
-  test('#610: a config still carrying the legacy keys keeps nothing — they are not site data', () => {
+  test('a config still carrying the legacy keys keeps nothing — they are not site data', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme' },
       download: { mac: { dmg: 'https://acme.com/dl/mac' } },
@@ -278,7 +278,7 @@ describe('site-global', () => {
     });
 
     // The identity map still copies whatever the config carries — the validator
-    // is what refuses the keys; nothing DERIVES into them any more.
+    // is what refuses the keys, and nothing DERIVES into them.
     assert.strictEqual(site.targets.desktop.enabled, true);
   });
 

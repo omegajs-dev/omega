@@ -3,7 +3,7 @@ const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { makeDocument } = require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
-// Config with an in-house source + the RESOLVED company section (#677: the
+// Config with an in-house source + the RESOLVED company section (the
 // brand types `company: { id }` and the loader fills the rest)
 const ADS_CONFIG = {
   ...TEST_CONFIG,

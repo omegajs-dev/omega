@@ -1,20 +1,10 @@
 /**
- * #485 part (2), after #894: the page bakes BOTH sentry homes faithfully, and
- * @omega.js/client resolves which one wins.
+ * The page bakes BOTH sentry homes faithfully (`monitoring.providers.sentry` and
+ * a leftover `client.sentry`), and @omega.js/client resolves which one wins.
  *
- * `monitoring.providers.sentry` is the ONE error-reporting config seam
- * (monitoring.md), and the web codemod converts a legacy `web_manager.sentry`
- * into it. foot.html used to compose the client's `sentry` contract itself, and
- * the ORDER of its two lines decided precedence: it emitted the
- * monitoring-derived one BEFORE the `resolved.client` loop, so a brand carrying
- * both (every already-converted brand until the one-time migration reaches it)
- * had its stale `client.sentry` silently overwrite the real DSN.
- *
- * The page composes nothing now: it bakes the browser subset of the resolved
- * config ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)) and the
- * mapping lives in @omega.js/client, once, for all three surfaces. What this
- * suite owns is that BOTH homes reach the browser; which of them wins is pinned
- * in packages/client's own suite (test/config.test.js, the #894 cases).
+ * The page composes nothing: it bakes the browser subset of the resolved config.
+ * This suite owns that BOTH homes reach the browser; which of them wins is
+ * pinned in packages/client/test/config.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -37,7 +27,7 @@ async function configurationOf(siteData, name) {
 }
 
 describe('monitoring-sentry-precedence', () => {
-  test('#485: the canonical monitoring block reaches the browser whole, beside a stale client.sentry', async () => {
+  test('the canonical monitoring block reaches the browser whole, beside a stale client.sentry', async () => {
     const config = await configurationOf(
       { ...miniData, monitoring, client: legacyClient },
       'sentry-precedence-both',
@@ -50,7 +40,7 @@ describe('monitoring-sentry-precedence', () => {
     assert.strictEqual(config.client.sentry.config.dsn, LEGACY_DSN, 'the legacy blob rides as authored');
   });
 
-  test('#485: a brand still parked at client.sentry bakes that blob', async () => {
+  test('a brand still parked at client.sentry bakes that blob', async () => {
     const config = await configurationOf(
       { ...miniData, client: legacyClient },
       'sentry-precedence-legacy',
@@ -60,7 +50,7 @@ describe('monitoring-sentry-precedence', () => {
     assert.strictEqual(config.monitoring?.providers?.sentry?.dsn, undefined, 'and nothing invents a canonical one');
   });
 
-  test('#485: no sentry config anywhere bakes no sentry config anywhere', async () => {
+  test('no sentry config anywhere bakes no sentry config anywhere', async () => {
     const config = await configurationOf({ ...miniData }, 'sentry-precedence-none');
 
     assert.strictEqual(config.monitoring?.providers?.sentry?.dsn, undefined, 'nothing configured, nothing baked');

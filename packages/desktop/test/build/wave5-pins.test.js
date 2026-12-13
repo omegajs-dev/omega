@@ -9,7 +9,7 @@ const { describe, test } = require('@omega.js/desktop/test');
 
 const SRC = path.join(__dirname, '..', '..', 'dist');
 
-describe('wave-5 source pins (desktop)', () => {
+describe('desktop source pins', () => {
   // ipc.on hands back an unsubscribe closure over the wrapped handler:
   // ipcRenderer itself is useless across the bridge.
   test('preload ipc.on returns an unsubscribe closure over removeListener', () => {

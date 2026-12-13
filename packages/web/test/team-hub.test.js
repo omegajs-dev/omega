@@ -1,10 +1,8 @@
 /**
- * #517 — the team hub's three missing homes. Porting operst found the layout
- * takes no args for the copy a real team page carries: the portrait grid had
- * no head cluster ("The people behind the magic" + subline), members had
- * nowhere to put their one-line bio on the hub (it still renders on the member
- * page), and the mission band rendered no h2. All three are optional: a hub
- * that authors none renders exactly what it always did.
+ * The team hub's three optional args for the copy a real team page carries: a head
+ * cluster over the portrait grid ("The people behind the magic" + subline), each
+ * member's one-line bio (it renders on the member page too), and the mission band's
+ * h2. A hub that authors none renders none of them.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -93,7 +91,7 @@ function makeConsumer(sidecar, members = MEMBERS) {
 }
 
 describe('team-hub', () => {
-  test('#517: the portrait grid takes a head cluster: every line lands', async () => {
+  test('the portrait grid takes a head cluster: every line lands', async () => {
     const consumerDir = makeConsumer({
       grid_head: {
         superheadline: 'Who we are',
@@ -116,7 +114,7 @@ describe('team-hub', () => {
     assert.ok(headAt < gridAt, 'the head heads the grid it belongs to');
   });
 
-  test('#517: a member bio renders under the role; a member without one renders nothing', async () => {
+  test('a member bio renders under the role; a member without one renders nothing', async () => {
     const consumerDir = makeConsumer(null);
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bios');
     const html = pages.get('/team');
@@ -130,7 +128,7 @@ describe('team-hub', () => {
     assert.ok(roleAt < bioAt, 'the bio reads under name and position');
   });
 
-  test('#517: the mission band renders an authored headline as its h2', async () => {
+  test('the mission band renders an authored headline as its h2', async () => {
     const consumerDir = makeConsumer({ mission_headline: 'Our mission' });
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-mission');
     const html = pages.get('/team');
@@ -144,7 +142,7 @@ describe('team-hub', () => {
     assert.ok(headAt < quoteAt, 'above the quote it heads');
   });
 
-  test('#517: all three absent: the hub renders exactly what it always did', async () => {
+  test('all three absent: the hub renders exactly what it always did', async () => {
     const consumerDir = makeConsumer(null);
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bare');
     const html = pages.get('/team');

@@ -1,6 +1,5 @@
 /**
- * Test: what the REAL providers ask their provider to create for a discount code
- * ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
+ * Test: what the REAL providers ask their provider to create for a discount code.
  *
  * Stripe coupons come in two shapes — `percent_off` and `amount_off` — and the
  * seeded code table now carries both. Until it did, every coupon builder was

@@ -10,7 +10,7 @@
  * Run: node --test scripts/vendor-docs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, runOk, CASE_DEADLINE, trackedFiles } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, CASE_TIMEOUT, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,7 +34,7 @@ function packedFiles(short) {
   const cwd = path.join(ROOT, 'packages', short);
   const destination = mkTmp(`omega-pack-${short}-`);
   // A pack runs the package's prepare, so it may take the whole case.
-  runOk('npm', ['pack', '--pack-destination', destination], { cwd, deadline: CASE_DEADLINE });
+  runOk('npm', ['pack', '--pack-destination', destination], { cwd, timeout: CASE_TIMEOUT });
 
   const tarball = fs.readdirSync(destination).find((file) => file.endsWith('.tgz'));
   assert.ok(tarball, `npm pack produced no tarball for ${short}`);
@@ -58,7 +58,7 @@ describe('vendor-docs', () => {
     assert.deepStrictEqual(missing, [], 'every doc ships at the same path');
   });
 
-  test('case 13: the packed manager holds no claude-plugin/ and no .claude-plugin/, and still holds docs/', () => {
+  test('the packed manager holds no claude-plugin/ and no .claude-plugin/, and still holds docs/', () => {
     const files = packedFiles(HOST_PACKAGE);
 
     assert.deepStrictEqual(files.filter((file) => file.startsWith('claude-plugin/')), [], 'no vendored plugin');

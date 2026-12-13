@@ -32,9 +32,9 @@ is continuously dogfooded.
 
 ## Cross-stack e2e (`npx omega test` at the brand root)
 
-`test/e2e/cross-stack.serial.test.js` is a kit suite (`describe`/`test` from
-`@omega.js/devkit/test`, `node:assert/strict`) on the **shared brand e2e harness**
-(`@omega.js/devkit/test/e2e-harness`), which owns the infrastructure: target
+`test/e2e/cross-stack.serial.test.js` is a kit suite on the **shared brand e2e
+harness**, `E2eHarness`, and takes it, `describe` and `test` from the brand root's
+test door, `@omega.js/manager/test`. The harness owns the infrastructure: target
 discovery (`targets/backend` + `targets/web`), the classic-port hold that
 lets the stack boot beside a live dev session, emulator boot **with persona
 seeding** (the harness waits for the post-seed ready marker so browser steps

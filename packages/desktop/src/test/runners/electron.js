@@ -2,9 +2,10 @@
  * The `main` and `renderer` drives: each inApp call launches its own Electron on
  * the harness directory (harness/main-entry.js) with a spec file naming the call,
  * in the run's project root (the facts' `projectRoot`). `main` names the suite
- * file, the call's number and the engine text, since the whole file loads in the
- * app; `renderer` sends the payload, which runs in a hidden window. Both name the
- * helpers the call is handed. `driveCall` is the launch every desktop layer drives.
+ * file, the call's number, the engine text and the door's words, since the whole
+ * file loads in the app; `renderer` sends the payload, which runs in a hidden
+ * window. Both name the helpers the call is handed. `driveCall` is the launch
+ * every desktop layer drives.
  */
 
 const path = require('path');
@@ -66,7 +67,10 @@ function harnessDrive(layer) {
       bin,
       entry: HARNESS_DIR,
       cwd: projectRoot,
-      spec: layer === 'main' ? { layer, file, call, helpers, engine: appEngine() } : { layer, helpers, payload: appPayload(source) },
+      // The door is required here, at the drive, since it loads this file itself.
+      spec: layer === 'main'
+        ? { layer, file, call, helpers, engine: appEngine(), words: Object.keys(require('../index.mjs')) }
+        : { layer, helpers, payload: appPayload(source) },
       specVar: 'OMEGA_TEST_SPEC',
       env: { ELECTRON_NO_ATTACH_CONSOLE: '1', NODE_OPTIONS: '' },
       cases,

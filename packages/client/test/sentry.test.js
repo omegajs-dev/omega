@@ -15,7 +15,7 @@ async function initOptions(config) {
   await omega.initialize({ ...TEST_CONFIG, ...config });
 
   const sentry = omega.sentry;
-  // The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry (#425)
+  // The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry
   await sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }).catch(() => {});
 
   return sentry.config;
@@ -39,7 +39,7 @@ describe('sentry', () => {
     assert.strictEqual(options.release, 'test@1755648000000');
   });
 
-  // #817: the environment an event is tagged with comes from the ONE environment
+  // the environment an event is tagged with comes from the ONE environment
   // surface, the same module every OMEGA target answers from, never off
   // `config.environment` by hand.
   test('Sentry environment tagging > should tag the environment the one surface answers', async () => {

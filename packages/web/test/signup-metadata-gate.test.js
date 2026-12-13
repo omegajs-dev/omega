@@ -1,24 +1,13 @@
 /**
- * The gate on the post-auth signup request (`core/js/core/auth.js`'s
- * `sendUserSignupMetadata`) — [#633](https://github.com/Omega-JS-Stack/omega/issues/633).
+ * The gate on the post-auth signup request (`sendUserSignupMetadata`). The route
+ * writes `flags.signupProcessed` late, so a page load inside that window would
+ * post again; a per-uid in-flight marker closes it. The marker is set when the
+ * POST starts and cleared by a page load that sees the flag true, or by a failed
+ * send, so it retries. The server's "already processed" 400 KEEPS it: the flag
+ * is landing right behind.
  *
- * `flags.signupProcessed` alone cannot hold the gate: the route polls for the
- * user doc and infers the contact before it writes the flag, so every page load
- * inside that window reads an unprocessed doc and posts again (three posts in
- * six seconds on the live playground). The per-uid in-flight marker closes the
- * window from the browser side: set when the POST starts, cleared by a page load
- * that sees the flag true — and cleared on the spot by a send that failed, so a
- * post that never landed retries instead of holding the gate. The one failure
- * that KEEPS the marker is the server's "already processed" 400: that work is
- * done and the flag is landing right behind it.
- *
- * The marker lives in the client's storage module (localStorage) under the
- * `temporary.` prefix, so it carries its own expiry: a tab that died between
- * "mark in flight" and the POST's answer would otherwise gate that account for
- * good, and an expired marker reads as absent.
- *
- * Same harness as signup-metadata-cookies.test.js: the module is browser code
- * behind two bundler aliases, so esbuild drives the REAL file.
+ * The marker sits under the storage module's `temporary.` prefix, so it expires:
+ * a tab that died mid-POST never gates the account for good.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

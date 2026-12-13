@@ -1,25 +1,21 @@
 /**
- * A2 real-layout ports against the ports-site fixture — the three REAL files
- * of the migration-cost dimension (UJM classy contact 337L, sweet-saucy
- * recipe 412L + verts/unit sections, somiibo index 456L + its hero-demo
- * include), built through the engine with ONLY the mechanical transforms the
- * B4 codemod would apply (page.resolved.→resolved., canonical/slug/content
- * forms, include leading slash, interpolated-tag-arg fix-forward, and
- * content-entry pages → collection dirs: the recipe doc lives in _recipes/
- * because page frontmatter is meta-only since 2026-07-19).
+ * Real-layout ports against the ports-site fixture: three REAL UJM files (a
+ * contact layout, a recipe layout with verts/unit sections, an index with its
+ * hero-demo include), built through the engine with ONLY the mechanical
+ * transforms the `omega migrate` codemod applies. Page frontmatter is
+ * meta-only, so the recipe doc lives in _recipes/.
  * Assertions target REAL data: the UJM default team member via omega_member,
  * verts/unit section placements, and the full JSON-LD Recipe schema.
  *
- * Since B2 the two ported layouts live in the fixture's own `_layouts/` —
- * CONSUMER-LOCAL layouts (the sweet-saucy pattern), resolved as the top
- * layout layer above the packaged themes.
+ * The two ported layouts live in the fixture's own `_layouts/`: CONSUMER-LOCAL
+ * layouts, the top layout layer above the packaged themes.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');

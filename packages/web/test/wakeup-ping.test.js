@@ -1,19 +1,11 @@
 /**
- * Every page that warms the backend on load
- * ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+ * Every page whose first user action is a backend call warms it on load, with the ping
+ * `omega.request(WAKEUP_ROUTE, { wakeup: true })` (docs/client/index.md § The wakeup
+ * ping): a cold function would otherwise cost its whole start on the button.
  *
- * The ping (`omega.request(WAKEUP_ROUTE, { wakeup: true })`, docs/client/index.md
- * § The wakeup ping) used to fire from /pricing and checkout alone, so a new
- * user's first real hit — the `/omega/user/signup` POST — landed on a cold
- * function and ate the whole start on the button: 14 seconds, measured live
- * 2026-08-27. Every page whose first user action is a backend call now warms it
- * on load instead.
- *
- * Same convention as the checkout/pricing suites: the REAL page module through
- * esbuild behind its bundler aliases, with the client stubbed at its boundary.
- * The page's own promise is NOT awaited — a ping that waits for the page to
- * finish booting is the bug this pins, so what is asserted is that the request
- * is out before anything else the page does gets a chance to hold it.
+ * The REAL page module through esbuild, the client stubbed at its boundary. The page's
+ * own promise is NOT awaited: the request has to be out before anything else the page
+ * does gets a chance to hold it.
  *
  * /pricing and /payment/checkout keep their pins in their own suites
  * (pricing-switch-cta.test.js, checkout-paint.test.js).
@@ -78,11 +70,9 @@ function makeDocument(found = false, present = []) {
 }
 
 /**
- * Boot a REAL page module and record what it asked of the backend.
- *
- * The module's promise is deliberately left running: a page that only pings
- * after it has finished booting is what #644 is about, so the recording is read
- * one turn in, not after the page says it is done.
+ * Boot a REAL page module and record what it asked of the backend. The module's
+ * promise is left running and the recording is read one turn in: a page that
+ * only pings after it has finished booting must fail.
  *
  * @param {string} entry - absolute path to the page module
  * @param {object} [options]
@@ -144,25 +134,25 @@ function assertWakeup(requests, where) {
 }
 
 describe('wakeup-ping', () => {
-  test('#644: /signup warms the backend on load, before it boots the form', async () => {
+  test('/signup warms the backend on load, before it boots the form', async () => {
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'signup', 'index.js'));
 
     assertWakeup(requests, '/signup');
   });
 
-  test('#644: /signin warms the backend on load', async () => {
+  test('/signin warms the backend on load', async () => {
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'signin', 'index.js'));
 
     assertWakeup(requests, '/signin');
   });
 
-  test('#644: the account dashboard warms the backend on load', async () => {
+  test('the account dashboard warms the backend on load', async () => {
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'index.js'));
 
     assertWakeup(requests, '/account');
   });
 
-  test('#644: /token warms the backend before it waits for auth', async () => {
+  test('/token warms the backend before it waits for auth', async () => {
     // This page's POST cannot go out until auth settles, and auth never settles
     // in this harness, so a ping recorded here is one that did not wait for it.
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'token', 'index.js'));
@@ -171,20 +161,20 @@ describe('wakeup-ping', () => {
     assert.strictEqual(requests.length, 1, 'and it is the only thing on the wire while auth is pending');
   });
 
-  test('#644: /connections/callback warms the backend before it waits for auth', async () => {
+  test('/connections/callback warms the backend before it waits for auth', async () => {
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'connections', 'callback', 'index.js'));
 
     assertWakeup(requests, '/connections/callback');
     assert.strictEqual(requests.length, 1, 'the tokenize POST is still behind the auth settle');
   });
 
-  test('#644: /feedback warms the backend on load', async () => {
+  test('/feedback warms the backend on load', async () => {
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'feedback', 'index.js'));
 
     assertWakeup(requests, '/feedback');
   });
 
-  test('#644: the email-preferences portal warms the backend on load', async () => {
+  test('the email-preferences portal warms the backend on load', async () => {
     // This one paints the masked address into the page as it boots, so its
     // lookups have to answer.
     const { requests } = await bootPage(path.join(CORE_DIR, 'js', 'pages', 'portal', 'email-preferences', 'index.js'), { found: true });
@@ -192,7 +182,7 @@ describe('wakeup-ping', () => {
     assertWakeup(requests, '/portal/email-preferences');
   });
 
-  test('#644: /download warms the backend where its notify-me form renders, and only there', async () => {
+  test('/download warms the backend where its notify-me form renders, and only there', async () => {
     const entry = path.join(CORE_DIR, 'js', 'pages', 'download', 'index.js');
 
     const withForm = await bootPage(entry, { present: ['.mobile-email-form'] });
@@ -202,7 +192,7 @@ describe('wakeup-ping', () => {
     assert.deepStrictEqual(withoutForm.requests, [], 'a visitor on a platform that ships gets no ping: there is no form to submit');
   });
 
-  test('#644: the newsletter band warms the backend on first focus, never on load', async () => {
+  test('the newsletter band warms the backend on first focus, never on load', async () => {
     // The band rides most pages, so this one is deliberately NOT a load-time
     // ping: a passive visitor scrolling past would warm a function they are never
     // going to POST to. The focus is the intent.

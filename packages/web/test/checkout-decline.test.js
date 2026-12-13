@@ -25,8 +25,8 @@ const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'mod
 /** The minimum client the module reaches for, plus the captured calls. */
 function makeClient({ development, storage }) {
   const requests = [];
-  // Nothing about a decline is stored any more — the removals are captured so
-  // the tests can say so out loud.
+  // Nothing about a decline is stored: the removals are captured so the tests can
+  // say so out loud.
   const removals = [];
 
   const client = {
@@ -56,7 +56,7 @@ async function createIntent({ development, search = '' }) {
   const client = makeClient({ development, storage: {} });
 
   globalThis.window = { location: { search } };
-  // The intent payload also reads the ad platforms' cookies (#385) — an empty
+  // The intent payload also reads the ad platforms' cookies — an empty
   // jar is what a decline rehearsal has.
   globalThis.document = { cookie: '' };
   const api = await loadModule(API_ENTRY, { omega: client });

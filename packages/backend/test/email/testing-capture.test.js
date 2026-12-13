@@ -1,25 +1,13 @@
 /**
- * Test: the testing-mode email capture — the sink that stands in for SendGrid
- * ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+ * Test: the testing-mode email capture, the sink that stands in for SendGrid.
  *
- * Outside extended mode nothing proved an email was sent: every caller gated
- * itself on `ctx.isTesting()` and returned before the mailer, so a broken welcome
- * email or a broken order receipt failed no test — the way the signoff crash on
- * [#640](https://github.com/Omega-JS-Stack/omega/issues/640) went unnoticed. The
- * gate now lives in `Transactional.send()`, past `build()`: the brand, the
- * recipients, the template data and the MJML render all run for real and what
+ * The gate lives in `Transactional.send()`, past `build()`: the brand, the
+ * recipients, the template data and the MJML render all run for real, and what
  * would have gone to SendGrid is recorded instead.
  *
- * This suite proves the sink itself — the gate, the store, the summary, the
- * append bound — and then the seam, by sending a real email through the runner's
- * own omega and reading it back out of the store.
- *
- * Plain-node (no emulator, no network): the store is a file and the capture path
- * touches no Firestore, which is the whole reason a file was chosen over a
- * test-only collection (see the module header on src/test/utils/email-capture.js).
- *
- * The extended lane is asserted through the GATE only, never through a send: an
- * extended send delivers real mail, and no test may do that.
+ * Plain-node (no emulator, no network): the store is a file, for the reason the
+ * module header of src/test/utils/email-capture.js gives. The extended lane is
+ * asserted through the GATE only: an extended send delivers real mail.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -37,7 +25,7 @@ const scratchOmega = () => ({ cwd: path.join(SCRATCH_DIR, 'dist') });
 const testingCtx = { isTesting: () => true };
 const productionCtx = { isTesting: () => false };
 
-describe('Testing-mode email capture: the sink that stands in for SendGrid (#774)', () => {
+describe('Testing-mode email capture: the sink that stands in for SendGrid', () => {
   test('testing-mode captures, extended mode and production do not', () => withEnv(['TEST_EXTENDED_MODE'], () => {
     assert.strictEqual(capture.isCapturing(testingCtx), true, 'a testing send is captured');
     assert.strictEqual(capture.isCapturing(productionCtx), false, 'a production send is delivered');

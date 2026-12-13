@@ -1,11 +1,11 @@
 /**
- * The watch lane's rebuild deadline. The rebuild-watching suites poll a built
+ * The watch lane's rebuild timeout. The rebuild-watching suites poll a built
  * artifact until the watcher rewrites it; a fixed ceiling passes alone and times
- * out under load, so the deadline is the solo floor times this machine's
+ * out under load, so the timeout is the solo floor times this machine's
  * measured contention.
  *
  * Both measurements are INJECTED here (`load`/`cpus`, and a virtual clock
- * through waitForRebuild's `now`/`sleep` seam): a suite proving how a deadline
+ * through waitForRebuild's `now`/`sleep` seam): a suite proving how a timeout
  * behaves at 45 seconds on a 5×-oversubscribed machine must not spend 45
  * seconds proving it, nor itself fail when the machine is busy. Everything else
  * is real: the derivation, the poll loop, the assertion.
@@ -14,22 +14,21 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
 const {
-  BASE_REBUILD_DEADLINE_MS,
+  BASE_REBUILD_TIMEOUT_MS,
   MAX_LOAD_FACTOR,
   buildRecorder,
   caseTimeoutMs,
   loadFactor,
-  rebuildDeadlineMs,
+  rebuildTimeoutMs,
   waitForRebuild,
-} = require('../lib/deadlines.js');
+} = require('../lib/timeouts.js');
 
-// A machine carrying five times its own cores — a second suite, another
-// worker, a brand stack. The shape of the runs that flaked (#615 was sighted
-// at load 51 on 10 cores).
+// A machine carrying five times its own cores: a second suite, another worker, a
+// brand stack.
 const LOADED = { load: 50, cpus: 10 };
 
-// When the stubbed rebuild lands: past the old fixed ceiling, inside the
-// deadline that contention derives (30000 × 5 = 150000).
+// When the stubbed rebuild lands: past an idle machine's floor, inside the
+// timeout that contention derives (30000 × 5 = 150000).
 const SLOW_REBUILD_MS = 45000;
 
 /** A clock that only moves when the waiter sleeps. */
@@ -47,8 +46,8 @@ function stubRebuild(clock, landsAtMs) {
   return () => (landsAtMs !== null && clock.now() >= landsAtMs ? 'data-layout="AFTER"' : 'data-layout="BEFORE"');
 }
 
-describe('rebuild-deadline', () => {
-  test('a rebuild slower than the old fixed ceiling lands, because the machine is measurably busy', { timeout: caseTimeoutMs() }, async () => {
+describe('rebuild-timeout', () => {
+  test('a rebuild slower than the floor lands on a machine that is measurably busy', { timeout: caseTimeoutMs() }, async () => {
     const clock = virtualClock();
 
     await waitForRebuild({
@@ -60,14 +59,14 @@ describe('rebuild-deadline', () => {
       sleep: clock.sleep,
     });
 
-    assert.ok(clock.now() >= SLOW_REBUILD_MS, 'the wait really did run past the old ceiling');
-    assert.strictEqual(rebuildDeadlineMs(LOADED), 5 * BASE_REBUILD_DEADLINE_MS, 'a 5×-oversubscribed machine buys the watcher 5× the room');
+    assert.ok(clock.now() >= SLOW_REBUILD_MS, 'the wait really did run past the floor');
+    assert.strictEqual(rebuildTimeoutMs(LOADED), 5 * BASE_REBUILD_TIMEOUT_MS, 'a 5×-oversubscribed machine buys the watcher 5× the room');
   });
 
-  test('the same rebuild fails on an idle machine: the fixed ceiling WAS the flake', { timeout: caseTimeoutMs() }, async () => {
+  test('the same rebuild fails on an idle machine, which gets the floor alone', { timeout: caseTimeoutMs() }, async () => {
     const clock = virtualClock();
 
-    // An idle machine is the old behavior exactly: the floor, and nothing else.
+    // An idle machine gets the floor, and nothing else.
     await assert.rejects((() => waitForRebuild({
         read: stubRebuild(clock, SLOW_REBUILD_MS),
         pattern: /data-layout="AFTER"/,
@@ -76,7 +75,7 @@ describe('rebuild-deadline', () => {
         cpus: 10,
         now: clock.now,
         sleep: clock.sleep,
-      }))(), { message: /no rebuild carried it in 30000ms/ }, 'a 45s rebuild against a 30s ceiling is exactly what the lane kept reporting as a failure');
+      }))(), { message: /no rebuild carried it in 30000ms/ }, 'a 45s rebuild against a 30s floor is a failure');
 
     assert.ok(clock.now() < SLOW_REBUILD_MS, 'it gave up before the rebuild it was waiting for landed');
   });
@@ -102,9 +101,9 @@ describe('rebuild-deadline', () => {
       sleep: clock.sleep,
     }).then(() => null, (error) => error);
 
-    assert.ok(failure, 'a rebuild that never lands must still fail: a derived deadline is not an absent one');
+    assert.ok(failure, 'a rebuild that never lands must still fail: a derived timeout is not an absent one');
     assert.match(failure.message, /no rebuild carried it in 150000ms/, 'the failure names the elapsed time');
-    assert.match(failure.message, /\(deadline 150000ms = 30000ms floor × 5\.00 load factor\)/, 'and how that deadline was derived');
+    assert.match(failure.message, /\(timeout 150000ms = 30000ms floor × 5\.00 load factor\)/, 'and how that timeout was derived');
     assert.match(failure.message, /last rebuild event: build #2 finished/, 'and the last rebuild event seen, which says the watcher was alive but never produced the edit');
   });
 
@@ -124,9 +123,9 @@ describe('rebuild-deadline', () => {
     assert.match(failure.message, /no build event was seen at all \u2014 the watcher never woke/, 'the two failures a flake investigation has to tell apart must not print the same line');
   });
 
-  test('the deadline is the floor on an idle machine and capped on a wedged one', { timeout: caseTimeoutMs() }, () => {
-    assert.strictEqual(rebuildDeadlineMs({ load: 0.5, cpus: 10 }), BASE_REBUILD_DEADLINE_MS, 'an idle machine is the solo floor: an unchanged solo run');
-    assert.strictEqual(rebuildDeadlineMs({ load: 10, cpus: 10 }), BASE_REBUILD_DEADLINE_MS, 'a fully-but-not-over-subscribed machine buys nothing either');
+  test('the timeout is the floor on an idle machine and capped on a wedged one', { timeout: caseTimeoutMs() }, () => {
+    assert.strictEqual(rebuildTimeoutMs({ load: 0.5, cpus: 10 }), BASE_REBUILD_TIMEOUT_MS, 'an idle machine is the solo floor: an unchanged solo run');
+    assert.strictEqual(rebuildTimeoutMs({ load: 10, cpus: 10 }), BASE_REBUILD_TIMEOUT_MS, 'a fully-but-not-over-subscribed machine buys nothing either');
     assert.strictEqual(loadFactor({ load: 500, cpus: 10 }), MAX_LOAD_FACTOR, 'a wedged machine is capped: a hang must still reach a verdict');
   });
 
@@ -134,7 +133,7 @@ describe('rebuild-deadline', () => {
     // No load injection: the defaults must read this machine, and the floor holds
     // whatever it says.
     assert.ok(loadFactor() >= 1 && loadFactor() <= MAX_LOAD_FACTOR, 'the live factor is inside its own bounds');
-    assert.ok(rebuildDeadlineMs() >= BASE_REBUILD_DEADLINE_MS, 'and never buys less than the solo floor');
+    assert.ok(rebuildTimeoutMs() >= BASE_REBUILD_TIMEOUT_MS, 'and never buys less than the solo floor');
   });
 
   // ─── The first-edit nudge ────────────────────────────────────────────────────

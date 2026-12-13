@@ -5,8 +5,7 @@
  * bumps off the classic ports (a second brand's emulator, or the corpus lane
  * booting beside a running dev stack) still answers on its own hosting port —
  * so all 24 of those tests left the lane and hit whatever held 5002, which on
- * a dev machine is a LIVE stack
- * ([#511](https://github.com/Omega-JS-Stack/omega/issues/511)).
+ * a dev machine is a LIVE stack.
  *
  * The lane's resolved port lives in one place: the test context's
  * `config.apiUrl`, built from the same port map (`.temp/ports.json` →

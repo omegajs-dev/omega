@@ -67,7 +67,7 @@ function brand(targets, extra = {}) {
   };
 }
 
-// ─── Cases 3 and 4: reCAPTCHA, asked and required ───────────────────────────
+// ─── reCAPTCHA, asked and required ───────────────────────────
 
 const CAPTCHA_BRAND = {
   brand: { id: 'acme', name: 'Acme' },
@@ -75,7 +75,7 @@ const CAPTCHA_BRAND = {
   targets: { web: { type: 'web' }, backend: { type: 'backend' } },
 };
 
-// ─── Case 5: the ship-format table ──────────────────────────────────────────
+// ─── The ship-format table ──────────────────────────────────────────
 
 const AZURE_BRAND = {
   brand: { id: 'acme', name: 'Acme' },
@@ -103,8 +103,8 @@ describe('env-needs', () => {
     assert.deepStrictEqual([...ENV_VERBS].sort(), ['build', 'deploy', 'dev', 'manage', 'onboard', 'publish', 'start', 'status']);
   });
 
-  // ─── Case 1: no backend target, no backend key ──────────────────────────────
-  test('case 1: a brand with no backend target is never asked for a key only the backend reads, on any verb', () => {
+  // ─── No backend target, no backend key ──────────────────────────────
+  test('a brand with no backend target is never asked for a key only the backend reads, on any verb', () => {
     const config = brand({ web: { type: 'web' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } });
 
     for (const verb of ENV_VERBS) {
@@ -119,8 +119,8 @@ describe('env-needs', () => {
     assert.ok(withBackend.some((row) => row.key === 'RECAPTCHA_SECRET_KEY'), 'a backend brand is asked for its reCAPTCHA secret');
   });
 
-  // ─── Case 2: a demo project is local only ───────────────────────────────────
-  test('case 2: a demo project is never asked for a cloud key, on any verb', () => {
+  // ─── A demo project is local only ───────────────────────────────────
+  test('a demo project is never asked for a cloud key, on any verb', () => {
     const config = brand({ web: { type: 'web' }, backend: { type: 'backend' } }, { cloud: DEMO_PROJECT });
 
     for (const verb of ENV_VERBS) {
@@ -136,7 +136,7 @@ describe('env-needs', () => {
     ]);
   });
 
-  test('case 2 stops at the cloud service: an AdSense client on a website with no cloud block still asks for the Google client', () => {
+  test('the Google client is not the cloud service\'s alone: an AdSense client on a website with no cloud block still asks for the Google client', () => {
     const config = { brand: { id: 'acme', name: 'Acme' }, advertising: { providers: { adsense: { client: 'ca-pub-1' } } }, targets: { web: { type: 'web' } } };
 
     const advertising = missingEnvKeys(config, {}, { verb: 'manage' }).filter((row) => row.service === 'advertising');
@@ -146,7 +146,7 @@ describe('env-needs', () => {
     ]);
   });
 
-  test('case 2 is about a demo id only: a brand with no project id yet still gets the cloud service\'s ask', () => {
+  test('only a demo id silences the cloud ask: a brand with no project id yet still gets the cloud service\'s ask', () => {
     const config = { brand: { id: 'acme', name: 'Acme' }, targets: { web: { type: 'web' }, backend: { type: 'backend' } } };
 
     const cloud = missingEnvKeys(config, {}, { verb: 'manage' }).filter((row) => row.service === 'cloud');
@@ -156,7 +156,7 @@ describe('env-needs', () => {
     ]);
   });
 
-  test('case 3: manage asks for the reCAPTCHA secret while reCAPTCHA is not turned off', () => {
+  test('manage asks for the reCAPTCHA secret while reCAPTCHA is not turned off', () => {
     const rows = missingEnvKeys(CAPTCHA_BRAND, {}, { verb: 'manage' }).filter((row) => row.key === 'RECAPTCHA_SECRET_KEY');
     assert.deepStrictEqual(rows.map(({ key, need, service }) => ({ key, need, service })), [{ key: 'RECAPTCHA_SECRET_KEY', need: 'asked', service: 'captcha' }]);
 
@@ -167,7 +167,7 @@ describe('env-needs', () => {
     assert.deepStrictEqual(pairsFor(missingEnvKeys(CAPTCHA_BRAND, { RECAPTCHA_SECRET_KEY: 'shh' }, { verb: 'manage' }), ['RECAPTCHA_SECRET_KEY']), []);
   });
 
-  test('case 4: deploy requires the reCAPTCHA secret only once the site key is set', () => {
+  test('deploy requires the reCAPTCHA secret only once the site key is set', () => {
     const noSiteKey = missingEnvKeys(CAPTCHA_BRAND, MINTED_ENV, { target: 'backend', verb: 'deploy' });
     assert.deepStrictEqual(pairsFor(noSiteKey, ['RECAPTCHA_SECRET_KEY']), [], 'reCAPTCHA is on, but nothing depends on its secret yet');
 
@@ -183,7 +183,7 @@ describe('env-needs', () => {
     assert.deepStrictEqual(pairs(set), []);
   });
 
-  test('case 5: publish needs the four Azure keys to ship, and manage asks for them', () => {
+  test('publish needs the four Azure keys to ship, and manage asks for them', () => {
     const publish = missingEnvKeys(AZURE_BRAND, {}, { target: 'desktop', verb: 'publish' });
     assert.deepStrictEqual(pairsFor(publish, AZURE), AZURE.map((key) => [key, 'ship']));
 
@@ -258,7 +258,7 @@ describe('env-needs', () => {
     }
   });
 
-  test('case 5: an extension that ships to one store needs that store\'s keys only', () => {
+  test('an extension that ships to one store needs that store\'s keys only', () => {
     const chromeOnly = { ...AZURE_BRAND, targets: { extension: { type: 'extension', platforms: { firefox: false, edge: false } } } };
     const stores = ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN', 'FIREFOX_API_KEY', 'FIREFOX_API_SECRET', 'EDGE_CLIENT_ID', 'EDGE_API_KEY'];
 
@@ -269,8 +269,8 @@ describe('env-needs', () => {
     ]);
   });
 
-  // ─── Case 6: the keys OMEGA makes ───────────────────────────────────────────
-  test('case 6: an absent key OMEGA makes is required for the backend\'s start, a present one is not', () => {
+  // ─── The keys OMEGA makes ───────────────────────────────────────────
+  test('an absent key OMEGA makes is required for the backend\'s start, a present one is not', () => {
     const config = { brand: { id: 'acme', name: 'Acme' }, cloud: DEMO_PROJECT, targets: { backend: { type: 'backend' } } };
 
     // The minted four are the only unconditional requirement: a brand with no
@@ -314,8 +314,8 @@ describe('env-needs', () => {
     assert.deepStrictEqual(added.filter((row) => base.has(row.key)), []);
   });
 
-  // ─── Case 7: the delivery name ──────────────────────────────────────────────
-  test('case 7: a key present under its delivery name counts as present', () => {
+  // ─── The delivery name ──────────────────────────────────────────────
+  test('a key present under its delivery name counts as present', () => {
     const config = { brand: { id: 'acme', name: 'Acme' }, cloud: REAL_PROJECT, ...GA_ID, targets: { web: { type: 'web' }, backend: { type: 'backend' } } };
 
     for (const [target, key] of [['web', 'GOOGLE_ANALYTICS_SECRET_WEB'], ['backend', 'GOOGLE_ANALYTICS_SECRET_BACKEND']]) {
@@ -346,8 +346,8 @@ describe('env-needs', () => {
     assert.deepStrictEqual(pairsFor(missingEnvKeys(noId, MINTED_ENV, { target: 'extension', verb: 'deploy' }), GA), []);
   });
 
-  // ─── Case 8: onboarding asks for nothing ────────────────────────────────────
-  test('case 8: onboarding asks for no key at all', () => {
+  // ─── Onboarding asks for nothing ────────────────────────────────────
+  test('onboarding asks for no key at all', () => {
     const config = brand({ web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } });
 
     const asked = missingEnvKeys(config, {}, { verb: 'onboard' }).filter((row) => row.need === 'asked');
@@ -357,7 +357,7 @@ describe('env-needs', () => {
     assert.ok(missingEnvKeys(config, {}, { verb: 'manage' }).some((row) => row.need === 'asked'));
   });
 
-  // ─── The rules carried over from the retired checker ────────────────────────
+  // ─── What one choice in the config owes, and nothing else ──────────────────
   test('the Windows signing strategy owes its own credentials and no other\'s', () => {
     const signing = (value) => ({ brand: { id: 'acme', name: 'Acme' }, cloud: REAL_PROJECT, targets: { desktop: { type: 'desktop', platforms: { windows: { signing: value } } } } });
     const owed = SELF_HOSTED.map((key) => [key, 'required']);

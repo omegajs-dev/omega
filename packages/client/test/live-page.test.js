@@ -301,7 +301,7 @@ describe('live-page', () => {
       await beforeEachHook();
       // The cadence IS what this case pins, so the clock is the runner's, not
       // the wall's: a real sleep only delivers as many ticks as a loaded
-      // machine felt like giving, which is what made this the flaky one (#419).
+      // machine felt like giving, which is what made this the flaky one.
       // Only setInterval is faked — the awaits below still need real
       // timers/microtasks to drain each read.
       mock.timers.enable({ apis: ['setInterval'] });

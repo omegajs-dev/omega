@@ -1,30 +1,21 @@
 /**
- * `omega customize <url>` (cp220, spec §8) — pins the two materialize lanes
- * and the {% composition %} guard:
+ * `omega customize <url>`: pins the two materialize lanes (composition where the
+ * theme's layout wraps a pure one, verbatim shell elsewhere) and the
+ * {% composition %} guard, where a page body REPLACES the default composition. A
+ * bare consumer builds the SAME site before and after materializing, the theme's
+ * words still flowing through `resolved.*`, and an edit moves its own band alone.
  *
- * - resolver lanes: composition for pages whose theme layout wraps a pure
- *   composition (classy home), verbatim shell for everything else, honest
- *   under theme resolution (newsflash's own home shadows the classy wrap).
- * - materialize-then-build identity: a bare consumer builds the SAME site
- *   before and after materializing (no copy inlined — the theme's words
- *   keep flowing through `resolved.*` even though the consumer file never
- *   carried them).
- * - divergence: consumer frontmatter args land; deleting a one-liner drops
- *   exactly that band; nothing else moves.
- * - the guard itself: page body content REPLACES the default composition.
- *
- * HTML comparisons normalize per-build stamps (buildTime/cachebreaker/feed
- * dates), the build-global SVG logo uniq counters (render-order dependent —
- * the parked nondeterminism family), and meta-file ordering. Everything
- * else is byte-strict.
+ * HTML comparisons normalize per-build stamps (buildTime, cachebreaker, feed
+ * dates), the build-global SVG logo counters (render-order dependent) and
+ * meta-file ordering. Everything else is byte-strict.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');
@@ -61,8 +52,8 @@ async function buildConsumer(consumerDir, name, siteData = miniData) {
   });
   const results = await elev.toJSON();
   // Only the pages that SHIP: a framework page the consumer took over is
-  // registered and gated at render time (#200 Lane B), which Eleventy reports
-  // as `url: false` — it writes no file.
+  // registered and gated at render time, which Eleventy reports as
+  // `url: false`: it writes no file.
   return new Map(results.filter((r) => typeof r.url === 'string').map((r) => [r.url, r.content]));
 }
 
@@ -77,7 +68,7 @@ function normalize(url, text) {
     .replace(/<lastBuildDate>[^<]+<\/lastBuildDate>/g, '<lastBuildDate>X</lastBuildDate>')
     .replace(/<pubDate>[^<]+<\/pubDate>/g, '<pubDate>X</pubDate>')
     .replace(/<lastmod>[^<]+<\/lastmod>/g, '<lastmod>X</lastmod>')
-    // The build stamp both modified-date surfaces read (#613): `site.time` is
+    // The build stamp both modified-date surfaces read: `site.time` is
     // set per build, so two builds seconds apart legitimately differ here.
     .replace(/(article:modified_time" content=")[^"]*/g, '$1X')
     .replace(/("dateModified":\s*")[^"]*/g, '$1X')
@@ -101,7 +92,7 @@ function normalize(url, text) {
 }
 
 describe('customize', () => {
-  test('cp220: resolver lanes: composition where the theme wraps one, shell elsewhere, theme-honest', () => {
+  test('resolver lanes: composition where the theme wraps one, shell elsewhere, theme-honest', () => {
     const empty = path.join(WEB, '.omega', 'customize-empty');
     fs.rmSync(empty, { recursive: true, force: true });
     fs.mkdirSync(empty, { recursive: true });
@@ -132,7 +123,7 @@ describe('customize', () => {
     assert.ok(list.every((entry) => !entry.url.includes('{')), 'generator permalinks never list');
   });
 
-  test('#458: a PAGINATING default page materializes: addressed by its logical URL, permalink byte-identical, default suppressed', async () => {
+  test('a PAGINATING default page materializes: addressed by its logical URL, permalink byte-identical, default suppressed', async () => {
     const consumer = path.join(WEB, '.omega', 'customize-paginating');
     fs.rmSync(consumer, { recursive: true, force: true });
     fs.mkdirSync(consumer, { recursive: true });
@@ -183,7 +174,7 @@ describe('customize', () => {
     assert.deepStrictEqual(list.filter((entry) => /^\/blog(\/|$)/.test(entry.url)).map((entry) => entry.url).sort(), ['/blog', '/blog/categories', '/blog/categories/category', '/blog/index.json', '/blog/tags', '/blog/tags/tag'], 'every blog default is addressable, generators included');
   });
 
-  test('cp220: the {% composition %} guard: a body REPLACES the composition, and `append` is gone (#607)', async () => {
+  test('the {% composition %} guard: a body REPLACES the composition, and `append` is no key', async () => {
     const consumer = path.join(WEB, '.omega', 'customize-replace');
     fs.rmSync(consumer, { recursive: true, force: true });
     fs.mkdirSync(path.join(consumer, 'pages'), { recursive: true });
@@ -211,7 +202,7 @@ describe('customize', () => {
     assert.ok(appended.includes('My appended prose'), 'the body still renders: it replaced the composition');
   });
 
-  test('cp220: materialize-then-build identity, then divergence: args land, bands drop, words keep flowing', async () => {
+  test('materialize-then-build identity, then divergence: args land, bands drop, words keep flowing', async () => {
     fs.rmSync(SCRATCH, { recursive: true, force: true });
     fs.mkdirSync(SCRATCH, { recursive: true });
 
@@ -267,7 +258,7 @@ describe('customize', () => {
     }
   });
 
-  test('#954: a permalink-less consumer page owns its file-path URL', () => {
+  test('a permalink-less consumer page owns its file-path URL', () => {
     const consumer = path.join(WEB, '.omega', 'customize-path-owned');
     fs.rmSync(consumer, { recursive: true, force: true });
     fs.mkdirSync(path.join(consumer, 'pages'), { recursive: true });
@@ -279,7 +270,7 @@ describe('customize', () => {
     assert.strictEqual(plan.ownedFile, pricing);
   });
 
-  test('#954: a generator index page is addressed by its folder, no trailing slash', () => {
+  test('a generator index page is addressed by its folder, no trailing slash', () => {
     const consumer = path.join(WEB, '.omega', 'customize-index-owned');
     fs.rmSync(consumer, { recursive: true, force: true });
     fs.mkdirSync(path.join(consumer, 'pages', 'blog'), { recursive: true });

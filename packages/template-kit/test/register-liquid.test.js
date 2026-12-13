@@ -4,8 +4,7 @@
  * Proves the whole surface works through an actual engine render: filters in
  * templates, block/inline tags, context-coupled filters (liquify /
  * content_format / increment_return), the omega_* helper pack and the retired
- * Jekyll names that throw, and the collection-backed tags: the exact wiring
- * the Eleventy spike will use.
+ * Jekyll names that throw, and the collection-backed tags.
  */
 
 const assert = require('node:assert/strict');
@@ -134,7 +133,7 @@ describe('register-liquid', () => {
     assert.strictEqual(await engine.parseAndRender('{% omega_post "hello", "url" %}'), 'https://bakeoff.example.com/blog/hello');
   });
 
-  test('#830: each renamed helper renders through the engine as its Jekyll name did', async () => {
+  test('each helper with a Jekyll twin renders through the engine as Jekyll renders it', async () => {
     const engine = makeEngine({ markdown: (str) => `<p>${str.trim()}</p>` });
 
     assert.strictEqual(await engine.parseAndRender('{{ "Hello World & Friends" | omega_slugify }}'), 'hello-world-friends');
@@ -161,7 +160,7 @@ describe('register-liquid', () => {
     assert.strictEqual(await engine.parseAndRender('{{ date | omega_date_rfc822 }}', date), 'Mon, 15 Jan 2024 12:00:00 +0000');
   });
 
-  test('#830: jsonify throws naming omega_jsonify; omega_jsonify is compact, and pretty with an indent', async () => {
+  test('jsonify throws naming omega_jsonify; omega_jsonify is compact, and pretty with an indent', async () => {
     const engine = makeEngine();
     const scope = { obj: { a: 1 } };
 
@@ -170,7 +169,7 @@ describe('register-liquid', () => {
     assert.strictEqual(await engine.parseAndRender('{{ obj | omega_jsonify: 2 }}', scope), '{\n  "a": 1\n}');
   });
 
-  test('#830: every retired Jekyll name throws through the engine, naming its successor and the migrate fix', async () => {
+  test('every retired Jekyll name throws through the engine, naming its successor and the migrate fix', async () => {
     const engine = makeEngine({ markdown: (str) => str });
     const retired = Object.entries(COMPAT_REPLACEMENTS);
 

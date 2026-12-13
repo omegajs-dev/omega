@@ -1,5 +1,5 @@
 /**
- * The ONE expiry reader (#892), against REAL openssl material: a self-signed
+ * The ONE expiry reader, against REAL openssl material: a self-signed
  * DER `.cer` with a known lifetime, the `.p12` exported from it with a password,
  * and an already-expired cert. Nothing here is mocked, because a mocked expiry
  * proves nothing about the parse that the manager walk and the desktop's

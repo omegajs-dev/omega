@@ -12,9 +12,11 @@ const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
+const { addressInUsePort } = require('../../dist/cli/commands/emulator-lost-port.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
+const { readProcessRow } = require('../../dist/vendor/devkit/process-tree.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, happensWithin, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, withEnv, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { portEnvNow } = require('../runner/_backend-target.js');
 const frameworkPackage = require('../../package.json');
 
@@ -202,6 +204,17 @@ async function withBumpedBoot(project, fn) {
   }
 }
 
+// A firebase whose first boot dies as one does when Firestore itself loses its port (exit 1, no port named), once
+// `lost` exists beside it; its next boot comes up.
+const LOSING_FIREBASE = `#!/bin/sh
+here=$(dirname "$0")
+if [ -e "$here/booted" ]; then echo 'All emulators ready!'; exec sleep 60; fi
+: > "$here/booted"
+while [ ! -e "$here/lost" ]; do sleep 0.05; done
+echo 'firestore: Fatal error occurred: Firestore Emulator has exited with code: 1, stopping all running emulators'
+exit 1
+`;
+
 /** The boot's rejection, or null when it came up. */
 async function bootFailure(command) {
   try {
@@ -334,6 +347,31 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     });
   });
 
+  test('a-boot-that-names-no-port-is-retried-when-a-stranger-holds-one-of-its-ports', async (t) => {
+    const project = await makeProject();
+    const bin = mkTmp('omega-retry-bin-');
+    jetpack.file(path.join(bin, 'firebase'), { content: LOSING_FIREBASE, mode: '755' });
+
+    await withEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }, () => withBumpedBoot(project, async ({ command, lines }) => {
+      const boot = command.startEmulators({ https: false });
+      boot.catch(() => {});
+      await t.waitFor(() => assert.ok(jetpack.exists(path.join(bin, 'booted')), lines.join('\n')), { timeout: SPAWN_TIMEOUT });
+      const lost = publishedPorts(project.projectDir).firestore;
+      const stranger = await listen(lost);
+      t.after(() => release([stranger]));
+      jetpack.write(path.join(bin, 'lost'), '');
+
+      const stack = await boot;
+      try {
+        assert.strictEqual(lines.filter((line) => line.includes(REALLOCATING)).length, 1, 'one reallocation, then the stack came up');
+        assert.notStrictEqual(stack.emulatorPorts.firestore, lost, 'the stack that came up is off the lost port');
+        assert.strictEqual(stranger.listening, true, 'the stranger was left alone');
+      } finally {
+        await stack.shutdown();
+      }
+    }));
+  });
+
   test('a-close-from-an-attempt-no-longer-in-charge-leaves-the-published-files-alone', async () => {
     // The real close handler of a real stack, read after a newer attempt took the token: a late close from a
     // dead first attempt must not unpublish the stack that is actually up, nor delete the config it runs on.
@@ -356,12 +394,12 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     const output = `${warning}\nError: Could not start Database Emulator, port taken.\n`;
     const nodeWording = '⚠  emulators: Error: listen EADDRINUSE: address already in use 127.0.0.1:9099';
 
-    assert.strictEqual(EmulatorCommand.addressInUsePort(warning, [9099, 9001]), 9001, 'the warning names an allocated port');
-    assert.strictEqual(EmulatorCommand.addressInUsePort(output, [9099, 9001]), 9001, 'the whole exit reads as that same port');
-    assert.strictEqual(EmulatorCommand.addressInUsePort(output, [9099, 9002]), null, 'a port this run never allocated is no bump');
-    assert.strictEqual(EmulatorCommand.addressInUsePort(nodeWording, [9099, 9001]), 9099, "node's own bind failure reads the same");
-    assert.strictEqual(EmulatorCommand.addressInUsePort('Error: listen EADDRINUSE: address already in use :::9099', [9099]), 9099, 'in its IPv6 form too');
-    assert.strictEqual(EmulatorCommand.addressInUsePort(nodeWording, [9001]), null, 'and names no bump for a port this run never asked for');
+    assert.strictEqual(addressInUsePort(warning, [9099, 9001]), 9001, 'the warning names an allocated port');
+    assert.strictEqual(addressInUsePort(output, [9099, 9001]), 9001, 'the whole exit reads as that same port');
+    assert.strictEqual(addressInUsePort(output, [9099, 9002]), null, 'a port this run never allocated is no bump');
+    assert.strictEqual(addressInUsePort(nodeWording, [9099, 9001]), 9099, "node's own bind failure reads the same");
+    assert.strictEqual(addressInUsePort('Error: listen EADDRINUSE: address already in use :::9099', [9099]), 9099, 'in its IPv6 form too');
+    assert.strictEqual(addressInUsePort(nodeWording, [9001]), null, 'and names no bump for a port this run never asked for');
   });
 
   test('every-window-port-sits-below-the-short-lived-range-and-off-the-classic-ports', () => {
@@ -389,14 +427,14 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
     // Only ever the survivor this case started, and only while its live row is still that survivor.
     t.after(() => {
       const survivorPid = Number(jetpack.read(stateFile));
-      if (survivorPid && EmulatorCommand.readProcessInfo(survivorPid)?.command.includes(survivorPath)) process.kill(survivorPid, 'SIGKILL');
+      if (survivorPid && readProcessRow(survivorPid)?.command.includes(survivorPath)) process.kill(survivorPid, 'SIGKILL');
     });
 
     const port = await freeHighPort();
     const launcher = spawn(process.execPath, ['-e', LAUNCHER_SOURCE, survivorPath, '--project_id', projectId, String(port), stateFile], { stdio: 'ignore' });
 
     await new Promise((resolve) => launcher.once('exit', resolve));
-    await t.waitFor(() => assert.ok(jetpack.exists(stateFile), 'the survivor is listening'), { timeout: SPAWN_DEADLINE, interval: 20 });
+    await t.waitFor(() => assert.ok(jetpack.exists(stateFile), 'the survivor is listening'), { timeout: SPAWN_TIMEOUT, interval: 20 });
     const pid = Number(jetpack.read(stateFile));
 
     jetpack.write(command.getTempPath('emulator-pids.json'), {
@@ -411,7 +449,7 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
 
     assert.ok(jetpack.exists(`${stateFile}.sigterm`), 'the survivor got SIGTERM first, and stayed');
     assert.match(lines.join('\n'), /Reaped 1 recorded process left by a previous run \(1 needed SIGKILL\)/, 'so the reap escalated');
-    assert.strictEqual(EmulatorCommand.readProcessInfo(pid), null, 'and the pid is gone');
+    assert.strictEqual(readProcessRow(pid), null, 'and the pid is gone');
     const portFree = await isPortFree(port);
     assert.ok(portFree, 'its port reads free');
     assert.ok(!lines.join('\n').includes('still closing'), 'and was never reported as held');

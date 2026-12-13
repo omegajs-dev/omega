@@ -1,20 +1,14 @@
 /**
  * /payment/confirmation — the page must not call a purchase successful until
- * the purchase actually EXISTS ([#232](https://github.com/Omega-JS-Stack/omega/issues/232)).
+ * the purchase actually EXISTS.
  *
- * The bug this pins: entitlement is granted by the payment WEBHOOK, which lands
- * after the provider has already redirected the browser here. The page read
- * the redirect's own URL params and rendered "You're in" off them — so a
- * checkout with no webhook delivery (local dev), and a checkout the backend
- * DECLINED (Ian's QA repro: `checkout-declined` fired, the account was
- * suspended, no entitlement) both showed success while the account never
- * changed.
+ * Entitlement is granted by the payment WEBHOOK, which lands after the provider has
+ * redirected the browser here. The redirect's own URL params prove nothing: a
+ * checkout with no webhook delivery (local dev) and one the backend DECLINED carry
+ * the same params while the account never changes.
  *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL files through esbuild —
- * the convention checkout-discount.test.js sets — with the client stubbed. The
- * poll's I/O seams (the account read, the sleep, the clock) are injected, so
- * the loop runs for real here at full speed rather than being simulated.
+ * The REAL files run through esbuild with the client stubbed. The poll's I/O seams
+ * (the account read, the sleep, the clock) are injected, so the loop runs at full speed.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -175,7 +169,7 @@ async function runPoll(modules, answers, state = SUBSCRIPTION) {
 }
 
 describe('confirmation-verify', () => {
-  test('#232: the page waits for the webhook rather than trusting the redirect', async () => {
+  test('the page waits for the webhook rather than trusting the redirect', async () => {
     const modules = await loadModules();
 
     // The account is still basic for the first two reads (the webhook is in
@@ -186,7 +180,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(reads.length, 3, 'and it kept asking until then, rather than answering off the redirect');
   });
 
-  test('#232: a webhook that never lands times out instead of claiming success', async () => {
+  test('a webhook that never lands times out instead of claiming success', async () => {
     const modules = await loadModules();
 
     // Local dev with no webhook delivery: the shape a local brand meets.
@@ -196,17 +190,17 @@ describe('confirmation-verify', () => {
     assert.ok(clock >= 10000, 'the whole budget was spent asking before giving up');
   });
 
-  test('#232: a DECLINED checkout never renders success', async () => {
+  test('a DECLINED checkout never renders success', async () => {
     const modules = await loadModules();
 
-    // The live repro: the backend declined, `checkout-declined` suspended the
-    // account, and the test provider still returned the normal confirmation URL.
+    // The backend declines, `checkout-declined` suspends the account, and the test
+    // provider still returns the normal confirmation URL.
     const { outcome } = await runPoll(modules, [SUSPENDED]);
 
     assert.strictEqual(outcome, 'timeout', 'a suspended account is not a completed purchase');
   });
 
-  test('#232: a read that fails is not a NO: the poll keeps asking', async () => {
+  test('a read that fails is not a NO: the poll keeps asking', async () => {
     const modules = await loadModules();
 
     // A network blip mid-poll must not fabricate a verdict in either direction.
@@ -216,7 +210,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(reads.length, 3, 'both failures were retried');
   });
 
-  test('#232: the purchase must be the plan that was bought, not merely any plan', async () => {
+  test('the purchase must be the plan that was bought, not merely any plan', async () => {
     const modules = await loadModules();
 
     // A user who already held `premium` buying `pro` must not be confirmed by the
@@ -226,7 +220,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(outcome, 'timeout', 'the wrong plan is not this purchase landing');
   });
 
-  test('#232: a one-time purchase has no account state to wait for', async () => {
+  test('a one-time purchase has no account state to wait for', async () => {
     const modules = await loadModules();
 
     // A one-time buy arrives as `frequency=once` and writes nothing to the
@@ -239,7 +233,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(modules.isVerifiable({ frequency: 'annually' }), true, 'a real cadence is');
   });
 
-  test('#668: the product TYPE outranks the cadence: a one-time buy never polls', async () => {
+  test('the product TYPE outranks the cadence: a one-time buy never polls', async () => {
     const modules = await loadModules();
 
     // A redirect saying `type=one-time, frequency=annually` must not poll for a
@@ -258,7 +252,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(modules.isVerifiable({ frequency: 'annually' }), true, 'and so does a redirect with no type on it');
   });
 
-  test('#232: the receipt renders processing, then success, never success first', async () => {
+  test('the receipt renders processing, then success, never success first', async () => {
     const modules = await loadModules();
 
     modules.state.productId = 'premium';
@@ -281,7 +275,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(timedOut.verification.confirmed, false, 'and is never success');
   });
 
-  test('#232: the built page gates its success chrome and offers support on timeout', async () => {
+  test('the built page gates its success chrome and offers support on timeout', async () => {
     // The state module can only refuse to say "confirmed": the PAGE is what
     // renders it, so the gating has to survive into the built markup.
     const page = await confirmationPage();
@@ -323,7 +317,7 @@ describe('confirmation-verify', () => {
     }
   });
 
-  test('#232: purchaseLanded reads the account, not the URL', async () => {
+  test('purchaseLanded reads the account, not the URL', async () => {
     const modules = await loadModules();
 
     assert.strictEqual(modules.purchaseLanded(asUser(PREMIUM), 'premium'), true, 'the bought plan, active');
@@ -332,7 +326,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(modules.purchaseLanded(null, 'premium'), false, 'no account doc at all');
   });
 
-  test('#232: no account doc is never answered by the plan the shopper walked in with', async () => {
+  test('no account doc is never answered by the plan the shopper walked in with', async () => {
     // A signed-out read hands the page `null`. Answering it from the signed-in
     // User would confirm the purchase off the plan the shopper walked in with:
     // the receipt would congratulate a returning premium subscriber on a
@@ -353,7 +347,7 @@ describe('confirmation-verify', () => {
    * details are part of the ANSWER, so they wait for it and arrive with the
    * celebration, in one reveal, never off the redirect the instant it loads.
    */
-  test('#232 QA: the order details wait for the answer: the processing moment is alone on the page', async () => {
+  test('the order details wait for the answer: the processing moment is alone on the page', async () => {
     const page = await confirmationPage();
 
     // The receipt panel is gated on the processing moment, and starts hidden so
@@ -376,7 +370,7 @@ describe('confirmation-verify', () => {
     assert.match(stepsTag, /\bhidden\b/, 'and starts hidden');
   });
 
-  test('#232 QA: the details and the celebration are the same reveal', async () => {
+  test('the details and the celebration are the same reveal', async () => {
     // The webhook has already landed by the time the browser asks, so the poll
     // answers on its first read: the flip is what this pins, not the waiting.
     const { events, listens } = await runPage({
@@ -398,7 +392,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(listens, 1, 'and the page waited for auth before asking the account');
   });
 
-  test('#232 QA: a one-time purchase renders immediately: there is nothing to wait for', async () => {
+  test('a one-time purchase renders immediately: there is nothing to wait for', async () => {
     const modules = await loadModules();
 
     assert.strictEqual(modules.initialStatus({ frequency: 'once' }), 'confirmed', 'a purchase with no poll opens answered');
@@ -417,7 +411,7 @@ describe('confirmation-verify', () => {
     assert.strictEqual(reads, 0, 'and no account is read');
   });
 
-  test('#232 QA: the timeout keeps the order reference but nothing celebratory', async () => {
+  test('the timeout keeps the order reference but nothing celebratory', async () => {
     // A timeout SHOWS the receipt. The customer is being pointed at support, and
     // the order number is what support asks for: a reference, not a claim that
     // the payment went through.
@@ -449,7 +443,7 @@ describe('confirmation-verify', () => {
    * the reduced-motion visitor gets that indicator held still beside copy that
    * says what is happening (docs/shared/theming.md).
    */
-  test('#232 QA: the processing moment carries a live waiting indicator, not static text', async () => {
+  test('the processing moment carries a live waiting indicator, not static text', async () => {
     const page = await confirmationPage();
 
     // Bounded by the next moment: only the block that WAITS is under test.
@@ -467,7 +461,7 @@ describe('confirmation-verify', () => {
     assert.match(processingBlock, /Confirming your/, 'the headline says what is being waited on');
   });
 
-  test('#232 QA: the confirmation spinner parks under reduced motion, leaving a labeled still state', () => {
+  test('the confirmation spinner parks under reduced motion, leaving a labeled still state', () => {
     // Vendored Bootstrap only SLOWS its spinner for reduced motion
     // (themes/bootstrap/scss/_spinners.scss keeps upstream's behavior), so the
     // page that uses it owns the park: the ruling is a static state, not a
@@ -480,7 +474,7 @@ describe('confirmation-verify', () => {
     assert.match(reduced, /animation: none/, "and the park stops the loop outright, rather than slowing it");
   });
 
-  test('#668: a one-time redirect renders its receipt without a single account read', async () => {
+  test('a one-time redirect renders its receipt without a single account read', async () => {
     // End to end through the REAL page, from the URL the intent route now builds.
     const { events, listens, reads } = await runPage({
       search: '?orderId=ORD-668&productId=launch-kit&productName=Starter%20Library&amount=49.99&currency=USD&type=one-time&frequency=annually&paymentMethod=stripe&trial=false',

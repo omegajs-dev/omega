@@ -1,6 +1,6 @@
 /**
- * Unit tests for the features contract
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)) — the shared
+ * Unit tests for the features contract:
+ * the shared
  * derivation the backend's gate and the browser's account page BOTH read, so
  * the number that refuses a request and the number a usage card draws can never
  * be two different numbers.
@@ -146,7 +146,7 @@ describe('features', () => {
     assert.deepStrictEqual(rows.map((row) => row.id), ['saves', 'exports', 'support']);
   });
 
-  test('#833: nextReset names the UTC boundary each counter resets at', () => {
+  test('nextReset names the UTC boundary each counter resets at', () => {
     const now = new Date('2026-10-19T03:00:00.000Z');
 
     assert.strictEqual(nextReset('day', now) instanceof Date, true, 'a Date, for the page to format locally');

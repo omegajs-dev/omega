@@ -1,16 +1,9 @@
 /**
- * #472 — the about page's stats band head. The layout bridged only
- * `resolved.stats.items` into the fact rail, so a band's own words
- * (superheadline / headline / subheadline — the legacy "By the numbers" head)
- * were authored and silently dropped. The rail now takes a `facts_head` arg:
- * authored words render above it, an unauthored rail is the bare grid it has
- * always been. Pinned at the section seam (the arg contract) and over the real
- * about page (the layout bridge, plus a consumer nulling the head out).
- *
- * #516 — the head took every word but one: `headline_accent` was dropped on
- * the way into the cluster, so a legacy "Measuring our IMPACT" rendered as
- * "Measuring our". The facts head now passes the accent through like every
- * other head composition.
+ * The about page's stats band head. The fact rail takes the band's own words
+ * (superheadline, headline, headline_accent, subheadline) as a `facts_head` arg:
+ * authored words render above it, and an unauthored rail is the bare grid.
+ * Pinned at the section seam (the arg contract) and over the real about page
+ * (the layout bridge, plus a consumer nulling the head out).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -62,7 +55,7 @@ function makeConsumer(sidecar) {
 }
 
 describe('about-stats-head', () => {
-  test('#472: an authored facts_head renders the band head above the rail', async () => {
+  test('an authored facts_head renders the band head above the rail', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/hero" %}\n${FACTS}`
@@ -90,7 +83,7 @@ describe('about-stats-head', () => {
     assert.deepStrictEqual(warnings, [], 'facts_head is a declared arg: no unknown-arg warning');
   });
 
-  test('#472: no facts_head: the bare rail, exactly as before', async () => {
+  test('no facts_head: the bare rail', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(`{% section "about/hero" %}\n${FACTS}{% endsection %}`, SITE);
 
@@ -104,7 +97,7 @@ describe('about-stats-head', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#472: the about layout bridges the stats head: the packaged page renders it', async () => {
+  test('the about layout bridges the stats head: the packaged page renders it', async () => {
     const pages = await buildSite(BARE, bareData, { environment: 'development' }, 'about-stats-head');
     const html = pages.get('/about');
     assert.ok(html, 'the packaged about page built');
@@ -120,7 +113,7 @@ describe('about-stats-head', () => {
     assert.ok(html.includes('Happy customers'), 'the fact rail is untouched');
   });
 
-  test('#516: the facts head renders its headline_accent, like every other head', async () => {
+  test('the facts head renders its headline_accent, like every other head', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/hero" %}\n${FACTS}`
@@ -136,7 +129,7 @@ describe('about-stats-head', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#516: a head with no accent renders no empty em', async () => {
+  test('a head with no accent renders no empty em', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/hero" %}\n${FACTS}facts_head:\n  headline: "By the numbers"\n{% endsection %}`,
@@ -147,7 +140,7 @@ describe('about-stats-head', () => {
     assert.ok(!/<em>\s*<\/em>/.test(html), 'and nothing empty tags along');
   });
 
-  test('#516: the about page bridges the accent from the page\'s own stats head', async () => {
+  test('the about page bridges the accent from the page\'s own stats head', async () => {
     const { tmp, consumerDir } = makeConsumer({
       stats: { headline: 'Measuring our', headline_accent: 'impact' },
     });
@@ -163,7 +156,7 @@ describe('about-stats-head', () => {
     }
   });
 
-  test('#472: a consumer nulling the head keeps the rail bare', async () => {
+  test('a consumer nulling the head keeps the rail bare', async () => {
     const { tmp, consumerDir } = makeConsumer({
       stats: { superheadline: null, headline: null, subheadline: null },
     });

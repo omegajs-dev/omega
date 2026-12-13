@@ -36,7 +36,7 @@ const quiet = { log: () => {}, warn: () => {}, error: () => {} };
 
 // The consumer's config/omega.json5 is hand-edited: comments, blank lines and
 // the trailing newline are theirs, so the merge writes only the differing keys
-// through the comment-preserving editor instead of re-stringifying the file (#928).
+// through the comment-preserving editor instead of re-stringifying the file.
 const COMMENTED_CONSUMER = [
   '// Consumer notes: hand edited, keep these comments.',
   '{',
@@ -215,7 +215,7 @@ describe('defaults-engine', () => {
     assert.match(env, /NEW_KEY=""/);
     assert.match(env, /CUSTOM="kept"/);
 
-    // The framework block is fully managed (#926): a line the new block no longer
+    // The framework block is fully managed: a line the new block no longer
     // carries leaves the consumer instead of moving under the Custom marker.
     const gitignore = jetpack.read(path.join(outputDir, '.gitignore'));
     assert.doesNotMatch(gitignore, /^config\/certs\/$/m);
@@ -251,7 +251,7 @@ describe('defaults-engine', () => {
     assert.deepStrictEqual(merged.consumerOnly, { nested: 1 });
 
     // A key the framework no longer declares whose value is the `default` sentinel
-    // is the framework's own unset marker, so it drops at every level (#926); a key
+    // is the framework's own unset marker, so it drops at every level; a key
     // holding a real value is the consumer's and stays.
     assert.strictEqual('retiredSentinel' in merged, false);
     assert.strictEqual('retiredSentinel' in merged.theme, false);
@@ -477,8 +477,8 @@ describe('defaults-engine', () => {
   });
 
   test('retire rule: a PRIOR-GENERATION marker file is swept even when the current template dropped the markers', () => {
-    // #101: CLAUDE.md became the one-line `@AGENTS.md` pointer, so the rendered
-    // template carries no markers — the legacy generated file must still be
+    // CLAUDE.md is the one-line `@AGENTS.md` pointer, so the rendered template
+    // carries no markers: a brand's earlier generated file must still be
     // recognized as the framework's own and retired, not kept as consumer content.
     const { defaultsDir, outputDir } = stage({
       'CLAUDE.md': '@AGENTS.md\n',
@@ -518,9 +518,9 @@ describe('defaults-engine', () => {
   });
 
   test('overwrite:false heals a PRIOR-GENERATION marker file to the marker-less template', () => {
-    // #101 twin gap: on the standalone upgrade path the retire rule never runs —
-    // the legacy content-bearing CLAUDE.md sat under `overwrite: false` and
-    // survived beside the new AGENTS.md. The framework owns it: heal it.
+    // On the standalone upgrade path the retire rule never runs, so a legacy
+    // content-bearing CLAUDE.md under `overwrite: false` would survive beside the
+    // new AGENTS.md. The framework owns it: heal it.
     const { defaultsDir, outputDir } = stage({
       'CLAUDE.md': '@AGENTS.md\n',
     }, {

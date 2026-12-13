@@ -17,7 +17,7 @@ const BRAND = { brand: { description: 'A demo extension for the OMEGA stack.' } 
 describe('AMO listing metadata: the license map, the summary cap, the category slugs', () => {
   const step = steps();
 
-  test('an absent or UNLICENSED license maps to AMO all-rights-reserved (#884)', step(async () => {
+  test('an absent or UNLICENSED license maps to AMO all-rights-reserved', step(async () => {
     assert.strictEqual(amoLicense(undefined), 'all-rights-reserved');
     assert.strictEqual(amoLicense(''), 'all-rights-reserved');
     // npm's own word for closed-source commercial code, which is what every
@@ -25,7 +25,7 @@ describe('AMO listing metadata: the license map, the summary cap, the category s
     assert.strictEqual(amoLicense('UNLICENSED'), 'all-rights-reserved');
   }));
 
-  test('an SPDX id AMO accepts passes through, and anything else names the list (#884)', step(async () => {
+  test('an SPDX id AMO accepts passes through, and anything else names the list', step(async () => {
     for (const id of AMO_LICENSES) {
       assert.strictEqual(amoLicense(id), id);
     }
@@ -37,7 +37,7 @@ describe('AMO listing metadata: the license map, the summary cap, the category s
     assert.throws(() => amoLicense('GPL-3.0'), { message: /GPL-3\.0-only/ });
   }));
 
-  test('the metadata carries summary, categories and version.license (#884)', step(async () => {
+  test('the metadata carries summary, categories and version.license', step(async () => {
     const metadata = amoMetadata({ config: { ...BRAND, categories: ['privacy-security'] }, license: 'MIT' });
 
     assert.deepStrictEqual(metadata, {
@@ -47,14 +47,14 @@ describe('AMO listing metadata: the license map, the summary cap, the category s
     });
   }));
 
-  test('a config that declares no categories gets the schema default (#884)', step(async () => {
+  test('a config that declares no categories gets the schema default', step(async () => {
     const metadata = amoMetadata({ config: BRAND });
 
     assert.deepStrictEqual(metadata.categories, ['alerts-updates']);
     assert.strictEqual(metadata.version.license, 'all-rights-reserved');
   }));
 
-  test('a summary past AMO\'s cap is cut, with a warning (#884)', step(async () => {
+  test('a summary past AMO\'s cap is cut, with a warning', step(async () => {
     const warnings = [];
     const long = `${'x'.repeat(AMO_SUMMARY_MAX)} and then some more.`;
     const metadata = amoMetadata({ config: { brand: { description: long } }, warn: (line) => warnings.push(line) });
@@ -69,7 +69,7 @@ describe('AMO listing metadata: the license map, the summary cap, the category s
     assert.strictEqual(quiet.length, 0);
   }));
 
-  test('a slug AMO does not know fails here, not at the store (#884)', step(async () => {
+  test('a slug AMO does not know fails here, not at the store', step(async () => {
     assert.throws(() => amoMetadata({ config: { ...BRAND, categories: ['productivity'] } }), { message: /productivity/ });
     assert.throws(() => amoMetadata({ config: { ...BRAND, categories: ['productivity'] } }), { message: /alerts-updates/ });
 
@@ -77,7 +77,7 @@ describe('AMO listing metadata: the license map, the summary cap, the category s
     assert.deepStrictEqual(amoMetadata({ config: { ...BRAND, categories: AMO_CATEGORIES } }).categories, AMO_CATEGORIES);
   }));
 
-  test('a brand with no description refuses instead of submitting an empty listing (#884)', step(async () => {
+  test('a brand with no description refuses instead of submitting an empty listing', step(async () => {
     assert.throws(() => amoMetadata({ config: {} }), { message: /brand\.description/ });
   }));
 });

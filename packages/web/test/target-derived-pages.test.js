@@ -1,8 +1,8 @@
 /**
- * /download and /extension populate from the config `targets` alone (#44 item
- * 26): no hand-supplied `download`/`extension` page map, no hand-written links.
+ * /download and /extension populate from the config `targets` alone: no
+ * hand-supplied `download`/`extension` page map, no hand-written links.
  * The derivation itself is unit-pinned in @omega.js/config (site-global.test.js);
- * these are the RENDER assertions — target present vs absent, on the pages.
+ * these are the RENDER assertions: target present vs absent, on the pages.
  */
 const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
@@ -31,7 +31,7 @@ const withTargets = {
 const RELEASES = 'https://github.com/mini-org/mini-releases/releases/latest';
 
 describe('target-derived-pages', () => {
-  test('#26: declared targets fill the download page: every desktop card gets its link', async () => {
+  test('declared targets fill the download page: every desktop card gets its link', async () => {
     const pages = await buildWith(withTargets, {}, 'targets-download');
     const download = pages.get('/download');
     assert.ok(download, 'download page built');
@@ -61,7 +61,7 @@ describe('target-derived-pages', () => {
     assert.strictEqual(linux.find('[data-bs-toggle="dropdown"]').length, 0, 'and shows no arrow half');
   });
 
-  test('#26: no desktop target → no download links, and nothing invented', async () => {
+  test('no desktop target → no download links, and nothing invented', async () => {
     const pages = await buildWith(miniData, {}, 'targets-download-absent');
     const download = pages.get('/download');
 
@@ -70,7 +70,7 @@ describe('target-derived-pages', () => {
     assert.ok(!download.includes('data-download="true"'), 'no download button anywhere on the page');
   });
 
-  test('#26: extension listings fill the store buttons; unlisted browsers stay Coming soon', async () => {
+  test('extension listings fill the store buttons; unlisted browsers stay Coming soon', async () => {
     const pages = await buildWith(withTargets, {}, 'targets-extension');
     const extension = pages.get('/extension');
     assert.ok(extension, 'extension page built');
@@ -81,7 +81,7 @@ describe('target-derived-pages', () => {
     assert.strictEqual((extension.match(/Coming soon/g) || []).length, 4, 'edge, opera, safari, and brave keep the designed empty state');
   });
 
-  test('#26: no extension target → every browser card is the empty state', async () => {
+  test('no extension target → every browser card is the empty state', async () => {
     const pages = await buildWith(miniData, {}, 'targets-extension-absent');
     const extension = pages.get('/extension');
 

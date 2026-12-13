@@ -1,14 +1,12 @@
 /**
- * Legacy-prefix guard (#44): the retired manager prefixes stay retired.
+ * Legacy-prefix guard: no shipped surface spells a legacy manager's prefix.
  *
- * The `uj_*` filters/tags, the `site.uj.*` globals, the `uj-*` classes and the
- * `__UJM_*` window flags were renamed to their `omega` spellings in one sweep
- * with no aliases, so a single re-introduced `uj_icon` (copy-pasted from a
- * legacy repo or an old brand) renders nothing and fails silently at build.
- * This walks the SHIPPED surfaces (core, defaults, themes, runtime, and dist,
- * which carries the template kit web registers) and fails on the first sighting.
- * Prose naming the legacy managers is history, not API: only the prefixed
- * identifiers below are banned.
+ * The `omega` spellings have no `uj_*`, `site.uj.*`, `uj-*` or `__UJM_*` alias,
+ * so a single `uj_icon` (copy-pasted from a legacy repo) renders nothing and
+ * fails silently at build. This walks the SHIPPED surfaces (core, defaults,
+ * themes, runtime, and dist, which carries the template kit web registers) and
+ * fails on the first sighting. Prose may name the legacy managers: only the
+ * prefixed identifiers below are banned.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,7 +16,7 @@ const { describe, test } = require('@omega.js/web/test');
 const { WEB } = require('./lib/web-target.js');
 const { COMPAT_REPLACEMENTS } = require('../dist/vendor/template-kit/jekyll-compat.js');
 
-// The retired spellings, each with the name that replaced it.
+// The legacy spellings, each with omega's own.
 const RETIRED = [
   [/\buj_[a-z]/, 'omega_*'],
   [/\bsite\.uj\b/, 'site.omega'],
@@ -30,17 +28,17 @@ const RETIRED = [
 
 const SURFACES = ['core', 'defaults', 'runtime', 'dist', 'themes'];
 
-// The Jekyll-era filters retired behind omega_* names; each old name throws at
-// render, so a shipped template still calling one breaks every consumer build.
+// Each Jekyll filter name throws at render, naming its omega_* twin, so a shipped
+// template calling one breaks every consumer build.
 const JEKYLL_FILTERS = Object.keys(COMPAT_REPLACEMENTS);
 const JEKYLL_FILTER_CALL = new RegExp(`\\|\\s*(${JEKYLL_FILTERS.join('|')})\\b`);
 const TEMPLATE_SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
 
-// The ONE file that must still spell the retired names: `omega migrate`'s
+// The ONE file that must spell the legacy names: `omega migrate`'s
 // codemod reads them out of a legacy consumer and writes the omega spellings.
 const EXEMPT = path.join(WEB, 'dist', 'migrate', 'rules.js');
 
-// Vendored third-party trees carry their own vocabulary and never see the sweep.
+// Vendored third-party trees carry their own vocabulary.
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);
 const SCAN_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.json5', '.html', '.md', '.scss', '.css', '.txt', '.yml']);
 
@@ -58,7 +56,7 @@ function walk(dir) {
 }
 
 describe('legacy-prefixes', () => {
-  test('#44: no retired legacy prefix survives on a shipped surface', () => {
+  test('no legacy prefix sits on a shipped surface', () => {
     const sightings = [];
 
     for (const surface of SURFACES) {
@@ -77,7 +75,7 @@ describe('legacy-prefixes', () => {
     assert.deepStrictEqual(sightings, [], `retired prefixes are back:\n${sightings.join('\n')}`);
   });
 
-  test('#830: no retired Jekyll filter name survives on a shipped template surface', () => {
+  test('no Jekyll filter name sits on a shipped template surface', () => {
     const sightings = [];
 
     for (const surface of TEMPLATE_SURFACES) {

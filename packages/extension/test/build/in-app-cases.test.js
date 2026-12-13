@@ -3,27 +3,51 @@
  * the background, view and boot-with-view drivers each carry their cases'
  * events to the kit by name, a Node check fails with Node's message, a value
  * that is not plain JSON fails naming its path, and an app that ends early fails
- * every case it had not reported. The fixtures sit in `_in-app/`.
+ * every case it had not reported. The fixtures sit in `_in-app/`; beside them run
+ * an `.mjs` and a `.cjs` suite per harness layer, written here.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, marked, fileBlock, VERB_DEADLINE,
+  describe, test, before, marked, fileBlock, VERB_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { extensionTarget, runVerb } = require('./_extension-target.js');
 
 const FIXTURES = path.join(__dirname, '_in-app');
 const NAMES = fs.readdirSync(FIXTURES).filter((name) => name.endsWith('.test.js'));
 
+// How a suite of each module form takes assert and the door.
+const LOADS = {
+  mjs: 'import assert from \'node:assert/strict\';\nimport { inApp } from \'@omega.js/extension/test\';',
+  cjs: 'const assert = require(\'node:assert/strict\');\nconst { inApp } = require(\'@omega.js/extension/test\');',
+};
+// One suite per module form and harness layer: its file, its one case's name and its text.
+const FORMS = ['background', 'view'].flatMap((layer) => Object.entries(LOADS).map(([ext, loads]) => {
+  const name = `${layer} runs from a .${ext} suite`;
+  return {
+    file: `${layer}-form.test.${ext}`,
+    name,
+    source: `${loads}
+
+inApp('${layer}', ({ test }) => {
+  test('${name}', () => chrome.runtime.id, (id) => assert.match(id, /^[a-z]{32}$/));
+});
+`,
+  };
+}));
+
 describe('in-app files on an extension target', () => {
   let run = null;
 
   before(async () => {
-    const files = Object.fromEntries(NAMES.map((name) => [`test/${name}`, fs.readFileSync(path.join(FIXTURES, name), 'utf8')]));
+    const files = Object.fromEntries([
+      ...NAMES.map((name) => [`test/${name}`, fs.readFileSync(path.join(FIXTURES, name), 'utf8')]),
+      ...FORMS.map(({ file, source }) => [`test/${file}`, source]),
+    ]);
     const dir = extensionTarget(files, { built: true });
-    run = await runVerb(dir, NAMES, { deadline: VERB_DEADLINE });
-  }, { timeout: VERB_DEADLINE });
+    run = await runVerb(dir, Object.keys(files), { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_TIMEOUT });
 
   // The block the kit printed for one fixture, from a run that ended on its own.
   const block = (name) => {
@@ -42,6 +66,12 @@ describe('in-app files on an extension target', () => {
   test('a boot case naming a view shows in the kit output by its name', () => {
     assert.ok(marked(block('boot-view.test.js'), '✓', 'boot hands page as the window of the built popup view'), run.output);
   });
+
+  for (const { file, name } of FORMS) {
+    test(`${file} lists its case, runs it in Chrome and checks its value in Node`, () => {
+      assert.ok(marked(block(file), '✓', name), run.output);
+    });
+  }
 
   test('a failing Node check fails its case with Node\'s assertion message and diff', () => {
     const text = block('background.test.js');

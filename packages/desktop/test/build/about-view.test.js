@@ -52,7 +52,7 @@ function aboutWorld(parent) {
     // A self-test run points the boot at the bundled fixture; this world boots its own project
     world.restoreEnv = applyEnv({ OMEGA_HOME: home, OMEGA_TEST_BOOT_PROJECT: undefined });
     await copyDefaults(projectRoot, { log() {}, warn() {}, error() {} });
-    const { boot, done } = bootFacts(projectRoot);
+    const { boot, done } = await bootFacts(projectRoot);
     world.done = done;
     world.restoreFacts = applyEnv({ [RUN_FACTS_ENV]: writeRunFacts(world.root, { projectRoot, boot }) });
   });

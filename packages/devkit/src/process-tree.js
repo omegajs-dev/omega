@@ -1,20 +1,20 @@
 /**
- * The one reader of the process table, the one walk from a pid to everything
+ * The one reader of the process table and of one process, the one walk from a pid to everything
  * under it, and the ask (SIGTERM), grace and force (SIGKILL) the test runner
  * and the backend emulator end pids with. The table is read once, while the
  * tree is still linked: an orphan is handed to PID 1, and the walk loses it.
  *
- * A failed read answers with no rows, never a partial table: what cannot be
- * seen is never signalled. Windows has no `ps`, so there the table is empty.
+ * A failed read throws, never an empty or partial table: no rows would read as
+ * no processes. Windows has no `ps`, so there the table is empty.
  *
  * Stdlib-only on purpose: a vendored module must not push a dependency onto
  * its hosts.
  */
 
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
-// One snapshot of every process on the machine, in the four fields a caller needs.
-const PROCESS_TABLE_COMMAND = 'ps -A -o pid=,ppid=,uid=,command=';
+// The four fields of a process a caller needs.
+const PROCESS_FIELDS = 'pid=,ppid=,uid=,command=';
 
 // A busy machine prints a few hundred KB of table, and a command line can be
 // long; the default 1MB buffer is a limit this must never bump into.
@@ -36,35 +36,81 @@ const POLL_INTERVAL_MS = 100;
 function parseProcessTable(text) {
   return String(text || '')
     .split('\n')
-    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line))
-    .filter((match) => !!match)
-    .map((match) => ({
-      pid: Number(match[1]),
-      ppid: Number(match[2]),
-      uid: Number(match[3]),
-      command: match[4],
-    }));
+    .map(parseProcessRow)
+    .filter((row) => row !== null);
+}
+
+// One printed line as a row, null for one that is none. ps escapes a newline inside a command.
+function parseProcessRow(line) {
+  const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+  if (!match) return null;
+  return { pid: Number(match[1]), ppid: Number(match[2]), uid: Number(match[3]), command: match[4] };
 }
 
 /**
- * One `ps -A` snapshot of the whole machine, as ps printed it.
- * @returns {string} The raw ps output, or '' when it could not be read.
+ * What one `ps` printed. A Ctrl+C at the terminal ends the `ps` with it, so a
+ * read a signal cut short is made again.
+ * @param {string[]} args - The ps arguments.
+ * @param {string} what - What is being read, named by the error.
+ * @returns {string} The raw ps output.
+ * @throws {Error} When ps could not be run or failed, with its reason and node's own error as the cause.
  */
-function readProcessTableText() {
-  try {
-    return execSync(PROCESS_TABLE_COMMAND, {
-      encoding: 'utf8',
-      maxBuffer: PROCESS_TABLE_MAX_BUFFER,
-      timeout: PROCESS_READ_TIMEOUT_MS,
-    });
-  } catch (error) {
-    return '';
+function runPs(args, what) {
+  const deadline = Date.now() + PROCESS_READ_TIMEOUT_MS;
+  for (;;) {
+    try {
+      return execFileSync('ps', args, {
+        encoding: 'utf8',
+        maxBuffer: PROCESS_TABLE_MAX_BUFFER,
+        timeout: PROCESS_READ_TIMEOUT_MS,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      // Node's own kill, on its timeout or a full buffer, carries a code beside the signal.
+      const cutShort = Boolean(error.signal) && error.code === undefined;
+      if (!cutShort || Date.now() > deadline) {
+        throw new Error(`${what} could not be read: ${error.message.trim()}`, { cause: error });
+      }
+    }
   }
 }
 
 /**
+ * One `ps -A` snapshot of the whole machine, as ps printed it.
+ * @returns {string} The raw ps output, '' on Windows.
+ * @throws {Error} As runPs.
+ */
+function readProcessTableText() {
+  return process.platform === 'win32' ? '' : runPs(['-A', '-o', PROCESS_FIELDS], 'the process table');
+}
+
+/**
+ * One process right now.
+ * @param {number|string} pid - The pid to read.
+ * @returns {{pid: number, ppid: number, uid: number, command: string}|null} Null when ps says it is
+ *   gone (exit 1 with nothing printed), and on Windows.
+ * @throws {Error} As runPs, and for a read that answered no row: neither says the process is gone.
+ */
+function readProcessRow(pid) {
+  if (process.platform === 'win32') return null;
+
+  let text;
+  try {
+    text = runPs(['-o', PROCESS_FIELDS, '-p', String(pid)], `process ${pid}`);
+  } catch (error) {
+    const { status, stdout, stderr } = error.cause;
+    if (status === 1 && `${stdout}${stderr}`.trim() === '') return null;
+    throw error;
+  }
+  const row = parseProcessRow(text.trimEnd());
+  if (row === null) throw new Error(`process ${pid} could not be read: ps printed no row`);
+  return row;
+}
+
+/**
  * One snapshot of the whole machine, as rows.
- * @returns {Array<{pid: number, ppid: number, uid: number, command: string}>} No rows when it could not be read.
+ * @returns {Array<{pid: number, ppid: number, uid: number, command: string}>} No rows on Windows.
+ * @throws {Error} As readProcessTableText.
  */
 function readProcessTable() {
   return parseProcessTable(readProcessTableText());
@@ -121,6 +167,14 @@ function signalOne(kill, pid, name) {
   }
 }
 
+/**
+ * SIGKILL each of these processes, before any await: for a run that ends now.
+ * @param {number[]} pids - The processes to end.
+ */
+function killNow(pids) {
+  for (const pid of pids) signalOne(process.kill, pid, 'SIGKILL');
+}
+
 async function waitGone(pids, ms, alive) {
   if (pids.length === 0) return [];
   const deadline = Date.now() + ms;
@@ -172,9 +226,11 @@ async function endProcesses(pids, {
 module.exports = {
   readProcessTable,
   readProcessTableText,
+  readProcessRow,
   parseProcessTable,
   descendantsOf,
   endProcesses,
+  killNow,
   isAlive,
   STOP_GRACE_MS,
 };

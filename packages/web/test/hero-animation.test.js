@@ -1,18 +1,13 @@
 /**
- * The hero's custom-animation slot
- * ([#441](https://github.com/Omega-JS-Stack/omega/issues/441), Ian's ruling
- * 2026-08-25).
+ * The hero's custom-animation slot: a brand makes ONE folder,
+ * `src/_hero/<name>/{index.html, style.scss, script.js}`, and names it in the hero's
+ * frontmatter (`demo: { type: 'custom', name: '<name>' }`). Three lanes have to land:
+ * the markup resolves through the layer chain, the sheet compiles into the main bundle
+ * beside every section.scss, and the script registers on the same DOM-presence init
+ * the section JS lane uses.
  *
- * A brand that wants a moving hero visual makes ONE folder —
- * `src/_hero/<name>/{index.html, style.scss, script.js}` — and names it in the
- * hero's frontmatter (`demo: { type: 'custom', name: '<name>' }`). Three lanes
- * have to land for that to be true: the markup resolves through the layer
- * chain, the sheet compiles into the main bundle beside every section.scss, and
- * the script registers on the same DOM-presence init the section JS lane uses.
- *
- * The framework ships `orbit` as the reference animation, in exactly that
- * shape, so the slot is proven by a real entry rather than a fixture — and a
- * consumer folder overriding the name is proven against it.
+ * The slot is proven by `orbit`, the reference animation the framework ships, and by
+ * a consumer folder overriding that name.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,7 +25,7 @@ const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 
 const REFERENCE = path.join(BASE_THEME, HERO_DIR, 'orbit');
 
 describe('hero-animation', () => {
-  test('#441: the framework ships one reference animation, in the shape a consumer authors', () => {
+  test('the framework ships one reference animation, in the shape a consumer authors', () => {
     for (const file of Object.values(HERO_FILES)) {
       assert.ok(fs.existsSync(path.join(REFERENCE, file)), `themes/base/${HERO_DIR}/orbit/${file}: the slot's three lanes, all present`);
     }
@@ -47,7 +42,7 @@ describe('hero-animation', () => {
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(declarations), 'no hardcoded colours: the sheet reads --omega-* tokens');
   });
 
-  test('#441: a named animation renders into the hero\'s custom demo slot', async () => {
+  test('a named animation renders into the hero\'s custom demo slot', async () => {
     const pages = await buildWith(miniData);
     // The hero's own showcase roster carries the named-folder variant, so the
     // gallery frame IS the rendered proof.
@@ -65,7 +60,7 @@ describe('hero-animation', () => {
     assert.ok(!authored.includes('data-omega-hero'), 'and never claims a folder it did not name');
   });
 
-  test('#441: a consumer folder wins the name over the framework\'s own', async () => {
+  test('a consumer folder wins the name over the framework\'s own', async () => {
     const consumerDir = path.join(mkTmp('omega-hero-anim-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
     fs.mkdirSync(path.join(consumerDir, HERO_DIR, 'orbit'), { recursive: true });
@@ -92,7 +87,7 @@ describe('hero-animation', () => {
     assert.match(home, /data-omega-hero="orbit"/, 'the boot hook still names the animation');
   });
 
-  test('#441: the folder\'s style.scss and script.js ride the section asset lanes', () => {
+  test('the folder\'s style.scss and script.js ride the section asset lanes', () => {
     const roots = [MINI, BASE_THEME];
     const collected = collectHeroAnimations(roots);
     const orbit = collected.find((entry) => entry.id === 'orbit');
@@ -119,7 +114,7 @@ describe('hero-animation', () => {
     assert.match(script, /export default \(el\)/, 'script.js is a per-element init, like a section.js');
   });
 
-  test('#441: an animation nobody authored fails the build, naming the folder it looked for', async () => {
+  test('an animation nobody authored fails the build, naming the folder it looked for', async () => {
     const consumerDir = path.join(mkTmp('omega-hero-missing-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [

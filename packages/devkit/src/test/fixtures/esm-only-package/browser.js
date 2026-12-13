@@ -2,10 +2,8 @@
 // targets whose bundles are browser output: @omega.js/web's esm chunks and
 // service worker, @omega.js/extension's iife bundles. It reaches for no Node
 // built-in and no `import.meta` (esbuild rewrites `import.meta` in iife output
-// too, and warns), because the thing a browser bundle has to prove is the other
-// half of [#906](https://github.com/Omega-JS-Stack/omega/issues/906): an
-// ESM-only package resolves, bundles and RUNS, with a real value on the other
-// side.
+// too, and warns): a browser bundle has to prove that an ESM-only package
+// resolves, bundles and RUNS, with a real value on the other side.
 export const flavor = 'browser';
 export const marker = 'ESM_ONLY_FIXTURE_BROWSER';
 

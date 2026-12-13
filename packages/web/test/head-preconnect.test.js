@@ -1,19 +1,10 @@
 /**
- * #467 (Phase 2 checklist): the head warms the origins the page will actually
- * talk to.
+ * The head warms the origins the page will actually talk to: the three the
+ * analytics loader injects scripts from, and the Firebase ones the client boots
+ * on once `cloud.config.apiKey` resolves.
  *
- * Chatsy has had a config-gated `preconnect` + `dns-prefetch` pair in
- * `core/_includes/core/head.html` since forever; none of the third parties the
- * page loads FIRST did. The analytics loader
- * (`core/js/core/analytics-loader.js`) injects gtag.js, fbevents.js and the
- * TikTok pixel from three fixed origins, and `@omega.js/client` boots the
- * Firebase SDK (auth token refresh + the account doc read) as soon as
- * `cloud.config.apiKey` resolves. Each one costs a cold DNS + TLS handshake on
- * the critical path.
- *
- * The gate is the SAME config read the loader makes — a provider with no id is
- * never injected, so it must never be warmed either. An unconfigured brand
- * ships exactly the head it shipped before.
+ * The gate is the SAME config read the loader makes: a provider with no id is
+ * never injected, so it must never be warmed either.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -39,7 +30,7 @@ const warms = (block, origin) => {
 };
 
 describe('head-preconnect', () => {
-  test('#467: an analytics provider with an id gets its origin warmed', async () => {
+  test('an analytics provider with an id gets its origin warmed', async () => {
     const pages = await buildWith(
       {
         ...miniData,
@@ -65,7 +56,7 @@ describe('head-preconnect', () => {
     assert.ok(!warms(block, 'https://connect.facebook.net').preconnect, 'an unconfigured provider is never warmed');
   });
 
-  test('#467: no analytics ids, no analytics warmup', async () => {
+  test('no analytics ids, no analytics warmup', async () => {
     const pages = await buildWith(miniData, {}, 'head-preconnect-none');
     const block = warmupBlock(pages.get('/'));
 
@@ -75,7 +66,7 @@ describe('head-preconnect', () => {
     }
   });
 
-  test('#467: the Meta pixel origin rides its own id', async () => {
+  test('the Meta pixel origin rides its own id', async () => {
     const pages = await buildWith(
       { ...miniData, analytics: { providers: { meta: { id: '1234567890' } } } },
       {},
@@ -87,7 +78,7 @@ describe('head-preconnect', () => {
     assert.ok(!warms(block, 'https://www.googletagmanager.com').preconnect, 'and GA4 stays cold on its own gate');
   });
 
-  test('#467: Firebase origins ride the apiKey the client boots on', async () => {
+  test('Firebase origins ride the apiKey the client boots on', async () => {
     const pages = await buildWith(
       { ...miniData, cloud: { config: { projectId: 'demo-mini', apiKey: 'AIza-TEST' } } },
       {},
@@ -103,7 +94,7 @@ describe('head-preconnect', () => {
     }
   });
 
-  test('#467: a Firebase-less brand warms no Google API origin', async () => {
+  test('a Firebase-less brand warms no Google API origin', async () => {
     const pages = await buildWith(
       { ...miniData, cloud: { config: { projectId: 'demo-mini' } } },
       {},

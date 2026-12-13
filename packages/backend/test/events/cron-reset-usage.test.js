@@ -1,21 +1,14 @@
 /**
- * The daily usage reset cron (`events/cron/daily/reset-usage.js`)
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+ * The daily usage reset cron (`events/cron/daily/reset-usage.js`).
  *
- * The promises, all of them things a user is silently punished by when broken:
- *  - EVERY counter block under `usage` is reset, whatever its key. Catalog
- *    membership is not the test: the framework's own anti-abuse gates count on
- *    the user doc with an explicit limit and carry no catalog entry, so a
- *    catalog-only sweep left them growing forever and the user permanently
- *    refused after five email-preference changes;
- *  - `usage.overrides` is NEVER touched — an admin granted those credits and a
- *    reset is not a revoke;
- *  - the day counter resets every day, the month counter only on the 1st;
+ *  - EVERY counter block under `usage` is reset, whatever its key: the framework's own
+ *    anti-abuse gates count on the user doc and carry no catalog entry.
+ *  - `usage.overrides` is NEVER touched: an admin granted those credits.
+ *  - the day counter resets every day, the month counter only on the 1st.
  *  - one write per user, however many counters moved.
  *
- * Plain-node unit test (no emulator): the cron's collaborators are the
- * collection walk and the document write, and both are recorded here rather
- * than performed — which is what makes the resulting patch assertable.
+ * No emulator: the cron's collection walk and document write are recorded here, not
+ * performed, so the resulting patch can be asserted.
  */
 
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
@@ -75,7 +68,7 @@ describe('Daily usage reset cron', () => {
     const written = writes[0].usage;
 
     assert.strictEqual(written.saves.daily, 0, 'the catalog feature reset');
-    assert.strictEqual(written['email-preferences'].daily, 0, 'and so did the framework gate the catalog never defines, the counter that used to grow forever');
+    assert.strictEqual(written['email-preferences'].daily, 0, 'and so did the framework gate the catalog never defines');
   });
 
   test('the month counter survives a day that is not the 1st', async () => {

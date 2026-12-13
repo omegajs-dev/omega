@@ -11,7 +11,7 @@ const path = require('path');
 const { VERBS, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb } = require('../src/verbs.js');
 
 const PACKAGES = path.join(__dirname, '..', '..');
-const FIELDS = ['name', 'aliases', 'scope', 'owners', 'fanout', 'order', 'dryRun', 'readOnly', 'passThrough'];
+const FIELDS = ['name', 'aliases', 'scope', 'owners', 'fanout', 'order', 'dryRun', 'readOnly', 'passThrough', 'paths'];
 
 /**
  * A router CLI's alias table, read from its source: the object literal after

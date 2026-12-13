@@ -2,10 +2,9 @@
  * Email identity test: every company identity in outbound email comes from
  * config, a missing one fails LOUDLY, and a signoff names no one the caller did not.
  *
- * The framework used to ship its author's name, headshot, personal links and the
- * parent company's wordmark/BCC addresses as hardcoded fallbacks, so any brand that
- * had not configured its own identity silently mailed its users as someone else.
- * These checks pin the replacement: config-driven, or a thrown error — never a
+ * No name, headshot, personal link, wordmark or BCC address is a hardcoded
+ * fallback: a brand that has not configured its own identity would silently mail
+ * its users as someone else. Config-driven, or a thrown error, never a
  * substituted identity.
  *
  * Plain-node unit test (no emulator, no network).
@@ -21,7 +20,7 @@ const { describe, test, applyEnv } = require('@omega.js/backend/test');
 // A transactional build signs its unsubscribe link, so the file needs a key.
 applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
-// The identity the framework used to hardcode. Nothing may ever emit these again.
+// The framework author's own identity. Nothing may ever emit these.
 const FRAMEWORK_IDENTITY = /Ian Wiedenman|ianwiedenman|ianwieds|ITW Creative Works|itwcreativeworks/i;
 
 const BRAND = {
@@ -31,7 +30,7 @@ const BRAND = {
   images: {},
 };
 
-// The RESOLVED company (#677): the loader fills it from `company: { id }`, and
+// The RESOLVED company: the loader fills it from `company: { id }`, and
 // a brand with no company resolves to its own name, so the footer never
 // carries a fallback of its own.
 const COMPANY = { id: 'acme-holdings', name: 'Acme Holdings Inc', url: 'https://acmeholdings.example', images: { wordmark: 'https://acme.example/holdings-wordmark.png' } };
@@ -46,7 +45,7 @@ function buildWith(brand, settings) {
     config: {
       brand: { id: 'acme', url: 'https://acme.example', images: {}, ...brand },
       company: structuredClone(COMPANY),
-      // The account's unsubscribe group ids (#649) — every send resolves one from config
+      // The account's unsubscribe group ids — every send resolves one from config
       marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
     },
     project: { websiteUrl: 'https://acme.example' },

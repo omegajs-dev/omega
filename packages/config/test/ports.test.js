@@ -1,4 +1,4 @@
-// Unit tests for src/ports.js — port auto-allocation (N7).
+// Unit tests for src/ports.js: port auto-allocation.
 //
 // Real-execution only (no mocks): probes bind real sockets on 127.0.0.1,
 // bump-if-taken runs against a real blocker server, and the ports file
@@ -63,11 +63,9 @@ describe('ports', () => {
   });
 
   test('isPortFree sees listeners on EVERY bind surface (macOS coexistence)', async () => {
-    // On macOS/BSD, wildcard and specific-address listeners coexist per port —
-    // a single-host probe false-positives and the stack crashes at the real
-    // bind (found live: the playground https proxy holds IPv6 *:5002; the
-    // second brand's allocator probed 127.0.0.1 only, handed 5002 to the
-    // functions emulator, and firebase's own connect-probe refused to boot).
+    // On macOS/BSD, wildcard and specific-address listeners coexist per port, so
+    // a probe of 127.0.0.1 alone reads a port free while one brand's https proxy
+    // holds it on IPv6 *, and the next brand's emulator crashes at the real bind.
     const wildcard = await block(42802, null);
     try {
       assert.strictEqual(await isPortFree(42802), false, 'wildcard listener must read busy');
@@ -103,8 +101,7 @@ describe('ports', () => {
     // The shape Docker port forwards and most non-loopback dev servers bind.
     // On macOS/BSD an IPv6-wildcard bind COEXISTS with it, so the ::/::1/
     // 127.0.0.1 probes all succeed and the port false-reads free — the
-    // allocator then hands firebase a port it cannot take
-    // ([#345](https://github.com/Omega-JS-Stack/omega/issues/345)).
+    // allocator then hands firebase a port it cannot take.
     const port = await freePort();
     const close = await block(port, '0.0.0.0');
     try {
@@ -259,7 +256,7 @@ describe('ports', () => {
     assert.deepStrictEqual(readSiblingPorts(website), { hosting: 5003, auth: 9099 });
 
     // A restarted emulator republishes new numbers — the NEXT read carries them
-    // (the whole reason this is a use-time read, #300)
+    // (the whole reason this is a use-time read)
     fs.writeFileSync(path.join(backend, '.temp', 'ports.json'), JSON.stringify({
       ports: { hosting: 5004, auth: 9100 }, pid: process.pid, startedAt: 'x',
     }));

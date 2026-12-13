@@ -1,5 +1,5 @@
 /**
- * triggers tests — the ONE click-trigger registry (#16): the `omega-<name>`
+ * triggers tests — the ONE click-trigger registry: the `omega-<name>`
  * class rule, delegated dispatch through closest(), replacement-on-re-register,
  * and a click on unregistered markup costing nothing.
  *

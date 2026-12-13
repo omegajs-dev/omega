@@ -68,7 +68,7 @@ function treeHash(root) {
 }
 
 describe('workspace-dry-run', () => {
-  test('#971: a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async (t) => {
+  test('a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async (t) => {
     // A machine whose plugin is behind: a real walk would update it, a dry run changes nothing
     const machine = createMachine({
       marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },

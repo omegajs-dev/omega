@@ -1,5 +1,5 @@
 /**
- * The ONE `<html>` stamp reader (P1). Both post-build passes that read a stamp
+ * The ONE `<html>` stamp reader. Both post-build passes that read a stamp
  * off a built page go through `readHtmlStamp`, so neither can disagree with the
  * other about quoting: production HTML runs through the minifier on its way to
  * dist and comes out `data-omega-path-prefix=/workkit`, unquoted. A reader that
@@ -32,7 +32,7 @@ describe('html-stamp', () => {
     assert.strictEqual(readHtmlStamp('<html lang="en">', 'data-omega-path-prefix'), null, 'an unstamped page answers null');
   });
 
-  test('both stamp readers read a MINIFIED page (#355 mount + #858 page switch)', () => {
+  test('both stamp readers read a MINIFIED page (the path-prefix mount and the translate switch)', () => {
     const minified = minifyHtml(PAGE);
 
     assert.strictEqual(readPathPrefixStamp(minified), '/workkit', 'the mount point survives minification');

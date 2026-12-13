@@ -42,7 +42,8 @@ npm run package:quick    # fast packaged build for host platform/arch (.app/.exe
 npm run package          # full local production package (DMG/zip/universal-mac, NSIS-win, deb+AppImage-linux)
 npx omega release        # signed + published release via GitHub Actions
 npx omega test             # YOUR project tests only (docs/shared/testing.md)
-npx omega test --scope=framework  # the framework's own shipped suites, against this target (add a path to narrow)
+npx omega test test/build  # one folder, a file or a quoted glob, read from the folder you run it in
+npx omega test --scope=framework  # the framework's own shipped suites, against this target
 npx omega test --scope=all # both, yours first
 npx omega test --extended  # opt into tests that hit real external services (or TEST_EXTENDED_MODE=true)
 ```

@@ -4,7 +4,7 @@
  * The webhook route 200s the provider immediately and the trigger does the work,
  * so a doc the trigger marked `failed` was terminal — a transient fault (a provider
  * API blip, a Firestore write that lost a race) dropped the payment on the floor and
- * nothing ever picked it up again ([#220]).
+ * nothing ever picked it up again.
  *
  * Retrying is only safe if reprocessing the same event is safe, which the first two
  * steps prove against the real pipeline before the sweep is exercised at all: the
@@ -15,7 +15,7 @@ const powertools = require('node-powertools');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 
-// The suite's own seeded persona ([#406](https://github.com/Omega-JS-Stack/omega/issues/406)):
+// The suite's own seeded persona:
 // exclusive to this suite, declared in the seed roster, and the half the seed
 // owns here is the AUTH USER — the doc is deleted below on purpose.
 const PERSONA = 'webhook-retry-sweep';

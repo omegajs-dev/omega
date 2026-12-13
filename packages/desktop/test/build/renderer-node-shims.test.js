@@ -37,7 +37,7 @@ async function buildRenderer(source) {
   }
 }
 
-describe('renderer Node-builtin shims: a browser bundle answers the imports webpack fallbacks used to', () => {
+describe('renderer Node-builtin shims: a browser bundle answers a Node-builtin import with an empty module', () => {
   const step = steps();
 
   test('every shimmed name resolves to an empty module instead of failing the build', step(async () => {

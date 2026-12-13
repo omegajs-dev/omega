@@ -37,7 +37,7 @@ function loadConfigInDir(dir) {
 describe('build.getConfig: omega.json5 resolution + derived defaults', () => {
   const step = steps();
 
-  test('derives appId from the BRAND: reverse-domain of brand.url, else app.<brand.id> (friction #18)', step(() => {
+  test('derives appId from the BRAND: reverse-domain of brand.url, else app.<brand.id>', step(() => {
     const withUrl = stageConsumer(`{ brand: { id: 'somiibo', name: 'Somiibo', url: 'https://www.somiibo.com' }, targets: { desktop: { type: 'desktop' } } }`);
     try {
       assert.strictEqual(loadConfigInDir(withUrl).app.appId, 'com.somiibo');
@@ -57,7 +57,7 @@ describe('build.getConfig: omega.json5 resolution + derived defaults', () => {
   // dots), so a brand whose config carries a prefix (its own, or the company
   // layer's) signs under that same id. A brand with no prefix derives from the
   // URL host, and a GitHub repo URL is why that fallback cannot be the rule.
-  test('derives appId from certificates.providers.apple.bundleIdPrefix when the config carries one (#909)', step(() => {
+  test('derives appId from certificates.providers.apple.bundleIdPrefix when the config carries one', step(() => {
     const withPrefix = stageConsumer(`{
           brand: { id: 'my-app', name: 'My App', url: 'https://github.com/acme/my-app' },
           certificates: { providers: { apple: { bundleIdPrefix: 'com.itwcreativeworks' } } },
@@ -83,7 +83,7 @@ describe('build.getConfig: omega.json5 resolution + derived defaults', () => {
   // ONE derivation, @omega.js/config's. A hyphenated or uppercase
   // host is exactly where reversing the string by hand and the helper part
   // ways, and a bundle id carrying a hyphen is not a bundle id.
-  test('the url fallback is @omega.js/config\'s own derivation, hyphens and case included (#909)', step(() => {
+  test('the url fallback is @omega.js/config\'s own derivation, hyphens and case included', step(() => {
     const { deriveBundleIdPrefix } = require('../../dist/vendor/config/index.js');
     const url = 'https://My-App.Example.com';
     const dir = stageConsumer(`{ brand: { id: 'my-app', name: 'My App', url: '${url}' }, targets: { desktop: { type: 'desktop' } } }`);
@@ -161,7 +161,7 @@ describe('build.getConfig: omega.json5 resolution + derived defaults', () => {
   // one the machine answers: OMEGA_BUILD_MODE is the lane's word for a production
   // bake, and a dev boot (no flag) is development. The resolved config carries
   // the word it composed under as `environment`, spelled the same on every surface.
-  test('a PRODUCTION build composes the production overlay, a dev boot the ambient one (#856)', step(() => {
+  test('a PRODUCTION build composes the production overlay, a dev boot the ambient one', step(() => {
     const tmp = stageConsumer(
       `{ brand: { id: 'somiibo', name: 'Somiibo' }, targets: { desktop: { type: 'desktop' } } }`,
       {

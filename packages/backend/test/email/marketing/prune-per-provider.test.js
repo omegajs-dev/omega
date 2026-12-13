@@ -194,7 +194,7 @@ const NEWSLETTER_ENABLED = { campaigns: { enabled: true }, newsletter: { enabled
 
 // Both providers live, and the prune switched on explicitly: the same shape the
 // schema materializes into every brand config (`marketing.prune.enabled`,
-// default true since Ian 2026-08-22).
+// default true).
 const PRUNE_ENABLED = { ...NEWSLETTER_ENABLED, prune: { enabled: true } };
 
 // The per-brand off switch: the ONE value that stops the monthly run.

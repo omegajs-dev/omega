@@ -1,7 +1,7 @@
 /**
  * .env cascade tests for @omega.js/config: chain resolution (local/brand/
  * company, the last through the brand's `company: { id }` and the machine
- * registry, #677), precedence (shell > local > brand > company), and loading
+ * registry), precedence (shell > local > brand > company), and loading
  * tolerances (missing files, a company that is not on this machine).
  *
  * Tests mutate process.env through dotenv, so every test uses its own key
@@ -25,7 +25,7 @@ function companyFixture(name, files) {
   return { root, home: mkTmp('omega-env-home-'), parent };
 }
 
-// ─── deliverAs delivery (#678) ───
+// ─── deliverAs delivery ───
 
 // The GA4 stream secrets are the schema's only `deliverAs` family: a brand
 // holds one per stream (GOOGLE_ANALYTICS_SECRET_<TARGET>), a target only ever
@@ -34,7 +34,7 @@ function companyFixture(name, files) {
 
 const GA_KEYS = ['GOOGLE_ANALYTICS_SECRET', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'GOOGLE_ANALYTICS_SECRET_BACKEND'];
 
-// ─── reloadEnv: a delivered name inherits its SOURCE key's ownership (#724) ───
+// ─── reloadEnv: a delivered name inherits its SOURCE key's ownership ───
 
 // A rename CONSUMES its source key, so after the boot load nothing can see that
 // the value came from the shell — the delivered name has to carry that ownership
@@ -99,11 +99,9 @@ describe('env', () => {
 
   test('backend dist dir: dist/.env is the local layer, brand discovered through the dist/ normalization', (t) => {
     // `omega test` resolves the cascade from the staged dist/ (the runner's
-    // functions dir for the run). Without the dist/ normalization the walk
-    // looked for targets/ one level too low, so the brand layer came back null and
-    // the run died on a missing secret that was sitting at the brand root —
-    // exactly where the D15 cascade says to keep it
-    // ([#257](https://github.com/Omega-JS-Stack/omega/issues/257)).
+    // functions dir for the run). Without the dist/ normalization the walk looks
+    // for targets/ one level too low, so the brand layer comes back null and the
+    // run dies on a missing secret that sits at the brand root.
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT2D_X=brand\nENVT2D_Y=brand\n',
@@ -162,7 +160,7 @@ describe('env', () => {
     assert.strictEqual(process.env.ENVT4_C, 'company');
   }));
 
-  // ─── Company tolerances (#677) ───
+  // ─── Company tolerances ───
   test('a company that is not on this machine: no company layer, the rest loads', (t) => inHome({ home: mkTmp('omega-env-home-') }, () => {
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'ghost-env-co' } }`,
@@ -254,7 +252,7 @@ describe('env', () => {
     assert.strictEqual(process.env.ENVT7_X, undefined);
   });
 
-  // ─── Empty file-layer values never claim a key (dogfood friction #20) ───
+  // ─── Empty file-layer values never claim a key ───
   test('empty local-layer values (KEY= / KEY="") never shadow the brand layer; shell empties still win', (t) => {
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
@@ -271,7 +269,7 @@ describe('env', () => {
     assert.strictEqual(process.env.ENVT9_ONLY, undefined, 'empty in every layer = key stays unset');
   });
 
-  // ─── composeTargetEnv: the dist/.env composition (#678) ───
+  // ─── composeTargetEnv: the dist/.env composition ───
   test('composeTargetEnv: the schema filters the company + brand layers by target', () => inHome(companyFixture('env-compose-filter', {
     'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
     'parent/company/.env': 'ANTHROPIC_API_KEY=company-anthropic\n',
@@ -290,7 +288,7 @@ describe('env', () => {
     assert.strictEqual(values.ANTHROPIC_API_KEY, 'brand-anthropic', 'the brand layer beats the company layer');
     assert.strictEqual(sources.ANTHROPIC_API_KEY, 'brand');
     assert.strictEqual(values.CHROME_CLIENT_ID, undefined, 'a key the schema names for the extension only never reaches the backend');
-    // #835: the filter is on DECLARED keys only. A key the schema does not know
+    // the filter is on DECLARED keys only. A key the schema does not know
     // is the consumer's own, has no target of its own to be filtered by, and
     // rides down to every target (a consumer who wants one on a single target
     // puts it in that target's own .env, which already passes unfiltered).
@@ -298,7 +296,7 @@ describe('env', () => {
     assert.strictEqual(sources.ACME_WEBHOOK_KEY, 'brand');
   }));
 
-  test('composeTargetEnv: a custom brand-root key reaches every target, from the base .env and the overlay (#835)', () => {
+  test('composeTargetEnv: a custom brand-root key reaches every target, from the base .env and the overlay', () => {
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ACME_WEBHOOK_KEY=base-custom\nACME_PARTNER_ID=base-partner\nCSC_KEY_PASSWORD=desktop-only\n',
@@ -532,7 +530,7 @@ describe('env', () => {
     assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-web-stream', 'the reload re-reads the file, and the shell keeps winning');
   });
 
-  // ─── Environment overlays (#586) ───
+  // ─── Environment overlays ───
   // `.env.<environment>` overlays the `.env` beside it, the widespread standard.
   // The environment names are exactly what envEnvironment() returns — one
   // vocabulary with the runtime's own (`development` | `testing` | `production`).
@@ -541,7 +539,7 @@ describe('env', () => {
     const cleared = { OMEGA_ENVIRONMENT: undefined, OMEGA_TEST_MODE: undefined, ENVIRONMENT: undefined, FUNCTIONS_EMULATOR: undefined, TERM_PROGRAM: undefined };
     const only = (vars) => withEnv({ ...cleared, ...vars }, envEnvironment);
 
-    // The one input (#817) wins outright: the ambient answer is the PRODUCER of
+    // The one input wins outright: the ambient answer is the PRODUCER of
     // OMEGA_ENVIRONMENT, so once a lane has named one, the sniff never contradicts it.
     assert.strictEqual(only({ OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }), 'development', 'the named input wins over every sniff');
     assert.strictEqual(only({ OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }), 'testing', 'a test run is named by the one input, and it wins over every sniff');
@@ -691,7 +689,7 @@ describe('env', () => {
     assert.strictEqual(values.CSC_KEY_PASSWORD, undefined, 'an overlay is filtered by the schema exactly like the base');
   });
 
-  test('composeTargetEnv: the backend composes the license key for the PUBLISHER, and the artifact never carries it (#872)', () => {
+  test('composeTargetEnv: the backend composes the license key for the PUBLISHER, and the artifact never carries it', () => {
     const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'OMEGA_LICENSE_KEY=omg_live_fixture\nOMEGA_ADMIN_KEY=admin\n',
@@ -711,7 +709,7 @@ describe('env', () => {
     // The .env the functions upload ships with is the narrower set: a `ci`
     // delivery is a runner-env key, never an artifact line.
     const shipped = artifactEnvValues('backend', values);
-    assert.strictEqual(shipped.OMEGA_LICENSE_KEY, undefined, 'a shipped .env with the license key in it is the one thing #320 forbids');
+    assert.strictEqual(shipped.OMEGA_LICENSE_KEY, undefined, 'a shipped .env never carries the license key');
     assert.strictEqual(shipped.OMEGA_ADMIN_KEY, 'admin', 'every `env` delivery still rides');
   });
 });

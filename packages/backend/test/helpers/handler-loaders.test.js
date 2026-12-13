@@ -20,7 +20,7 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { settle, serveOnce } = require('./_handler-cases.js');
 const assert = require('node:assert/strict');
-const { describe, test, SPAWN_DEADLINE, writeTree, escapeRegex, captureWrites } = require('@omega.js/backend/test');
+const { describe, test, SPAWN_TIMEOUT, writeTree, escapeRegex, captureWrites } = require('@omega.js/backend/test');
 
 const TRANSITIONS_DIR = path.dirname(require.resolve('../../dist/omega/events/firestore/payments-webhooks/transitions/index.js'));
 const CRON_ROUTE = require.resolve('../../dist/omega/routes/admin/cron/post.js');
@@ -268,7 +268,7 @@ describe('The handler loaders: an ES module runs, a module.exports handler is re
 
     transitions.dispatch('scratch-transition', path.relative(TRANSITIONS_DIR, dir), context);
 
-    await t.waitFor(() => assert.ok(context.ran), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.ok(context.ran), { timeout: SPAWN_TIMEOUT });
     assert.strictEqual(context.ran, 'function');
   });
 

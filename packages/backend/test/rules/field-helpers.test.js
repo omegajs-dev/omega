@@ -1,6 +1,5 @@
 /**
- * Test: the framework's field helpers, on CREATE and on UPDATE
- * ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)).
+ * Test: the framework's field helpers, on CREATE and on UPDATE.
  *
  * `resource` is null on a create, and reading through a null is an ERROR that
  * denies the whole rule — so the v2 helpers (`!(field in resource.data) && …`)

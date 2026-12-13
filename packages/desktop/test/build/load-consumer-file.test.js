@@ -1,5 +1,5 @@
 // Build-layer test for src/utils/load-consumer-file.js, the loader behind the tray,
-// menu and context-menu integrations: an integration written the old way, with
+// menu and context-menu integrations: an integration written as CommonJS, with
 // `module.exports`, is refused by name instead of loaded. The ES module side runs
 // in the real app, in test/boot/integration-esm.test.js.
 

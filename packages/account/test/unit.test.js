@@ -33,7 +33,7 @@ describe('unit', () => {
     assert.strictEqual(account.affiliate.code, null);
   });
 
-  test('#663: personal.location carries postalCode and street, null until filled', () => {
+  test('personal.location carries postalCode and street, null until filled', () => {
     const empty = resolveAccount({});
 
     assert.strictEqual(empty.personal.location.postalCode, null);
@@ -164,7 +164,7 @@ describe('unit', () => {
     assert.strictEqual(account.usage.requests.last.timestamp, '1970-01-01T00:00:00.000Z');
   });
 
-  test('#647: usage.last carries only WHEN the counter moved — the retired `id` is gone', () => {
+  test('usage.last carries only WHEN the counter moved, and no `id`', () => {
     const account = resolveAccount({ usage: { requests: { monthly: 1 } } });
 
     assert.deepStrictEqual(Object.keys(account.usage.requests.last), ['timestamp', 'timestampUNIX'], 'a schema field nothing writes reads as a fact that is always null');
@@ -188,7 +188,7 @@ describe('unit', () => {
   test('an applied winback discount survives resolution, source and all', () => {
     // The card that renders it reads the RESOLVED account, and resolution strips
     // every key the schema does not name — so a claim the route persisted has to
-    // come back out of the engine intact ([#325]).
+    // come back out of the engine intact.
     const account = resolveAccount({
       subscription: {
         product: { id: 'premium' },
@@ -217,7 +217,7 @@ describe('unit', () => {
   });
 
   test('the discount names the subscription it was applied to', () => {
-    // The stamp is what makes the node clearable ([#333]): the webhook pipeline
+    // The stamp is what makes the node clearable: the webhook pipeline
     // compares it against the subscription the event is about, and a mismatch is a
     // NEW subscription that never claimed this discount. Resolution strips every
     // key the schema does not name, so a stamp the engine drops is a discount that

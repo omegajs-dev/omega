@@ -13,7 +13,7 @@ describe('config', () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize({
-      // The one environment input a browser context has (#817), the fact every
+      // The one environment input a browser context has, the fact every
       // OMEGA build bakes: a config assembled by hand states it too.
       environment: 'testing',
       brand: {
@@ -66,7 +66,7 @@ describe('config', () => {
     assert.strictEqual(omega.config.auth?.enabled, true);
   });
 
-  test('Configuration & Initialization > #817: the environment has NO default here, it is the artifact\'s own baked fact', async () => {
+  test('Configuration & Initialization > the environment has NO default here, it is the artifact\'s own baked fact', async () => {
     await beforeEachHook();
     const omega = getOmega();
 
@@ -87,7 +87,7 @@ describe('config', () => {
     assert.throws(() => omega.isDevelopment(), { message: /OMEGA_ENVIRONMENT/ });
   });
 
-  test('Configuration & Initialization > #377: a nulled settings blob is omitted from the Chatsy options', async () => {
+  test('Configuration & Initialization > a nulled settings blob is omitted from the Chatsy options', async () => {
     await beforeEachHook();
     // The web build's public config filter inlines `settings: null` for brands
     // that set no widget settings, and that null survives the merge. Forwarding
@@ -166,11 +166,10 @@ describe('config', () => {
     assert.strictEqual(resolved.apiKey, 'test-key');
   });
 
-  // #894: every surface hands the client the SAME resolved subset now
+  // Every surface hands the client the SAME resolved subset
   // (OMEGA_BUILD_JSON.config, straight off omega.json5's canonical shape), so
-  // the mapping that used to live in web's engine.js, web's foot.html and the
-  // extension's bundle task lives in ONE place: here.
-  test('Configuration & Initialization > #894: the omega.json5 `client` blob IS this contract\'s top level', async () => {
+  // the mapping lives in ONE place: here.
+  test('Configuration & Initialization > the omega.json5 `client` blob IS this contract\'s top level', async () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize({
@@ -197,7 +196,7 @@ describe('config', () => {
 
   // Read through _processConfiguration, not initialize(): a resolved `enabled`
   // boots the real Sentry SDK, and what is under test is the MAPPING.
-  test('Configuration & Initialization > #894: monitoring.providers.sentry.dsn is the ONE sentry switch', async () => {
+  test('Configuration & Initialization > monitoring.providers.sentry.dsn is the ONE sentry switch', async () => {
     await beforeEachHook();
     const config = getOmega()._processConfiguration({
       brand: { id: 'test-brand' },
@@ -209,7 +208,7 @@ describe('config', () => {
     assert.strictEqual(config.sentry.config.replaysSessionSampleRate, 0.5);
   });
 
-  test('Configuration & Initialization > #894: no canonical dsn means reporting OFF, and a legacy client.sentry blob still wins that', async () => {
+  test('Configuration & Initialization > no canonical dsn means reporting OFF, and a legacy client.sentry blob still wins that', async () => {
     await beforeEachHook();
     const off = getOmega()._processConfiguration({
       brand: { id: 'test-brand' },
@@ -217,8 +216,8 @@ describe('config', () => {
     });
     assert.strictEqual(off.sentry.enabled, false);
 
-    // #485 part 3: a brand still parked at the legacy home keeps reporting
-    // until the one-time migration moves it.
+    // A brand still parked at the legacy home keeps reporting until the one-time
+    // migration moves it.
     const legacy = getOmega()._processConfiguration({
       brand: { id: 'test-brand' },
       client: { sentry: { enabled: true, config: { dsn: 'https://legacy@sentry.io/2' } } },
@@ -228,7 +227,7 @@ describe('config', () => {
     assert.strictEqual(legacy.sentry.config.dsn, 'https://legacy@sentry.io/2');
   });
 
-  test('Configuration & Initialization > #894: a canonical dsn OUTRANKS a legacy client.sentry blob', async () => {
+  test('Configuration & Initialization > a canonical dsn OUTRANKS a legacy client.sentry blob', async () => {
     await beforeEachHook();
     const config = getOmega()._processConfiguration({
       brand: { id: 'test-brand' },
@@ -240,12 +239,12 @@ describe('config', () => {
     assert.strictEqual(config.sentry.config.dsn, 'https://canonical@sentry.io/1');
   });
 
-  // #896: a surface that CANNOT be sniffed bakes its own `runtime` fact, and
+  // a surface that CANNOT be sniffed bakes its own `runtime` fact, and
   // the client takes it. A packaged Electron renderer is a browser with no
   // Electron globals of its own, so the sniff below it answers 'web' and every
   // runtime-gated read (device.isExtension, analytics' supported runtimes, the
   // html data-runtime stamp) was told the wrong surface.
-  test('Configuration & Initialization > #896: a baked config.runtime wins over the sniff', async () => {
+  test('Configuration & Initialization > a baked config.runtime wins over the sniff', async () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize({ ...TEST_CONFIG, runtime: 'electron' });
@@ -253,7 +252,7 @@ describe('config', () => {
     assert.strictEqual(omega.utilities.getRuntime(), 'electron');
   });
 
-  test('Configuration & Initialization > #896: with no baked runtime, the sniff still answers (web in a plain browser)', async () => {
+  test('Configuration & Initialization > with no baked runtime, the sniff still answers (web in a plain browser)', async () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize({ ...TEST_CONFIG });

@@ -1,5 +1,5 @@
 /**
- * GitHub Actions secret publishing (#189) — the `gh` boundary is stubbed
+ * GitHub Actions secret publishing — the `gh` boundary is stubbed
  * everywhere: the suite must never touch a real repo. Pins: the exact argv
  * (value NOT in it), stdin delivery of the value, the loud failure when gh is
  * missing or signed out, and per-key failure isolation.

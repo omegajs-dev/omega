@@ -1,6 +1,5 @@
 /**
- * Test: `debug` is an opt-in level
- * ([#230](https://github.com/Omega-JS-Stack/omega/issues/230)).
+ * Test: `debug` is an opt-in level.
  *
  * Every other level writes unconditionally. `debug` writes NOTHING unless
  * `OMEGA_DEBUG` is set in the environment — that is what makes "demote it to

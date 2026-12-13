@@ -1,5 +1,5 @@
-// Tests for the wave-2 security fix-batch (cp259): env-secret writeback
-// (MGR-5), webhook-URL redaction (MGR-1), and token-store file modes (MGR-8).
+// Tests for secret handling: env-secret writeback, webhook-URL redaction,
+// and token-store file modes.
 
 const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');

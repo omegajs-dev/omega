@@ -1,13 +1,11 @@
 /**
  * Test: a failed webhook closes out its checkout intent
  *
- * The webhook trigger resolves the orderId partway through processing, so anything
- * that throws before that point (an unresolvable UID, a fetchResource failure) used
- * to leave payments-intents/{orderId} at 'pending' forever — a checkout the user
- * started that nothing ever closes.
- *
- * The failure path now resolves the orderId from what IS available (the webhook
- * payload the provider library can read one out of) and fails the intent with it.
+ * The webhook trigger resolves the orderId partway through processing, so something
+ * can throw before that point (an unresolvable UID, a fetchResource failure). The
+ * failure path then resolves the orderId from what IS available (the webhook payload
+ * the provider library can read one out of) and fails the intent with it: no
+ * payments-intents/{orderId} stays 'pending' forever.
  */
 const powertools = require('node-powertools');
 const assert = require('node:assert/strict');

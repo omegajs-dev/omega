@@ -15,11 +15,11 @@ const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
-const devkitDoor = require('../dist/vendor/devkit/test/index.js');
-const door = require('../dist/test/index.js');
+const devkitDoor = require('../dist/vendor/devkit/test/index.mjs');
+const door = require('../dist/test/index.mjs');
 
 const { WEB } = require('./lib/web-target.js');
-const DOOR = path.join(WEB, 'dist', 'test', 'index.js');
+const DOOR = path.join(WEB, 'dist', 'test', 'index.mjs');
 const LOAD_PREFIX = 'omega-load-module-';
 
 // Each load exports a fresh token, and the bundle's own path (`__filename` is

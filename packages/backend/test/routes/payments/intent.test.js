@@ -13,7 +13,7 @@ const { buildUser, callHandler } = require('./_route-harness.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const intentHandler = loadHandler(require.resolve('../../../dist/omega/routes/payments/intent/post.js'));
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, assertError, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { stagedOmegaWith } = require('../../helpers/_staged-omega.js');
 
 // Why a stand-in: the third stub exception of docs/backend/test-framework.md, a
@@ -59,7 +59,7 @@ function webhookFirstOmega(t, omega, firestore) {
     assert.ok(await firestore.exists(`payments-orders/${orderId}`), 'the pipeline writes the order');
     const intent = await firestore.get(`payments-intents/${orderId}`);
     assert.strictEqual(intent?.status, 'completed', 'the pipeline completes the intent');
-  }, { timeout: SPAWN_DEADLINE, interval: 250 });
+  }, { timeout: SPAWN_TIMEOUT, interval: 250 });
 
   const heldWrite = (ref, method) => async (...args) => {
     if (webhookFired) {
@@ -104,7 +104,7 @@ function autoWebhookSettled(t, firestore, sessionId) {
     const webhook = await firestore.get(`payments-webhooks/${sessionId.replace('_test-cs-', '_test-evt-')}`);
     assert.ok(['completed', 'failed'].includes(webhook?.status), `the auto-webhook settles, got ${webhook?.status}`);
     return webhook;
-  }, { timeout: SPAWN_DEADLINE, interval: 500 });
+  }, { timeout: SPAWN_TIMEOUT, interval: 500 });
 }
 
 /**

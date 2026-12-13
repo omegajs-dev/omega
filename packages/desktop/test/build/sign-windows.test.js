@@ -124,7 +124,7 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     assert.strictEqual(signWindows.buildVerifyCommand({ signtool: 'signtool', outPath: 'C:\\out\\App.exe' }), '"signtool" verify /pa "C:\\out\\App.exe"');
   });
 
-  test('a signed artifact prints the proof line in the mac shape, after verify passes (#918)', async () => {
+  test('a signed artifact prints the proof line in the mac shape, after verify passes', async () => {
     // The mac lane ends with `Stapled and verified: ...` (hooks/notarize.js);
     // Windows runs the same kind of proof (`signtool verify /pa`) and says so in
     // the same shape. Driven through the injected signtool: the ORDER (sign,
@@ -163,7 +163,7 @@ describe('sign-windows: signtool command construction + retry policy', () => {
     // The proof line is the LAST thing this file's turn prints, and it names
     // the check as well as the artifact: mac punctuation, basename, period.
     assert.strictEqual(lines[lines.length - 1], 'Signed and verified: signtool verify /pa accepts App-windows.msi.');
-    // The old line claimed only a signature, which is what sent the owner asking.
+    // A line claiming only a signature would leave the check unsaid.
     assert.strictEqual(lines.some((line) => line.includes('Signed: ')), false);
   });
 

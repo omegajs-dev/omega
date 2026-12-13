@@ -1,18 +1,13 @@
 /**
- * The account page's ADDRESS fields
- * ([#663](https://github.com/Omega-JS-Stack/omega/issues/663)).
+ * The account page's ADDRESS fields.
  *
- * Every server conversion sends every match key the account holds, and the two
- * the ad platforms wanted most — the postal code and the street — had no home:
- * not in the schema, not on the page. They are optional inputs in the location
- * block now, and the page's promise is a round trip: what a user typed is what
- * the form hands back the next time the page loads.
- *
- * Which is where the real regression lives. The profile section's `loadData()`
- * builds the form payload FIELD BY FIELD, so an input the page ships and that
- * literal does not name is written once and never seen again. The markup half
- * reads the layout; the load half runs the REAL section over a FormManager stub,
- * the harness account-orders.test.js uses.
+ * The postal code and the street are optional inputs in the location block, match
+ * keys every server conversion sends, and the page's promise is a round trip:
+ * what a user typed is what the form hands back the next time the page loads.
+ * The profile section's `loadData()` builds the payload FIELD BY FIELD, so an
+ * input it does not name would be written once and never seen again. The markup
+ * half reads the layout; the load half runs the REAL section over a FormManager
+ * stub, the harness account-orders.test.js uses.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, escapeRegex } = require('@omega.js/web/test');
@@ -51,7 +46,7 @@ function inputNamed(markup, name) {
 }
 
 describe('account-page', () => {
-  test('#663: the location block ships an optional street and postal code', () => {
+  test('the location block ships an optional street and postal code', () => {
     const markup = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8');
 
     const street = inputNamed(markup, 'personal.location.street');
@@ -75,7 +70,7 @@ describe('account-page', () => {
     }
   });
 
-  test('#663: the saved address is loaded back into the form', async () => {
+  test('the saved address is loaded back into the form', async () => {
     globalThis.window = { location: { href: 'https://example.com/dashboard/account', origin: 'https://example.com', search: '', hash: '#profile' } };
     globalThis.document = {
       getElementById: () => null,

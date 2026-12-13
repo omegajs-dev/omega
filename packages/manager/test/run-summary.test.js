@@ -1,5 +1,5 @@
 // Tests for src/lib/run-summary.js — focused on the needs-interactive
-// aggregate (#32: any handler output sub-object may carry
+// aggregate (any handler output sub-object may carry
 // `needsInteractive: '<what an interactive run would do>'`) and the blessed
 // retry command. Full breakdown rendering is exercised by the manage/company
 // integration tests.
@@ -66,7 +66,7 @@ describe('run-summary', () => {
     assert.ok(text.includes('Brand A · '));
   });
 
-  test('run-summary: the retry line carries the flags, never a doubled verb (#229)', (t) => {
+  test('run-summary: the retry line carries the flags, never a doubled verb', (t) => {
     t.mock.property(process, 'argv', ['node', 'cli-run.js', 'manage', '--service=payment']);
 
     const summary = new RunSummary();
@@ -87,7 +87,7 @@ describe('run-summary', () => {
     assert.ok(!text.includes('npx omega-manager'));
   });
 
-  test('run-summary: the warned breakdown names every recorded operation and its reason (#643)', (t) => {
+  test('run-summary: the warned breakdown names every recorded operation and its reason', (t) => {
     const summary = new RunSummary();
     summary.add('brand-a', 'Brand A', 'search', {
       status: 'warned',
@@ -106,7 +106,7 @@ describe('run-summary', () => {
     assert.ok(!text.includes('some operations had issues'));
   });
 
-  test('run-summary: a warned operation with no reason still names the operation (#643)', (t) => {
+  test('run-summary: a warned operation with no reason still names the operation', (t) => {
     const summary = new RunSummary();
     summary.add('brand-a', 'Brand A', 'edge', {
       status: 'warned',
@@ -119,7 +119,7 @@ describe('run-summary', () => {
     assert.ok(!text.includes('some operations had issues'));
   });
 
-  test('run-summary: the error breakdown names every recorded failed operation and its reason (#643)', (t) => {
+  test('run-summary: the error breakdown names every recorded failed operation and its reason', (t) => {
     const summary = new RunSummary();
     summary.add('brand-a', 'Brand A', 'edge', {
       status: 'error',
@@ -136,7 +136,7 @@ describe('run-summary', () => {
     assert.ok(text.includes('zzop'));
   });
 
-  test('run-summary: an error with no failed[] still renders the generic service line (#643)', (t) => {
+  test('run-summary: an error with no failed[] still renders the generic service line', (t) => {
     const summary = new RunSummary();
     summary.add('brand-a', 'Brand A', 'edge', {
       status: 'error',

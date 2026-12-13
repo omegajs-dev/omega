@@ -64,9 +64,9 @@ describe('CLI', () => {
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     // A value-less flag never swallows the next positional.
-    const scoped = parse(['test', '--extended', 'mgr:build/cli']);
-    assert.strictEqual(scoped.extended, true);
-    assert.strictEqual(scoped._.join(' '), 'test mgr:build/cli');
+    const extended = parse(['test', '--extended', 'test/build/cli.test.js']);
+    assert.strictEqual(extended.extended, true);
+    assert.strictEqual(extended._.join(' '), 'test test/build/cli.test.js');
 
     // A value flag keeps its value in the SPACE-separated form CI writes
     // (src/defaults/.github/workflows/build.yml).
@@ -85,7 +85,7 @@ describe('CLI', () => {
     assert.strictEqual(parse(['deploy', '--help']).help, true);
   });
 
-  test('the box verbs never read the project .env cascade (#337)', () => {
+  test('the box verbs never read the project .env cascade', () => {
     // A signing box is a MACHINE: `runner` and `sign-windows` read the shell
     // and <runner home>\.env, nothing else. Run from a brand folder, the
     // project's GH_TOKEN would otherwise register the box's runners against
@@ -154,7 +154,7 @@ describe('CLI', () => {
     assert.strictEqual(Boolean((await run(['update'])).dryRun), false);
   });
 
-  test('mirrored aliases: -t routes to test, -d routes to deploy (wave-6 D6)', () => {
+  test('mirrored aliases: -t routes to test, -d routes to deploy', () => {
     const { aliases } = require(path.join(root, 'dist', 'cli.js')).config;
     assert.ok(aliases.test.includes('-t'), `expected ${JSON.stringify(aliases.test)} to include ${JSON.stringify('-t')}`);
     assert.ok(aliases.deploy.includes('-d'), `expected ${JSON.stringify(aliases.deploy)} to include ${JSON.stringify('-d')}`);

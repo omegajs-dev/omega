@@ -1,6 +1,6 @@
 /**
  * The account's ONE bindings root is `auth.user`, a live `User` from
- * @omega.js/account ([#945](https://github.com/Omega-JS-Stack/omega/issues/945)).
+ * @omega.js/account.
  * A User is always truthy, so "signed in" is `auth.user.authenticated`, and the
  * sign-in identity lives on `auth.user.profile`.
  *
@@ -136,7 +136,7 @@ function runFirstPaint(page, stored) {
 }
 
 describe('user-bindings', () => {
-  test('#945: the account page shows the User\'s profile name and avatar', async () => {
+  test('the account page shows the User\'s profile name and avatar', async () => {
     const pages = await miniPages();
     const page = pages.get('/dashboard/account');
     assert.ok(page, 'account page built');
@@ -152,7 +152,7 @@ describe('user-bindings', () => {
     assert.strictEqual(boundWith(elements, '@attr src auth.user.profile.photoURL').getAttribute('src'), 'https://img.brand.test/ada.png');
   });
 
-  test('#945: the app sidebar hides its signed-in block for the signed-out User', async () => {
+  test('the app sidebar hides its signed-in block for the signed-out User', async () => {
     const selectorData = JSON.parse(fs.readFileSync(path.join(SELECTOR_FIXTURE, 'site-data.json'), 'utf8'));
     const pages = await buildSite(SELECTOR_FIXTURE, selectorData, {}, 'user-bindings-sidebar');
     const app = pages.get('/app');
@@ -169,7 +169,7 @@ describe('user-bindings', () => {
     assert.strictEqual(boundWith(signedIn, '@text auth.user.profile.displayName').textContent, 'Ada Lovelace');
   });
 
-  test('#945: the first-paint nav script reads the stored User and flips the nav before boot', async () => {
+  test('the first-paint nav script reads the stored User and flips the nav before boot', async () => {
     const pages = await miniPages();
     const page = pages.get('/');
     assert.ok(page, 'home page built');

@@ -25,7 +25,7 @@ describe('email-providers', () => {
     assert.deepStrictEqual(rows().map((row) => row.id).sort(), ['beehiiv', 'sendgrid']);
   });
 
-  test('the fields each provider stores natively are the lists today', () => {
+  test('the fields each provider stores natively', () => {
     // SendGrid keeps first/last name in its reserved contact columns; Beehiiv
     // tracks country and UTM source itself.
     assert.deepStrictEqual([...emailProvider('sendgrid').nativeFields].sort(), ['user_personal_name_first', 'user_personal_name_last']);

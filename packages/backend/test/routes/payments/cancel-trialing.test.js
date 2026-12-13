@@ -1,45 +1,14 @@
 /**
- * Test: POST /payments/cancel — a TRIAL cancel ends access immediately
- * ([#267](https://github.com/Omega-JS-Stack/omega/issues/267)).
+ * Test: POST /payments/cancel — a TRIAL cancel ends access immediately.
  *
- * Ian's ruling (2026-08-15): we do not keep serving a trial we know will not
- * convert. Two things follow, and this file proves both:
+ * A trial that will not convert is not served any longer, and two rules follow:
+ *  - the 24-hour young-subscription guard skips a trial. It stops a cancellation
+ *    racing a PAID checkout that is still settling; a trial has nothing to settle.
+ *  - `_is-trialing.js` is the ONE definition of "still inside the trial", shared by
+ *    the route and every cancel provider, so they can never disagree.
  *
- *  - the 24-hour young-subscription guard does not apply to a trial. That guard
- *    exists to stop a cancellation racing a PAID checkout that is still
- *    settling; a trial has no payment to settle, and cancelling the same day you
- *    started is the most common trial behavior there is. It used to answer
- *    "your subscription is still being set up" — the journey suite only got past
- *    it by sending `skipGuards`, which is a privileged request, not something a
- *    real trialer can send.
- *  - `_is-trialing.js` is the ONE definition of "still inside the trial", shared
- *    by the route and all four cancel providers. It was three copies before,
- *    which is how the route came to disagree with the providers it calls.
- *
- * Three layers, each proving what it can:
- *  - the classifier as a pure function (zero I/O — the framework's one exception
- *    to running everything for real), over the subscription shapes the pipeline
- *    actually writes;
- *  - the route against the real emulator: a trialing subscription minutes old
- *    gets PAST the guard, and a paid one exactly as young still does not;
- *  - every cancel PROVIDER, one case per provider: the branch has to reach the
- *    provider's own immediate-cancel verb, not merely log that it meant to. The
- *    provider SDK/HTTP seam is the one thing stood in for (creating and
- *    cancelling a live subscription needs a real account), exactly as
- *    intent-discount-coupons.test.js does it; the test provider writes to the
- *    real emulator instead, since its "provider" IS Firestore.
- *
- * The route cases carry a deliberately unknown provider, so getting past the
- * guard lands on "Unknown provider" and nothing external is ever reached — the
- * technique cancel-skip-guards.test.js established. Both verdicts are a 400 with
- * DIFFERENT text, which is what separates "the guard ran" from "the guard did
- * not".
- *
- * PayPal has no immediate-cancel verb to reach — one endpoint cancels, and the
- * immediacy is enforced in the unified transform instead (a subscription inside
- * its trial window gets no remaining period). The transform half is pinned in
- * helpers/payment/paypal/to-unified-subscription.test.js; what belongs here is
- * that the provider calls the cancel endpoint and says which cancel it was.
+ * The route cases carry an unknown provider, so past the guard the 400 reads "Unknown
+ * provider". Each provider case stubs the SDK/HTTP seam alone.
  */
 const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('./_route-harness.js');
 
@@ -191,8 +160,8 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
 
   test('a-paid-cancel-that-young-is-still-guarded', async () => {
     const { omega } = await emulator();
-    // The other half of the ruling: paid cancels keep today's behavior
-    // exactly. Same age, same everything; only the trial differs.
+    // A paid cancel still meets the guard. Same age, same everything; only the
+    // trial differs.
     const user = youngSubscriber(omega, { uid: '_test-cancel-paid-young', trialing: false });
 
     const sent = await cancelInProduction(omega, user);
@@ -255,10 +224,9 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   });
 
   test('a-missing-expiry-never-reads-as-trialing', async () => {
-    // The three copies this was folded out of compared the two timestamps
-    // directly, so a subscription carrying NEITHER matched itself on
-    // `undefined`. That answer now waives a guard, and a guard must never
-    // be waived by absent data.
+    // Comparing the two timestamps directly matches a subscription carrying
+    // NEITHER on `undefined`. This answer waives a guard, and a guard must
+    // never be waived by absent data.
     assert.strictEqual(isTrialing({
       status: 'active',
       trial: { claimed: true },

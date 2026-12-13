@@ -1,30 +1,13 @@
 /**
- * Test: server conversion delivery — the match data every platform receives
- * ([#385](https://github.com/Omega-JS-Stack/omega/issues/385), stage D of
- * [#302](https://github.com/Omega-JS-Stack/omega/issues/302)).
+ * Test: server conversion delivery, the match data every platform receives.
  *
- * The point of the stage is that a server conversion can be MATCHED to the human
- * who clicked the ad. So these tests read the actual bodies that would go on the
- * wire — built by the real adapters from `@omega.js/analytics`' catalog, fed by
- * the real match-data builders — from a realistic order: attribution with both
- * touches, the platform cookies the checkout collected, the request pair the
- * intent captured, and the tracking-consent snapshot.
+ * The bodies are the ones that would go on the wire, built by the real adapters
+ * from a realistic order. Only PRODUCTION reaches a platform, an explicit consent
+ * `false` blocks its category's providers, and an ABSENT snapshot (legacy orders,
+ * the raw-API recovery lane) allows all.
  *
- * Four contracts under test:
- *   1. Match data — hashed email/phone (raw PII never leaves), external_id, the
- *      click ids and cookies in each platform's own slot, IP + user agent.
- *   2. The consent gate — an explicit `false` blocks its category's providers;
- *      an ABSENT snapshot (legacy orders, the raw-API recovery lane) allows all.
- *   3. Absence never throws — an order with no attribution and no request still
- *      delivers, on external_id alone.
- *   4. The environment gate — only PRODUCTION reaches a platform; a dev or
- *      emulator run resolves the whole walk and delivers nothing
- *      ([#464](https://github.com/Omega-JS-Stack/omega/issues/464)).
- *
- * Zero I/O: nothing here reaches a platform. Most assertions are on the bodies
- * the builders return; the two that read the WIRE drive a copy of the delivery
- * module whose transport is a recorder (`fireOnRecordedWire`), so a send is
- * observed without a byte leaving the process.
+ * Zero I/O: the two cases that read the WIRE drive a copy of the delivery module
+ * whose transport is a recorder (`fireOnRecordedWire`).
  */
 const crypto = require('crypto');
 const path = require('path');
@@ -41,7 +24,7 @@ const UID = '  AYVZezRcE9CsyI ';
 const UID_TRIMMED = 'AYVZezRcE9CsyI';
 // TikTok's Events API documents external_id as "SHA-256 hashing is required",
 // while Meta documents it as "Hashing recommended" and its own Pixel example
-// sends a raw id ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)).
+// sends a raw id.
 // So the two platforms take the SAME uid in two shapes, and the digest is
 // hard-coded (shasum of the TRIMMED, case-preserved uid) rather than computed
 // here: a hash that stops matching the browser half's `ttq.identify()` fails
@@ -52,7 +35,7 @@ const IP = '203.0.113.7';
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
 
 // An account doc with everything the schema can hold — what the ONE shared
-// reader (`readUserMatchFields`) turns into the full match block (#577).
+// reader (`readUserMatchFields`) turns into the full match block.
 const FULL_USER_DOC = {
   auth: { uid: UID_TRIMMED, email: 'Ada.Lovelace@Example.COM' },
   personal: {
@@ -221,7 +204,7 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
     // Identity: hashed, never raw
     assert.strictEqual(event.user_data.em, sha256('buyer@example.com'), 'email is SHA256 of the trimmed lowercase address');
     assert.strictEqual(event.user_data.ph, sha256('15550102030'), 'phone is SHA256 of the digits, country code included');
-    assert.strictEqual(event.user_data.external_id, UID, 'Meta only RECOMMENDS hashing external_id, and its Pixel half sends the raw uid (#410)');
+    assert.strictEqual(event.user_data.external_id, UID, 'Meta only RECOMMENDS hashing external_id, and its Pixel half sends the raw uid');
     assert.strictEqual(JSON.stringify(event).includes(EMAIL), false, 'the raw email must never appear anywhere in the body');
     assert.strictEqual(JSON.stringify(event).includes('5550102030'), false, 'the raw phone number must never appear anywhere in the body');
 
@@ -365,13 +348,13 @@ describe('Server conversion delivery: match data, consent gating, absent-data to
     assert.strictEqual(event.event_id, 'purchase._test-webhook-event');
     assert.strictEqual(event.user.email, sha256('buyer@example.com'), 'TikTok takes the email hashed too');
     assert.strictEqual(event.user.phone, sha256('+15550102030'), 'TikTok\'s spec is the E.164 number, plus included');
-    assert.strictEqual(event.user.external_id, UID_DIGEST, 'TikTok REQUIRES external_id hashed, and a raw one matches nobody (#410)');
+    assert.strictEqual(event.user.external_id, UID_DIGEST, 'TikTok REQUIRES external_id hashed, and a raw one matches nobody');
     assert.strictEqual(JSON.stringify(event).includes(UID_TRIMMED), false, 'the raw uid must not ride a TikTok body under any key');
     assert.strictEqual(event.user.ttp, 'TTP-COOKIE');
     assert.strictEqual(event.user.ttclid, 'TT-CLICK', 'the click id is a match key like any other in 2.0');
     assert.strictEqual(event.user.ip, IP);
     assert.strictEqual(event.user.user_agent, USER_AGENT);
-    assert.strictEqual(event.properties.contents[0].content_id, 'premium', 'TikTok commerce rides its documented `contents` array ([#652])');
+    assert.strictEqual(event.properties.contents[0].content_id, 'premium', 'TikTok commerce rides its documented `contents` array');
     assert.strictEqual(event.properties.value, 9.99);
 
     // The v1.2 nesting is GONE, not duplicated alongside: a body carrying

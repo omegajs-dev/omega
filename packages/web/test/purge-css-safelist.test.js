@@ -1,9 +1,9 @@
 /**
- * Wave-3 W3/W10 — the PurgeCSS safelist keeps what the content scan can
- * never see: Bootstrap's JS-toggled transition classes (`.collapsing` and
- * friends snap without it — M19, verified empirically on the mobile nav)
- * and every omega-namespaced selector (runtime-stamped attributes like
- * data-omega-scrolled, which neobrutalism's navbar shadow now rides).
+ * The PurgeCSS safelist keeps what the content scan can never see:
+ * Bootstrap's JS-toggled transition classes (`.collapsing` and friends: the
+ * mobile nav snaps without them) and every omega-namespaced selector
+ * (runtime-stamped attributes like data-omega-scrolled, which neobrutalism's
+ * navbar shadow rides).
  * Anything genuinely unused still purges.
  */
 const fs = require('node:fs');
@@ -13,8 +13,8 @@ const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { loadConfig, toSiteGlobal } = require('../dist/vendor/config/index.js');
 
 const { purgeCss } = require('../dist/assets.js');
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');
@@ -40,9 +40,9 @@ describe('purge-css-safelist', () => {
     await purgeCss({ outDir, manifest: { css: { main: '/assets/css/main.css' } } });
 
     const purged = fs.readFileSync(path.join(cssDir, 'main.css'), 'utf8');
-    assert.ok(purged.includes('.collapsing'), 'Bootstrap collapse transition survives (M19)');
+    assert.ok(purged.includes('.collapsing'), 'Bootstrap collapse transition survives');
     assert.ok(purged.includes('.fade'), 'Bootstrap fade survives');
-    assert.ok(purged.includes("data-omega-scrolled"), 'omega-stamped attribute selector survives (W10)');
+    assert.ok(purged.includes("data-omega-scrolled"), 'omega-stamped attribute selector survives');
     assert.ok(purged.includes('.statically-used'), 'statically referenced rule survives');
     assert.ok(!purged.includes('.never-referenced'), 'genuinely unused rule still purges');
   });
@@ -51,7 +51,7 @@ describe('purge-css-safelist', () => {
   // schema, so a run must read it: the hardcoded safelist is the DEFAULT, with
   // the brand's own safelist merged over it (the resolved web config carries the
   // section at `purgecss`).
-  test('#250: the config safelist merges over the built-in defaults', async () => {
+  test('the config safelist merges over the built-in defaults', async () => {
     const outDir = path.join(WEB, '.omega', 'purge-config-safelist-out');
     const cssDir = path.join(outDir, 'assets', 'css');
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -82,7 +82,7 @@ describe('purge-css-safelist', () => {
   // never reaches it: the feature crosses omega.json5 → loadConfig → toSiteGlobal →
   // buildSite's `purgecss` forwarding, and a rename anywhere on that chain kills it
   // silently. This one walks the whole chain over a real build.
-  test('#250 wiring: a brand omega.json5 safelist survives the resolved-config path into the purge pass', async () => {
+  test('a brand omega.json5 safelist survives the resolved-config path into the purge pass', async () => {
     const brandRoot = mkTmp('omega-purge-config-');
     fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({

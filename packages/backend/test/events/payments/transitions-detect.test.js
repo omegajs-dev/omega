@@ -16,7 +16,7 @@
  *
  * And the state rules, where ORDER inside the array is the behavior: each rule
  * added here is proved to fire AND proved not to shadow the rule it sits in
- * front of ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * front of.
  */
 const fs = require('fs');
 const path = require('path');

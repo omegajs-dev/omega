@@ -6,7 +6,7 @@
  *
  * Contract (see docs/backend/environment-detection.md):
  *   - getEnvironment() is @omega.js/config's, the ONE environment module every
- *     OMEGA target answers from ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
+ *     OMEGA target answers from.
  *     It reads ONE input, `OMEGA_ENVIRONMENT`, which this backend's boot sets
  *     once from the .env cascade's own ambient answer (an already-named
  *     `OMEGA_ENVIRONMENT`, the test lane's `testing` among them, then an explicit
@@ -21,16 +21,13 @@
  */
 
 // The local port a getter must answer with: the RESOLVED one the CLI injected
-// into this runner child (OMEGA_<NAME>_PORT, the #291 map), classic default
-// when unset. Pinning the classic numbers here failed every bumped run — a
-// second stack on 5001/5002 moves the whole map and the getters move with it
-// ([#291](https://github.com/Omega-JS-Stack/omega/issues/291)). A getter that
-// hardcodes its port still fails these: on a bumped run it answers the classic
-// number while this reads the injected one.
+// into this runner child (OMEGA_<NAME>_PORT), classic default when unset. A
+// second stack on 5001/5002 moves the whole map and the getters move with it,
+// while a getter that hardcodes its port answers the classic number and fails.
 
 // The classic default is READ, never re-typed: `CLASSIC_PORTS` is the one home
-// of those numbers and the getters under test answer from the same map
-// ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)). The env read
+// of those numbers and the getters under test answer from the same map.
+// The env read
 // stays this file's own, so a getter that stopped honouring the injected map
 // still fails here.
 const assert = require('node:assert/strict');
@@ -230,10 +227,9 @@ describe('Environment detection + URL helpers', () => {
 
   test('getWebsiteUrl: localhost:4000 in development AND testing, brand.url otherwise', async () => {
     const { omega } = await emulator();
-    // The scheme follows the local https stack (cp177): OMEGA_HTTPS_PORT set
-    // (this process runs behind the mkcert proxy) → the website dev server
-    // shares the same mkcert default → https. Unset → both sides plain http.
-    // Controlled explicitly in BOTH directions so ambient env can't skew it.
+    // The scheme follows the local https stack: OMEGA_HTTPS_PORT set (this
+    // process runs behind the mkcert proxy) → the website dev server shares
+    // the same mkcert default → https. Unset → both sides plain http. Controlled explicitly in BOTH directions so ambient env can't skew it.
     const website = localPort('website');
     const plain = { ...CLEARED, OMEGA_HTTPS_PORT: undefined };
     const proxied = { ...CLEARED, OMEGA_HTTPS_PORT: '5002' };

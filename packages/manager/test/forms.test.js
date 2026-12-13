@@ -205,7 +205,7 @@ describe('forms', () => {
     assert.match(result.reason, /no web target/);
   });
 
-  // The gate is by TYPE (#886): a brand may name its web target anything
+  // The gate is by TYPE: a brand may name its web target anything
   test('forms: a web target named `site` runs the service, key spelling is not the gate', async () => {
     const result = await runService(brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } }), { db: fakeDb(convergedResponses()) });
 

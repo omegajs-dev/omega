@@ -25,8 +25,7 @@ const {
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-// A pre-#255 consumer file: the brand's own rules above the managed block —
-// the exact shape operst and playlisteer still carry.
+// A legacy consumer file: the brand's own rules above the managed block.
 const LEGACY_SOURCE = [
   'rules_version = \'2\';',
   'service cloud.firestore {',

@@ -3,8 +3,9 @@
  * that opens the run's app (extension's `extension()`, desktop's `secondLaunch()`)
  * throws `missingApp(reason)` when the run has none to open; the framework door's
  * `test`, `it` (with their `only`, `skip` and `todo`), `before` and `beforeEach`
- * are devkit's own, each body wrapped by `skipMissingApp` so that error becomes
- * the case's skip, and every case after it in the file skips with the same reason.
+ * (`test.before` and the rest the same two) are devkit's own, each body wrapped by
+ * `skipMissingApp` so that error becomes the case's skip, and every case after it
+ * in the file skips with the same reason.
  */
 
 // The reason this file process found no app to open, once it has.
@@ -47,13 +48,13 @@ const hookBody = (fn) => async function (ctx) {
 // A case word's own forms, each taking a body as the word does.
 const CASE_FORMS = ['only', 'skip', 'todo'];
 
-// <word> with each function argument wrapped by <body>, Node's callback form (two parameters) left as written;
-// each of <forms> (`test.only`, ...) is wrapped the same, every other property of <word> kept as Node's own.
-const wrapped = (word, body, forms = []) => Object.defineProperties(
+// <word> with each function argument wrapped by <body>, Node's callback form (two parameters) left as
+// written; each property <own> names holds its value there, every other one kept as Node's own.
+const wrapped = (word, body, own = {}) => Object.defineProperties(
   (...args) => word(...args.map((arg) => (typeof arg === 'function' && arg.length < 2 ? body(arg) : arg))),
   {
     ...Object.getOwnPropertyDescriptors(word),
-    ...Object.fromEntries(forms.map((form) => [form, { ...Object.getOwnPropertyDescriptor(word, form), value: wrapped(word[form], body) }])),
+    ...Object.fromEntries(Object.entries(own).map(([name, value]) => [name, { ...Object.getOwnPropertyDescriptor(word, name), value }])),
   },
 );
 
@@ -63,12 +64,13 @@ const wrapped = (word, body, forms = []) => Object.defineProperties(
  * @returns {{test: Function, it: Function, before: Function, beforeEach: Function}}
  */
 function skipMissingApp(door) {
-  return {
-    test: wrapped(door.test, caseBody, CASE_FORMS),
-    it: wrapped(door.it, caseBody, CASE_FORMS),
-    before: wrapped(door.before, hookBody),
-    beforeEach: wrapped(door.beforeEach, hookBody),
-  };
+  const hooks = { before: wrapped(door.before, hookBody), beforeEach: wrapped(door.beforeEach, hookBody) };
+  // `test.before` is `before` itself, as on the kit's door.
+  const caseWord = (word) => wrapped(word, caseBody, {
+    ...Object.fromEntries(CASE_FORMS.map((form) => [form, wrapped(word[form], caseBody)])),
+    ...hooks,
+  });
+  return { test: caseWord(door.test), it: caseWord(door.it), ...hooks };
 }
 
 module.exports = { missingApp, skipMissingApp };

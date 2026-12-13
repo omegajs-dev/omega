@@ -1,19 +1,12 @@
 /**
- * The runtime lazy-loader's srcset rewrite (`core/js/core/lazy-loading.js`) —
- * [#367](https://github.com/Omega-JS-Stack/omega/issues/367). The two BUILD
- * passes stopped splitting srcset on bare commas in #362 and explicitly DEFER
- * `data-srcset` to this lane, so until now a candidate URL carrying a legal
- * comma (a `data:` payload, a `?w=100,200` query) was still cut in half in the
- * browser. The grammar now lives in `core/js/libs/srcset.js`, the ESM twin of
- * the build-time `src/srcset.js`.
+ * The runtime lazy-loader's srcset rewrite (`core/js/core/lazy-loading.js`): the
+ * two BUILD passes defer `data-srcset` to this lane, so a candidate URL carrying
+ * a legal comma (a `data:` payload, a `?w=100,200` query) must survive it whole.
+ * The grammar is `core/js/libs/srcset.js`, the ESM twin of `src/srcset.js`.
  *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild
- * with the client swapped for a stub and window/document hand-rolled to the
- * minimum the module touches — the auth-policy suite's convention (node has no
- * DOM and web pulls in no jsdom). The boot path is the no-IntersectionObserver
- * fallback: it loads every matched element straight away, which is the shortest
- * honest route into `loadSrcset`.
+ * The harness drives the REAL file through esbuild with the client stubbed. The
+ * boot path is the no-IntersectionObserver fallback: it loads every matched
+ * element straight away, the shortest honest route into `loadSrcset`.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -85,7 +78,7 @@ async function rewriteSrcset(value) {
 }
 
 describe('lazy-loading-srcset', () => {
-  test('runtime lazy-loader: a data-URI candidate survives the rewrite whole (#367)', async () => {
+  test('runtime lazy-loader: a data-URI candidate survives the rewrite whole', async () => {
     const dataUri = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
     const srcset = await rewriteSrcset(`${dataUri} 1x, /assets/images/hero.png 2x`);
@@ -95,7 +88,7 @@ describe('lazy-loading-srcset', () => {
     assert.ok(srcset.endsWith(`https://brand.test/assets/images/hero.png?cb=${BUILD_TIME} 2x`), `the second candidate is intact: ${srcset}`);
   });
 
-  test('runtime lazy-loader: a comma in a candidate’s query is not a boundary either (#367)', async () => {
+  test('runtime lazy-loader: a comma in a candidate’s query is not a boundary either', async () => {
     const srcset = await rewriteSrcset('/assets/images/hero.png?w=100,200 1x');
 
     assert.strictEqual(srcset, `https://brand.test/assets/images/hero.png?w=100%2C200&cb=${BUILD_TIME} 1x`);
@@ -104,7 +97,7 @@ describe('lazy-loading-srcset', () => {
   // The runtime cache-buster needs the locality guard too: without it, the payload
   // the splitter keeps whole is corrupted one step later by a `?cb=` appended to
   // it. It skips exactly what the build-time pass skips.
-  test('runtime lazy-loader: a data: URI is never cache-busted: byte-identical through the rewrite (#368)', async () => {
+  test('runtime lazy-loader: a data: URI is never cache-busted: byte-identical through the rewrite', async () => {
     const dataUri = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
     const srcset = await rewriteSrcset(`${dataUri} 1x, /assets/images/hero.png 2x`);
@@ -112,7 +105,7 @@ describe('lazy-loading-srcset', () => {
     assert.strictEqual(srcset, `${dataUri} 1x, https://brand.test/assets/images/hero.png?cb=${BUILD_TIME} 2x`);
   });
 
-  test('runtime lazy-loader: blob: and external candidates are left alone too (#368)', async () => {
+  test('runtime lazy-loader: blob: and external candidates are left alone too', async () => {
     const blob = 'blob:https://brand.test/2c8f0e1a-0c1b-4f2e-9a6d-3b7c8d9e0f11';
 
     const srcset = await rewriteSrcset(`${blob} 1x, https://cdn.example.com/hero.png 2x, //cdn.example.com/wide.png 3x`);

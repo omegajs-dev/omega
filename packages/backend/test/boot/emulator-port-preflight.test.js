@@ -1,14 +1,13 @@
 /**
- * The emulator boot's port handling ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)):
+ * The emulator boot's port handling:
  *
  *   1. The sweeps map a port to a pid with `lsof`, which stats every mounted
  *      filesystem before it answers (seconds per call against an smbfs Time
- *      Machine volume) and used to run once per port whether or not anything
- *      was listening. A free port cannot have a holder, so the lookup is now
- *      gated behind a bind probe and only a HELD port is ever looked up.
+ *      Machine volume). A free port cannot have a holder, so the lookup sits
+ *      behind a bind probe and only a HELD port is ever looked up.
  *   2. A boot whose plan cannot work says so before it spawns firebase,
  *      naming the ports somebody else holds, instead of stalling until the
- *      ready deadline expires.
+ *      ready timeout expires.
  */
 
 const net = require('net');
@@ -24,7 +23,7 @@ function makeCommand() {
   return command;
 }
 
-describe('Emulator port preflight and the gated port sweep (#332)', () => {
+describe('Emulator port preflight and the gated port sweep', () => {
   test('the-shutdown-sweep-is-gated-the-same-way', async () => {
     const command = makeCommand();
     const lookedUp = [];
@@ -72,7 +71,7 @@ describe('Emulator port preflight and the gated port sweep (#332)', () => {
       threw = error;
     }
 
-    assert.ok(threw, 'a held port must stop the boot instead of stalling until the ready deadline');
+    assert.ok(threw, 'a held port must stop the boot instead of stalling until the ready timeout');
     assert.match(threw.message, /8085/, 'the report names the held port');
     assert.match(threw.message, /pubsub/, 'the report names the emulator that wanted it');
     assert.ok(!/9099/.test(threw.message), 'a free port is not reported as a blocker');

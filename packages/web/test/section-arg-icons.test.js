@@ -1,23 +1,12 @@
 /**
- * Section args, page-layout args and the footer's social platform carry the
- * full Font Awesome class string, the shape the chrome took in
- * [#903](https://github.com/Omega-JS-Stack/omega/issues/903) and the rule
- * icons.md states: a DATA key that carries an icon carries the same string
- * ([#929](https://github.com/Omega-JS-Stack/omega/issues/929)).
- *
- * Every site below emits the authored value verbatim and adds only its own
- * size/utility classes, so `fa-brands fa-docker` renders the mark it names and
- * a bare name renders as the bare class it is, with no `fa-solid` wrapper left
- * in any arg-driven template.
+ * Section args and page-layout args carry the full Font Awesome class string
+ * (icons.md). Every site emits the authored value verbatim and adds only its own
+ * size/utility classes, with no `fa-solid` wrapper.
  *
  * A SECTION takes its args at the call site, so a proof page authors them. A
- * page LAYOUT does not: consumer page frontmatter is meta-only (engine.js), so
- * a layout's own frontmatter is the one authoring site, and the proof shadows
- * that layout the way a consumer does: the SHIPPED markup, our args.
- *
- * The two exceptions are KEYS, not icons: the footer's social platform and a
- * team member's link id name a platform, and social profiles are always brand
- * marks, so the family is derived once at the one site that knows it.
+ * page LAYOUT's own frontmatter is its one authoring site, so the proof shadows
+ * that layout the way a consumer does. Two exceptions are KEYS, not icons: the
+ * footer's social platform and a team member's link id, always brand marks.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -338,7 +327,7 @@ function build(name) {
     if (name === 'classy-proof') jetpack.write(path.join(root, 'pages', 'proof-sections.html'), SECTION_PAGE);
   }
 
-  // A brand's `socials` block IS the footer's social row (#462): one platform
+  // A brand's `socials` block IS the footer's social row: one platform
   // KEY, and the footer derives the brand family from it.
   const siteData = { ...miniData, theme: { id: THEME_OF[name] }, socials: { github: 'omegajs' } };
   const built = buildSite(root, siteData, {}, `section-arg-icons-${name}`);
@@ -375,7 +364,7 @@ describe('section-arg-icons', () => {
   });
 
   for (const { what, build: name, url, brand, bare } of CASES) {
-    test(`#929: ${what} emits an arg icon exactly as authored`, async () => {
+    test(`${what} emits an arg icon exactly as authored`, async () => {
       const html = (await build(name)).get(url);
       assert.ok(html, `${url} rendered`);
 
@@ -386,14 +375,14 @@ describe('section-arg-icons', () => {
     });
   }
 
-  test('#929: the footer derives a social platform\'s brand family from the ONE key the brand names', async () => {
+  test('the footer derives a social platform\'s brand family from the ONE key the brand names', async () => {
     const html = (await build('classy')).get('/');
 
     assert.match(html, /<i class="fa-brands fa-github fa-sm"/, 'a github platform renders the brand mark');
     assert.ok(!html.includes('fa-solid fa-github'), 'never the solid family a brand mark has no glyph in');
   });
 
-  test('#929: a team member link renders its platform as a brand mark, and website as the one solid globe', async () => {
+  test('a team member link renders its platform as a brand mark, and website as the one solid globe', async () => {
     const pages = await build('classy');
 
     const brandMark = pages.get('/team/riley-nakamura');
@@ -405,7 +394,7 @@ describe('section-arg-icons', () => {
     assert.match(website, /<i class="fa-solid fa-globe fa-sm"/, 'website is the one link that is not a brand mark');
   });
 
-  test('#929: the team grid renders every member link the same way', async () => {
+  test('the team grid renders every member link the same way', async () => {
     const html = (await build('classy')).get('/team');
 
     assert.ok(html.includes('fa-brands fa-x-twitter'), 'the grid reaches the brands family too');
@@ -414,7 +403,7 @@ describe('section-arg-icons', () => {
   });
 
   for (const name of ['classy', 'newsflash', 'neobrutalism']) {
-    test(`#929: no packaged ${name} page double-wraps a class-string icon`, async () => {
+    test(`no packaged ${name} page double-wraps a class-string icon`, async () => {
       const offenders = [];
       for (const [url, html] of await build(name)) {
         if (/fa-(solid|brands|regular|sharp) fa-fa-/.test(html)) offenders.push(url);

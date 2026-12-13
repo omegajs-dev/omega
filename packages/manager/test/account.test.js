@@ -56,7 +56,7 @@ function brandConfig({ account, admins, products, cloud, url } = {}) {
   const config = {
     brand: { id: 'fixture-brand', name: 'Fixture Brand', url: url !== undefined ? url : `https://${DOMAIN}` },
     targets: { web: { type: 'web' }, backend: { type: 'backend' } },
-    // The Firebase web API key comes from config now (#434) — the cloud
+    // The Firebase web API key comes from config now — the cloud
     // service's sdk-config writeback is what puts it there
     cloud: cloud || { shared: false, config: { apiKey: 'fixture-api-key' } },
     payment: {
@@ -341,8 +341,8 @@ describe('account', () => {
     assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvWins1!']);
   });
 
-  test('account: a company hook covers a brand that names one (Ian\'s formula lives in HIS tree)', async () => {
-    // The company tree lives inside the PARENT brand's repo (#677), and the
+  test('account: a company hook covers a brand that names one (the formula lives in the company\'s own tree)', async () => {
+    // The company tree lives inside the PARENT brand's repo, and the
     // machine registry line is what says where the parent is.
     const parentRoot = stageBrand();
     mkdirSync(join(parentRoot, 'config'), { recursive: true });

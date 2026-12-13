@@ -1,19 +1,13 @@
 /**
- * #768: metric-matched fallback faces, so a webfont swap moves nothing.
+ * Metric-matched fallback faces, so a webfont swap moves nothing.
  *
- * `font-display: swap` paints the system fallback first and the vendored face
- * when it lands; every line that changes width or height between the two is
- * CLS (the #763 proof measured /terms at 0.158, a single shift at 3.1 s
- * attributed to the body paragraphs). The lane generates, per vendored family,
- * a `<Family> Fallback` face: the system family the theme's own stack already
- * names, re-proportioned with `size-adjust` and the three vertical overrides
- * so it occupies the SAME lines. The numbers come from the font files at build
- * time (src/font-metrics.js), so a consumer theme's own faces are covered with
- * nothing to declare.
+ * The css lane generates a `<Family> Fallback` face per vendored family: the
+ * system family the theme's own stack names, re-proportioned with `size-adjust`
+ * and the three vertical overrides so it occupies the SAME lines. The numbers
+ * come from the font files at build time (src/font-metrics.js).
  *
  * The transform runs on the COMPILED sheet, before the critical extractor, so
- * the inlined block and the deferred sheet agree, and no scss source has a
- * fallback family written into it.
+ * the inlined block and the deferred sheet agree.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,7 +20,7 @@ const { buildAssets } = require('../dist/assets.js');
 const { MINI } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// Own the css-lane out dir per process, per assets.test.js's #182 rule.
+// Own the css-lane out dir per process, so a second run never wipes it.
 const OUT = path.join(WEB, '.omega', `font-fallback-out-${process.pid}`);
 
 /**
@@ -105,7 +99,7 @@ describe('font-fallback', () => {
       '/assets/fonts/inter-normal-latin.woff2',
       '/assets/fonts/newsreader-italic-latin.woff2',
       '/assets/fonts/newsreader-normal-latin.woff2',
-    ], 'the #765 list is exactly what it was');
+    ], 'the preload list names only the vendored latin faces');
   });
 
   test('newsflash: its own two families get the same treatment', async () => {
@@ -147,7 +141,7 @@ describe('font-fallback', () => {
     assert.ok(named[0].includes('Nonesuch Grotesk'), 'it names the stack it could not match against');
   });
 
-  test('a theme that ships no font FILES gets no fallback faces and no noise (#177)', async () => {
+  test('a theme that ships no font FILES gets no fallback faces and no noise', async () => {
     // The inheritance hatch hands a partial theme the default skin's @font-face
     // rules without its font files, so there is nothing to measure and nothing
     // to generate, and that is not a problem to report.

@@ -1,16 +1,9 @@
 /**
- * Migrations service tests — the notifications, users, orders,
- * payments-intents and payment-provider (#428) migrations against a
- * method-level recording fake of the
- * FirestoreREST client (and the auth admin for orphan detection), with the
- * fix pipeline, conflict resolution, and REST patch construction real.
- * Proves the --migration gating (flag, name filter, shared-project and
- * service-account skips), pinned patch payloads for the legacy transforms
- * (including the #384 attribution fold on all four surfaces), orphan
- * deletion, the converged zero-mutation no-op, the warned status on write
- * failures and schema-invalid docs, --ids / --limit / pagination behavior,
- * before/after snapshots under .omega/migrations/, and the --execute write
- * gate: a run without it audits and mutates nothing.
+ * Migrations service tests: the notifications, users, orders, payments-intents
+ * and payment-provider migrations against a method-level recording fake of the
+ * FirestoreREST client (and the auth admin for orphan detection), with the fix
+ * pipeline, conflict resolution, and REST patch construction real. A run without
+ * --execute audits and mutates nothing.
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
@@ -51,7 +44,7 @@ function convergedNotification(id = 'notif-1') {
   };
 }
 
-/** The pre-#384 attribution: one `utm` blob, last-tagged-wins, no first/last touch. */
+/** The legacy attribution: one `utm` blob, last-tagged-wins, no first/last touch. */
 function legacyAttribution() {
   return {
     affiliate: {
@@ -126,7 +119,7 @@ function paymentDoc(id, attribution) {
   };
 }
 
-// ─── payment-provider migration (#428) ───────────────────────────────────────
+// ─── payment-provider migration ───────────────────────────────────────
 
 /** A doc in any payment-touching collection, carrying whatever provider shape. */
 function providerDoc(collection, id, fields) {
@@ -156,7 +149,7 @@ async function runProviderMigration(docsByCollection, options = {}) {
   return { result, firestore };
 }
 
-// ─── state-retirement (#434): the LOCAL migration ────────────────────────────
+// ─── state-retirement: the LOCAL migration ────────────────────────────
 
 const stateRetirement = require('../src/services/migrations/ensure/state-retirement.js');
 
@@ -221,7 +214,7 @@ function runRetirement(root, options = {}) {
   return stateRetirement({ brandRoot: root, brandConfig: RETIREMENT_CONFIG, options });
 }
 
-// ─── targets-rename (#443): the other LOCAL migration ────────────────────────
+// ─── targets-rename: the other LOCAL migration ────────────────────────
 
 const targetsRename = require('../src/services/migrations/ensure/targets-rename.js');
 
@@ -248,7 +241,7 @@ const readManifest = (root) => jetpack.read(join(root, 'package.json'), 'json');
 
 const runRename = (root, options = {}) => targetsRename({ brandRoot: root, options });
 
-// ─── platform-names (#867): the third LOCAL migration ────────────────────────
+// ─── platform-names: the third LOCAL migration ────────────────────────
 
 const platformNames = require('../src/services/migrations/ensure/platform-names.js');
 
@@ -364,7 +357,7 @@ describe('migrations', () => {
   test('attribution fold: rebuilt, absent, and half-migrated docs are never re-folded', () => {
     const fix = createAttributionFoldFix();
 
-    // Post-#384 doc → strict no-op
+    // A doc already carrying first/last touch → strict no-op
     assert.strictEqual(fix({ attribution: { affiliate: {}, first: foldedTouch(), last: foldedTouch() } }), null);
 
     // No attribution at all, or no legacy blob → no-op (nothing is synthesized)
@@ -725,7 +718,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(sets.usage, {});
   });
 
-  test('#788: users: oauth2 moves to connections, each record stamped with its kind', async () => {
+  test('users: oauth2 moves to connections, each record stamped with its kind', async () => {
     const doc = convergedUser();
     doc.data.oauth2 = {
       google: { token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1', email: 'g@example.com' } },
@@ -752,9 +745,9 @@ describe('migrations', () => {
     assert.strictEqual(result.output.users.validDocs, 1);
   });
 
-  test('#793: users: a moved record gets the identity.id the connections route matches on', async () => {
-    // The lane matches a connection on `connections.<provider>.identity.id`
-    // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)), and a legacy
+  test('users: a moved record gets the identity.id the connections route matches on', async () => {
+    // The lane matches a connection on `connections.<provider>.identity.id`,
+    // and a legacy
     // record has whatever its provider answered: Google's `sub`, Kick's numeric
     // `user_id`. The move fills the id beside them and deletes nothing.
     const doc = convergedUser();
@@ -784,7 +777,7 @@ describe('migrations', () => {
     ]]);
   });
 
-  test('#788: users: a document already moved is a zero-mutation no-op', async () => {
+  test('users: a document already moved is a zero-mutation no-op', async () => {
     const doc = convergedUser();
     doc.data.connections = { google: { 'google-sub-1': { token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1' }, type: 'oauth2' } } };
     const firestore = collectionOf([doc]);
@@ -797,11 +790,10 @@ describe('migrations', () => {
     assert.deepStrictEqual(firestore.mutations(), []);
   });
 
-  test('#793: users: a document already at connections still gains the identity.id it lacks', async () => {
-    // The rename shipped before the id did, so a document moved by the #788 code
-    // sits at `connections` with no `oauth2` left to trigger a move — and the
-    // route matches on `connections.<provider>.identity.id`. The backfill runs
-    // over the existing map too, and nothing is deleted.
+  test('users: a document already at connections still gains the identity.id it lacks', async () => {
+    // A document already at `connections` has no `oauth2` left to trigger a move,
+    // and the route matches on `connections.<provider>.identity.id`. The backfill
+    // runs over the existing map too, and nothing is deleted.
     const doc = convergedUser();
     doc.data.connections = {
       google: { token: { refresh_token: 'r-1' }, identity: { sub: 'google-sub-1', email: 'g@example.com' }, type: 'oauth2' },
@@ -828,7 +820,7 @@ describe('migrations', () => {
     ]], 'only `connections` is written: there is no oauth2 key to delete');
   });
 
-  test('#793: users: a document whose connections need nothing is a zero-mutation no-op', async () => {
+  test('users: a document whose connections need nothing is a zero-mutation no-op', async () => {
     const doc = convergedUser();
     doc.data.connections = {
       google: { 'google-sub-1': { token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1', sub: 'google-sub-1' }, type: 'oauth2' } },
@@ -843,7 +835,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(firestore.mutations(), [], 'a complete record is never rewritten');
   });
 
-  test('#788: users: both keys present keeps connections and deletes oauth2 only', async () => {
+  test('users: both keys present keeps connections and deletes oauth2 only', async () => {
     const doc = convergedUser();
     doc.data.connections = { google: { 'google-sub-1': { token: { refresh_token: 'current' }, identity: { id: 'google-sub-1' }, type: 'oauth2' } } };
     doc.data.oauth2 = {
@@ -869,7 +861,7 @@ describe('migrations', () => {
     ]]);
   });
 
-  test('#1061: users: an old one-level connection record moves under its identity id', async () => {
+  test('users: an old one-level connection record moves under its identity id', async () => {
     // Kick's record predates `identity.id`: the earlier backfill fills it in, and
     // the move keys the record by it in the same run
     const doc = convergedUser();
@@ -889,7 +881,7 @@ describe('migrations', () => {
     }, 'each record sits one level down, under its identity id, its shape unchanged');
   });
 
-  test('#1061: users: a second run of the connections move changes nothing', async () => {
+  test('users: a second run of the connections move changes nothing', async () => {
     const doc = convergedUser();
     doc.data.connections = { google: GOOGLE_RECORD(), kick: KICK_RECORD() };
 
@@ -904,7 +896,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(firestore.mutations(), [], 'a document in the keyed shape is never rewritten');
   });
 
-  test('#1061: users: a record already keyed by its identity id is left alone', async () => {
+  test('users: a record already keyed by its identity id is left alone', async () => {
     const doc = convergedUser();
     doc.data.connections = {
       google: { 'google-sub-1': GOOGLE_RECORD(), 'google-sub-2': { ...GOOGLE_RECORD(), identity: { id: 'google-sub-2' } } },
@@ -922,7 +914,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(after.discord, { 'discord-1': doc.data.connections.discord }, 'while the old record beside them moves');
   });
 
-  test('#1061: users: an old record with no identity id is dropped, and the log names the user and the provider', async (t) => {
+  test('users: an old record with no identity id is dropped, and the log names the user and the provider', async (t) => {
     const printed = captureConsole(t);
     const doc = convergedUser();
     doc.data.connections = { google: GOOGLE_RECORD(), discord: { type: 'oauth2', token: { refresh_token: 'r-3' } } };
@@ -953,7 +945,7 @@ describe('migrations', () => {
     assert.ok(dropLines()[0].includes('Would drop connections.discord'), `in the audit's own words: ${dropLines()[0]}`);
   });
 
-  test('#1061: users: a ghost entry with no token beside a keyed account keeps the account', async () => {
+  test('users: a ghost entry with no token beside a keyed account keeps the account', async () => {
     const doc = convergedUser();
     const ghost = { refreshing: { instance: 'gone-instance', timestampUNIX: 1 } };
     doc.data.connections = { google: { 'google-sub-1': GOOGLE_RECORD(), 'google-sub-2': ghost } };
@@ -968,7 +960,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(after.google['google-sub-1'], GOOGLE_RECORD(), 'the valid account is kept where it is');
   });
 
-  test('#1061: users: an account connected beside the old fields before the migration ends as a sibling', async () => {
+  test('users: an account connected beside the old fields before the migration ends as a sibling', async () => {
     // A user still in the old shape can connect again before the migration runs:
     // the new account lands keyed, beside the old record's own top-level fields
     const doc = convergedUser();
@@ -983,7 +975,7 @@ describe('migrations', () => {
     }, 'the old record moves under its id, and the fresh account stays its sibling');
   });
 
-  test('#1061: users: the same identity reconnected before the migration keeps only the fresh record', async (t) => {
+  test('users: the same identity reconnected before the migration keeps only the fresh record', async (t) => {
     const printed = captureConsole(t);
     const doc = convergedUser();
     const fresh = { type: 'oauth2', token: { refresh_token: 'fresh-1' }, identity: { id: 'google-sub-1' } };
@@ -1372,7 +1364,7 @@ describe('migrations', () => {
     assert.strictEqual(result.output.notifications.totalDocs, 2);
   });
 
-  test('migrations: --limit arrives from the CLI as a STRING, and "0" is no limit (#920)', async () => {
+  test('migrations: --limit arrives from the CLI as a STRING, and "0" is no limit', async () => {
     const docs = [convergedNotification('n1'), convergedNotification('n2'), convergedNotification('n3')];
 
     // The parse hands a value flag through as text, so the cap has to be read as
@@ -1414,7 +1406,7 @@ describe('migrations', () => {
     const moves = stateRetirement.planMoves(FIXTURE_STATE, RETIREMENT_CONFIG);
     const by = (from) => moves.find((move) => move.from === from);
 
-    // Public ids + confirmations → config, in the #425 provider shape
+    // Public ids + confirmations → config, under each role's provider
     assert.deepStrictEqual(by('edge.zoneId'), { from: 'edge.zoneId', config: 'edge.providers.cloudflare.zone', value: 'zone-abc' });
     assert.strictEqual(by('search.gaLinked').config, 'search.providers.searchConsole.gaLinked');
     assert.strictEqual(by('analytics.streams.backend.measurementId').config, 'targets.backend.analytics.providers.google.id');
@@ -1451,7 +1443,7 @@ describe('migrations', () => {
     }
   });
 
-  test('state-retirement: a legacy `website` stream key lands on the web target (#505)', () => {
+  test('state-retirement: a legacy `website` stream key lands on the web target', () => {
     // omega-manager-era state files key the web stream by its DIR name — passed
     // through it composes `targets.website`, a target the brand never declares
     const moves = stateRetirement.planMoves({
@@ -1464,7 +1456,7 @@ describe('migrations', () => {
     assert.ok(moves.every((move) => !(move.config || '').startsWith('targets.website')), 'no move composes targets.website');
   });
 
-  test('state-retirement: a brand that DECLARES `website` keeps its own name (#886)', () => {
+  test('state-retirement: a brand that DECLARES `website` keeps its own name', () => {
     // `website: { type: 'web' }` is a legal target name now, so the legacy
     // remap must not rewrite a key the brand is actually using
     const moves = stateRetirement.planMoves({
@@ -1473,7 +1465,7 @@ describe('migrations', () => {
 
     const by = (from) => moves.find((move) => move.from === from);
     assert.strictEqual(by('analytics.streams.website.measurementId').config, 'targets.website.analytics.providers.google.id');
-    // The .env key is the env schema's, spelled per TYPE (#678): only
+    // The .env key is the env schema's, spelled per TYPE: only
     // GOOGLE_ANALYTICS_SECRET_WEB is declared for a web stream
     assert.strictEqual(by('analytics.streams.website.apiSecret').env, 'GOOGLE_ANALYTICS_SECRET_WEB');
   });
@@ -1541,7 +1533,7 @@ describe('migrations', () => {
     assert.deepStrictEqual(jetpack.read(join(root, '.omega', 'state.json'), 'json'), { deploy });
   });
 
-  test('state-retirement: a record section it does not recognize survives untouched (#479)', async () => {
+  test('state-retirement: a record section it does not recognize survives untouched', async () => {
     const deploy = { web: { at: '2026-07-17T00:00:00.000Z', method: 'direct' } };
     const install = { lastCheck: '2026-08-22T00:00:00.000Z', packages: ['web'] };
     const root = stageRetirementBrand({ state: { ...FIXTURE_STATE, deploy, install } });

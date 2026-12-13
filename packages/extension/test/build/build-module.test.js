@@ -87,7 +87,7 @@ describe('build module: config / manifest / package / environment getters', () =
   // The environment overlay a BUILD composes is the one the lane names, never
   // the machine's: OMEGA_BUILD_MODE is the lane's word for a production bake,
   // and a dev boot is development. Same rule, same shape, in @omega.js/desktop.
-  test('getConfig composes the PRODUCTION overlay in a build, the ambient one in a dev boot (#856)', step(async () => {
+  test('getConfig composes the PRODUCTION overlay in a build, the ambient one in a dev boot', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'somiibo', name: 'Somiibo' }, theme: { id: 'base' }, targets: { extension: { type: 'extension' } } }`,
       files: {

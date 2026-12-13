@@ -102,7 +102,7 @@ async function inStagedProject(fn) {
   }
 }
 
-describe('build json bake: one wrapper, one dist/build.js for the renderer (#894, #743)', () => {
+describe('build json bake: one wrapper, one dist/build.js for the renderer', () => {
   const step = steps();
 
   test('the wrapper is { config, package, mode, license, builtAt } on both halves', step(() => {
@@ -166,7 +166,7 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer (#894
   // snapshot, ahead of the view's own bundle. `../../build.js` from
   // dist/views/<view>/ is dist/build.js, and a packaged app resolves it
   // inside the asar exactly as the bundle tag beside it does.
-  test('the page template loads build.js as its first script, ahead of the view bundle (#743)', step(() => {
+  test('the page template loads build.js as its first script, ahead of the view bundle', step(() => {
     const template = fs.readFileSync(PAGE_TEMPLATE, 'utf8');
     const loader = template.indexOf('<script src="../../build.js');
     const bundle = template.indexOf('<script src="../../assets/js/components/');
@@ -177,7 +177,7 @@ describe('build json bake: one wrapper, one dist/build.js for the renderer (#894
     assert.strictEqual(template.indexOf('<script'), loader);
   }));
 
-  test('a real build writes ONE dist/build.js, and the renderer bundle carries no copy (#743)', step(async () => {
+  test('a real build writes ONE dist/build.js, and the renderer bundle carries no copy', step(async () => {
     await inStagedProject(async (tmp) => {
       const loader = path.join(tmp, 'dist', 'build.js');
       assert.strictEqual(fs.existsSync(loader), true);

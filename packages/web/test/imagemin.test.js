@@ -17,8 +17,8 @@ const {
 } = require('@omega.js/web/test');
 const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');

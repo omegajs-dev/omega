@@ -1,5 +1,5 @@
 /**
- * bundle (#736): the ONE esbuild wrapper every framework builds through. What
+ * bundle: the ONE esbuild wrapper every framework builds through. What
  * it owns is COMPOSITION (the shared plugins in one order, minify by mode and
  * a sourcemap in every mode, esbuild resolved from the calling framework), so
  * these tests assert the composed build, not esbuild itself.
@@ -53,7 +53,7 @@ function outdirFor(name) {
 // Watch builds land asynchronously — `context.watch()` runs the startup build
 // itself and resolves before it finishes — so every watch assertion polls for
 // the output rather than reading it straight after the call.
-const WATCH_DEADLINE = 10000;
+const WATCH_TIMEOUT = 10000;
 
 function reads(file, text) {
   return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(text);
@@ -64,7 +64,7 @@ function reads(file, text) {
 // is the cwd of the process's FIRST bundle() call — in @omega.js/extension's
 // self-test that was a chdir'd temp fixture, removed as soon as its suite was
 // done, and every esbuild build after it failed to resolve its entry point,
-// absolute paths included (#777). The scenario needs a FRESH process (the
+// absolute paths included. The scenario needs a FRESH process (the
 // snapshot is taken once), so the child below is the test.
 const DEAD_CWD_CHILD = `
 const fs = require('node:fs');
@@ -87,7 +87,7 @@ const { bundle } = require(bundlePath);
   process.chdir(path.dirname(frameworkRoot));
   fs.rmSync(doomed, { recursive: true, force: true });
 
-  // A later, unrelated build with an absolute entry — the one #777 broke.
+  // A later, unrelated build with an absolute entry: it must still resolve.
   await bundle({ frameworkRoot, entries: [entry], outfile, format: 'iife' });
 })().catch((error) => {
   console.error(error.message);
@@ -95,7 +95,7 @@ const { bundle } = require(bundlePath);
 });
 `;
 
-// `import.meta.url` in CommonJS output (#906). The rule is composed from the
+// `import.meta.url` in CommonJS output. The rule is composed from the
 // OUTPUT SHAPE, so every cjs+node caller (desktop's main and preload bundles)
 // gets it without wiring, and no browser bundle is touched. The dependency is
 // the ONE ESM-only fixture every target proves this with.
@@ -276,10 +276,10 @@ describe('bundle', () => {
 
     const result = await bundle({ frameworkRoot, entries: [entry], outdir, format: 'esm', mode: 'watch' });
     try {
-      await t.waitFor(() => assert.ok(reads(outfile, 'FIRST_SENTINEL'), 'the startup build'), { timeout: WATCH_DEADLINE });
+      await t.waitFor(() => assert.ok(reads(outfile, 'FIRST_SENTINEL'), 'the startup build'), { timeout: WATCH_TIMEOUT });
 
       fs.writeFileSync(entry, 'export default "SECOND_SENTINEL";\n');
-      await t.waitFor(() => assert.ok(reads(outfile, 'SECOND_SENTINEL'), 'the rebuild after the change'), { timeout: WATCH_DEADLINE });
+      await t.waitFor(() => assert.ok(reads(outfile, 'SECOND_SENTINEL'), 'the rebuild after the change'), { timeout: WATCH_TIMEOUT });
     } finally {
       await result.dispose();
     }
@@ -305,7 +305,7 @@ describe('bundle', () => {
       mode: 'watch',
     });
     try {
-      await t.waitFor(() => assert.ok(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build'), { timeout: WATCH_DEADLINE });
+      await t.waitFor(() => assert.ok(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build'), { timeout: WATCH_TIMEOUT });
       assert.ok(fs.existsSync(path.join(outdir, 'entry.js.map')));
     } finally {
       await result.dispose();
@@ -368,7 +368,7 @@ describe('bundle', () => {
       assert.strictEqual(typeof result.dispose, 'function', 'a dispose came back');
 
       fs.writeFileSync(entry, 'export default "FIXED_SENTINEL";\n');
-      await t.waitFor(() => assert.ok(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed'), { timeout: WATCH_DEADLINE });
+      await t.waitFor(() => assert.ok(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed'), { timeout: WATCH_TIMEOUT });
     } finally {
       await result.dispose();
     }
@@ -393,7 +393,7 @@ describe('bundle', () => {
     try {
       // The startup build is asynchronous, so wait for its line and then let the
       // machine settle: a second startup build would land in that window.
-      await t.waitFor(() => assert.ok(timingLines().length >= 1, 'the startup timing line'), { timeout: WATCH_DEADLINE });
+      await t.waitFor(() => assert.ok(timingLines().length >= 1, 'the startup timing line'), { timeout: WATCH_TIMEOUT });
       await delay(500);
       const timing = timingLines();
       assert.strictEqual(timing.length, 1, `exactly one timing line, got ${timing.length}: ${JSON.stringify(timing)}`);
@@ -490,7 +490,7 @@ describe('bundle', () => {
     assert.match(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8'), /NULL_OPTIONS_SENTINEL/);
   });
 
-  test('a build survives the deletion of the directory the process bundled from FIRST (#777)', () => {
+  test('a build survives the deletion of the directory the process bundled from FIRST', () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default "DEAD_CWD_SENTINEL";\n' });
     const outfile = path.join(outdirFor('dead-cwd'), 'entry.js');
@@ -514,7 +514,7 @@ describe('bundle', () => {
     assert.match(fs.readFileSync(outfile, 'utf8'), /DEAD_CWD_SENTINEL/);
   });
 
-  test('a CommonJS bundle keeps import.meta.url, so an ESM-only dependency RUNS bundled (#906)', async () => {
+  test('a CommonJS bundle keeps import.meta.url, so an ESM-only dependency RUNS bundled', async () => {
     const frameworkRoot = makeFramework();
     const sources = makeFixtureConsumer([
       `const { fileUrl, viaRequire, marker } = require(${JSON.stringify(FIXTURE_NAME)});`,
@@ -559,7 +559,7 @@ describe('bundle', () => {
     }
   });
 
-  test('a caller that defines import.meta.url itself throws rather than racing the composition (#906)', async () => {
+  test('a caller that defines import.meta.url itself throws rather than racing the composition', async () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default 1;\n' });
 
@@ -595,8 +595,8 @@ describe('bundle', () => {
     assert.ok(out.indexOf('__omegaImportMetaUrl') < out.indexOf('BANNER_SENTINEL'), 'the shim is declared first, ahead of the caller banner');
   });
 
-  // Every build lane prints what it produced, and each one used to carry its own
-  // copy of this (extension's bundle task, desktop's bundle and sass tasks).
+  // Every build lane prints what it produced through this one helper (extension's
+  // bundle task, desktop's bundle and sass tasks).
   test('formatBytes speaks the one size vocabulary every build lane prints', () => {
     assert.strictEqual(formatBytes(0), '0B');
     assert.strictEqual(formatBytes(1023), '1023B');

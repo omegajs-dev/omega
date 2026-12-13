@@ -1,12 +1,10 @@
-// Unit tests for src/environment.js, the ONE environment module
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
+// Unit tests for src/environment.js, the ONE environment module.
 //
-// The contract under test is the whole point of the issue: ONE input
-// (`OMEGA_ENVIRONMENT` on Node, the baked `config.environment` in a browser
-// context), no per-surface default, no sniffing, and a missing or unknown
-// input is a loud error that NAMES the variable. The three is*() checks derive
-// from getEnvironment(), so they can never disagree with it, and exactly one is
-// true in every lane.
+// The contract under test: ONE input (`OMEGA_ENVIRONMENT` on Node, the baked
+// `config.environment` in a browser context), no per-surface default, no
+// sniffing, and a missing or unknown input is a loud error that NAMES the
+// variable. The three is*() checks derive from getEnvironment(), so they can
+// never disagree with it, and exactly one is true in every lane.
 
 const { describe, test, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');

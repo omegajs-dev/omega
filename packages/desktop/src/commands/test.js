@@ -1,17 +1,18 @@
 /**
  * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a
  * desktop target: check the target, then through devkit's one entry check the
- * paths against each chosen scope's suites, do the run's once-only work (stage
- * and build the boot app when the run selects a `test/boot/` suite), run each
- * chosen scope's `test/_init.js` setup once, write the run's
+ * paths, read from the cwd, against each scope's suites, do the run's once-only
+ * work (stage and build the boot app when the run selects a `test/boot/` suite),
+ * run each chosen scope's `test/_init.js` setup once, write the run's
  * facts, then start the kit's runner over each scope one suite at a time and exit
  * with its code. In the package itself (`npm test`) the run is its own `test/`,
- * its paths read from the cwd, its boot suites booting the bundled fixture app.
+ * its boot suites booting the bundled fixture app.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../build.js');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const { readTestArgs } = require('@omega.js/devkit/test/scope');
 const { runScopes, suitePaths } = require('@omega.js/devkit/test/run-kit');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
@@ -47,9 +48,8 @@ const EXTENDED_MODE_LINES = [
  * @returns {boolean}
  */
 function bootsApp(runs) {
-  const within = (inner, outer) => outer === '.' || `${inner}${path.sep}`.startsWith(`${outer}${path.sep}`);
-  return runs.some((run) => run.paths.some((each) => within(each, BOOT_DIR)
-    || (within(BOOT_DIR, each) && suitePaths(run.root, [BOOT_DIR]).length > 0)));
+  return runs.some((run) => run.paths.some((each) => isInside(BOOT_DIR, each)
+    || (isInside(each, BOOT_DIR) && suitePaths(run.root, [BOOT_DIR]).length > 0)));
 }
 
 module.exports = async function (options) {
@@ -58,7 +58,7 @@ module.exports = async function (options) {
   const selfTest = Boolean(manifest) && manifest.name === '@omega.js/desktop';
 
   // Desktop owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', []);
+  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
   if (refused !== null) {
     logger.error(refused);
     return exitFlushed(1);
@@ -95,7 +95,7 @@ module.exports = async function (options) {
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
     prepare: async (runs) => {
-      const { boot, done } = bootsApp(runs) ? bootFacts(bootRoot) : { boot: { skip: NO_BOOT_SUITE } };
+      const { boot, done } = bootsApp(runs) ? await bootFacts(bootRoot) : { boot: { skip: NO_BOOT_SUITE } };
       return { facts: { projectRoot, boot }, done };
     },
   }));

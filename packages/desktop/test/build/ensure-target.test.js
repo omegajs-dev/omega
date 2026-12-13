@@ -29,7 +29,7 @@ function stageConsumer(dir) {
   return tmp;
 }
 
-describe('ensure-target: the local half every verb runs (#675)', () => {
+describe('ensure-target: the local half every verb runs', () => {
   test('writes on a fresh target, no-op on the rerun', async () => {
     const tmp = stageConsumer();
 
@@ -46,7 +46,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
       const manifest = jetpack.read(path.join(tmp, 'package.json'), 'json');
       assert.strictEqual(manifest.main, 'dist/main.bundle.js');
       assert.strictEqual(manifest.private, true);
-      // The synced scripts never mention the retired command
+      // There is no `omega setup`, so no synced script calls it
       const scripts = JSON.stringify(manifest.scripts);
       assert.ok(!scripts.includes('omega setup'), `expected ${JSON.stringify(scripts)} not to include ${JSON.stringify('omega setup')}`);
 
@@ -58,7 +58,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
     }
   });
 
-  test('refuses a workspace root, loudly, leaving its AGENTS.md and .gitignore byte-identical (#699, #973)', async () => {
+  test('refuses a workspace root, loudly, leaving its AGENTS.md and .gitignore byte-identical', async () => {
     // The accident it guards: `omega deploy` at a workspace root scaffolding a whole
     // desktop target into it (gulpfile, src/, hooks/, workflows, rewritten root
     // scripts) before failing anyway.
@@ -115,7 +115,7 @@ describe('ensure-target: the local half every verb runs (#675)', () => {
 
   // Both SIGNING rungs stop the deploy instead of narrating it: a
   // refused or half secret publish hands CI a set it cannot sign with.
-  test('deploy precheck: validate-certs and push-secrets are FATAL (#891)', () => {
+  test('deploy precheck: validate-certs and push-secrets are FATAL', () => {
     const { STEPS } = require(path.join(SRC, 'commands', 'lib', 'deploy-precheck.js'));
 
     assert.deepStrictEqual(STEPS.map((step) => step.name), ['framework-freshness', 'validate-certs', 'provision-repos', 'push-secrets']);

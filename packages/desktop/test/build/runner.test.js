@@ -177,10 +177,9 @@ describe('runner command: Windows EV-token signing runner', () => {
 
     const homeA = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-a-'));
     const homeB = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-b-'));
-    // The Startup folder is machine-wide: NEITHER home scopes it. Round 4
-    // ran this case on the box without a seam here and `uninstall` deleted
-    // the box's three real shortcuts. It gets a scratch of its own now, and
-    // the sweep may only ever reach into that.
+    // The Startup folder is machine-wide: NEITHER home scopes it. It
+    // gets a scratch of its own, or `uninstall` deletes the box's real
+    // shortcuts.
     const startupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-startup-'));
     const host = os.hostname().toLowerCase();
     const commandPath = path.join(__dirname, '..', '..', 'dist', 'commands', 'runner.js');
@@ -402,8 +401,7 @@ describe('runner command: Windows EV-token signing runner', () => {
   }));
 
   test('GH_TOKEN error message recommends admin:org (not manage_runners:org)', step(() => {
-    // Guards against the regression where docs/code suggested manage_runners:org:
-    // GitHub's runner-registration endpoint requires admin:org for classic PATs.
+    // manage_runners:org would not do: GitHub's runner-registration endpoint requires admin:org for classic PATs.
     const fs = require('fs');
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'dist', 'commands', 'runner.js'), 'utf8');
     assert.ok(src.includes('admin:org'), `expected ${JSON.stringify(src)} to include ${JSON.stringify('admin:org')}`);
@@ -479,8 +477,8 @@ describe('runner command: Windows EV-token signing runner', () => {
   }));
 
   test('downloadActionsRunner uses curl + size validation (not wonderful-fetch buffer)', step(() => {
-    // Guards against the regression where wonderful-fetch returned an unexpected
-    // ~224MB buffer that tar couldn't extract.
+    // wonderful-fetch can answer a ~224MB buffer tar cannot extract, so curl
+    // writes the archive and its size is checked.
     const fs = require('fs');
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'dist', 'commands', 'runner.js'), 'utf8');
     assert.ok(src.includes("spawnSync('curl'"), `expected ${JSON.stringify(src)} to include ${JSON.stringify("spawnSync('curl'")}`);
@@ -524,9 +522,8 @@ describe('runner command: Windows EV-token signing runner', () => {
   }));
 
   test('monitor lists every registered org with its state (no Scheduled Tasks)', step(() => {
-    // The regression this replaces: monitor called listEmRunnerTasks() /
-    // taskState(), neither of which exists, so it threw a ReferenceError on
-    // any box with at least one registered org.
+    // Run with an org registered: only then does monitor reach its state read,
+    // where a call to a helper that does not exist would throw.
     const fs = require('fs');
     const os = require('os');
     const jetpack = require('fs-jetpack');
@@ -1083,12 +1080,12 @@ describe('runner command: Windows EV-token signing runner', () => {
     // The question already listed the admin orgs; install reuses that list
     // and only walks GitHub itself when the question never ran.
     assert.ok(install.includes('adminOrgs || await discoverAdminOrgs()'), `expected ${JSON.stringify(install)} to include ${JSON.stringify('adminOrgs || await discoverAdminOrgs()')}`);
-    // One walk, one path: the missing-keys-only step is not install's any more.
+    // One walk, one path: the missing-keys-only step is not install's.
     assert.ok(!install.includes('ensureRunnerConfig'), `expected ${JSON.stringify(install)} not to include ${JSON.stringify('ensureRunnerConfig')}`);
     assert.ok(!src.includes('askOrgs'), `expected ${JSON.stringify(src)} not to include ${JSON.stringify('askOrgs')}`);
   }));
 
-  test('`self-update` is gone: the dispatcher calls it an unknown subcommand', step(async () => {
+  test('there is no `self-update`: the dispatcher calls it an unknown subcommand', step(async () => {
     // Every runner verb runs as `npx omega runner <verb>` from the box's
     // clone, so there is no global package for it to update. The
     // home is one the test guard refuses, so no build of this command,

@@ -123,9 +123,9 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(jetpack.read(path.join(tmp, 'config', 'description.md')), 'consumer description');
   });
 
-  // The legacy-1.7.4 regression: no FILE_MAP rule matched test/**, so shipped
-  // test files fell through to the engine's overwrite: true default and every
-  // setup rerun reset the consumer's fixture hook to the stub.
+  // test/** needs its own FILE_MAP rule: without one, shipped test files fall
+  // through to the engine's overwrite: true default and every rerun resets the
+  // consumer's fixture hook to the stub.
   test('test/** is copy-once: consumer test/_init.js survives re-scaffold', () => {
     const tmp = mkTmp('extension-defaults-');
     scaffoldDefaults({ outputDir: tmp });
@@ -169,14 +169,14 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(third.written.length, 0);
   });
 
-  test('brand target scaffolds NO config file (cp121c/cp122d: brand targets.* is the home; local file = standalone escape hatch)', () => {
+  test('brand target scaffolds NO config file (brand targets.* is the home; local file = standalone escape hatch)', () => {
     const tmp = mkTmp('extension-defaults-');
     jetpack.write(path.join(tmp, 'brand', 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' } }\n");
     const targetDir = path.join(tmp, 'brand', 'targets', 'extension');
     jetpack.dir(targetDir);
 
-    // Fresh scaffold AND every-build reruns: the local config never appears
-    // (the old targets-only seed kept resurrecting deleted local files)
+    // Fresh scaffold AND every-build reruns: the local config never appears, so a
+    // local file the consumer deleted stays deleted
     scaffoldDefaults({ outputDir: targetDir });
     assert.strictEqual(jetpack.exists(path.join(targetDir, 'config', 'omega.json5')), false);
 
@@ -272,7 +272,7 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(jetpack.exists(path.join(tmp, '.github', 'workflows', 'publish.yml')), 'file');
   });
 
-  test('appDescription seeds from brand.description when it fits the store cap (#573)', () => {
+  test('appDescription seeds from brand.description when it fits the store cap', () => {
     // A description with an apostrophe: the seed is a single-quoted JSON5
     // string, so an unescaped one would make the scaffolded file unparseable
     const description = `Save what you find \\u2014 the world's tidiest clipper.`;
@@ -281,7 +281,7 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(readAppDescription(tmp), description);
   });
 
-  test('appDescription falls back to today\'s phrasing over the cap, or with no description (#573)', () => {
+  test('appDescription falls back to the official-extension phrasing over the cap, or with no description', () => {
     const tooLong = `${'x'.repeat(201)}`;
     const overCap = scaffoldWithBrand({ id: 'acme', name: 'Acme', description: tooLong });
     const none    = scaffoldWithBrand({ id: 'acme', name: 'Acme' });
@@ -290,7 +290,7 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(readAppDescription(none), 'The official Acme browser extension.');
   });
 
-  test('every seeded message escapes the brand name: an apostrophe keeps the file parseable (#592)', () => {
+  test('every seeded message escapes the brand name: an apostrophe keeps the file parseable', () => {
     // appName/appNameShort/btnTooltip render `[ site.brand.name ]` into the same
     // single-quoted JSON5 as the description, so each is escaped too.
     const name = `Ian's Clipper`;

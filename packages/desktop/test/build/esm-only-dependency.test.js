@@ -86,7 +86,7 @@ function run(file, name) {
   };
 }
 
-describe('an ESM-only dependency bundles into main and preload, and RUNS (#906)', () => {
+describe('an ESM-only dependency bundles into main and preload, and RUNS', () => {
   const step = steps();
 
   test('main and preload each carry the ESM-only dependency and boot with a real import.meta.url', step(async () => {

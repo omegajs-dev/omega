@@ -1,10 +1,8 @@
 /**
- * The hard-to-forget enforcement behind #200: a config-time module may not
- * read the filesystem directly. Every read `configureOmega` performs goes
- * through @omega.js/devkit/reads, because reading through the helper IS the watch
- * registration — a direct fs/jetpack call is a capture the dev loop can never
- * invalidate, which is exactly the drift the hand list kept accumulating
- * (#139).
+ * A config-time module may not read the filesystem directly. Every read
+ * `configureOmega` performs goes through @omega.js/devkit/reads, because reading
+ * through the helper IS the watch registration: a direct fs/jetpack call is a
+ * capture the dev loop can never invalidate.
  *
  * Static by design: the guard greps the config-time modules, so it fails the
  * moment a conversion is reverted or a new direct read is added, without
@@ -30,8 +28,8 @@ const CONFIG_TIME_MODULES = [
     // Both exceptions live inside configureOmega but run LATER — Eleventy
     // calls them per template, on the incremental lane the reset must not own.
     snippets: [
-      'fs.readFileSync(path.resolve(inputPath)', // render time: a page's own source, re-read per template (its frontmatter, and #611's dead-read census)
-      'JSON.parse(fs.readFileSync(file', // render time: a page's own sidecar data file, re-read per template (#269, every extension since #543)
+      'fs.readFileSync(path.resolve(inputPath)', // render time: a page's own source, re-read per template (its frontmatter, and the dead-read census)
+      'JSON.parse(fs.readFileSync(file', // render time: a page's own sidecar data file, re-read per template (every extension)
       'fileExists: (file) => fs.existsSync', // template time: the file_exists Liquid filter
     ],
   },
@@ -49,16 +47,16 @@ const CONFIG_TIME_MODULES = [
   },
   {
     file: 'sample-content.js',
-    // reconcileSampleContent is the boot phase — it runs before Eleventy
-    // exists, restart-expected. hasOwnContent is Lane B: it reads through the
-    // helper too, inside a `rescan` capture.
+    // reconcileSampleContent is the boot phase: it runs before Eleventy
+    // exists, restart-expected. hasOwnContent reads through the helper too,
+    // inside a `rescan` capture.
     functions: ['reconcileSampleContent'],
   },
-  // Lane B's scan (#200): converted whole, no exceptions — its dirs ride the
-  // rescan lane, and a direct read there is a decision the dev loop can never
+  // The rescan's own scan: no exceptions, since its dirs ride the rescan
+  // lane, and a direct read there is a decision the dev loop can never
   // refresh.
   { file: 'consumer-scan.js', snippets: [] },
-  // Lane B's owner: it only orchestrates captures (the devkit reads helper does the
+  // The rescan's owner: it only orchestrates captures (the devkit reads helper does the
   // reading), so nothing here may ever touch the filesystem itself.
   { file: 'decisions.js', snippets: [] },
   {
@@ -73,7 +71,7 @@ const CONFIG_TIME_MODULES = [
   },
 ];
 
-const FIX = 'route it through @omega.js/devkit/reads (readdir/read/dirExists/fileExists) so the read registers its own watch target (#200)';
+const FIX = 'route it through @omega.js/devkit/reads (readdir/read/dirExists/fileExists) so the read registers its own watch target';
 
 /**
  * The top-level function blocks of a module, in source order — enough to say

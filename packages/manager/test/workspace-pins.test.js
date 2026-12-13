@@ -1,5 +1,5 @@
 /**
- * Pin-writer tests (#794) — the scaffold writes EXACT `@omega.js/*` pins into
+ * Pin-writer tests — the scaffold writes EXACT `@omega.js/*` pins into
  * a brand: the manager's own version at the brand root, each target's
  * framework at the same number. A caret would let one target float ahead
  * alone; exact means only `omega update` moves anything, and it moves every

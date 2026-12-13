@@ -1,14 +1,11 @@
 /**
  * The base theme's chrome link icons: nav, app sidebar, page header, app
- * topbar, the account dropdown and the account section header
- * ([#903](https://github.com/Omega-JS-Stack/omega/issues/903)).
+ * topbar, the account dropdown and the account section header.
  *
  * A link's `icon` key carries its OWN Font Awesome class string, the shape the
- * footer already takes ([#619](https://github.com/Omega-JS-Stack/omega/issues/619),
- * [#850](https://github.com/Omega-JS-Stack/omega/issues/850)): the template
- * emits it verbatim and adds nothing, so `fa-brands fa-github` renders the mark
- * it names and a bare name renders as the bare class it is, with no `fa-solid`
- * wrapper left anywhere in the chrome.
+ * footer takes: the template emits it verbatim and adds nothing, so
+ * `fa-brands fa-github` renders the mark it names and a bare name renders as the
+ * bare class it is, with no `fa-solid` wrapper anywhere in the chrome.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +16,7 @@ const jetpack = require('fs-jetpack');
 const { buildSite, miniData, MINI } = require('./lib/build.js');
 const { WEB } = require('./lib/web-target.js');
 
-/** A link carrying a brand mark, and one carrying a bare name the wrapper used to save. */
+/** A link carrying a brand mark, and one carrying a bare icon name. */
 const BRAND_LINK = { label: 'GitHub', href: 'https://github.com/minico', icon: 'fa-brands fa-github' };
 const BARE_LINK = { label: 'Bare', href: '/bare', icon: 'bolt' };
 
@@ -112,7 +109,7 @@ function rail(app) {
 }
 
 describe('chrome-link-icons', () => {
-  test('#903: the nav emits a link icon exactly as authored', async (t) => {
+  test('the nav emits a link icon exactly as authored', async (t) => {
     const home = (await buildChrome(t)).get('/');
     const opens = home.indexOf('<header class="omega-nav"');
     assert.notStrictEqual(opens, -1, 'the marketing nav rendered');
@@ -124,7 +121,7 @@ describe('chrome-link-icons', () => {
     assert.ok(!nav.includes('fa-solid fa-bolt'), 'the fa-solid wrapper is gone from the nav');
   });
 
-  test('#903: the app sidebar emits a link icon exactly as authored', async (t) => {
+  test('the app sidebar emits a link icon exactly as authored', async (t) => {
     const sidebar = rail((await buildChrome(t)).get('/app'));
 
     assert.ok(sidebar.includes('fa-brands fa-github'), 'the authored brand classes reach the rail');
@@ -133,7 +130,7 @@ describe('chrome-link-icons', () => {
     assert.ok(!sidebar.includes('fa-solid fa-bolt'), 'the fa-solid wrapper is gone from the rail');
   });
 
-  test('#903: the app topbar emits an action icon exactly as authored', async (t) => {
+  test('the app topbar emits an action icon exactly as authored', async (t) => {
     const app = (await buildChrome(t)).get('/app');
     const opens = app.indexOf('<header class="omega-shell__topbar">');
     assert.notStrictEqual(opens, -1, 'the app topbar rendered');
@@ -145,7 +142,7 @@ describe('chrome-link-icons', () => {
     assert.ok(!topbar.includes('fa-solid fa-gear'), 'the fa-solid wrapper is gone from the topbar');
   });
 
-  test('#903: the account dropdown emits an item icon exactly as authored', async (t) => {
+  test('the account dropdown emits an item icon exactly as authored', async (t) => {
     const home = (await buildChrome(t)).get('/');
 
     // The account items wear `fa-md me-3`, which no other region on the page uses.
@@ -154,7 +151,7 @@ describe('chrome-link-icons', () => {
     assert.ok(!home.includes('fa-solid fa-wrench'), 'the fa-solid wrapper is gone from the account menu');
   });
 
-  test('#903: the account section header emits its icon exactly as authored', async (t) => {
+  test('the account section header emits its icon exactly as authored', async (t) => {
     const proof = (await buildChrome(t)).get('/section-header-proof');
 
     assert.match(proof, /<i class="fa-brands fa-github fa-sm"/, 'the authored brand classes reach the section header');
@@ -162,7 +159,7 @@ describe('chrome-link-icons', () => {
     assert.ok(!proof.includes('fa-solid fa-screwdriver'), 'the fa-solid wrapper is gone from the section header');
   });
 
-  test('#903: the page header emits its title and action icons exactly as authored', async (t) => {
+  test('the page header emits its title and action icons exactly as authored', async (t) => {
     const app = (await buildChrome(t)).get('/app');
     const opens = app.indexOf('<div class="page-header');
     assert.notStrictEqual(opens, -1, 'the in-card page header rendered');

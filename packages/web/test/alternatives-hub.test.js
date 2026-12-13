@@ -1,11 +1,9 @@
 /**
- * The alternatives hub prints each competitor's authored description (#563).
+ * The alternatives hub prints each competitor's authored description.
  *
- * Found by the optiic blind verify: every `_alternatives/*.md` authors
- * `alternative.competitor.description`, the UJM hub printed it under each row
- * title, and the OMEGA hub emitted only "<brand> vs <competitor>" plus the
- * "View comparison" link — brand-authored copy with no destination, silently,
- * on every brand with an alternatives collection.
+ * Every `_alternatives/*.md` authors `alternative.competitor.description`, and the
+ * hub prints it under its row title: brand-authored copy never goes without a
+ * destination, silently.
  *
  * Built from a BARE consumer carrying two alternatives, one with a description
  * and one without, so the assertions read the framework's own markup and both
@@ -49,7 +47,7 @@ describe('alternatives-hub', () => {
     }
   });
 
-  test('#563: the row prints the competitor description under its title', () => {
+  test('the row prints the competitor description under its title', () => {
     assert.ok(hub, 'the hub built');
     assert.ok(hub.includes(`${bareData.brand.name} vs Described`), 'the row title is unchanged');
     assert.ok(hub.includes('The incumbent everyone starts on.'), 'and the authored description has somewhere to land');
@@ -61,7 +59,7 @@ describe('alternatives-hub', () => {
     assert.ok(row.indexOf('The incumbent everyone starts on.') < row.indexOf('omega-rowlist__meta'), 'and precedes the comparison link');
   });
 
-  test('#563: a competitor with no description renders the row exactly as before', () => {
+  test('a competitor with no description renders its row with no description element', () => {
     // The description is BRAND copy, not framework copy: absent, nothing is
     // invented and no empty element ships.
     const row = hub.slice(hub.indexOf(`${bareData.brand.name} vs Nodesc`));

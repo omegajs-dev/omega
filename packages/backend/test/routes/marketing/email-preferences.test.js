@@ -205,13 +205,13 @@ describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
     assertError(response, 400, 'Invalid action should return 400');
   });
 
-  test('auth-opt-in-old-name-rejected', async () => {
+  test('auth-opt-in-is-no-action-and-is-rejected', async () => {
     const http = (await emulator()).http.as('basic');
-    // Old proposed 'opt-in' is NOT accepted: must use 'subscribe'
+    // 'opt-in' is NOT accepted: the action is 'subscribe'
     const response = await http.post('omega/marketing/email-preferences', {
       action: 'opt-in',
     });
-    assertError(response, 400, 'Old "opt-in" name should be rejected (use "subscribe")');
+    assertError(response, 400, '"opt-in" should be rejected (use "subscribe")');
   });
 
   test('unauthenticated-without-sig-rejected', async () => {

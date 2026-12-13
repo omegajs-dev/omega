@@ -98,14 +98,14 @@ async function getJson(url, { token, fetchFn }) {
  * @param {string} options.token - The GitHub token.
  * @param {Function} options.fetchFn - The fetch seam.
  * @param {Function} options.sleepFn - The wait seam.
- * @param {number} options.deadlineMs - How long to look for it.
+ * @param {number} options.timeoutMs - How long to look for it.
  * @returns {Promise<object>} The run.
  * @throws {Error} When no run appears in the budget.
  */
 async function findRun(options) {
-  const { owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, deadlineMs } = options;
+  const { owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs } = options;
   const url = `${API_BASE}/repos/${owner}/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=5`;
-  const deadline = Date.now() + deadlineMs;
+  const deadline = Date.now() + timeoutMs;
 
   while (true) {
     let runs = [];
@@ -126,7 +126,7 @@ async function findRun(options) {
     if (fresh) return fresh;
 
     if (Date.now() >= deadline) {
-      throw new Error(`${workflow} was dispatched on ${owner}/${repo} but no run appeared within ${Math.round(deadlineMs / 1000)}s. Check https://github.com/${owner}/${repo}/actions/workflows/${workflow}`);
+      throw new Error(`${workflow} was dispatched on ${owner}/${repo} but no run appeared within ${Math.round(timeoutMs / 1000)}s. Check https://github.com/${owner}/${repo}/actions/workflows/${workflow}`);
     }
 
     await sleepFn(RUN_LOOKUP_INTERVAL_MS);
@@ -175,7 +175,7 @@ async function followRun(options) {
   const log = (line) => { if (logger) logger.log(line); };
   const sinceMs = new Date(since).getTime();
 
-  const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, deadlineMs: lookupMs });
+  const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs: lookupMs });
 
   // The run has to be building the tree this deploy pushed (#902). GitHub
   // resolves the dispatch's ref on its own side, so a run started in the same

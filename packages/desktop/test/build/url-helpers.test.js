@@ -38,7 +38,7 @@ describe('utils/url-helpers: every local helper resolves env, then the baked dev
   // independent tests; run all even on failure
 
   // Plain functions the `Omega` classes call with themselves as `context`:
-  // no mixin onto a constructor any more
+  // no mixin onto a constructor
   test('exports { getApiUrl, localPort, requiredPort } and no attachTo', () => {
     assert.strictEqual(helpers.attachTo, undefined);
     assert.strictEqual(typeof helpers.getApiUrl, 'function');
@@ -132,7 +132,7 @@ describe('utils/url-helpers: every local helper resolves env, then the baked dev
     });
   });
 
-  test('getFunctionsUrl: neither channel → a throw naming the port (#834)', () => {
+  test('getFunctionsUrl: neither channel → a throw naming the port', () => {
     withEnv(NO_ENV, () => {
       assert.throws(() => helpers.getFunctionsUrl(fakeOmega('development')), { message: /dev port for `functions`/ });
     });
@@ -159,7 +159,7 @@ describe('utils/url-helpers: every local helper resolves env, then the baked dev
     });
   });
 
-  test('getWebsiteUrl: neither channel → a throw naming the port (#834)', () => {
+  test('getWebsiteUrl: neither channel → a throw naming the port', () => {
     withEnv(NO_ENV, () => {
       assert.throws(() => helpers.getWebsiteUrl(fakeOmega('development')), { message: /dev port for `website`/ });
     });
@@ -184,7 +184,7 @@ describe('utils/url-helpers: every local helper resolves env, then the baked dev
   // The classic numbers live ONLY in @omega.js/config: the bundle task bakes
   // them into the artifact as the floor of the resolved map, and this module
   // reads that map. A copy here would be a second home that drifts.
-  test('no classic constants live in this module (#834)', () => {
+  test('no classic constants live in this module', () => {
     assert.strictEqual(helpers.CLASSIC_DEV_ORIGIN, undefined);
     const source = require('fs').readFileSync(require.resolve('../../dist/utils/url-helpers.js'), 'utf8');
     const code = source.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');

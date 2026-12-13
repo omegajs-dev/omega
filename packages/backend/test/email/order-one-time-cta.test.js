@@ -1,6 +1,5 @@
 /**
- * Test: a one-time receipt's button lands where that purchase actually is
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * Test: a one-time receipt's button lands where that purchase actually is.
  *
  * The order template's CTA is keyed on the EVENT, so every confirmation and
  * every refund notice pointed at `/dashboard/account` — a page whose sections

@@ -115,10 +115,10 @@ async function runRelease(t, follower, options = {}, token = {}) {
   return { sent, followed, error, lines, targetDir, brandRoot };
 }
 
-describe('deploy dispatch: the run is followed, and its conclusion is the verb\'s (#873)', () => {
+describe('deploy dispatch: the run is followed, and its conclusion is the verb\'s', () => {
   const step = steps();
 
-  test('the dispatched run is followed with the repo and workflow the dispatch used (#873, #847)', step(async (t) => {
+  test('the dispatched run is followed with the repo and workflow the dispatch used', step(async (t) => {
     const { sent, followed, error, targetDir, brandRoot } = await runRelease(t, async () => ({ run: {}, conclusion: 'success' }));
 
     try {
@@ -148,7 +148,7 @@ describe('deploy dispatch: the run is followed, and its conclusion is the verb\'
   // The brand root pushes the snapshot ONCE and hands every target of the
   // run the sha, so this verb dispatches against it and pushes nothing.
   // The flag is the root's word to the verb, never typed.
-  test('--snapshot=<sha> reaches the executor as the run\'s snapshot (#901)', step(async (t) => {
+  test('--snapshot=<sha> reaches the executor as the run\'s snapshot', step(async (t) => {
     const { sent, followed, error, lines, brandRoot } = await runRelease(
       t,
       async () => ({ run: {}, conclusion: 'success' }),
@@ -217,7 +217,7 @@ describe('deploy dispatch: the run is followed, and its conclusion is the verb\'
 
   // The preview and the dispatch are ONE call, so `--dry-run --snapshot=<sha>`
   // prints the plan built with the sha the fan-out pushed and its ref.
-  test('a --dry-run threads the snapshot and sends nothing, and the runs url is the PLAN\'s (#895, #901)', step(async (t) => {
+  test('a --dry-run threads the snapshot and sends nothing, and the runs url is the PLAN\'s', step(async (t) => {
     const { sent, followed, error, lines, brandRoot } = await runRelease(
       t,
       async () => ({ run: {}, conclusion: 'success' }),
@@ -246,7 +246,7 @@ describe('deploy dispatch: the run is followed, and its conclusion is the verb\'
     }
   }));
 
-  test('a follower that throws is the verb throwing, so a red run exits 1 (#873)', step(async (t) => {
+  test('a follower that throws is the verb throwing, so a red run exits 1', step(async (t) => {
     const { error, brandRoot } = await runRelease(t, async () => {
       throw new Error('desktop-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
     });

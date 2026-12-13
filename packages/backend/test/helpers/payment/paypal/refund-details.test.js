@@ -1,23 +1,14 @@
 /**
- * Test: PayPal getRefundDetails()
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+ * Test: PayPal getRefundDetails().
  *
- * The refund's amount used to be read out of the webhook envelope — whatever the
- * caller posted — and written onto the order record and into the customer's
- * refund email. The resource already in hand is no help either: it is the sale or
- * the capture the refund reversed, i.e. the ORIGINAL payment, whose amount is the
- * purchase price and not the refund's, which is simply wrong for a partial refund.
+ * A refund's amount never comes from the webhook envelope (whoever posts it writes
+ * it) nor from the sale or capture in hand: that is the ORIGINAL payment, whose
+ * amount is wrong for a partial refund. The refund is read back by its OWN id, kept
+ * by the parser beside the resourceId it reassigns: only the id comes from the event.
  *
- * So the refund is read back by its OWN id, the one the parser keeps beside the
- * resourceId it reassigns to the sale/capture. Only the id comes from the event —
- * the same trust level as the resourceId every lookup here starts from.
- *
- * The HTTP call is the one thing stubbed: reading a refund back needs live PayPal
- * credentials (real PayPal calls are gated behind extended mode, never mocked).
- *
- * The fixtures are PayPal's own shapes: the v2 `Refund`
- * (`GET /v2/payments/refunds/{id}`, `value`/`currency_code`) and the v1 refund
- * (`GET /v1/payments/refund/{id}`, `total`/`currency`).
+ * Only the HTTP call is stubbed: it needs live PayPal credentials. The fixtures are
+ * PayPal's own shapes: v2 (`GET /v2/payments/refunds/{id}`, `value`/`currency_code`)
+ * and v1 (`GET /v1/payments/refund/{id}`, `total`/`currency`).
  */
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 

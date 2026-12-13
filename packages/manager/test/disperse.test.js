@@ -1,15 +1,12 @@
 /**
- * Disperse service tests: the service is REGISTERED and has nothing to do
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+ * Disperse service tests: the service is REGISTERED and has nothing to do.
  *
- * Its last operation copied signing artifacts into each desktop target's certs
- * dir. Signing material is read IN PLACE from the signing tree now (the paths
- * into it are derived once at the desktop env load,
- * packages/devkit/test/signing-env.test.js), so the copy, its rule table and
- * the two homes for one fact are gone. Ian kept the SERVICE: it is the
- * registered home for the next thing that genuinely cannot ride the config
- * hierarchy, so what these prove is that it stays registered, owns no
- * operation, and writes nothing when a walk passes through it.
+ * Signing material is read IN PLACE from the signing tree (the paths into it are
+ * derived once at the desktop env load, packages/devkit/test/signing-env.test.js),
+ * so nothing copies it into a target. The SERVICE is the registered home for the
+ * next thing that genuinely cannot ride the config hierarchy, so what these prove
+ * is that it stays registered, owns no operation, and writes nothing when a walk
+ * passes through it.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -62,11 +59,11 @@ describe('disperse', () => {
     assert.ok(BOOT_SERVICES.includes('disperse'), 'and so does the delivery lane');
   });
 
-  test('disperse: it owns NO operations (#891)', () => {
+  test('disperse: it owns NO operations', () => {
     assert.deepStrictEqual(OPERATIONS.disperse, []);
   });
 
-  test('disperse: the manage walk reports it skipped, by NAME (#891)', async () => {
+  test('disperse: the manage walk reports it skipped, by NAME', async () => {
     // The rule's one home is manage.js's runService: a registered service with
     // an empty operation list is reported skipped with its reason, never
     // silently passed as a service that ran and found nothing.

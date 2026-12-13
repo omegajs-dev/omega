@@ -1,6 +1,6 @@
 /**
  * scaffold-guard — the refusal every framework's ensure-target runs before it
- * writes ([#699](https://github.com/Omega-JS-Stack/omega/issues/699)). Real
+ * writes. Real
  * directories in a temp-dir scratch, no mocks.
  */
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
@@ -40,7 +40,7 @@ describe('scaffold-guard', () => {
     });
   });
 
-  test('assertScaffoldable: the refusal is FLAGGED, so every CLI prints it as a refusal (#706)', () => {
+  test('assertScaffoldable: the refusal is FLAGGED, so every CLI prints it as a refusal', () => {
     const root = stageRepo({ '.': { name: 'omega', workspaces: ['packages/*'] } });
 
     assert.throws(() => assertScaffoldable(root), (error) => {
@@ -49,10 +49,10 @@ describe('scaffold-guard', () => {
     });
   });
 
-  test('assertScaffoldable: an UNPARSEABLE manifest up the walk refuses too, crafted (#706)', () => {
-    // A corrupt package.json used to throw a raw SyntaxError out of the guard —
-    // loud, but naming neither the file nor the refusal. And it must never READ as
-    // "not a workspace root": scaffolding on a guess is the accident this stops.
+  test('assertScaffoldable: an UNPARSEABLE manifest up the walk refuses too, crafted', () => {
+    // A corrupt package.json is a refusal naming the file, never a raw SyntaxError.
+    // And it must never READ as "not a workspace root": scaffolding on a guess is
+    // the accident this stops.
     const root = stageRepo({});
     fs.writeFileSync(path.join(root, 'package.json'), '{ "name": "broken", ');
 

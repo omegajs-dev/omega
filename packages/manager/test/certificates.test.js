@@ -60,7 +60,7 @@ execSync(
   { stdio: 'pipe' },
 );
 // The same key, certificates with chosen lifetimes: the three validity rungs
-// (#892) are measured from the FILE, so each rung needs a real one.
+// are measured from the FILE, so each rung needs a real one.
 execSync(
   `openssl req -x509 -key "${FIXTURE_DIR}/private.key" -out "${FIXTURE_DIR}/soon.cer" -days 10 -subj "/CN=Fixture Soon/C=US" -outform DER`,
   { stdio: 'pipe' },
@@ -241,7 +241,7 @@ function issueCert({ keyPath, cn, outPath, newKeyPath = null }) {
   );
 }
 
-// The bundle-id policy itself is @omega.js/config's now (#909), pinned by
+// The bundle-id policy itself is @omega.js/config's now, pinned by
 // packages/config/test/bundle-id.test.js: one derivation for the id this
 // service registers and the id the desktop build signs under.
 
@@ -341,7 +341,7 @@ describe('certificates', () => {
       stageLocalCert(root, type);
     }
     const dir = appleDirOf(root);
-    // Developer ID needs NO profile (#891), so the converged set is the App
+    // Developer ID needs NO profile, so the converged set is the App
     // Store one alone.
     jetpack.write(join(dir, 'profiles', BRAND_ID, 'MAC_APP_DISTRIBUTION', 'MACOS.mobileprovision'), 'staged');
 
@@ -425,7 +425,7 @@ describe('certificates', () => {
     }
 
     // Apple issues FROM the submitted CSR, so the issued cert pairs with the key
-    // the service just generated: the .p12 export has its pair (#892).
+    // the service just generated: the .p12 export has its pair.
     const client = fakeApple({
       certificates: ALL_TYPES.filter((t) => t !== 'DEVELOPMENT').map((t) => certRecord(t)),
       'POST certificates': { data: certRecord('DEVELOPMENT', 'cert-dev') },
@@ -446,7 +446,7 @@ describe('certificates', () => {
   // ─── Company-shared signing tree ─────────────────────────────────────────────
   // One Apple account signs everything a company ships: a brand of a company
   // (context.companyRoot: the company TREE the walk resolved from its
-  // `company: { id }`, #677) resolves the WHOLE signing tree: CSRs, certs,
+  // `company: { id }`) resolves the WHOLE signing tree: CSRs, certs,
   // .p12s, the .p8, CSC_KEY_PASSWORD, there; standalone brands stay brand-local
   // (every other test in this file, which passes no companyRoot).
   test('certificates: a brand of a company signs from the COMPANY tree', async () => {
@@ -512,10 +512,10 @@ describe('certificates', () => {
     }
   });
 
-  // ─── Reuse, never mint over a valid cert (#892) ──────────────────────────────
+  // ─── Reuse, never mint over a valid cert ──────────────────────────────
   // Apple only issues so many certificates: a valid cert on the account is REUSED
   // by pairing it with a local key, and a type that cannot produce its .p12 is an
-  // ERROR with the fix in it (#891), never a warning that counts as synced.
+  // ERROR with the fix in it, never a warning that counts as synced.
   test('certificates: a valid cert pairs with the COMPANY key and is reused, with no create call', async () => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
@@ -541,9 +541,8 @@ describe('certificates', () => {
   });
 
   test('certificates: a valid cert with no paired key ERRORS, naming the key path and the fix, and never POSTs', async () => {
-    // The live failure (#891 proof run one): the .cer downloaded into the brand
-    // tree, no key anywhere, the type counted as synced and the mac build shipped
-    // unsigned.
+    // A .cer in the brand tree with no key anywhere must not count as synced: the
+    // mac build would ship unsigned.
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
     jetpack.write(join(appleDirOf(companyRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.cer'), FIXTURE_CERT_DER);
@@ -580,7 +579,7 @@ describe('certificates', () => {
     assert.match(result.error, /no private key in the signing tree pairs with it/);
   });
 
-  // ─── The three validity rungs (#892) ────────────────────────────────────────
+  // ─── The three validity rungs ────────────────────────────────────────
   // One expiry function (@omega.js/devkit/certs) answers for the walk and for the
   // desktop's validate-certs step: fine, under 30 days warns, expired errors.
   test('certificates: a cert expiring within 30 days WARNS, and an expired one ERRORS', async () => {
@@ -795,7 +794,7 @@ describe('certificates', () => {
     assert.deepStrictEqual(result.state.bundleId, { identifier: BUNDLE_IDENTIFIER, id: 'bundle-new', platforms: ['MACOS'] });
   });
 
-  test('certificates: a missing bundleIdPrefix is ASKED for and the pass continues on it (#635)', async () => {
+  test('certificates: a missing bundleIdPrefix is ASKED for and the pass continues on it', async () => {
     const root = makeBrandRoot('{\n  brand: { id: "fixture-brand" },\n  certificates: { providers: { apple: {} } }, // the prefix lands here\n}\n');
     const client = fakeApple({
       bundleIds: [],
@@ -826,7 +825,7 @@ describe('certificates', () => {
     }
   });
 
-  test('certificates: no bundleIdPrefix on a headless run is a warned skip, never an error (#635)', async () => {
+  test('certificates: no bundleIdPrefix on a headless run is a warned skip, never an error', async () => {
     const root = makeBrandRoot('{\n  brand: { id: "fixture-brand" },\n}\n');
     const client = fakeApple({ bundleIds: [] });
 
@@ -867,7 +866,7 @@ describe('certificates', () => {
     assert.deepStrictEqual(result.state.bundleId.platforms, ['IOS', 'MACOS']);
   });
 
-  test('certificates: a missing profile is created against the bundle ID + cert and downloaded; Developer ID asks for none (#891)', async () => {
+  test('certificates: a missing profile is created against the bundle ID + cert and downloaded; Developer ID asks for none', async () => {
     const root = stageBrand();
     const client = fakeApple({
       profiles: [],
@@ -884,7 +883,7 @@ describe('certificates', () => {
     });
 
     assert.strictEqual(result.status, 'success');
-    // Developer ID is DIRECT distribution: signed, notarized, no profile (#891),
+    // Developer ID is DIRECT distribution: signed, notarized, no profile,
     // so the App Store profile is the ONLY one created.
     assert.deepStrictEqual(result.output.profiles, { synced: 0, downloaded: 0, created: 1 });
 
@@ -968,10 +967,10 @@ describe('certificates', () => {
     assert.strictEqual(verify('sha256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')), true);
   });
 
-  // ─── Apple agreements ladder (live find, 2026-07-14 first exercise) ─────────
+  // ─── Apple agreements ladder ────────────────────────────────────────────────
   test('certificates: Apple\'s agreements-expired 403 downgrades to WARNED with guidance (live message shape, no code)', async () => {
-    // The LIVE failure: message carried only title+detail — no
-    // FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED code — and errored raw.
+    // Apple's real message carries only title+detail, with no
+    // FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED code to match on.
     const client = fakeApple({
       certificates: [], // list is empty — the failure fires on CREATE, the live shape
       'POST certificates': () => {

@@ -347,7 +347,7 @@ describe('Omega: one instance per context, the context members, auth.user a User
     const source = read('background.js');
     assert.strictEqual(source.includes("super('background');"), true);
     assert.strictEqual(source.includes('this.auth = new BackgroundAuth(this);'), true);
-    // Retired with the move: the stub, the dead library slots, the second logger
+    // No Firebase stub, no library slots, no second logger
     assert.strictEqual(source.includes('initializeFirebase'), false);
     assert.strictEqual(source.includes('libraries'), false);
     assert.strictEqual(source.includes('authLogger'), false);

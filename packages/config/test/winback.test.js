@@ -1,10 +1,9 @@
 /**
- * winback.test.js — the cancel-flow save offer's ONE resolution home
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * winback.test.js — the cancel-flow save offer's ONE resolution home.
  *
- * The offer is config-driven per brand (Ian, 2026-08-15) and defaults to 50%
- * off the next cycle, so a brand that writes nothing at all still has an offer
- * to make. That default lives HERE and nowhere else: the backend route reads
+ * The offer is config-driven per brand and defaults to 50% off the next cycle,
+ * so a brand that writes nothing at all still has an offer to make. That default
+ * lives HERE and nowhere else: the backend route reads
  * resolveWinbackOffer(Manager.config.payment) and the web build bakes the same
  * call into the client blob, so neither surface carries a second copy of the
  * number.

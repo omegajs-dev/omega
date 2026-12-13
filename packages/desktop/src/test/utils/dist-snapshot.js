@@ -1,7 +1,7 @@
 // Fingerprint a build-output tree: one line per file — relative path, size, mtime.
 //
 // Used by the boot layer to prove a boot-test run leaves the project's REAL dist/
-// untouched (#110): the runner records the snapshot before the test build, ships it in
+// untouched: the runner records the snapshot before the test build, ships it in
 // the boot spec, and the boot suite re-reads the same tree from inside the booted app
 // and compares. A missing tree snapshots as the empty string, so "absent before, absent
 // after" passes and "absent before, written during the run" fails.

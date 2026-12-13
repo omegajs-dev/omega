@@ -2,18 +2,16 @@
  * Test: the daily PayPal pending-cancellation expiry cron
  *
  * PayPal cancels immediately on its side and fires no webhook at period end, so this
- * cron is the ONLY thing that ends a PayPal subscriber's paid term. It used to write
- * the user doc alone — the `payments-orders` record stayed active forever, and that
- * record's `unified` mirror is what the transition handlers and the UI read ([#221]).
+ * cron is the ONLY thing that ends a PayPal subscriber's paid term. It writes the
+ * user doc AND the `payments-orders` record, whose `unified` mirror is what the
+ * transition handlers and the UI read.
  *
- * It also merged a whole subscription map read from a batch snapshot, so a webhook that
- * landed between the read and the write was overwritten with the pre-read state. The
- * cron now takes the same staleness discipline the webhook trigger takes: anything
- * stamped after this run's read wins, and the cron stands down.
+ * It takes the webhook trigger's staleness discipline: a webhook that lands between
+ * the cron's read and its write wins, and the cron stands down.
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, CASE_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 
@@ -64,14 +62,14 @@ describe('PayPal expiry cron: the order flips with the subscription, and a newer
     assert.strictEqual(seeded.unified.status, 'active', 'The order starts alive alongside the subscription');
   }));
 
-  test('the-order-flips-with-the-subscription', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+  test('the-order-flips-with-the-subscription', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     const { firestore, pubsub } = await emulator();
     await pubsub.trigger('omega_cronDaily');
 
     await t.waitFor(async () => {
       const doc = await firestore.get(`users/${EXPIRE_UID}`);
       assert.ok(doc?.subscription?.status === 'cancelled');
-    }, { timeout: CASE_DEADLINE, interval: 1000 });
+    }, { timeout: CASE_TIMEOUT, interval: 1000 });
 
     const user = await firestore.get(`users/${EXPIRE_UID}`);
     const order = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);

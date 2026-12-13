@@ -1,12 +1,9 @@
 /**
- * The unsubscribe signing key guard (#569) — a brand deployed without
- * UNSUBSCRIBE_HMAC_KEY used to crash inside node's crypto with
- * `The "key" argument must be of type string ... Received undefined`, and only
- * ever at a real customer's first order email. The key is the manager's to
- * mint; when it is absent anyway, the failure has to NAME it.
+ * The unsubscribe signing key guard. The key is the manager's to mint; when it
+ * is absent anyway, the failure has to NAME it, never reach node's crypto as an
+ * undefined key at a customer's first order email.
  *
- * Since #581 there is ONE reader of the key — libraries/env.js, the reader
- * every framework env read goes through — so the named error is its
+ * libraries/env.js is the ONE reader of the key, so the named error is its
  * MissingEnvKeyError, and the boot guard refuses long before an email does.
  *
  * Plain-node unit test (no emulator, no network).

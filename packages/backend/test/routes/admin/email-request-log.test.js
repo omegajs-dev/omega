@@ -37,7 +37,7 @@ const SETTINGS = {
   data: { content: { message: 'Account number 4111 1111 1111 1111 is now active.' } },
 };
 
-describe('Admin send email — the request log carries no addresses and no body (#127)', () => {
+describe('Admin send email — the request log carries no addresses and no body', () => {
   test('request-log-omits-recipient-addresses-and-body', async () => {
     const lines = await logLinesFor(SETTINGS);
     const joined = lines.join('\n');

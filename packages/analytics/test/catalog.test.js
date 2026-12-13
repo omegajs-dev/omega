@@ -15,9 +15,8 @@ const tiktok = require('../src/adapters/tiktok.js');
 
 const ADAPTERS = [google, meta, tiktok];
 
-// The 2026-08-27 live cross-check ([#652]): every `standard` claim is spelled
-// the way the platform's own list spells it, and a name the platform does not
-// list may only be `custom`. The rosters below are the live pages verbatim:
+// Every `standard` claim is spelled the way the platform's own list spells it;
+// a name off that list may only be `custom`. The rosters are the pages verbatim:
 //   Meta   https://www.facebook.com/business/help/402791146561655
 //   TikTok https://ads.tiktok.com/help/article/standard-events-parameters
 const META_STANDARD = [
@@ -39,7 +38,7 @@ const TIKTOK_STANDARD = [
 const PURCHASE_PARAMS = {
   // One CHARGE's id — the order on a first purchase, the provider's invoice id
   // on a renewal. NEVER the subscription id, which GA4 would dedupe every later
-  // charge away on ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
+  // charge away on.
   transaction_id: 'ORD-1',
   value: 49.99,
   currency: 'USD',
@@ -141,19 +140,19 @@ describe('catalog', () => {
     }
   });
 
-  test('the names the platforms retired or never had are gone from the catalog', () => {
-    // TikTok retired CompletePayment for Purchase, and ClickButton is on NEITHER
-    // roster — both were claimed as `standard` until the live check ([#652]).
+  test('the catalog claims no name outside a platform\'s own roster', () => {
+    // TikTok's purchase is Purchase, not CompletePayment, and ClickButton is on
+    // NEITHER roster: the catalog may claim neither name.
     const claimed = Object.values(CATALOG)
       .flatMap((entry) => Object.values(entry.providers))
       .map((mapping) => mapping.name);
 
-    assert.strictEqual(claimed.includes('CompletePayment'), false, 'CompletePayment is retired');
-    assert.strictEqual(claimed.includes('ClickButton'), false, 'ClickButton was never a standard event');
+    assert.strictEqual(claimed.includes('CompletePayment'), false, 'CompletePayment is on no roster');
+    assert.strictEqual(claimed.includes('ClickButton'), false, 'ClickButton is no standard event');
 
     // Meta's Subscribe means "the START of a paid subscription", which is what
     // `purchase` and `trial_start` already say — so it is deliberately unused,
-    // and a renewal is a Purchase (Ian's money-event table).
+    // and a renewal is a Purchase.
     const metaNames = Object.values(CATALOG)
       .map((entry) => entry.providers.meta)
       .filter(Boolean)
@@ -162,16 +161,16 @@ describe('catalog', () => {
     assert.strictEqual(metaNames.includes('Subscribe'), false, 'Meta Subscribe stays unused');
   });
 
-  test('the dropped and renamed names are gone', () => {
-    // The new consent system has no auto-accept-on-scroll.
+  test('a download is GA4\'s file_download, and consent has no auto-accept event', () => {
+    // Nothing accepts on scroll, so no event says it did.
     assert.strictEqual(entryFor('cookie_consent_auto_accept'), null);
-    // GA4's standard name replaces the literal `download` the page sends today.
+    // GA4's standard name, never the literal `download`.
     assert.strictEqual(entryFor('download'), null);
     assert.ok(entryFor('file_download'), 'file_download is the canonical name');
   });
 
   test('the email-preferences pair carries the same marketing prefix', () => {
-    // One ternary on one page fires both halves ([#416]): an opt-out named for a
+    // One ternary on one page fires both halves: an opt-out named for a
     // different family than the opt-in it sits beside is a reporting trap.
     assert.strictEqual(entryFor('email_unsubscribe'), null, 'the unprefixed opt-out name is gone');
 
@@ -190,9 +189,8 @@ describe('catalog', () => {
 
   // ─── Page view ───
   test('page_view maps all three providers, so one fire is the whole page view', () => {
-    // The raw `fbq('track', 'PageView')` / `ttq.page()` the web loader fired at
-    // pixel init are retired ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)):
-    // the catalog is what tells each platform about a page now.
+    // The catalog alone tells each platform about a page: the web loader fires
+    // no raw `fbq('track', 'PageView')` or `ttq.page()` at pixel init.
     const params = { page_path: '/pricing', page_title: 'Pricing', page_location: 'https://brand.test/pricing' };
 
     const ga = google.resolve('page_view', params);
@@ -229,8 +227,7 @@ describe('catalog', () => {
     assert.strictEqual(ga.payload.value, 49.99);
     assert.strictEqual(ga.payload.currency, 'USD');
     // GA4 deduplicates `purchase` on transaction_id, so the param is not optional
-    // decoration — it is the key the browser and the webhook halves collapse on
-    // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
+    // decoration — it is the key the browser and the webhook halves collapse on.
     assert.strictEqual(ga.payload.transaction_id, 'ORD-1');
 
     const facebook = meta.resolve('purchase', PURCHASE_PARAMS);
@@ -274,11 +271,9 @@ describe('catalog', () => {
     ]);
   });
 
-  // The 2026-09-02 standards review against the live references
-  // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)): Meta's pixel
-  // reference marks `contents` required for Advantage+ catalog ads on Purchase,
-  // ViewContent, AddToCart and Search, and TikTok's Events API 2.0 documents
-  // `content_ids` beside `contents` and an `order_id` in `properties`.
+  // Meta's pixel reference marks `contents` required for Advantage+ catalog ads
+  // on Purchase, ViewContent, AddToCart and Search. TikTok's Events API 2.0
+  // documents `content_ids` beside `contents` and an `order_id` in `properties`.
   test('Meta commerce carries the documented contents[] beside content_ids', () => {
     const facebook = meta.resolve('purchase', PURCHASE_PARAMS);
 
@@ -308,8 +303,8 @@ describe('catalog', () => {
   });
 
   test('Meta\'s content_name only rides an event with ONE product', () => {
-    // Meta documents it as "name of the page/product", singular, and it had been
-    // naming items[0] for a whole cart, which labels the wrong basket.
+    // Meta documents it as "name of the page/product", singular: items[0]'s name
+    // on a whole cart labels the wrong basket.
     assert.strictEqual(meta.resolve('purchase', PURCHASE_PARAMS).payload.content_name, 'Pro Plan');
 
     const multi = meta.resolve('purchase', {
@@ -332,8 +327,7 @@ describe('catalog', () => {
     // Meta's enum names this case itself: `system_generated`, "for example, a
     // subscription renewal that's set to auto-pay each month". A person clicked
     // nothing on these, so `website` was a claim about where the conversion
-    // happened that was not true, on a field Meta requires be accurate
-    // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
+    // happened that was not true, on a field Meta requires be accurate.
     for (const name of ['subscription_renew', 'payment_recovered', 'trial_convert']) {
       assert.strictEqual(meta.resolve(name, PURCHASE_PARAMS).actionSource, 'system_generated', `${name} is billed, never visited`);
     }
@@ -350,7 +344,7 @@ describe('catalog', () => {
 
   test('num_items counts the UNITS bought, not the lines they came on', () => {
     // Meta: "the number of items that a user tries to buy during checkout", so
-    // two seats on one line are two items [#498].
+    // two seats on one line are two items.
     const multi = meta.resolve('purchase', {
       ...PURCHASE_PARAMS,
       items: [
@@ -388,10 +382,10 @@ describe('catalog', () => {
   });
 
   test('a trial start is StartTrial on both ad platforms, and the browser may fire it', () => {
-    // TikTok's Subscribe ("subscribes... including paid subscriptions") said a
-    // trial was a subscription; StartTrial is the event both platforms define for
-    // "a customer begins a free trial" ([#652]). The browser half exists because a
-    // trial checkout used to fire `purchase` there ([#654]).
+    // TikTok's Subscribe ("subscribes... including paid subscriptions") calls a
+    // trial a subscription; StartTrial is the event both platforms define for "a
+    // customer begins a free trial". The browser half is here so a trial checkout
+    // never fires `purchase`.
     const params = { ...PURCHASE_PARAMS, transaction_id: 'ORD-1', value: 0, is_trial: true };
 
     assert.strictEqual(entryFor('trial_start').placement, 'both');
@@ -422,8 +416,7 @@ describe('catalog', () => {
       assert.strictEqual(ga.payload.is_recurring, true, `${name} is flagged recurring for GA4`);
 
       // Every real charge is a Purchase: Meta's Subscribe means the START of a
-      // paid subscription, so a renewal counted a new subscriber every month
-      // ([#652]).
+      // paid subscription, so a renewal counted a new subscriber every month.
       const facebook = meta.resolve(name, PURCHASE_PARAMS);
       assert.strictEqual(facebook.name, 'Purchase', `${name} → Meta Purchase`);
       assert.strictEqual(facebook.payload.value, 49.99, 'for the real amount');
@@ -436,8 +429,7 @@ describe('catalog', () => {
     }
   });
 
-  // The four subscription lifecycle moments the 2026-08-20 coverage audit found
-  // dark or mislabeled ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
+  // The four subscription lifecycle moments each fire, under the right event.
   test('a trial conversion is a purchase everywhere — the first real charge', () => {
     const params = { ...PURCHASE_PARAMS, is_trial: true, is_recurring: false };
 
@@ -461,7 +453,7 @@ describe('catalog', () => {
     assert.deepStrictEqual(tt.payload.contents, [{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription', price: 49.99, quantity: 1 }]);
   });
 
-  // The exclusion-audience half ([#415](https://github.com/Omega-JS-Stack/omega/issues/415)).
+  // The exclusion-audience half.
   test('a cancellation and a refund reach the ad platforms as zero-value audience signals', () => {
     for (const [name, native] of [['subscription_cancel', 'SubscriptionCancel'], ['refund', 'Refund']]) {
       const facebook = meta.resolve(name, PURCHASE_PARAMS);
@@ -521,7 +513,7 @@ describe('catalog', () => {
     assert.strictEqual(ga.payload.items[0].item_id, 'pro', 'and items[] is still the plan they moved TO');
   });
 
-  // ─── The live-spec cross-check's "wrong meaning" rows ([#652]) ───
+  // ─── The live-spec cross-check's "wrong meaning" rows ───
   test('an interaction the platforms do not define is a custom event under its canonical name', () => {
     // Each of these claimed a standard event whose OWN definition says something
     // else: Meta's SubmitApplication is "an application for a product, service or
@@ -617,7 +609,7 @@ describe('catalog', () => {
     // The attribution touch is the only URL a server conversion has any claim to
     // (a webhook has no page of its own), and the two ad platforms both read one:
     // TikTok's `page: { url, referrer }` data-item member and Meta's
-    // `event_source_url` ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)).
+    // `event_source_url`.
     const context = { attribution: { url: 'https://brand.test/pricing?utm_source=meta', referrer: 'https://facebook.com/' } };
 
     for (const adapter of [meta, tiktok]) {

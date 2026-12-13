@@ -1,6 +1,5 @@
 /**
- * /payment/confirmation — a one-time purchase is a PURCHASE, not a subscription
- * ([#282](https://github.com/Omega-JS-Stack/omega/issues/282)).
+ * /payment/confirmation — a one-time purchase is a PURCHASE, not a subscription.
  *
  * The bug this pins: `buildBindingsState()` read `isSubscription = !!state.frequency`,
  * and a one-time buy arrives from checkout as `frequency=once`. Every one-time
@@ -11,7 +10,7 @@
  *
  * The cadences checkout actually sells are `FREQUENCIES` (the checkout state
  * module owns that list, and verify.js already reads it to decide what can be
- * polled for, #232) — so the same list decides what may say "subscription".
+ * polled for) — so the same list decides what may say "subscription".
  *
  * The modules are browser code behind two bundler aliases (`@omega.js/client`,
  * `__main_assets__/*`), so the harness drives the REAL state module through
@@ -58,7 +57,7 @@ function confirmationPage() {
 }
 
 describe('confirmation-purchase-copy', () => {
-  test('#282: a one-time purchase is never told it has a subscription', async () => {
+  test('a one-time purchase is never told it has a subscription', async () => {
     const bound = await bindingsFor({ frequency: 'once' });
 
     assert.strictEqual(bound.subscription.show, false, 'no subscription note on a one-time buy');
@@ -71,7 +70,7 @@ describe('confirmation-purchase-copy', () => {
     assert.strictEqual(bound.order.itemLabel, 'Item', 'the receipt names what was bought, not a plan');
   });
 
-  test('#282: a subscription keeps its copy exactly as it was', async () => {
+  test('a subscription shows its own copy, and no purchase note', async () => {
     const annual = await bindingsFor({ frequency: 'annually' });
 
     assert.strictEqual(annual.subscription.show, true, 'a real cadence still shows the subscription note');
@@ -85,10 +84,9 @@ describe('confirmation-purchase-copy', () => {
     assert.strictEqual(trial.subscription.infoText, "Free Trial Active! Your trial period has begun. You'll be charged monthly after the trial ends.", 'the trial sentence is unchanged too');
   });
 
-  test('#282: no receipt note ever renders with an empty slot', async () => {
-    // The live symptom was the sentence itself: slots the state could not fill
-    // reached the customer as gaps. Whatever branch a frequency lands in, the
-    // sentence it produces has to read as a sentence.
+  test('no receipt note ever renders with an empty slot', async () => {
+    // A slot the state cannot fill reaches the customer as a gap. Whatever branch a
+    // frequency lands in, the sentence it produces has to read as a sentence.
     for (const frequency of ['once', 'daily', 'weekly', 'monthly', 'annually']) {
       const bound = await bindingsFor({ frequency });
       const note = bound.subscription.infoText || bound.purchase.infoText;
@@ -104,7 +102,7 @@ describe('confirmation-purchase-copy', () => {
     assert.strictEqual(unknown.purchase.show, false, 'and is not claimed as a one-time buy either');
   });
 
-  test('#282: the built page renders the purchase note and the bound item label', async () => {
+  test('the built page renders the purchase note and the bound item label', async () => {
     // The state module can only refuse to build subscription copy: the PAGE is
     // what renders the branch, so both bindings have to survive into the markup.
     const page = await confirmationPage();

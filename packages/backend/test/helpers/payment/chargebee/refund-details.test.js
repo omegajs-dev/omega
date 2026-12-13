@@ -1,22 +1,14 @@
 /**
- * Test: Chargebee getRefundDetails()
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+ * Test: Chargebee getRefundDetails().
  *
- * The refund's amount used to be read out of the webhook envelope — its credit
- * note, or its transaction, whichever the caller posted — and written onto the
- * order record and into the customer's refund email. The resource already in hand
- * is no help: a Chargebee refund lives on the CREDIT NOTE, and the subscription or
- * invoice the event resolves to carries none of its fields.
+ * A refund's amount is never read out of the webhook envelope: whoever posts it
+ * writes it. The resource in hand is no help either: a Chargebee refund lives on the
+ * CREDIT NOTE, and the subscription or invoice carries none of its fields.
  *
- * So the credit note is read back by its id — and a refund issued WITHOUT one
- * reads its transaction back the same way, rather than recording no amount at all
- * ([#534](https://github.com/Omega-JS-Stack/omega/issues/534)). Only the id comes
- * from the event, the same trust level as the resourceId every lookup here starts
- * from, and whichever record answers has to link back to the resource the event
- * named ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
- *
- * The HTTP call is the one thing stubbed: reading a credit note back needs live
- * Chargebee credentials. Everything under test runs for real.
+ * So the credit note is read back by its id, or the transaction when there is none.
+ * Only the id comes from the event, the trust level every lookup here starts from,
+ * and the record that answers has to link back to the resource the event named.
+ * Only the HTTP call is stubbed: it needs live Chargebee credentials.
  */
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const assert = require('node:assert/strict');

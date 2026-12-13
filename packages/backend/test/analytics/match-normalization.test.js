@@ -1,34 +1,12 @@
 /**
- * Test: the per-provider match-parameter tables
- * ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
+ * Test: the per-provider match-parameter tables.
  *
- * Meta scored the playground's StartTrial 6.2/10 on event match quality and its
- * CompleteRegistration around 4/10, because every server event carried `em` +
- * `external_id` and nothing else — while the account doc already held the name,
- * birthday, gender, location and phone the platforms accept. The plumbing now
- * exists for EVERY parameter each platform documents (Ian's ruling, 2026-08-24),
- * and a value a brand does not hold compacts away exactly as before.
- *
- * NORMALIZATION IS THE WHOLE JOB. An unnormalized hash is accepted by every one
- * of these APIs and matches NOBODY — the #397/#403 failure mode, one field at a
- * time. So each provider gets its OWN table, and this file walks it value by
- * value against the rule the platform's live spec states:
- *
- *   META  (developers.facebook.com/docs/marketing-api/conversions-api/parameters/
- *          customer-information-parameters, fetched 2026-08-24) — every one of
- *          fn ln ct st zp country db ge is "hashing required", each with its own
- *          normalization: names lowercase with no punctuation, city with no
- *          spaces either, `st` the 2-character ANSI code in lowercase, `zp` the
- *          first five digits of a US zip, `country` ISO 3166-1 alpha-2 lowercase,
- *          `db` YYYYMMDD, `ge` the lowercase initial.
- *   GA4   (developers.google.com/analytics/devguides/collection/ga4/uid-data) —
- *          names and street HASHED with digits and symbols removed; city, region,
- *          postal code and country sent in the CLEAR, and country UPPERCASE.
- *   TIKTOK (business-api.tiktok.com/portal/docs?id=1771101303285761) — its
- *          Events API `user` object accepts email, phone, external_id, ttclid,
- *          ttp, ip and user_agent, and NO name or address parameter at all. The
- *          absence is asserted, because inventing keys a platform does not read
- *          is the same silent nothing as an unnormalized hash.
+ * An unnormalized hash is accepted by every one of these APIs and matches NOBODY,
+ * so each provider's table is walked against the rule its live spec states:
+ *   META   developers.facebook.com/docs/marketing-api/conversions-api/parameters/customer-information-parameters
+ *   GA4    developers.google.com/analytics/devguides/collection/ga4/uid-data
+ *   TIKTOK business-api.tiktok.com/portal/docs?id=1771101303285761, which reads NO
+ *          name or address parameter, so their absence is asserted
  */
 const crypto = require('crypto');
 const matchData = require('../../dist/omega/libraries/analytics/match-data.js');

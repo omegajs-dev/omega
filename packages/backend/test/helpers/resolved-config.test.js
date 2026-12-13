@@ -1,18 +1,10 @@
 /**
- * Test: `config.resolved.*` — the config-DERIVED values @omega.js/backend hands
- * consumer code ([#290](https://github.com/Omega-JS-Stack/omega/issues/290)).
+ * Test: `config.resolved.*`, the config-DERIVED values @omega.js/backend hands
+ * consumer code, which cannot require @omega.js/config (private, vendored).
  *
- * A brand target cannot require @omega.js/config (private, vendored), so a brand
- * that needed the GitHub repo slug at runtime re-implemented the derivation and
- * the copy drifted from the real merge rules. The framework runs the recipe at
- * boot and publishes the finished value at `config.resolved.github`.
- *
- * Two things are pinned: the exposed value is the SOURCE repo the one `repo`
- * block derives ([#883](https://github.com/Omega-JS-Stack/omega/issues/883):
- * `<brand.id>-omega` under `repo.owner`, loaded by the real loader), and it IS
- * @omega.js/config's own derivation rather than a second implementation living
- * here. The booted Omega instance carries the group, which is the surface consumer
- * code actually reads.
+ * Two things are pinned: `config.resolved.github` is the SOURCE repo the one `repo`
+ * block derives (`<brand.id>-omega` under `repo.owner`, loaded by the real loader),
+ * and it IS @omega.js/config's own derivation rather than a second implementation.
  */
 const { resolvedConfigValues } = require('../../dist/omega/helpers/resolved-config.js');
 const { loadConfig, sourceRepo } = require('./_shared-config.js');

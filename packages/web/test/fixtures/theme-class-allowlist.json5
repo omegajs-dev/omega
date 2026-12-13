@@ -1,4 +1,4 @@
-// The bare-class allowlist for test/theme-convention.test.js (guard 1).
+// The bare-class allowlist for test/theme-convention.test.js.
 //
 // The rule (docs/web/sections.md, "Markup convention: base, skin, fork"):
 // markup classes are omega-* BEM in base, <theme>-* BEM in a theme's forks,
@@ -7,8 +7,7 @@
 // convention, or add it here in review as sanctioned shared vocabulary.
 //
 // Shape: `patterns` are prefix entries ("btn-*" legalizes btn-lg, btn-adaptive,
-// any btn-<suffix>); `literals` are exact tokens. Built from a census of the
-// tree at the time guard 1 landed; every entry is pre-existing vocabulary
+// any btn-<suffix>); `literals` are exact tokens. Every entry is shared vocabulary
 // (Bootstrap, Font Awesome, core JS hooks, shared base utilities).
 {
   patterns: [

@@ -27,7 +27,7 @@ const ESM_PROVIDER = `export default class ScratchProvider {
 }
 `;
 
-// The old form: its process() would leave a marker beside the file
+// The CommonJS form, which is refused: its process() would leave a marker beside the file
 const COMMONJS_PROVIDER = `const fs = require('node:fs');
 const path = require('node:path');
 

@@ -1,7 +1,7 @@
-// Tests for src/lib/node-version.js + runCommand's per-target Node spawning
-// (friction #15: the manager drives each app's commands under that app's
-// own .nvmrc Node). A fake $NVM_DIR with a shim "node" makes the tests
-// machine-independent — no real nvm installs are touched.
+// Tests for src/lib/node-version.js + runCommand's per-target Node spawning (the
+// manager drives each app's commands under that app's own .nvmrc Node). A fake
+// $NVM_DIR with a shim "node" makes the tests machine-independent: no real nvm
+// installs are touched.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');

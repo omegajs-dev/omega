@@ -50,22 +50,13 @@ const chalk = require('chalk').default;
 const { regenerateLockfile } = require('./lockfile.js');
 const { writeJson } = require('./write-json.js');
 const { resolvePackageDir } = require('./local.js');
+const { isInside } = require('./typed-path.js');
 
 // Constants
 const STAGING_DIR = 'omega_modules';
 const SCOPE = '@omega.js/';
 const FILE_SPEC = 'file:';
 const DEP_BLOCKS = ['dependencies', 'devDependencies'];
-
-/**
- * Is `target` inside `dir` (or the dir itself)?
- * @param {string} dir - The install root.
- * @param {string} target - An absolute path.
- * @returns {boolean} True when the install already carries it.
- */
-function isInside(dir, target) {
-  return target === dir || (target + path.sep).startsWith(dir + path.sep);
-}
 
 /** A `file:` spec for a path, always POSIX-spelled (npm reads no backslashes). */
 function fileSpec(from, target) {

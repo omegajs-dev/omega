@@ -17,7 +17,7 @@ const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments
 const assert = require('node:assert/strict');
 const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 
-// The suite's own seeded persona ([#406](https://github.com/Omega-JS-Stack/omega/issues/406)):
+// The suite's own seeded persona:
 // exclusive to this suite and declared in the seed roster, so the account it
 // drives exists, auth user and doc in sync, before the run starts.
 const PERSONA = 'journey-payments-winback';

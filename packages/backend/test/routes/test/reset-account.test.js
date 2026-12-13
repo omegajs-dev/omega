@@ -5,7 +5,7 @@ const { describe, test, emulator, assertSuccess, assertError } = require('@omega
 /**
  * Test: test/reset-account
  *
- * The dev-only reset (#215): a journey mutates its persona, and this route puts
+ * The dev-only reset: a journey mutates its persona, and this route puts
  * that persona back to the shape the seeder defines: user doc AND canonical
  * purchase record: for the CALLER's own account only.
  */

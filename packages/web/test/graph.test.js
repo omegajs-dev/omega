@@ -1,5 +1,5 @@
 /**
- * The graph helper ([#169](https://github.com/Omega-JS-Stack/omega/issues/169)):
+ * The graph helper:
  * `core/js/libs/graph.js` — lazy mermaid, token themeVariables, the graph slot.
  *
  * `drawGraph` itself is not pinned here — mermaid renders against a real DOM,

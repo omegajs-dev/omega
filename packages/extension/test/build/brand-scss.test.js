@@ -45,7 +45,7 @@ function readBundle(dir) {
   return fs.readFileSync(path.join(dir, 'dist', 'assets', 'css', 'main.bundle.css'), 'utf8').replace(/\s+/g, ' ');
 }
 
-describe('brand scss (#912): brand.color drives $primary and the runtime accent ramp', () => {
+describe('brand scss: brand.color drives $primary and the runtime accent ramp', () => {
   const step = steps();
 
   test('brand.color writes the partial and paints the compiled bundle', step(async () => {

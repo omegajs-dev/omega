@@ -2,7 +2,7 @@
  * Update service tests — the REAL install/build handler against temp brand
  * monorepos, with real `npm run build` spawns (a one-liner that appends to
  * dist/, so every run is counted on disk). What they pin is the incremental
- * contract (#445): the two fingerprints — the target's own files and its
+ * contract: the two fingerprints — the target's own files and its
  * installed `@omega.js/*` frameworks, in both the npm-install and the
  * local-link lane — the converged skip that follows when neither moved, the
  * `--force` override, and the missing/corrupt cache falling back to a full
@@ -16,7 +16,7 @@ const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const targets = require('../src/services/update/write/targets.js');
@@ -91,7 +91,7 @@ describe('update', () => {
     assert.deepStrictEqual({ skipped: buildStep(second).skipped, reason: buildStep(second).reason, success: buildStep(second).success }, { skipped: true, reason: 'converged', success: true });
 
     const cache = readCacheFile(root);
-    assert.strictEqual(cache.version, 2); // v2: the per-target map key is `targets` (#455)
+    assert.strictEqual(cache.version, 2); // v2: the per-target map key is `targets`
     assert.ok(cache.targets.website.files, 'target-file fingerprint cached');
     assert.ok(cache.targets.website.frameworks, 'framework fingerprint cached');
     assert.ok(cache.targets.website.updatedAt, 'stamped');
@@ -135,15 +135,14 @@ describe('update', () => {
     assert.strictEqual(buildCount(targetPath), 3, 'a brand .env edit is fresh input');
   });
 
-  test('#681: a brand `.env.<environment>` overlay edit triggers the build again', async () => {
+  test('a brand `.env.<environment>` overlay edit triggers the build again', async () => {
     const { root, targetPath } = stageBrand();
 
     await run(root, targetPath);
 
-    // The overlay is a real layer of the cascade (#586) and it carries the values
-    // that DIFFER per environment, which is exactly what a build bakes in. The
-    // chain fingerprinted the base `.env` by exact path only, so editing the
-    // overlay left the target converged and the build served the old key.
+    // The overlay is a real layer of the cascade and it carries the values
+    // that DIFFER per environment, which is exactly what a build bakes in. A
+    // fingerprint of the base `.env` alone would leave the target converged.
     jetpack.write(path.join(root, '.env.development'), 'KEY="from the overlay"\n');
     await run(root, targetPath);
     assert.strictEqual(buildCount(targetPath), 2, 'a new brand overlay is fresh input');
@@ -156,7 +155,7 @@ describe('update', () => {
     assert.strictEqual(buildCount(targetPath), 3, 'an untouched overlay leaves the target converged');
   });
 
-  // #677: the company layer is part of a build's input set too, and it resolves
+  // the company layer is part of a build's input set too, and it resolves
   // through the ONE rule: the same relative path inside the company tree.
   test('a company config or .env edit triggers the build again', async () => {
     const { root, targetPath } = stageBrand();

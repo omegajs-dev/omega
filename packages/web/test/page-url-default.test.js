@@ -1,5 +1,5 @@
 /**
- * A page under `src/pages/` with no permalink serves at its file path (#954):
+ * A page under `src/pages/` with no permalink serves at its file path:
  * `pages/notes.md` is `/notes`, a nested page keeps its folders, and an
  * `index` file serves its folder. The emitted file follows the URL contract
  * exactly as an explicit permalink does (`notes.html` on disk, `page.url`
@@ -93,7 +93,7 @@ function build(site) {
 const outputOf = async (source) => ((await build('static')).get(source) || [])[0];
 
 describe('page-url-default', () => {
-  test('#954: pageUrlFromPath derives the URL from the path under pages/', () => {
+  test('pageUrlFromPath derives the URL from the path under pages/', () => {
     assert.strictEqual(pageUrlFromPath('_posts/2024-01-01-hello.md'), null, 'a file outside pages/ has no path URL');
     assert.strictEqual(pageUrlFromPath('pages/guides/index.md'), '/guides', 'index collapses to its folder');
     assert.strictEqual(pageUrlFromPath('pages/index.md'), '/');
@@ -101,7 +101,7 @@ describe('page-url-default', () => {
     assert.strictEqual(pageUrlFromPath('pages\\a\\b\\c.html'), '/a/b/c', 'Windows separators give the same URL');
   });
 
-  test('#954: a permalink-less page serves at its file path', async () => {
+  test('a permalink-less page serves at its file path', async () => {
     const notes = await outputOf('pages/notes.md');
 
     assert.ok(notes, 'pages/notes.md built');
@@ -110,7 +110,7 @@ describe('page-url-default', () => {
     assert.strictEqual(notes.rendered, '/notes', 'the template sees the same URL');
   });
 
-  test('#954: a nested permalink-less page keeps its folders', async () => {
+  test('a nested permalink-less page keeps its folders', async () => {
     const intro = await outputOf('pages/guides/intro.md');
 
     assert.ok(intro, 'pages/guides/intro.md built');
@@ -119,7 +119,7 @@ describe('page-url-default', () => {
     assert.strictEqual(intro.rendered, '/guides/intro');
   });
 
-  test('#954: a permalink-less index page serves its folder', async () => {
+  test('a permalink-less index page serves its folder', async () => {
     const home = await outputOf('pages/index.md');
 
     assert.ok(home, 'pages/index.md built');
@@ -128,7 +128,7 @@ describe('page-url-default', () => {
     assert.strictEqual(home.rendered, '/');
   });
 
-  test('#954: an explicit permalink wins over the file path', async () => {
+  test('an explicit permalink wins over the file path', async () => {
     const moved = await outputOf('pages/moved.md');
 
     assert.ok(moved, 'pages/moved.md built');
@@ -137,7 +137,7 @@ describe('page-url-default', () => {
     assert.strictEqual(moved.rendered, '/elsewhere');
   });
 
-  test('#954: a paginated page with no permalink serves at its file path, one URL per page', async () => {
+  test('a paginated page with no permalink serves at its file path, one URL per page', async () => {
     const chapters = ((await build('paginated')).get('pages/chapters.md') || [])
       .slice().sort((a, b) => a.url.localeCompare(b.url));
 

@@ -1,26 +1,14 @@
 /**
- * The provider gate (`core/js/core/analytics-loader.js`, #383).
+ * The provider gate (`core/js/core/analytics-loader.js`).
  *
- * The bug this replaces was structural: `core/foot.html` emitted the GA4, Meta
- * and TikTok snippets whenever an id was configured, so every visitor was
- * counted before the banner rendered, and the banner's Accept changed nothing.
- * Two things are pinned here — the chrome no longer ships a loader at all, and
- * the runtime injects one only for a category the visitor's consent allows.
+ * The chrome ships no loader, and the runtime injects one only for a category the
+ * visitor's consent allows: nobody is counted before they answer. Google Consent Mode:
+ * `consent default` is in dataLayer BEFORE gtag.js could read it, and a later change
+ * pushes an `update` even when nothing loads. Each pixel hears the PAGE VIEW from the
+ * catalog, once per page load; GA4 is left to its own `config` command.
  *
- * Google Consent Mode is the other half: the `consent default` command has to be
- * in dataLayer BEFORE gtag.js could ever read it, and a later change has to push
- * an `update` even when nothing loads (a denial still has to be told).
- *
- * The PAGE VIEW is the third thing pinned here (#409): the loader's raw
- * `fbq('track', 'PageView')` and `ttq.page()` retired, so what each pixel is
- * told now comes from the catalog through the facade, once per page load, with
- * GA4 left to its own `config` command.
- *
- * Browser code behind two bundler aliases, so the harness drives the REAL files
- * through esbuild — ONE entry exposing the loader and the consent state, so a
- * grant in the test reaches the same module instance the loader subscribed to
- * (the shared-chunk guarantee a real split build gives) — and the REAL facade
- * behind it, because the catalog is what decides who hears a page view.
+ * The REAL loader and facade run through esbuild as ONE entry, so a grant in the test
+ * reaches the same consent-state instance the loader subscribed to.
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, loadModule, applyEnv } = require('@omega.js/web/test');
@@ -61,7 +49,7 @@ async function boot({ timeZone, ids = IDS, storage = {} } = {}) {
   const injected = [];
 
   // A page's `window` IS its global object, and the guarded transport checks the
-  // BARE names (`typeof fbq`) an ad blocker leaves undefined (#306) — so the
+  // BARE names (`typeof fbq`) an ad blocker leaves undefined — so the
   // harness has to be one object too, or a pixel this loader just installed
   // would read as blocked and the facade's page view would deliver nowhere.
   for (const name of PAGE_GLOBALS) {
@@ -162,7 +150,7 @@ describe('consent-gating', () => {
   });
 
   // ─── The page view ───
-  test('the page view is the facade\'s fire, and the raw pixel calls are gone', async () => {
+  test('the page view is the facade\'s fire, never a raw pixel call', async () => {
     // Meta's and TikTok's page view rides the facade like every other event, so
     // it passes the catalog, the per-event consent gate and the dedupe ids,
     // never a raw `fbq('track', 'PageView')` / `ttq.page()` from the loader.
@@ -185,14 +173,13 @@ describe('consent-gating', () => {
     assert.deepStrictEqual(gate.tiktokCalls(), [['page']]);
   });
 
-  test('the loader itself counts nothing: the raw calls cannot grow back', () => {
-    // TikTok's half looks the same ON THE WIRE as the retired `ttq.page()`, which
-    // is the point of the mapping, so the retirement gets its own pin. What may
-    // not come back is this file firing a pixel itself: the fire belongs to the
-    // facade, behind the catalog and the per-event consent gate.
+  test('the loader itself counts nothing: it makes no raw call', () => {
+    // TikTok's half looks the same ON THE WIRE as a raw `ttq.page()`, which is the
+    // point of the mapping, so the loader gets its own pin. It fires no pixel
+    // itself: the fire belongs to the facade, behind the catalog and the
+    // per-event consent gate.
     const loader = fs.readFileSync(path.join(CORE_JS, 'core', 'analytics-loader.js'), 'utf8');
-    // Comment lines dropped: the retired calls are NAMED in that file's prose,
-    // which is documentation of what moved, not a call.
+    // Comment lines dropped: a call NAMED in that file's prose is no call.
     const code = loader.split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
 
     assert.ok(!/ttq\.page\(/.test(code), 'no raw ttq.page() at pixel init');
@@ -280,7 +267,7 @@ describe('consent-gating', () => {
     assert.strictEqual(globalThis.window.dataLayer, undefined, 'nothing configured, nothing installed');
   });
 
-  test('the chrome no longer ships a provider loader of its own', () => {
+  test('the chrome ships no provider loader of its own', () => {
     // A loader in the chrome makes the banner decorative. The stubs for an
     // UNCONFIGURED provider stay (page code names the globals, and the guards
     // read a stub as present); what may not come back is a loader.

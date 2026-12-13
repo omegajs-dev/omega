@@ -1,5 +1,5 @@
-// Tests for the workspace env-keys op (#569) and its derivation from the env
-// schema (#581) — the brand-generated .env keys: nobody can paste them from a
+// Tests for the workspace env-keys op and its derivation from the env
+// schema — the brand-generated .env keys: nobody can paste them from a
 // dashboard, so the manager is the only thing that can put them in a brand's
 // .env. ONE list feeds both lanes (the onboard scaffold stub, the manage-time
 // mint) and it lives in @omega.js/config's env schema, minting is
@@ -90,9 +90,9 @@ describe('env-keys', () => {
   });
 
   test('env-keys: a key added to the env schema reaches both lanes with no other edit', async () => {
-    // The whole point of #581: the mint list, the .env grouping, and the
-    // disperse composition DERIVE from @omega.js/config's env schema, so a new
-    // key is one entry there — never four edits across the manager.
+    // The mint list, the .env grouping, and the disperse composition DERIVE from
+    // @omega.js/config's env schema, so a new key is one entry there, never four
+    // edits across the manager.
     ENV_SCHEMA.push({
       name:        'FIXTURE_DERIVED_KEY',
       owner:       'workspace',
@@ -122,7 +122,7 @@ describe('env-keys', () => {
     }
   });
 
-  test('the scaffold writes an empty .env.<environment> beside the .env, and gitignores them (#586)', () => {
+  test('the scaffold writes an empty .env.<environment> beside the .env, and gitignores them', () => {
     const plan = buildScaffoldPlan({ id: 'acme', name: 'Acme', url: 'https://acme.dev', email: 'hi@acme.dev', targets: [{ name: 'backend', type: 'backend' }] });
     const file = (relative) => plan.find((entry) => entry.path === relative);
 

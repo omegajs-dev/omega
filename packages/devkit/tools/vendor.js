@@ -69,7 +69,7 @@ const jetpack = require('fs-jetpack');
 const vendorDocs = require('./vendor-docs');
 const Logger = require('../src/logger');
 const { resolvePackageDir } = require('../src/local');
-const { bareSpecifiers, packageName, stripComments } = require('../src/load-forms');
+const { MODULE_FILE, bareSpecifiers, packageName, stripComments } = require('../src/load-forms');
 
 const logger = new Logger('devkit-vendor');
 
@@ -112,33 +112,32 @@ const RELATIVE_PATTERNS = [
   /import\s+(['"])(\.{1,2}\/[^'"]+)\1/g,
 ];
 
+// Whether a path names its file in full, so it gains no `.js`.
+const namesFile = (name) => MODULE_FILE.test(name) || name.endsWith('.json');
+
 // Map a package subpath ('' | 'logger' | 'test/scope' | 'logger.js' |
 // 'fixtures/package.json') to its module-root-relative file.
 function subpathToFile(subpath, packageRoot) {
   const name = subpath || 'index';
-  if (name.endsWith('.js') || name.endsWith('.json')) {
+  if (namesFile(name)) {
     return name;
   }
 
-  // Directory modules: '@omega.js/devkit/translate' → 'translate/index.js'
-  if (packageRoot
-    && !jetpack.exists(path.join(packageRoot, `${name}.js`))
-    && jetpack.exists(path.join(packageRoot, name, 'index.js'))) {
-    return `${name}/index.js`;
+  // Directory modules: '@omega.js/devkit/translate' → 'translate/index.js',
+  // '@omega.js/devkit/test' → 'test/index.mjs'
+  if (packageRoot && !jetpack.exists(path.join(packageRoot, `${name}.js`))) {
+    const index = ['index.mjs', 'index.js'].find((file) => jetpack.exists(path.join(packageRoot, name, file)));
+    if (index) return `${name}/${index}`;
   }
 
   return `${name}.js`;
 }
 
-// Collect the .js files under dir that are host code: never follows symlinks
-// (@omega.js/backend's self-test fixture ships a circular self-link inside a dist
-// node_modules — jetpack.find follows it until ENAMETOOLONG) and never
-// descends into node_modules, the vendor output, or dist/defaults (none is
-// host code to scan or rewrite — defaults are consumer templates scaffolded
-// into consumer projects, where @omega.js/* specifiers must survive as package
-// requires; a framework's own defaults reference the framework itself, which
-// would otherwise vendor the host into itself).
-function findHostJsFiles(dir, vendorRoot) {
+// Collect the modules under dir that are host code. Never follows a symlink (a
+// shipped fixture's node_modules links to itself), and never enters node_modules,
+// the vendor output or dist/defaults: those are consumer templates, where an
+// @omega.js/* specifier, the framework's own name included, must survive.
+function findHostModules(dir, vendorRoot) {
   const files = [];
   const queue = [dir];
   const defaultsRoot = path.join(dir, 'defaults');
@@ -156,7 +155,7 @@ function findHostJsFiles(dir, vendorRoot) {
         }
         continue;
       }
-      if (entry.isFile() && entry.name.endsWith('.js')) {
+      if (entry.isFile() && MODULE_FILE.test(entry.name)) {
         files.push(abs);
       }
     }
@@ -176,7 +175,7 @@ function findTestSeeds(hostPackage, cwd, vendorRoot) {
   }
 
   const seeds = [];
-  for (const file of findHostJsFiles(testRoot, vendorRoot)) {
+  for (const file of findHostModules(testRoot, vendorRoot)) {
     const contents = stripComments(jetpack.read(file) || '');
     for (const pattern of RELATIVE_PATTERNS) {
       for (const match of contents.matchAll(pattern)) {
@@ -266,7 +265,7 @@ function resolveNeededFiles(name, packageRoot, seeds) {
     for (const pattern of RELATIVE_PATTERNS) {
       for (const match of contents.matchAll(pattern)) {
         let dep = path.join(path.dirname(relative), match[2]).split(path.sep).join('/');
-        if (!dep.endsWith('.js') && !dep.endsWith('.json')) dep = `${dep}.js`;
+        if (!namesFile(dep)) dep = `${dep}.js`;
         queue.push(dep);
       }
     }
@@ -364,7 +363,7 @@ function vendorPackages(options) {
   };
 
   const filesToRewrite = [];
-  findHostJsFiles(distPath, vendorRoot).forEach((abs) => {
+  findHostModules(distPath, vendorRoot).forEach((abs) => {
     const contents = jetpack.read(abs);
     if (!contents || !contents.includes('@omega.js/')) {
       return;
@@ -481,7 +480,7 @@ function vendorPackages(options) {
     ...(hostPackage.optionalDependencies || {}),
   };
   const missing = new Set();
-  jetpack.find(vendorRoot, { matching: '**/*.js' }).forEach((file) => {
+  jetpack.find(vendorRoot, { matching: '**/*.{js,mjs,cjs}' }).forEach((file) => {
     for (const { specifier } of bareSpecifiers(jetpack.read(path.resolve(file)) || '')) {
       const name = packageName(specifier);
       // Cross-references between @omega.js packages are never host deps: the

@@ -35,7 +35,7 @@ const ACCESS_TOKEN = 'ya29.fake_access_token_641';
 const REFRESH_TOKEN = '1//fake_refresh_token_641';
 
 // A real id_token shape: jwt-decode only base64url-decodes it, and what it decodes
-// to is the profile Google's provider used to log.
+// to is the profile Google's provider must never log.
 const ID_TOKEN_CLAIMS = { sub: 'google-641', email: 'buyer@example.com', name: 'Ian Wiedenman' };
 const ID_TOKEN = [
   Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url'),

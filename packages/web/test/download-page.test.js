@@ -1,5 +1,5 @@
 /**
- * /download, the #14 batch: prominent platform marks, ONE mobile notify form,
+ * /download: prominent platform marks, ONE mobile notify form,
  * and an onboarding modal that speaks the current design language (tokens +
  * classy vocabulary, not Bootstrap-era alert boxes). A platform with several
  * formats shows one split button: the first format, then a menu of the rest.
@@ -25,11 +25,10 @@ const PAGE_MODULE = path.join(CORE_DIR, 'js', 'pages', 'download', 'index.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'download-test');
 
-// A brand that opted into desktop releases (#124). Since #610 that is the ONLY
-// download declaration there is: the curated view answers every desktop
-// artifact — one for mac, TWO for linux (.deb + AppImage) — and mobile derives
-// nothing while MAM is parked. Since #620 each button hands over the FILE
-// (a versionless asset on the latest release), never the releases page.
+// A brand that opted into desktop releases, the ONLY download declaration: the
+// curated view answers every desktop artifact, and mobile derives nothing. Each
+// button hands over the FILE (a versionless asset on the latest release), never
+// the releases page.
 const RELEASES = 'https://github.com/mini-org/mini-releases/releases/latest';
 const DL = (asset) => `${RELEASES}/download/MiniCo-${asset}`;
 const withDownloads = {
@@ -38,8 +37,8 @@ const withDownloads = {
   targets: { web: { type: 'web' }, desktop: { type: 'desktop', releases: {} } },
 };
 
-// The visible hero masthead stays; the SECOND lead-in (the section head that
-// sat right above the platform/browser cards) is the one that went (Ian QA).
+// The hero masthead is the page's ONE lead-in: no section head sits right above the
+// platform/browser cards.
 const sectionOf = (html, id) => {
   const start = html.indexOf(`id="${id}"`);
   assert.ok(start > -1, `#${id} section is on the page`);
@@ -278,7 +277,7 @@ async function standPage(html, platform) {
 }
 
 describe('download-page', () => {
-  test('#14: platform identity is the MARK: the small neutral chip is gone', async () => {
+  test('platform identity is the MARK, never a small neutral chip', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
     assert.ok(download, 'download page built');
@@ -374,7 +373,7 @@ describe('download-page', () => {
     assert.strictEqual(page.$('#download-hero [data-hero-label]').text(), 'Télécharger pour Linux', 'the hero reads the Linux main link\'s words');
   });
 
-  test('#14: ONE mobile notify form covers every unshipped store', async () => {
+  test('ONE mobile notify form covers every unshipped store', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
 
@@ -388,7 +387,7 @@ describe('download-page', () => {
     assert.ok(!download.includes('omega-dl-store__badge'), 'no mobile store badge without a mobile fact');
   });
 
-  test('#14: every mobile store unshipped → still exactly one form', async () => {
+  test('every mobile store unshipped → still exactly one form', async () => {
     const pages = await buildWith(miniData);
     const download = pages.get('/download');
 
@@ -397,7 +396,7 @@ describe('download-page', () => {
     assert.ok(download.includes('<strong>iOS</strong>') && download.includes('<strong>Android</strong>'), 'both pending stores are named');
   });
 
-  test('QA: /download keeps its hero masthead and drops the second lead-in', async () => {
+  test('/download keeps its hero masthead and has no second lead-in', async () => {
     const pages = await buildWith(miniData);
     const download = pages.get('/download');
 
@@ -419,7 +418,7 @@ describe('download-page', () => {
     assert.ok(download.includes('omega-dl-card__mark'), 'the platform cards still render');
   });
 
-  test('QA: /extension echoes it: hero masthead kept, second lead-in gone', async () => {
+  test('/extension echoes it: a hero masthead and no second lead-in', async () => {
     const pages = await buildWith(miniData);
     const extension = pages.get('/extension');
 
@@ -438,7 +437,7 @@ describe('download-page', () => {
     assert.ok(extension.includes('omega-dl-card__mark'), 'the browser cards still render');
   });
 
-  test('#14: the onboarding modal wears the current design language', async () => {
+  test('the onboarding modal wears the current design language', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
 
@@ -452,7 +451,7 @@ describe('download-page', () => {
     }
   });
 
-  test('QA: the modal is instructions only: no started card, no dismiss button', async () => {
+  test('the modal is instructions only: no started card, no dismiss button', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
 
@@ -470,7 +469,7 @@ describe('download-page', () => {
     assert.ok(!help.includes('display: flex'), 'the help note sets as prose, not as gapped flex items');
   });
 
-  test('QA: the Linux modal names the REAL deb file and instructs nothing the pipeline never builds', async () => {
+  test('the Linux modal names the REAL deb file and instructs nothing the pipeline never builds', async () => {
     const pages = await buildWith(withDownloads);
     const download = pages.get('/download');
 
@@ -494,7 +493,7 @@ describe('download-page', () => {
     assert.strictEqual(snaps.attr('data-download-kind'), 'store');
   });
 
-  test('#14: OS/browser detection on BOTH pages comes from the shared client logic', () => {
+  test('OS/browser detection on BOTH pages comes from the shared client logic', () => {
     const download = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'download', 'index.js'), 'utf8');
     const extension = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'extension', 'index.js'), 'utf8');
 

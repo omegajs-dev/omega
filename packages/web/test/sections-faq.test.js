@@ -1,10 +1,9 @@
 /**
- * marketing/faq — the superheadline is TEXT, always (Ian's 2026-08-22 ruling,
- * reversing #474).
+ * marketing/faq: the superheadline is TEXT, always.
  *
  * The micro label above the headline carries words and nothing else. An
- * eyebrow authored as `{ icon, text }` is still legal — the icon is simply
- * IGNORED, never an error — so legacy copy keeps rendering its label. Pins:
+ * eyebrow authored as `{ icon, text }` is legal: the icon is IGNORED,
+ * never an error, so legacy copy keeps rendering its label. Pins:
  * the authored icon dropped on the way in, the text-only head, and the same
  * under the `variant: "center"` presentation since one path serves both.
  */

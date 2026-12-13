@@ -20,7 +20,7 @@ const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
 const { launchBrowser, closeChrome, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
-const { DEV_READY_MARKER, e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { DEV_READY_MARKER, e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 const { startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND } = require('./_emulator');
 const { waitForSignOutAtDoubt } = require('../../scripts/flows-session-doubt');
 const { personaEmail, fetchRosterPersona } = require('../../scripts/roster-persona');
@@ -433,7 +433,7 @@ async function screenshot(page, label) {
  * @param {number} [timeout] - the case's own ceiling, where a boot's must fire first
  * @returns {object} the case
  */
-function flowCase(name, run, timeout = CASE_TIMEOUT) {
+function flowCase(name, run, timeout = E2E_CASE_TIMEOUT) {
   return {
     name,
     timeout,
@@ -645,7 +645,7 @@ function flowCases() {
       console.log(`    ${authPage.url().replace(siteUrl, '')}`);
     }),
 
-    flowCase('a RELATIVE returnUrl is honored the same as the absolute form (#160)', async () => {
+    flowCase('a RELATIVE returnUrl is honored the same as the absolute form', async () => {
       const { siteUrl, areaPage: authPage } = state;
       const destination = '/pricing';
       await authPage.goto(`${siteUrl}/signin?authSignout=true`, { waitUntil: 'networkidle2' });

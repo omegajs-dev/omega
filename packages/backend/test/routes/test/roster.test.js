@@ -6,12 +6,11 @@ const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/t
 /**
  * Test: test/roster
  *
- * The dev-only persona roster ([#400](https://github.com/Omega-JS-Stack/omega/issues/400)):
- * the palette's account switcher used to hardcode its own copy of this list, so
- * the two drifted. The seed is the one owner now, and this route is how the
- * palette reads it: the `palette`-labeled personas, in the order the seeder
- * declares them. A suite asking for machinery on a testing backend gets the
- * unlabeled personas beside them; the palette never asks.
+ * The dev-only persona roster. The seed is the one owner of the list, and this
+ * route is how the palette's account switcher reads it, so the two can never drift:
+ * the `palette`-labeled personas, in the order the seeder declares them. A suite
+ * asking for machinery on a testing backend gets the unlabeled personas beside
+ * them; the palette never asks.
  */
 describe('The palette-facing personas the seeder defines (development/testing only)', () => {
   // Test 1: The roster is the seed's own list, in the seed's own order, and

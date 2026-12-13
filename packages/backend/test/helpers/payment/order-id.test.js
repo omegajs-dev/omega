@@ -1,6 +1,5 @@
 /**
- * Test: an order id nobody already holds
- * ([#664](https://github.com/Omega-JS-Stack/omega/issues/664)).
+ * Test: an order id nobody already holds.
  *
  * `generate()` mints 12 random digits and the intent route wrote
  * `payments-intents/<orderId>` with no existence check at all, so a collision

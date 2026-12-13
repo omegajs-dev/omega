@@ -1,27 +1,14 @@
 /**
  * Test: on a successful lookup, the PROVIDER's record says whose event this is
  *
- * The failed-lookup half of the trust rule was closed by
- * [#506](https://github.com/Omega-JS-Stack/omega/issues/506). This is the
- * successful half: the event's own payload carried a uid, and that uid steered
- * the write — `library.getUid(resource)` was consulted only when the payload had
- * none. So an event naming a REAL subscription id with a different metadata uid
- * moved that subscription onto the uid the caller chose
- * ([#509](https://github.com/Omega-JS-Stack/omega/issues/509)).
+ * The payload's uid is only what the provider's record is checked against: a
+ * mismatch refuses the event and writes nothing at all.
  *
- * The provider's record steers now, and the payload's uid is only what it is
- * checked against: a mismatch refuses the event and writes nothing at all.
+ * Stripe is the provider under test on purpose: `provider=test` may answer a lookup
+ * with the payload object itself, so a mismatch can never arise there.
  *
- * Stripe is the provider under test on purpose — `provider=test` is a
- * pass-through of Stripe's shape (its fetchResource may legitimately answer with
- * the payload object), so a mismatch can never arise there and proving anything
- * against it would prove nothing. Its protection stays the #506 production
- * refusal. The SDK is the ONE thing stubbed: it is the transport boundary, and
- * everything inward — the library, the trigger, the transformers, the writes —
- * runs for real.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
+ * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
+ * thing stubbed, over the shared in-memory Firestore stand-in (_webhook-harness.js).
  */
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
@@ -68,8 +55,8 @@ function runSubscriptionUpdated({ payloadUid, payloadOrderId, recordMetadata }) 
     eventId: EVENT_ID,
     provider: 'stripe',
     payload: subscriptionPayload({ uid: payloadUid, orderId: payloadOrderId, resourceId: RESOURCE_ID }),
-    // Both uids are real accounts in this project — what is forged is the CLAIM,
-    // not the identity, so the #399 auth guard is not what refuses this event
+    // Both uids are real accounts in this project: what is forged is the CLAIM,
+    // not the identity, so the unknown-uid auth guard is not what refuses this event
     authUids: [OWNER_UID, FORGED_UID],
   }));
 }
@@ -122,7 +109,7 @@ describe('A webhook write is steered by the uid on the provider\'s record, never
     assert.match(output, new RegExp(OWNER_UID), 'and the uid the provider answered with');
   });
 
-  test('a payload uid that AGREES with the provider still writes as before', async () => {
+  test('a payload uid that AGREES with the provider is written to the owner', async () => {
     const { store } = await runSubscriptionUpdated({
       payloadUid: OWNER_UID,
       payloadOrderId: OWNER_ORDER_ID,

@@ -3,8 +3,7 @@
  * The `sessions/$room` tree is where a signed-in app records the devices it is
  * signed in on. Everything a route does there goes through the Admin SDK, which
  * bypasses rules entirely — so `database.rules.json` is the ONLY thing standing
- * between a client and every other user's session list
- * ([#357](https://github.com/Omega-JS-Stack/omega/issues/357)).
+ * between a client and every other user's session list.
  *
  * Rules being tested:
  * - A user's own-uid query read of the room passes

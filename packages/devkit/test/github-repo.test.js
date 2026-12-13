@@ -1,5 +1,5 @@
 /**
- * The GitHub repo boundary (#883). The `gh` seam is stubbed everywhere: the
+ * The GitHub repo boundary. The `gh` seam is stubbed everywhere: the
  * suite must never touch a real repo. Pins: the exact argv (an array, never a
  * shell string), create vs reconcile vs dry-run plan, the Pages lane's pending
  * answer before the first deploy, and the plan read that decides a website
@@ -115,7 +115,7 @@ describe('github-repo', () => {
     ]);
   });
 
-  // C9: the caller owns the WHY (a website repo is public because the org is on
+  // The caller owns the WHY (a website repo is public because the org is on
   // the free plan, which only the manage walk knows). It hands the words in, so
   // nothing downstream has to match this line by string to append to it.
   test('ensureRepo: an optional reason rides the create line the plan prints', () => {

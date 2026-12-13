@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/webhook — Stripe renewals reach the pipeline
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/webhook — Stripe renewals reach the pipeline.
  *
  * A subscription renewal produces NO state transition — active → active, same
  * product — so the invoice event is the only signal that money moved. Stripe's

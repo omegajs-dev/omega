@@ -1,6 +1,5 @@
 /**
- * Test: a cart with checkout activity inside its window is not abandoned
- * ([#655](https://github.com/Omega-JS-Stack/omega/issues/655)).
+ * Test: a cart with checkout activity inside its window is not abandoned.
  *
  * Seen in the playground logs: the sweep mailed "Complete your … checkout" at
  * 01:50:28Z, the intent POST followed at 01:52:54Z and the purchase completed at

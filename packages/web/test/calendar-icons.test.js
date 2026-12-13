@@ -1,7 +1,6 @@
 /**
  * The admin calendar's renderer (`core/js/pages/admin/calendar/`) and the two
- * icon maps it draws from: the view-mode toolbar and a campaign's status mark
- * ([#929](https://github.com/Omega-JS-Stack/omega/issues/929)).
+ * icon maps it draws from: the view-mode toolbar and a campaign's status mark.
  *
  * Both maps carry the FULL Font Awesome class string now and the emit adds only
  * the size, the one shape every other icon key takes, so a map entry can name
@@ -38,14 +37,14 @@ async function makeRenderer(core) {
 }
 
 describe('calendar-icons', () => {
-  test('#929: the view-mode toolbar emits its map entry verbatim', async () => {
+  test('the view-mode toolbar emits its map entry verbatim', async () => {
     const { renderer } = await makeRenderer({});
 
     assert.strictEqual(renderer._getViewIcon('month'), '<i class="fa-solid fa-calendar fa-sm"></i>');
     assert.strictEqual(renderer._getViewIcon('week'), '<i class="fa-solid fa-calendar-week fa-sm"></i>');
   });
 
-  test('#929: a campaign pill emits its status style\'s class string verbatim', async () => {
+  test('a campaign pill emits its status style\'s class string verbatim', async () => {
     const { renderer, STATUS_STYLES } = await makeRenderer({
       campaignColor: () => '#2563EB',
       campaignStatusStyle: (campaign) => STATUS_STYLES[campaign.status] || STATUS_STYLES.pending,

@@ -5,8 +5,8 @@
  * (stdin end → 2s → SIGTERM → 2s → SIGKILL) before the child is gone.
  *
  * A close that takes seconds is what makes the WINDOW inside a close
- * observable from the outside — the window a call used to land in and fail,
- * against a client that was already closing.
+ * observable from the outside: a call landing in it meets a client that is
+ * already closing.
  *
  * The one timer both holds the loop open and guarantees the process cannot
  * outlive a test run, whatever a run does to the router above it.

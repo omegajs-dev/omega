@@ -1,24 +1,13 @@
 /**
- * The cancel flow's two dialogs, in the EXIT POPUP's treatment
- * ([#323](https://github.com/Omega-JS-Stack/omega/issues/323)), and the billing
- * card's applied-discount indicator
- * ([#325](https://github.com/Omega-JS-Stack/omega/issues/325)).
+ * The cancel flow's dialogs in the EXIT POPUP's treatment (centered, one mark,
+ * one headline, one line, one obvious way forward and a quiet way out), and the
+ * billing card's applied-discount indicator: what comes off, and which bills it
+ * comes off, in words.
  *
- * Ian's QA (2026-08-17): the save offer worked and read like a form letter —
- * a title bar, two paragraphs of reassurance, two equally weighted buttons. A
- * pitch that wordy is a pitch nobody reads. Both it and the trial warning it is
- * mutually exclusive with (#267's surface) now open the way the exit popup
- * does: centered, one mark, one headline, one line, one obvious way forward and
- * a quiet way out.
- *
- * The same QA found the other half: accepting the offer applied a real discount
- * and the card said nothing about it at all. The indicator is the card's answer
- * — what comes off, and which bills it comes off, in words.
- *
- * What this suite pins is the SURFACE: the built markup (the treatment, the
- * bindings, the copy rules) and the mark's css, which lives in the CORE
- * component sheet so every theme inherits it. The behavior behind these
- * dialogs is billing-winback-offer.test.js and billing-cancel-trial-warning.test.js.
+ * This suite pins the SURFACE: the built markup (the treatment, the bindings,
+ * the copy rules) and the mark's css, which lives in the CORE component sheet
+ * so every theme inherits it. The behavior is billing-winback-offer.test.js and
+ * billing-cancel-trial-warning.test.js.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -57,7 +46,7 @@ function dialogAt(page, id, endsBefore) {
 }
 
 describe('billing-promo-dialogs', () => {
-  test('#323: the save offer opens like the exit popup, not like a form letter', async () => {
+  test('the save offer opens like the exit popup, not like a form letter', async () => {
     const page = await accountPage();
     const modal = dialogAt(page, 'cancel-winback-modal', 'cancel-trial-warning-modal');
 
@@ -81,7 +70,7 @@ describe('billing-promo-dialogs', () => {
     assert.match(modal.slice(modal.indexOf('id="cancel-winback-decline-btn"') - 200), /btn btn-link/, 'and it is the quiet one');
   });
 
-  test('#323: the trial warning wears the same treatment', async () => {
+  test('the trial warning wears the same treatment', async () => {
     const page = await accountPage();
     const modal = dialogAt(page, 'cancel-trial-warning-modal', 'cancel-retention-modal');
 
@@ -102,7 +91,7 @@ describe('billing-promo-dialogs', () => {
     assert.match(modal.slice(modal.indexOf('id="cancel-trial-continue-btn"') - 200), /btn btn-link/, 'cancelling anyway is the quiet one');
   });
 
-  test('#341: the retention warning is the third of the family, not a fourth treatment', async () => {
+  test('the retention warning is the third of the family, not a fourth treatment', async () => {
     const page = await accountPage();
     const modal = dialogAt(page, 'cancel-retention-modal', 'change-plan-modal');
 
@@ -125,7 +114,7 @@ describe('billing-promo-dialogs', () => {
     assert.match(modal.slice(modal.indexOf('id="cancel-retention-continue-btn"') - 200), /btn btn-link/, 'cancelling anyway is the quiet one');
   });
 
-  test('#323: both dialogs hold the copy rules', async () => {
+  test('both dialogs hold the copy rules', async () => {
     const page = await accountPage();
     const dialogs = {
       'the save offer': dialogAt(page, 'cancel-winback-modal', 'cancel-trial-warning-modal'),
@@ -145,7 +134,7 @@ describe('billing-promo-dialogs', () => {
     assert.match(dialogs['the retention warning'], /MiniCo/, 'and so does the fallback warning');
   });
 
-  test('#325: the card carries the applied-discount indicator, bound and hidden by default', async () => {
+  test('the card carries the applied-discount indicator, bound and hidden by default', async () => {
     const page = await accountPage();
     const at = page.indexOf('id="billing-discount"');
     assert.ok(at > 0, 'the indicator is on the card');
@@ -162,13 +151,13 @@ describe('billing-promo-dialogs', () => {
     assert.ok(!/\d+% off/.test(indicator), 'no discount number is hardcoded in the markup');
   });
 
-  test('#323: the dialog mark is CORE vocabulary, painted only through tokens', () => {
+  test('the dialog mark is CORE vocabulary, painted only through tokens', () => {
     const warnings = [];
     const css = sass.compile(COMPONENTS_SHEET, {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     }).css;
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const mark = css.match(/\.omega-dialog-mark \{[^}]*\}/);
     assert.ok(mark, 'the structural rule lives in the shared sheet, so every skin inherits it');
@@ -181,7 +170,7 @@ describe('billing-promo-dialogs', () => {
     assert.match(danger[0], /var\(--omega-danger\)/, 'in the ONE danger hue');
   });
 
-  test('#323: a theme that inherits neither classy lane still gets the mark', () => {
+  test('a theme that inherits neither classy lane still gets the mark', () => {
     // Same proof the chip takes: the floorless fixture is a full sibling
     // theme with its own Bootstrap and none of classy's floor partials. Both
     // dialogs are BASE-layer markup, so the mark has to reach that theme too.

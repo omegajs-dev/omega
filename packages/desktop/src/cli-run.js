@@ -2,14 +2,11 @@
  * run(): the CLI body, shared by bin/omega (via dist/omega-bin.js, the
  * dispatcher) and cross-framework dispatch ('@omega.js/desktop/cli').
  */
-// The value-LESS flags, the only list a CLI owes the parse: every other flag
-// takes the next token as its value, which is what carries CI's own
-// `sign-windows --in release --out release/signed`. Mirrors the same fix in
-// @omega.js/backend's CLI.
+// The value-less flags this CLI owes the parse: every other flag takes the next
+// token as its value. Those of a verb that takes paths are on its verb row.
 const BOOLEAN_FLAGS = [
-  'extended', 'local', 'quick', 'q', 'direct', 'dry-run', 'secrets',
-  'smoke', 'verify-only', 'find-window-id', 'publish', 'open', 'tail', 'f', 'strict',
-  'major', 'force-fresh',
+  'local', 'quick', 'q', 'direct', 'dry-run', 'secrets',
+  'find-window-id', 'open', 'tail', 'f', 'strict', 'major', 'force-fresh',
 ];
 
 async function run() {

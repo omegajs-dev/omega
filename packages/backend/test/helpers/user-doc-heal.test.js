@@ -1,6 +1,5 @@
 /**
- * Test: a missing user doc heals at sign-in
- * ([#405](https://github.com/Omega-JS-Stack/omega/issues/405)).
+ * Test: a missing user doc heals at sign-in.
  *
  * A user doc is born at signup. Nothing recreated it when it went missing, so an
  * auth user whose `users/{uid}` disappeared stayed unauthenticated on every

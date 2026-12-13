@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const { createRequire } = require('module');
 const { describe, test, after, steps } = require('@omega.js/devkit/test');
-const { e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 
 const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
 const { signInPersona } = require('../../scripts/roster-persona');
@@ -34,14 +34,14 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     await stopPlaygroundEmulator(state.emulator);
   });
 
-  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: CASE_TIMEOUT }, step(async () => {
+  test('playground emulator boots (auth, functions, hosting) and seeds its personas', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
     const { child, ports } = await startPlaygroundEmulator({ logDir: LOG_DIR });
     state.emulator = child;
     state.ports = ports;
     console.log(`    hosting :${ports.hosting}, auth :${ports.auth}`);
   }));
 
-  test('the roster\'s persona signs in against the auth emulator with the test password', { timeout: CASE_TIMEOUT }, step(async () => {
+  test('the roster\'s persona signs in against the auth emulator with the test password', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
     const { ports } = state;
     state.projectId = playgroundProjectId();
 
@@ -54,12 +54,12 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     console.log(`    ${state.user.email}, uid ${state.user.uid}`);
   }));
 
-  test('the REAL desktop auth fetches a custom token from /omega/user/token', { timeout: CASE_TIMEOUT }, step(async () => {
+  test('the REAL desktop auth fetches a custom token from /omega/user/token', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
     const { ports, user } = state;
     // Real desktop modules: lib/auth.js, whose _fetchCustomToken is the caller
     // under test, and the real mode/url helpers it resolves its URL with. In
     // the testing environment getApiUrl() maps to the local hosting emulator
-    // via the resolved-port env channel (N7).
+    // via the resolved-port env channel.
     process.env.OMEGA_ENVIRONMENT = 'testing';
     process.env.OMEGA_HOSTING_PORT = String(ports.hosting);
     // A testing main process points its own Firebase Auth at the auth emulator on
@@ -93,7 +93,7 @@ describe('auth-token e2e (desktop/extension custom-token round trip)', { skip: e
     state.customToken = customToken;
   }));
 
-  test('the custom token signs in a second app instance on the SAME uid', { timeout: CASE_TIMEOUT }, step(async () => {
+  test('the custom token signs in a second app instance on the SAME uid', { timeout: E2E_CASE_TIMEOUT }, step(async () => {
     const { ports, user, projectId, customToken } = state;
     // Real firebase client SDK, resolved from @omega.js/client's dependency tree
     const clientRequire = createRequire(path.join(ROOT, 'packages', 'client', 'package.json'));

@@ -1,16 +1,12 @@
 /**
- * Deploy staging — the two layers that make a functions upload self-contained.
+ * Deploy staging: functions/ is GENERATED from the authored target tree (src
+ * copy, derived manifest, composed brand⊕local config, and the target-root files
+ * that ride the artifact). Exercised on real temp trees.
  *
- * stage-functions (src/dist pillar): functions/ is GENERATED from the authored
- * target tree — src copy, derived manifest, composed brand⊕local config (#31), and
- * the target-root files that ride the artifact. Exercised on real temp trees.
- *
- * The local-package PACK is `@omega.js/devkit/pack-local` since
- * [#872](https://github.com/Omega-JS-Stack/omega/issues/872) (every deploy lane
- * packs the same way), and its algorithm cases live with it in
- * `packages/devkit/test/pack-local.test.js`. What stays here is the DEPLOY-level
+ * The local-package PACK is `@omega.js/devkit/pack-local`, whose algorithm cases
+ * live in `packages/devkit/test/pack-local.test.js`. Here is the DEPLOY-level
  * contract: a staging failure exits the verb nonzero, naming the package it
- * could not stage, instead of printing an ✗ that reads like a success.
+ * could not stage.
  */
 
 const fs = require('fs');
@@ -187,7 +183,7 @@ describe('Deploy staging: the functions upload is self-contained', () => {
 
     assert.strictEqual(/^STRIPE_SECRET_KEY="sk_live_fixture"$/m.test(staged), true, 'the deployed artifact carries the live key');
     assert.strictEqual(staged.includes('sk_test_fixture'), false, "another environment's value never rides the upload");
-    assert.strictEqual(/_DEV=/.test(staged), false, 'the _DEV twins are gone from the mechanism entirely (#586)');
+    assert.strictEqual(/_DEV=/.test(staged), false, 'the _DEV twins are gone from the mechanism entirely');
     assert.strictEqual(/^OMEGA_ADMIN_KEY="fixture-admin-key"$/m.test(staged), true, 'unrelated keys are untouched');
 
     jetpack.remove(tmp);

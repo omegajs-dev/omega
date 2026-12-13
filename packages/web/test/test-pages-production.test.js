@@ -1,9 +1,8 @@
 /**
- * Dev surfaces never ship (#554, Ian's call 2026-08-24): a production build
- * emits NO page whose permalink is `/test` or sits under `/test/` — the
- * framework's own defaults (`/test`, `/test/styleguide`, `/test/libraries/*`,
- * `/test/translation`, …) and a consumer's own page at one of those URLs alike,
- * the same production omission the showcase gallery already rides. A dev build
+ * Dev surfaces never ship: a production build emits NO page whose permalink is
+ * `/test` or sits under `/test/`. That covers the framework's own defaults (`/test`,
+ * `/test/styleguide`, `/test/libraries/*`, `/test/translation`, …) and a consumer's
+ * own page at one of those URLs, like the showcase gallery's omission. A dev build
  * keeps every one of them, which is the whole point of the lane.
  */
 const fs = require('node:fs');
@@ -35,7 +34,7 @@ function makeConsumer() {
 const testUrls = (pages) => [...pages.keys()].filter((url) => url === '/test' || url.startsWith('/test/')).sort();
 
 describe('test-pages-production', () => {
-  test('#554: a production build emits no /test page: framework defaults or consumer', async () => {
+  test('a production build emits no /test page: framework defaults or consumer', async () => {
     const consumerDir = makeConsumer();
     const pages = await buildSite(consumerDir, bareData, { environment: 'production' }, 'test-pages-prod');
 
@@ -47,7 +46,7 @@ describe('test-pages-production', () => {
     assert.ok(pages.get('/testimonials'), '/testimonials is real content: the rule stops at the path boundary');
   });
 
-  test('#554: a dev build keeps every /test page', async () => {
+  test('a dev build keeps every /test page', async () => {
     const consumerDir = makeConsumer();
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'test-pages-dev');
 

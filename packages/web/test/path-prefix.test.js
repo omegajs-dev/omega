@@ -1,5 +1,5 @@
 /**
- * #355 — serving a built site under a URL PATH (a GitHub Pages project site at
+ * serving a built site under a URL PATH (a GitHub Pages project site at
  * `https://<user>.github.io/<repo>/`). The publisher supplies the base path as
  * `OMEGA_PATH_PREFIX`; everything the build emits root-relative carries it.
  *
@@ -26,7 +26,7 @@ const { buildAssets } = require('../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// Per-process out dir (#182): a second suite run must never wipe this one's
+// Per-process out dir: a second suite run must never wipe this one's
 // assets mid-flight.
 const CSS_OUT = path.join(WEB, '.omega', `path-prefix-css-${process.pid}`);
 const JS_OUT = path.join(WEB, '.omega', `path-prefix-js-${process.pid}`);
@@ -68,7 +68,7 @@ describe('path-prefix', () => {
     assert.strictEqual(prefixUrl('/pricing', ''), '/pricing', 'no prefix → identity');
   });
 
-  test('stripPathPrefix + readPathPrefixStamp: the route under a mount, and the mount a built page carries (#359)', () => {
+  test('stripPathPrefix + readPathPrefixStamp: the route under a mount, and the mount a built page carries', () => {
     assert.strictEqual(stripPathPrefix('/workkit/pricing', '/workkit'), '/pricing', 'the site-relative route comes back');
     assert.strictEqual(stripPathPrefix('/workkit', '/workkit'), '/', 'the mount root IS the site root');
     assert.strictEqual(stripPathPrefix('/workkit/', '/workkit'), '/', 'trailing slash kept as the site root');
@@ -116,7 +116,7 @@ describe('path-prefix', () => {
     assert.strictEqual(prefixHtml(html, ''), html, 'no prefix → the document is returned untouched');
   });
 
-  test('prefixHtml: a comma INSIDE a srcset candidate URL is not a candidate boundary (#362)', () => {
+  test('prefixHtml: a comma INSIDE a srcset candidate URL is not a candidate boundary', () => {
     const html = [
       '<img srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw= 1x, /a-2048.png 2x"/>',
       '<img srcset="/thumb.png?w=100,200 1x, /wide.png?w=300,400 2x"/>',
@@ -190,7 +190,7 @@ describe('path-prefix', () => {
     assert.ok(home.includes('data-page-path="/"'), 'page identity stays the site-relative route');
   });
 
-  test('engine: an unset (or "/") prefix leaves today\'s output alone, byte for byte', async () => {
+  test('engine: an unset prefix and "/" give the same output, byte for byte', async () => {
     const plain = await buildWith(miniData, {}, 'path-prefix-off');
     const slash = await buildWith(miniData, { pathPrefix: '/' }, 'path-prefix-slash');
 

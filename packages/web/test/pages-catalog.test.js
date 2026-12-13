@@ -1,13 +1,10 @@
 /**
  * The page's entry in `pages.json`, the catalog the site's own search box
- * reads ([#858](https://github.com/Omega-JS-Stack/omega/issues/858),
- * Ian 2026-09-13: "sure catalog").
+ * reads.
  *
- * The keys used to be `search.include` / `search.category`, which named the
- * same thing as the config `search` section (Search Console), and that is
- * the pair Ian's same-name ruling forbids. `catalog` is the page's half now,
- * page-only: there is no site-wide catalog default, and `search` in
- * omega.json5 means the provider section and nothing else.
+ * `catalog` is a page-only key: there is no site-wide catalog default, and
+ * `search` in omega.json5 means the provider section (Search Console) and
+ * nothing else.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,7 +40,7 @@ const PAGE = (permalink, title, extra = []) => [
 ];
 
 describe('pages-catalog', () => {
-  test('#858: `catalog.include: false` drops the page from pages.json, and only from there', async () => {
+  test('`catalog.include: false` drops the page from pages.json, and only from there', async () => {
     const consumerDir = makeConsumer({
       'listed.html': PAGE('/listed', 'Listed'),
       'unlisted.html': PAGE('/unlisted', 'Unlisted', ['catalog:', '  include: false']),
@@ -61,7 +58,7 @@ describe('pages-catalog', () => {
     assert.ok(built.get('/sitemap.xml').includes(`<loc>${bareData.url}/unlisted</loc>`), 'still in the sitemap');
   });
 
-  test('#858: `catalog.category` sets the entry\'s category', async () => {
+  test('`catalog.category` sets the entry\'s category', async () => {
     const consumerDir = makeConsumer({
       'guide.html': PAGE('/guide', 'Guide', ['catalog:', '  category: "Docs"']),
     });
@@ -73,10 +70,9 @@ describe('pages-catalog', () => {
     assert.strictEqual(entry.category, 'Docs');
   });
 
-  // No dual-read: the old spelling is not quietly honoured. `search` is
-  // not on the frontmatter allow-list, and it IS a config section, so a page
-  // still writing it FAILS the build the way any bare config section does.
-  test('#858: a page still writing the old `search:` keys fails the frontmatter guard', async () => {
+  // `search` is not on the frontmatter allow-list, and it IS a config section, so
+  // a page writing it FAILS the build the way any bare config section does.
+  test('a page writing `search:` keys fails the frontmatter guard', async () => {
     const consumerDir = makeConsumer({
       'legacy.html': PAGE('/legacy', 'Legacy', ['search:', '  include: false']),
     });

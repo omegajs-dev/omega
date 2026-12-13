@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, runKitFixture, marked, parseEventLine,
+  describe, test, before, mkTmp, runKitFixture, marked, parseEventLine, stubModule,
 } = require('@omega.js/devkit/test');
 const { createInApp, skipEvery } = require('../src/test/in-app.js');
 
@@ -27,6 +27,31 @@ function refusingInApp() {
       drive: () => { throw new Error('the refused call reached its driver'); },
     },
   });
+}
+
+// The launch the driver of `nodeLimit` states, in milliseconds.
+const LAUNCH = 60000;
+
+/**
+ * The limit Node holds each case of one inApp call to: minutes long, so it is read off
+ * the kit's appCases by a fresh in-app.js, never waited out.
+ * @param {object} t - The case's context, whose end puts both modules back.
+ * @param {object[]} options - Each case's own options.
+ * @returns {number} Milliseconds.
+ */
+function nodeLimit(t, options) {
+  const limits = [];
+  const kit = require.resolve('workkit-core/test');
+  t.after(stubModule(kit, { ...require(kit), appCases: (cases, drive, { timeout }) => limits.push(timeout) }));
+  const file = require.resolve('../src/test/in-app.js');
+  const loaded = require.cache[file];
+  delete require.cache[file];
+  t.after(() => { require.cache[file] = loaded; });
+
+  const inApp = require(file).createInApp({ app: { helpers: [], options: [], launch: LAUNCH, drive: () => {} } });
+  inApp('app', (handed) => options.forEach((each, at) => handed.test(`case ${at}`, each, () => {})));
+  assert.equal(limits.length, 1);
+  return limits[0];
 }
 
 describe('inApp listing', () => {
@@ -140,12 +165,34 @@ describe('inApp end to end', () => {
     assert.ok(output.includes('no event reported for 2'), output);
   });
 
-  test('a case\'s own timeout past its driver\'s is the limit Node waits on too', () => {
-    const { status, output } = runFixture('case-timeout.test.js');
+  test('a launch longer than a case\'s own limit leaves the case the whole of it', () => {
+    const { status, output } = runFixture('slow-launch.test.js');
 
     assert.equal(status, 0, output);
-    assert.ok(marked(output, '✓', 'waits past the driver limit'), output);
+    assert.ok(marked(output, '✓', 'runs inside its own limit once the app is up'), output);
   });
+
+  test('the limit Node holds a case to is past the launch and the longest limit a case states together', (t) => {
+    const limit = nodeLimit(t, [{ timeout: 1000 }, { timeout: 200000 }]);
+
+    assert.ok(limit > LAUNCH + 200000, `Node's limit is ${limit}ms`);
+  });
+
+  test('a case that states no limit is held in Node as one stating the 30s the app gives it', (t) => {
+    assert.equal(nodeLimit(t, [{}]), nodeLimit(t, [{ timeout: 30000 }]));
+  });
+
+  for (const ext of ['mjs', 'cjs']) {
+    test(`a .test.${ext} suite lists and runs its cases, and hands its driver the suite's path`, () => {
+      const listing = path.join(mkTmp('in-app-form-'), 'listing.jsonl');
+      const name = `form.test.${ext}`;
+      const { status, output } = runFixture(name, { IN_APP_LISTING: listing });
+
+      assert.equal(status, 0, output);
+      assert.ok(marked(output, '✓', ext === 'mjs' ? 'runs from an .mjs suite' : 'runs from a .cjs suite'), output);
+      assert.equal(JSON.parse(fs.readFileSync(listing, 'utf8')).file, fs.realpathSync(path.join(FIXTURES, name)));
+    });
+  }
 
   test('a step whose Node check fails skips every later step of its flow, and the run is red', () => {
     const { status, output } = runFixture('steps.test.js');

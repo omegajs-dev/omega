@@ -19,6 +19,7 @@
 // macOS only (screencapture / sips / osascript).
 
 const { execFileSync } = require('child_process');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const client = require('./client');
 
 const build = require('../../build.js');
@@ -87,5 +88,5 @@ module.exports = async function (options) {
   }
 
   execFileSync('sips', ['-m', SRGB_PROFILE, outPath, '--out', outPath], { stdio: 'ignore' });
-  console.log(`captured ${outPath}`);
+  console.log(`captured ${shownPath(outPath)}`);
 };

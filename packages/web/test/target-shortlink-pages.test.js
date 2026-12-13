@@ -1,24 +1,13 @@
 /**
- * target-shortlinks.js — the redirect page a brand gets per download platform
- * and per extension store (#561), the download/extension half of the shortlink
- * lane #429 opened for socials.
+ * target-shortlinks.js: the redirect page a brand gets per download platform and
+ * per extension store. Store pages and old posts link these URLs, so they must
+ * never 404. The curated `site.targets` view IS the declaration; no brand
+ * hand-authors one.
  *
- * Legacy UJM shipped these as hand-maintained default pages
- * (`src/defaults/dist/redirects/download/**`, `.../extension/*.html`):
- * `/download/mac`, `/download/mac/universal`, `/download/linux/snap`,
- * `/extension/chrome`, … Every one is linked from a store page, a third-party
- * listing or an old post, and every migrating brand 404s them today. A brand
- * never hand-authors these: the curated `site.targets` view — the SAME facts
- * `/download` and `/extension` render from — IS the declaration (#610).
- *
- * Legacy parity that matters: `/download/<platform>` with no format points at
- * the platform's FIRST format (UJM sent /download/mac → the dmg and
- * /download/linux → the .deb).
- *
- * Since #620 a shortlink hands over the FILE (`/releases/latest/download/
- * <versionless asset>`), never the releases page. Since #867 the segments are
- * the format vocabulary (`/download/mac/dmg`), with the three words it replaced
- * kept as redirects to the same file.
+ * A shortlink hands over the FILE (`/releases/latest/download/<versionless
+ * asset>`), never the releases page. `/download/<platform>` points at the
+ * platform's FIRST format, the segments are the format vocabulary
+ * (`/download/mac/dmg`), and three legacy words redirect to the same file.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');
@@ -89,7 +78,7 @@ describe('target-shortlink-pages', () => {
     ]);
   });
 
-  test('a retired URL segment still has a page, pointing at the same file (#867)', () => {
+  test('a retired URL segment still has a page, pointing at the same file', () => {
     const byUrl = new Map(readTargetShortlinks({ targets: { desktop: { downloads: DOWNLOADS } } }).map((entry) => [entry.url, entry.redirect]));
 
     // The words the format vocabulary replaced: an old link must not 404.
@@ -126,7 +115,7 @@ describe('target-shortlink-pages', () => {
     assert.throws(() => readTargetShortlinks({ targets: { extension: { listings: { 'Chrome Web Store': { url: 'https://x' } } } } }), { message: /targets\.extension\.listings\."Chrome Web Store" is not a usable store key/ });
   });
 
-  test('the targets are found by TYPE, so renamed ones still declare their shortlinks (#886)', () => {
+  test('the targets are found by TYPE, so renamed ones still declare their shortlinks', () => {
     // A brand may name its targets anything: the curated view is keyed by NAME,
     // and only the facts say which target is the desktop one and which the
     // extension one.

@@ -1,4 +1,4 @@
-// Build-layer pins for the C4 cross-target token channel: the --omega-*
+// Build-layer pins for the cross-target token channel: the --omega-*
 // sheet is vendored from @omega.js/web at prepare (package.json
 // omega.vendorAssets → dist/assets/css/tokens/), and the omega-desktop entry
 // emits it BEFORE the theme so theme rules can override.

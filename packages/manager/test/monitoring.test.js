@@ -127,7 +127,7 @@ describe('monitoring', () => {
     assert.strictEqual(other.status, 'skipped');
     assert.match(other.reason, /monitoring\.providers\.other/);
 
-    // Empty providers block = none chosen, exactly what a null provider meant (#425)
+    // Empty providers block = none chosen, exactly what a null provider meant
     const unchosen = await runService(brandConfig({ monitoring: { providers: {} } }), { sentry: fakeSentry() });
     assert.strictEqual(unchosen.status, 'skipped');
     assert.match(unchosen.reason, /no monitoring\.providers entry/);
@@ -194,7 +194,7 @@ describe('monitoring', () => {
     assert.deepStrictEqual(api.callsTo('createProject').map(({ args }) => args[2].slug), ['fixture-brand-web']);
   });
 
-  // A target answers to the NAME its brand gave it (#886): the TYPE picks the
+  // A target answers to the NAME its brand gave it: the TYPE picks the
   // Sentry platform, the NAME is the project slug and the config key.
   test('monitoring: a web target named `site` gets its own project, and its DSN lands under targets.site', async () => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
@@ -284,7 +284,7 @@ describe('monitoring', () => {
     assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
   });
 
-  test('monitoring: an ambiguous org is ASKED for and the pick lands in omega.json5 (#635)', async () => {
+  test('monitoring: an ambiguous org is ASKED for and the pick lands in omega.json5', async () => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const api = fakeSentry({
       getOrganizations: [{ slug: 'org-a' }, { slug: 'org-b', links: { regionUrl: 'https://eu.sentry.io' } }],
@@ -314,7 +314,7 @@ describe('monitoring', () => {
     }
   });
 
-  test('monitoring: a token that sees NO org has nothing to ask about — the warn stands (#635)', async () => {
+  test('monitoring: a token that sees NO org has nothing to ask about — the warn stands', async () => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const api = fakeSentry({ getOrganizations: [] });
 

@@ -11,7 +11,7 @@ const { describeRun } = require('./describe-run.js');
  * A nonzero status throws `<cmd> <args> failed: <describeRun(result)>`.
  * @param {string} cmd
  * @param {string[]} args
- * @param {{cwd?: string, env?: object, input?: string, deadline?: number}} [options] - The kit `run`'s options
+ * @param {{cwd?: string, env?: object, input?: string, timeout?: number}} [options] - The kit `run`'s options
  * @returns {string} The child's stdout, untrimmed
  */
 function runOk(cmd, args, options) {

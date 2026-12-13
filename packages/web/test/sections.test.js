@@ -29,7 +29,7 @@ function makeEngine(baseDirs = [THEME]) {
   return { engine, warnings };
 }
 
-// Config reads live under `resolved.config` (#607) — the caller scope a
+// Config reads live under `resolved.config` — the caller scope a
 // section's defaults liquify against.
 const SITE = { resolved: { config: { brand: { name: 'ACME' } } } };
 
@@ -44,7 +44,7 @@ function unnamedEmailInputs(html) {
     });
 }
 
-// ─── cp219: buildSectionLibrary (the showcase/docs data source) ──────────────
+// ─── buildSectionLibrary (the showcase/docs data source) ──────────────
 
 
 describe('sections', () => {
@@ -176,7 +176,7 @@ describe('sections', () => {
     assert.ok(html.includes('<b></b>'), `bare {{ secret }} in section markup rendered empty, got: ${html}`);
   });
 
-  // ─── §7 asset collection ─────────────────────────────────────────────────────
+  // ─── Asset collection ─────────────────────────────────────────────────────
   test('collectSectionAssets: first root wins the WHOLE entry; deterministic order; absent assets are null', () => {
     const entries = collectSectionAssets([CONSUMER, THEME]);
     const byKey = new Map(entries.map((entry) => [`${entry.kind}:${entry.id}`, entry]));
@@ -197,14 +197,14 @@ describe('sections', () => {
     assert.deepStrictEqual(keys, [...keys].sort(), 'sorted output');
   });
 
-  test('§7 inherit: a declared lane fills from the layer below while undeclared lanes stay the winner\'s', () => {
+  test('asset inherit: a declared lane fills from the layer below while undeclared lanes stay the winner\'s', () => {
     const entries = collectSectionAssets([CONSUMER, THEME]);
     const demo = entries.find((entry) => entry.kind === 'section' && entry.id === 'marketing/inherit-demo');
     assert.ok(demo.scss.includes(`${path.sep}consumer${path.sep}`), 'own scss stays the override folder\'s');
     assert.ok(demo.js.includes(`${path.sep}theme${path.sep}`), 'declared js lane inherited from the layer below');
   });
 
-  test('§7 inherit: contradictions and malformed declarations throw; unfulfilled warns and stays null; the chain skips layers lacking the file', () => {
+  test('asset inherit: contradictions and malformed declarations throw; unfulfilled warns and stays null; the chain skips layers lacking the file', () => {
     const root = mkTmp('omega-inherit-');
     const make = (layer, id, files) => {
       const dir = path.join(root, layer, '_sections', id);
@@ -245,10 +245,10 @@ describe('sections', () => {
     assert.ok(demo, 'the Input capture variant frame built');
     assert.ok(demo.includes('Create your logo in'), 'the variant\'s headline survived the bridge');
     assert.ok(demo.includes('Introducing MiniCo'), 'unset badge fell through to the json5 default, brand-liquified');
-    assert.ok(!demo.includes('btn-cmd'), 'unset command renders NO command button (pass B: a framework command is never a theme default)');
+    assert.ok(!demo.includes('btn-cmd'), 'unset command renders NO command button (a framework command is never a theme default)');
   });
 
-  test('wave 2: the index composition renders every extracted band from its defaults', async () => {
+  test('the index composition renders every extracted band from its defaults', async () => {
     const pages = await buildWith(miniData);
     // The fixture's /about rides the full classy index layout (the mini
     // homepage is its own custom page): every band renders from its section
@@ -264,7 +264,7 @@ describe('sections', () => {
     assert.ok(!page.includes('dashboard-pane'), 'product-demo stays suppressed (enabled: false default)');
   });
 
-  test('wave 3: the shared cta union renders page-owned variants (accent em, nudged + plain secondaries)', async () => {
+  test('the shared cta union renders page-owned variants (accent em, nudged + plain secondaries)', async () => {
     const pages = await buildWith(miniData);
     const download = pages.get('/download');
     assert.ok(download, 'download page built');
@@ -276,23 +276,23 @@ describe('sections', () => {
     assert.ok(alternatives.includes('btn-outline-adaptive btn-lg"'), 'non-nudged secondary stays plain');
   });
 
-  test('wave 4: the newsletter band renders through the section (form-manager dialect intact)', async () => {
+  test('the newsletter band renders through the section (form-manager dialect intact)', async () => {
     const pages = await buildWith(miniData);
     const blog = pages.get('/blog');
     assert.ok(blog, 'blog index built');
     assert.ok(blog.includes('Never miss a post'), 'newsletter copy rode the data bridge');
     assert.ok(blog.includes('id="newsletter-form"') && blog.includes('data-form-state="initializing"'), 'the JS contract markup survives extraction');
-    assert.ok(blog.includes('data-omega-section="marketing/newsletter-cta"'), 'the §7 presence-init attribute rides the band');
-    assert.ok(!blog.includes('newsletter-success-alert') && !blog.includes('newsletter-error-alert'), 'the static alert slots are culled (cp227): FormManager presents success/error as toasts, the baked divs were never toggled');
+    assert.ok(blog.includes('data-omega-section="marketing/newsletter-cta"'), 'the presence-init attribute rides the band');
+    assert.ok(!blog.includes('newsletter-success-alert') && !blog.includes('newsletter-error-alert'), 'the static alert slots are culled: FormManager presents success/error as toasts, the baked divs were never toggled');
   });
 
-  test('cp209: blog posts compose the SHARED newsletter band: the dead /email-subscription form is gone', async () => {
+  test('blog posts compose the SHARED newsletter band, with no /email-subscription form', async () => {
     const pages = await buildWith(miniData);
     const post = pages.get('/blog/first-post');
     assert.ok(post, 'post built');
-    assert.ok(!post.includes('email-subscription'), 'the dead action-form dialect died');
+    assert.ok(!post.includes('email-subscription'), 'no action-form dialect');
     assert.ok(post.includes('Stay in the loop'), 'post-owned copy rode the data bridge');
-    assert.ok(post.includes('data-form-state="initializing"'), 'posts now speak the form-manager dialect');
+    assert.ok(post.includes('data-form-state="initializing"'), 'posts speak the form-manager dialect');
     assert.ok(post.includes('data-omega-section="marketing/newsletter-cta"'), 'presence init reaches post pages');
   });
 
@@ -311,7 +311,7 @@ describe('sections', () => {
     }
   });
 
-  test('wave 5: the faq union: duo + center variants, converged ids, dom_id knob', async () => {
+  test('the faq union: duo + center variants, converged ids, dom_id knob', async () => {
     const pages = await buildWith(miniData);
     const download = pages.get('/download');
     assert.ok(download, 'download page built');
@@ -330,7 +330,7 @@ describe('sections', () => {
       && demo.includes('data-bs-parent="#demoFaqAccordion"'), 'dom_id namespaces every Bootstrap collapse hook');
   });
 
-  test('wave 6: heading/masthead: the first REAL component serves the interior-page heads', async () => {
+  test('heading/masthead: the component serves the interior-page heads', async () => {
     const pages = await buildWith(miniData);
     const pricing = pages.get('/pricing');
     assert.ok(pricing, 'pricing built');
@@ -349,7 +349,7 @@ describe('sections', () => {
     assert.ok(alt.includes('<em>Acme Growth</em>'), 'component args liquify at call site (the dropped omega_liquify)');
   });
 
-  test('wave 7: heading/section-head: nested composition (sections call it) + layout heads', async () => {
+  test('heading/section-head: nested composition (sections call it) + layout heads', async () => {
     const pages = await buildWith(miniData);
     const demo = pages.get('/sections-demo');
     assert.ok(demo, 'sections-demo built');
@@ -391,11 +391,11 @@ describe('sections', () => {
     assert.ok(demo.includes('Composed from'), 'body-call headline rendered');
     assert.ok(demo.includes('a body call'), 'body-call rotating item rendered');
     assert.ok(!demo.includes('omega-mock'), 'frame.enabled: false suppressed the product frame');
-    assert.ok(!demo.includes('btn-cmd'), 'unset command renders no command button (pass B)');
+    assert.ok(!demo.includes('btn-cmd'), 'unset command renders no command button');
   });
 
-  // ─── cp219: expression names (the showcase's lane) ───────────────────────────
-  test('cp219: expression name resolves like the quoted form, inline args intact', async () => {
+  // ─── Expression names (the showcase's lane) ───────────────────────────
+  test('an expression name resolves like the quoted form, inline args intact', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section page.which, headline: page.h %}',
@@ -406,20 +406,20 @@ describe('sections', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('cp219: expression name must resolve to an id string', async () => {
+  test('an expression name must resolve to an id string', async () => {
     const { engine } = makeEngine();
     await assert.rejects((() => engine.parseAndRender('{% section page.missing %}', SITE))(), { message: /must resolve to an entry id string/ });
     await assert.rejects((() => engine.parseAndRender('{% section page.n %}', { page: { n: 42 } }))(), { message: /must resolve to an entry id string/ });
   });
 
-  test('cp219: buildSectionLibrary:resolved entries over the real base chain', () => {
+  test('buildSectionLibrary: resolved entries over the real base chain', () => {
     const { entries, groups } = buildSectionLibrary({ baseDirs: [BASE_THEME] });
-    assert.strictEqual(entries.length, 22, `base chain: 18 sections + 4 components (verts/unit added cp246, data/org-chart #72, marketing/prose #515 + marketing/pricing-cards #493, pricing/features #539), got ${entries.length}`);
+    assert.strictEqual(entries.length, 22, `base chain: 18 sections + 4 components, got ${entries.length}`);
     assert.ok(entries.every((entry) => entry.source === 'base'), 'every entry owned by the base layer');
 
     const hero = entries.find((entry) => entry.id === 'marketing/hero' && entry.kind === 'section');
     assert.ok(hero.argsTable.some((row) => row.name === 'rotating' && row.type === 'array'), 'args rows normalized');
-    assert.strictEqual(hero.demo.length, 11, 'hero demo variants ride through (the folded-in hero-demo pages, #463, the breadcrumb trail #513, the custom-animation slot #441)');
+    assert.strictEqual(hero.demo.length, 11, 'hero demo variants ride through (the breadcrumb trail and the custom-animation slot included)');
     assert.ok(!hero.defaultsJson.includes('{{'), 'defaultsJson is liquid-inert (escaped braces)');
     assert.ok(hero.defaultsJson.includes('&#123;&#123; resolved.config.brand.name }}'), 'raw tokens display in escaped form');
 
@@ -429,7 +429,7 @@ describe('sections', () => {
     assert.ok(groups.some((group) => group.kind === 'component' && group.category === 'heading'));
   });
 
-  test('#463: buildSectionLibrary:a flattened variants list, one item per entry x demo variant', () => {
+  test('buildSectionLibrary: a flattened variants list, one item per entry x demo variant', () => {
     const { entries, variants } = buildSectionLibrary({ baseDirs: [BASE_THEME] });
 
     const demoCount = entries.reduce((total, entry) => total + entry.demo.length, 0);
@@ -452,7 +452,7 @@ describe('sections', () => {
     assert.ok(!hero.demo[1].argsJson.includes('{'), 'and are liquid-inert, like every other display string');
   });
 
-  test('#463: buildSectionLibrary:colliding variant labels get numbered slugs, never a shared URL', () => {
+  test('buildSectionLibrary: colliding variant labels get numbered slugs, never a shared URL', () => {
     const dir = mkTmp('omega-lib-slug-');
     const entryDir = path.join(dir, '_sections', 'demo', 'dupes');
     fs.mkdirSync(entryDir, { recursive: true });
@@ -464,12 +464,12 @@ describe('sections', () => {
     assert.deepStrictEqual(variants.map((variant) => variant.slug), ['side-by-side', 'side-by-side-2', 'side-by-side-3', 'other'], 'the first claim keeps the bare slug; the rest are numbered in authored order');
   });
 
-  test('cp219: buildSectionLibrary:the newsflash chain resolves overrides and fallthroughs honestly', () => {
+  test('buildSectionLibrary: the newsflash chain resolves overrides and fallthroughs honestly', () => {
     const { entries } = buildSectionLibrary({ baseDirs: [path.join(THEMES_DIR, 'newsflash'), BASE_THEME] });
     assert.strictEqual(entries.length, 28, `nf chain: 22 shared ids + 6 nf-only, got ${entries.length}`);
 
     const cta = entries.find((entry) => entry.id === 'marketing/cta');
-    assert.strictEqual(cta.source, 'base', 'the deleted fork falls through: the base owns the entry (#177 phase 2)');
+    assert.strictEqual(cta.source, 'base', 'newsflash ships no fork of it, so the base owns the entry');
     const hero = entries.find((entry) => entry.id === 'marketing/hero');
     assert.strictEqual(hero.source, 'base', 'fallthrough ids show the base layer (the doctrine, visible)');
     const newsletter = entries.find((entry) => entry.id === 'marketing/newsletter-cta');
@@ -479,7 +479,7 @@ describe('sections', () => {
     assert.strictEqual(byline.demo.length, 0, 'lookup-driven components stay demo-less by design');
   });
 
-  test('cp219: buildSectionLibrary:malformed demo warns and drops, never throws', () => {
+  test('buildSectionLibrary: malformed demo warns and drops, never throws', () => {
     const dir = mkTmp('omega-lib-');
     const entryDir = path.join(dir, '_sections', 'demo', 'bad');
     fs.mkdirSync(entryDir, { recursive: true });

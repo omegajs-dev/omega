@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals, verbEnv } = require('@omega.js/devkit/test');
 const { suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
@@ -31,10 +32,9 @@ test('keep beta', () => {});`),
   'test/red.test.js': suite(`test('drop gamma', () => assert.strictEqual(1, 2));`),
 }, 'omega-run-kit-');
 
-// A target whose suites sit at test/ and under test/build, so a typed path reads against either.
+// A target with one suite at test/ and two under test/build/, each one case, so a typed path's reach shows in its totals.
 const TYPED = writeTree({
   'test/health-region.test.js': suite(`test('health region case', () => {});`),
-  'test/other.test.js': suite(`test('other case', () => {});`),
   'test/build/home.test.js': suite(`test('build home case', () => {});`),
   'test/build/notes.test.js': suite(`test('build notes case', () => {});`),
 }, 'omega-run-kit-typed-');
@@ -62,10 +62,11 @@ test(${JSON.stringify(name)}, () => {
  * The `node -e` script that calls runScopes on the brand scope of `root`, its answer as that node's exit code.
  * @param {string} root - The target, its suites under `test/`
  * @param {object} [options] - What the verb hands runScopes besides the scope and its roots
+ * @param {string} [prepare] - The source of the verb's prepare
  * @returns {string}
  */
-const runScopesCall = (root, options = {}) => `require(${JSON.stringify(RUN_KIT)}).runScopes({
-  scope: 'brand', targetRoot: ${JSON.stringify(root)}, frameworkRoot: ${JSON.stringify(root)}, log: (line) => console.log(line), ...${JSON.stringify(options)},
+const runScopesCall = (root, options = {}, prepare = 'undefined') => `require(${JSON.stringify(RUN_KIT)}).runScopes({
+  scope: 'brand', targetRoot: ${JSON.stringify(root)}, frameworkRoot: ${JSON.stringify(root)}, log: (line) => console.log(line), ...${JSON.stringify(options)}, prepare: ${prepare},
 }).then((code) => { process.exitCode = code; });`;
 
 /**
@@ -89,10 +90,11 @@ function installedPackage() {
  * @param {{paths?: string[], filter?: string}} options - What the verb hands runScopes besides the scope and its roots
  * @param {object} [env] - Env vars that node runs with, over verbEnv's
  * @param {string} [root] - The target
+ * @param {string} [cwd] - The folder that node runs in, the target by default
  * @returns {{status: number|null, output: string}}
  */
-function callRunScopes(options, env, root = FOLDER) {
-  const result = run(process.execPath, ['-e', runScopesCall(root, options)], { env: verbEnv(env) });
+function callRunScopes(options, env, root = FOLDER, cwd = root) {
+  const result = run(process.execPath, ['-e', runScopesCall(root, options)], { cwd, env: verbEnv(env) });
   return { status: result.status, output: stripVTControlCharacters(result.output) };
 }
 
@@ -107,7 +109,7 @@ describe('the kit runner runScopes starts', () => {
   });
 
   test('a path narrows the run to that file, and a green run answers 0', () => {
-    const { status, output } = callRunScopes({ paths: ['green.test.js'] });
+    const { status, output } = callRunScopes({ paths: ['test/green.test.js'] });
 
     assert.ok(!output.includes('drop gamma'), output);
     assert.deepStrictEqual(totals(output), { passed: 2, failed: 0 }, output);
@@ -134,7 +136,7 @@ describe('the kit runner runScopes starts', () => {
   });
 
   test('in a package installed under a brand\'s git-ignored node_modules, a path runs the suites under it there', () => {
-    const { status, output } = callRunScopes({ paths: ['lane'] }, {}, installedPackage());
+    const { status, output } = callRunScopes({ paths: ['test/lane'] }, {}, installedPackage());
 
     assert.ok(marked(output, '✓', 'installed lane case'), output);
     assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, output);
@@ -174,17 +176,53 @@ describe('the kit runner runScopes starts', () => {
     assert.ok(teed.includes(WIDE), 'the log holds the whole case title');
   });
 
-  for (const [how, stop] of [
-    ['a SIGTERM to the verb', (verb) => verb.child.kill('SIGTERM')],
-    ['a Ctrl+C at a terminal, a SIGINT to the verb\'s group,', (verb) => process.kill(-verb.pid, 'SIGINT')],
+  for (const [how, code, stop] of [
+    ['a SIGTERM to the verb', 143, (verb) => verb.child.kill('SIGTERM')],
+    ['a closed terminal\'s SIGHUP to the verb', 129, (verb) => verb.child.kill('SIGHUP')],
+    ['a Ctrl+C at a terminal, a SIGINT to the verb\'s group,', 130, (verb) => process.kill(-verb.pid, 'SIGINT')],
   ]) {
-    test(`${how} ends the runner and its suite's worker, and answers 130`, { skip: process.platform === 'win32' && 'no process groups on Windows' }, async (t) => {
+    test(`${how} ends the runner and its suite's worker, and answers ${code}`, { skip: process.platform === 'win32' && 'no process groups on Windows' }, async (t) => {
       const { verb, worker } = await holdingVerb(t);
       stop(verb);
       const { status } = await verb.done;
 
-      assert.strictEqual(status, 130, verb.output());
+      assert.strictEqual(status, code, verb.output());
       await t.waitFor(() => assert.strictEqual(alive(worker), false, 'the suite\'s worker ended with the run'), { timeout: 30000, interval: 100 });
+    });
+  }
+
+  test('a second stop signal ends a run whose suite shrugs off the first while the teardown is still going, with nothing of it left running', { skip: process.platform === 'win32' && 'no process groups on Windows' }, async (t) => {
+    // The kit forces such a suite in the end, so the verb's own teardown is one that never ends.
+    const endless = 'async () => ({ done: () => new Promise(() => setInterval(() => {}, 1000)) })';
+    const { verb, runner, worker, held } = await holdingVerb(t, "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});", endless);
+    verb.child.kill('SIGTERM');
+    // Past the quarter second in which a copy of a signal is the same ask.
+    await delay(500);
+    assert.strictEqual(alive(held), true, 'the first signal was shrugged off');
+    verb.child.kill('SIGTERM');
+    const { status, timedOut } = await verb.done;
+
+    assert.deepStrictEqual({ status, timedOut }, { status: 143, timedOut: false }, verb.output());
+    await t.waitFor(() => assert.deepStrictEqual([runner, worker, held].filter(alive), [], 'the runner, the worker and the suite ended'), { timeout: 30000, interval: 100 });
+  });
+
+  for (const [where, tty] of [['at a terminal', true], ['through a pipe', false]]) {
+    test(`${where}, a suite's FORCE_COLOR is the developer's own, set or not, and the runner's lines are ${tty ? 'colored' : 'plain'}`, () => {
+      const folder = writeTree({
+        'test/color.test.js': suite("test('color case', () => require('node:fs').writeFileSync('seen.txt', String(process.env.FORCE_COLOR)));"),
+      }, 'omega-run-kit-color-');
+      // The verb's whole output, run by a developer whose FORCE_COLOR is <mine>, and what the suite read.
+      const colorRun = (mine) => {
+        const env = verbEnv(mine, (key) => ['FORCE_COLOR', 'NO_COLOR'].includes(key));
+        const { status, output } = run(process.execPath, ['-e', `process.stdout.isTTY = ${tty};\n${runScopesCall(folder)}`], { cwd: folder, env });
+        assert.strictEqual(status, 0, output);
+        return { output, seen: fs.readFileSync(path.join(folder, 'seen.txt'), 'utf8') };
+      };
+
+      const unset = colorRun({});
+      assert.strictEqual(unset.seen, 'undefined', unset.output);
+      assert.strictEqual(stripVTControlCharacters(unset.output) !== unset.output, tty, JSON.stringify(unset.output));
+      assert.strictEqual(colorRun({ FORCE_COLOR: '1' }).seen, '1');
     });
   }
 
@@ -207,70 +245,96 @@ describe('the kit runner runScopes starts', () => {
 
 /**
  * A verb leading its own process group, running runScopes over one suite that holds
- * until it is ended, once that suite has started; the runner and the worker are
- * ended at the case's end if they outlive it.
+ * until it is ended, once that suite has started; the runner, the worker and the
+ * suite are ended at the case's end if they outlive it.
  * @param {object} t - The case
- * @returns {Promise<{verb: object, runner: number, worker: number}>}
+ * @param {string} [first] - What the suite runs before it holds
+ * @param {string} [prepare] - The source of the verb's prepare
+ * @returns {Promise<{verb: object, runner: number, worker: number, held: number}>} The verb, and the pids under it, the suite's own last
  */
-async function holdingVerb(t) {
+async function holdingVerb(t, first = '', prepare = undefined) {
   const folder = writeTree({
     'test/hold.test.js': `const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require(${JSON.stringify(KIT_DOOR)});
 test('hold', async () => {
+  ${first}
   ${RUNNER_PID}
   fs.writeFileSync(path.join(__dirname, 'runner.pid'), String(runner));
   fs.writeFileSync(path.join(__dirname, 'worker.pid'), String(process.ppid));
+  fs.writeFileSync(path.join(__dirname, 'held.pid'), String(process.pid));
   await new Promise((resolve) => setTimeout(resolve, 100000));
 });`,
   }, 'omega-run-kit-hold-');
-  const pids = () => [pidIn(path.join(folder, 'test', 'runner.pid')), pidIn(path.join(folder, 'test', 'worker.pid'))];
-  const verb = start(process.execPath, ['-e', runScopesCall(folder)], { env: verbEnv(), detached: true });
+  const pids = () => ['runner', 'worker', 'held'].map((name) => pidIn(path.join(folder, 'test', `${name}.pid`)));
+  const verb = start(process.execPath, ['-e', runScopesCall(folder, {}, prepare)], { env: verbEnv(), detached: true });
   t.after(() => {
     for (const pid of pids()) if (alive(pid)) process.kill(pid, 'SIGKILL');
   });
 
   await t.waitFor(() => assert.ok(pids().every((pid) => pid > 0), 'the suite started'), { timeout: 30000, interval: 100 });
-  const [runner, worker] = pids();
-  return { verb, runner, worker };
+  const [runner, worker, held] = pids();
+  return { verb, runner, worker, held };
 }
 
-describe('a typed path, read against the target\'s test/ and then its root', () => {
-  // Each reading holds alone and under a brand fan-out, where the target runs only the paths it carries.
-  const runs = (paths) => [['alone', {}], ['fanned', FANOUT]].map(([how, env]) => ({ how, ...callRunScopes({ paths }, env, TYPED) }));
+describe('a typed path, read from the folder the run starts in', () => {
+  // One run over TYPED of one typed path, green over exactly the cases named.
+  const runsOnly = (typed, cases, { root = TYPED, cwd = root } = {}) => {
+    const { status, output } = callRunScopes({ paths: [typed] }, {}, root, cwd);
+    for (const name of cases) assert.ok(marked(output, '✓', name), `${typed} runs ${name}\n${output}`);
+    assert.deepStrictEqual(totals(output), { passed: cases.length, failed: 0 }, `${typed}\n${output}`);
+    assert.strictEqual(status, 0, `${typed}\n${output}`);
+  };
 
-  test('a file typed bare runs that file under test/', () => {
-    for (const { how, status, output } of runs(['health-region.test.js'])) {
-      assert.ok(marked(output, '✓', 'health region case'), `${how}\n${output}`);
-      assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, `${how}\n${output}`);
-      assert.strictEqual(status, 0, `${how}\n${output}`);
-    }
+  // One run over TYPED of one typed path that picks no test file, ending on exactly that line.
+  const misses = (typed, line) => {
+    const { status, output } = callRunScopes({ paths: [typed] }, {}, TYPED);
+    assert.deepStrictEqual(output.split('\n').filter((each) => each.includes('No test file matches')).map((each) => each.slice(each.indexOf('No test file matches'))), [line], output);
+    assert.strictEqual(totals(output), null, `${typed} ran nothing\n${output}`);
+    assert.strictEqual(status, 1, `${typed}\n${output}`);
+  };
+
+  test('a file typed from the target\'s root, or whole from the disk\'s, runs that file alone', () => {
+    for (const typed of ['test/health-region.test.js', path.join(TYPED, 'test', 'health-region.test.js')]) runsOnly(typed, ['health region case']);
   });
 
-  test('the same file typed with its test/ prefix runs that file', () => {
-    for (const { how, status, output } of runs(['test/health-region.test.js'])) {
-      assert.ok(marked(output, '✓', 'health region case'), `${how}\n${output}`);
-      assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, `${how}\n${output}`);
-      assert.strictEqual(status, 0, `${how}\n${output}`);
-    }
+  test('a test file that is a link runs when it is typed by name', { skip: process.platform === 'win32' && 'a file link needs a right Windows gives no test' }, () => {
+    const root = writeTree({ 'shared/linked.js': suite(`test('linked case', () => {});`), 'test/own.test.js': suite(`test('own case', () => {});`) }, 'omega-run-kit-link-');
+    fs.symlinkSync(path.join(root, 'shared', 'linked.js'), path.join(root, 'test', 'linked.test.js'));
+
+    runsOnly('test/linked.test.js', ['linked case'], { root });
   });
 
-  test('a folder typed with its test/ prefix runs every suite under it, and no other', () => {
-    for (const { how, status, output } of runs(['test/build'])) {
-      assert.ok(marked(output, '✓', 'build home case'), `${how}\n${output}`);
-      assert.ok(marked(output, '✓', 'build notes case'), `${how}\n${output}`);
-      assert.ok(!output.includes('health region case') && !output.includes('other case'), `${how}\n${output}`);
-      assert.deepStrictEqual(totals(output), { passed: 2, failed: 0 }, `${how}\n${output}`);
-      assert.strictEqual(status, 0, `${how}\n${output}`);
-    }
+  test('a folder runs every suite under it, and no other, with or without the slash a shell completes', () => {
+    for (const typed of ['test/build', 'test/build/']) runsOnly(typed, ['build home case', 'build notes case']);
   });
 
-  test('a path naming no suite in either reading prints the no-match line and ends on the no-match code', () => {
-    const [alone, fanned] = runs(['nope.test.js']);
+  test('a run started below the target\'s root reads the path from there', () => {
+    runsOnly('build/home.test.js', ['build home case'], { cwd: path.join(TYPED, 'test') });
+  });
 
-    assert.ok(alone.output.includes('No test file matches "nope.test.js".'), alone.output);
-    assert.strictEqual(alone.status, 1, alone.output);
-    assert.strictEqual(fanned.status, 3, fanned.output);
+  test('a glob runs every test file it matches, and no other', () => {
+    runsOnly('test/**/*.test.js', ['health region case', 'build home case', 'build notes case']);
+    runsOnly('test/build/n*.test.js', ['build notes case']);
+  });
+
+  test('a path that exists is that path, though its name holds a glob character', () => {
+    const root = writeTree({
+      'test/[id].test.js': suite(`test('bracket case', () => {});`),
+      'test/i.test.js': suite(`test('letter case', () => {});`),
+    }, 'omega-run-kit-bracket-');
+
+    runsOnly('test/[id].test.js', ['bracket case'], { root });
+  });
+
+  test('a path or glob typed from inside test/ runs nothing and answers 1, its line naming the right path', () => {
+    misses('build/home.test.js', 'No test file matches "build/home.test.js". Did you mean "test/build/home.test.js"?');
+    misses('build/*.test.js', 'No test file matches "build/*.test.js". Did you mean "test/build/*.test.js"?');
+  });
+
+  test('a path or glob no test/ folder holds runs nothing and answers 1, with no other path named', () => {
+    misses('nope.test.js', 'No test file matches "nope.test.js".');
+    misses('test/**/nope*.test.js', 'No test file matches "test/**/nope*.test.js".');
   });
 });
 

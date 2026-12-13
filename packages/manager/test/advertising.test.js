@@ -64,16 +64,16 @@ describe('advertising', () => {
   test('advertising: skips without Google credentials in .env', async () => {
     const result = await runService(brandConfig()); // no injected api → the creds check applies
     assert.strictEqual(result.status, 'skipped');
-    // The shared setup contract's loud headless skip (#608): names both keys and the fix
+    // The shared setup contract's loud headless skip: names both keys and the fix
     assert.match(result.reason, /GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET/);
     assert.deepStrictEqual(result.missingEnv, ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
   });
 
-  // #527 — the adsense block has ONE switch, and it is the client id: `enabled`
+  // the adsense block has ONE switch, and it is the client id: `enabled`
   // was a SECOND polarity that stopped the manager managing the account while
   // the site kept serving ads off the same id. It is deleted; a config still
   // carrying it is an undeclared key the service never reads.
-  test('advertising: a stray enabled = false does not skip — client presence is the only switch (#527)', async () => {
+  test('advertising: a stray enabled = false does not skip — client presence is the only switch', async () => {
     const config = brandConfig();
     config.advertising.providers.adsense.enabled = false;
 
@@ -105,14 +105,13 @@ describe('advertising', () => {
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /advertising\.providers\.adsense\.client/);
 
-    // omega-manager defaulted this to the company's shared pub- account — the
-    // manager defaults layer must not seed the provider entry AT ALL (wave-5
-    // F10: defaults merge under every brand, so a seeded section would defeat
-    // the presence gate below)
+    // The manager defaults layer must not seed the provider entry AT ALL:
+    // defaults merge under every brand, so a seeded section would defeat the
+    // presence gate below
     assert.strictEqual(DEFAULTS.advertising?.providers?.adsense, undefined);
   });
 
-  test('advertising: NO provider entry = deliberate absence — skips before any account resolution (wave-5 F10)', async () => {
+  test('advertising: NO provider entry = deliberate absence, so it skips before any account resolution', async () => {
     // Build the config the way the real pipeline does: the manager DEFAULTS
     // merge under the brand file. The gate must survive that merge — a seeded
     // provider entry in DEFAULTS would resurrect it for every brand.
@@ -153,10 +152,10 @@ describe('advertising', () => {
     assert.strictEqual(result.output.sites.domain, `www.${DOMAIN}`);
   });
 
-  // #631 — AdSense lists sites at the apex only, so the apex entry covers every
+  // AdSense lists sites at the apex only, so the apex entry covers every
   // subdomain of it: a subdomain brand must read its parent's state, not warn
   // that it is missing.
-  test('advertising: an apex AdSense entry covers a subdomain brand (#631)', async (t) => {
+  test('advertising: an apex AdSense entry covers a subdomain brand', async (t) => {
     const sub = `playground.${DOMAIN}`;
     const api = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'GETTING_READY', autoAdsEnabled: true }] });
 
@@ -171,7 +170,7 @@ describe('advertising', () => {
     assert.ok(lines.some((line) => new RegExp(`${sub}.*is covered by.*${DOMAIN}`).test(line)), `expected a covered-by line, got:\n${lines.join('\n')}`);
   });
 
-  test('advertising: a suffix that is not a parent domain does not cover the brand (#631)', async () => {
+  test('advertising: a suffix that is not a parent domain does not cover the brand', async () => {
     const sub = `playground.${DOMAIN}`;
     const api = fakeAdsense({
       sites: [
@@ -271,7 +270,7 @@ describe('advertising', () => {
     }
   });
 
-  test('setup: Disable opts the provider out — never a false where the schema wants a string (cp268, #527)', async () => {
+  test('setup: Disable opts the provider out, never a false where the schema wants a string', async () => {
     const api = fakeAdsense();
     api.listAccounts = async () => [];
     const brandRoot = makeBrandRoot(`{
@@ -291,9 +290,9 @@ describe('advertising', () => {
 
       assert.strictEqual(result.status, 'skipped');
       const written = readConfigSource(brandRoot);
-      // Since #527 there is no `enabled` gate to land it on: Disable opts the
-      // PROVIDER out (the chatsy/slapform shape), which the deliberate-absence
-      // skip already honors on the next run.
+      // There is no `enabled` gate to land it on: Disable opts the PROVIDER out
+      // (the chatsy/slapform shape), which the deliberate-absence skip honors on
+      // the next run.
       assert.ok(written.includes('adsense: false'), 'Disable opts the provider entry out');
       assert.ok(!written.includes('enabled: false'), 'the deleted gate is never resurrected by a writeback');
       assert.ok(!written.includes('client: false'), 'client (schema string) never receives a boolean');

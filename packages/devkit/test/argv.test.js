@@ -2,7 +2,7 @@
  * parseArgv: the one argv parse behind every framework CLI. Real parsing, no
  * mocks: each case is the exact argv line a bin receives, pinned against the
  * shape the CLIs read (the four yargs conveniences node:util.parseArgs does
- * not ship, [#920](https://github.com/Omega-JS-Stack/omega/issues/920)).
+ * not ship).
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -61,12 +61,16 @@ describe('argv', () => {
     assert.deepStrictEqual(argv._, ['deploy']);
   });
 
-  test('a forwarded flag the receiving CLI never heard of keeps its value', () => {
-    // The brand root forwards whatever it does not consume, so the target's own
-    // parse is the one that must not drop `--filter foo`.
-    const argv = parseArgv(['test', '--filter', 'foo'], {});
-    assert.strictEqual(argv.filter, 'foo');
-    assert.deepStrictEqual(argv._, ['test']);
+  test('a path after a test flag that takes no value stays a path, with no flag declared', () => {
+    for (const flag of ['-t', '--test', '--cached-only', '--continue', '--extended']) {
+      assert.deepStrictEqual(parseArgv(['test', flag, 'test/x.test.js'])._, ['test', 'test/x.test.js'], flag);
+    }
+  });
+
+  test('a line opening with the test verb\'s flag spelling reads as that verb, its path kept', () => {
+    for (const flag of ['-t', '--test']) {
+      assert.deepStrictEqual(parseArgv([flag, 'test/x.test.js'])._, ['test', 'test/x.test.js'], flag);
+    }
   });
 
   test('a flag followed by another FLAG is true, and the next flag is its own', () => {

@@ -1,11 +1,11 @@
 /**
- * The build manifest (#13): `writeBuildMeta` emits /build.json on every build.
+ * The build manifest: `writeBuildMeta` emits /build.json on every build.
  * It is what the /status page's "Build manifest" card reads, and what
  * @omega.js/client's version check polls, so every field the page shows is
  * pinned here: what the site is, what it is made of, what skin it wears, where
  * it lives, and which commit it came from.
  *
- * The service worker's CONFIG is not here (#743): it loads the one `/build.js`
+ * The service worker's CONFIG is not here: it loads the one `/build.js`
  * the engine writes, the same snapshot every page loads.
  */
 const fs = require('node:fs');
@@ -84,7 +84,7 @@ describe('build-manifest', () => {
   // The manifest links where the site is AUTHORED, so it names the SOURCE
   // monorepo (`<brand.id>-omega`), never the website repo the built site is
   // pushed to. Both derive from the one `repo.owner`.
-  test('repo: the SOURCE repo, derived through @omega.js/config (#883)', () => {
+  test('repo: the SOURCE repo, derived through @omega.js/config', () => {
     assert.deepStrictEqual(emit().json.repo, { user: 'Omega-JS-Stack', name: 'contract-omega' }, 'owner from repo.owner, name derived as `<brand.id>-omega`');
     assert.strictEqual(emit({ siteData: { brand: { id: 'contract' } } }).json.repo, null, 'no owner, no repo link: never half a URL');
     assert.strictEqual(emit({ siteData: { repo: { owner: 'Omega-JS-Stack' } } }).json.repo, null, 'and no brand.id is half an address too');
@@ -101,7 +101,7 @@ describe('build-manifest', () => {
     assert.strictEqual(emit({ consumerDir: undefined }).json.commit, null);
   });
 
-  test('the manifest is the ONLY file this writes: /build.js belongs to the engine (#743)', () => {
+  test('the manifest is the ONLY file this writes: /build.js belongs to the engine', () => {
     const { outDir } = emit();
 
     // One snapshot, one writer: no second `self.OMEGA_BUILD_JSON` file for the

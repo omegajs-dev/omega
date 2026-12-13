@@ -1,9 +1,9 @@
 /**
- * emitIcons — the runtime icon-set emission (C4 cp112): the site output
+ * emitIcons, the runtime icon-set emission: the site output
  * gains assets/icons/<style>/<name>.svg from the resolved chain, best source
  * winning per file, curated core icons on top.
  *
- * createIconLoader — the BUILD-side read of the same chain (#619), so web's
+ * createIconLoader — the BUILD-side read of the same chain, so web's
  * build-time inlining and the browser's runtime fetch draw from one set.
  */
 const assert = require('node:assert/strict');
@@ -52,7 +52,7 @@ describe('icons', () => {
     assert.ok(result.files > 2000);
   });
 
-  test('#619: createIconLoader walks the chain, falls back to brands, and resolves aliases', () => {
+  test('createIconLoader walks the chain, falls back to brands, and resolves aliases', () => {
     const tmp = mkTmp('omega-load-');
     const brand = path.join(tmp, 'brand');
     const free = path.join(tmp, 'free');
@@ -73,7 +73,7 @@ describe('icons', () => {
     assert.strictEqual(load('definitely-not-real', 'solid'), null, 'a miss is null — the caller decides what that means');
   });
 
-  test('#619: createIconLoader strips the flag set\'s hardcoded root dimensions', () => {
+  test('createIconLoader strips the flag set\'s hardcoded root dimensions', () => {
     const tmp = mkTmp('omega-load-');
     jetpack.cwd(tmp).write('flags/us.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><path d="M3 3"/></svg>');
 

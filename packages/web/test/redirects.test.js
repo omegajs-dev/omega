@@ -1,5 +1,5 @@
 /**
- * Redirects (#466) — ONE mechanism in the web build, and one thing it is not:
+ * Redirects — ONE mechanism in the web build, and one thing it is not:
  *
  *  1. the redirect PAGE is the whole consumer surface. A page sets
  *     `redirect.url` on the `modules/utilities/redirect` layout and the build
@@ -153,12 +153,12 @@ describe('redirects', () => {
     assert.strictEqual(canonical(pricing), 'https://mini.example.com/pricing');
   });
 
-  // ─── The retired config lane ─────────────────────────────────────────────────
+  // ─── No config lane ──────────────────────────────────────────────────────────
   test('the web build carries no redirect config engine at all', () => {
-    assert.strictEqual(fs.existsSync(path.join(WEB, 'dist', 'redirects.js')), false, 'the `targets.web.redirects` pattern engine is deleted: the edge compiles templated redirects now');
+    assert.strictEqual(fs.existsSync(path.join(WEB, 'dist', 'redirects.js')), false, 'the web build ships no pattern engine: the edge compiles templated redirects');
 
     for (const module of ['libs/redirect-map.js', 'modules/redirect-map.js']) {
-      assert.strictEqual(fs.existsSync(path.join(CORE_DIR, 'js', module)), false, `${module} was the browser half of the 404 map and goes with it`);
+      assert.strictEqual(fs.existsSync(path.join(CORE_DIR, 'js', module)), false, `${module} would be a browser half of a 404 map the build does not ship`);
     }
   });
 

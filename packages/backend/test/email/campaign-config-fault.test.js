@@ -228,7 +228,7 @@ describe('Campaign config faults finalize as failed (no forever-retry)', () => {
     assert.strictEqual(store.size, 1, 'no history doc for a campaign that never sent');
   });
 
-  test('a code-less provider failure keeps today\'s success:false bookkeeping', async () => {
+  test('a code-less provider failure keeps the success:false bookkeeping', async () => {
     const now = Math.round(Date.now() / 1000);
     const sendAt = now - 600;
     const { store } = await runCron(

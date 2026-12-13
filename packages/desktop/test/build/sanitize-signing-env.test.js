@@ -25,7 +25,7 @@ describe('sanitize-signing-env', () => {
     assert.strictEqual('WIN_CSC_LINK' in env, false);
   });
 
-  test('the Windows signing keys are covered; the retired runner-logon keys are not', () => {
+  test('the Windows signing keys are covered, and no runner-logon key is', () => {
     // The self-hosted signer reads all of these; an empty placeholder left on
     // any of them would reach signtool's arguments as an empty string.
     const env = {
@@ -44,8 +44,8 @@ describe('sanitize-signing-env', () => {
     ]);
     assert.strictEqual(Object.keys(env).length, 0);
 
-    // The runner logon keys are retired: the runner has no service
-    // and no task to hand an account to, so nothing reads them.
+    // The runner has no service and no task to hand an account to, so nothing
+    // reads a logon key.
     assert.ok(!sanitizeSigningEnv.SIGNING_ENV_KEYS.includes('WIN_RUNNER_LOGON_ACCOUNT'), `expected ${JSON.stringify(sanitizeSigningEnv.SIGNING_ENV_KEYS)} not to include ${JSON.stringify('WIN_RUNNER_LOGON_ACCOUNT')}`);
     assert.ok(!sanitizeSigningEnv.SIGNING_ENV_KEYS.includes('WIN_RUNNER_LOGON_PASSWORD'), `expected ${JSON.stringify(sanitizeSigningEnv.SIGNING_ENV_KEYS)} not to include ${JSON.stringify('WIN_RUNNER_LOGON_PASSWORD')}`);
   });

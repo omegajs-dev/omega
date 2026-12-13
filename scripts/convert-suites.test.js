@@ -979,7 +979,7 @@ describe('a converted folder under the kit runner', () => {
     ], output);
   });
 
-  test('a case skip option skips with its reason, and a stated timeout is dropped for the kit\'s own case deadline', () => {
+  test('a case skip option skips with its reason, and a stated timeout is dropped for the kit\'s own case timeout', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(dir, 'options.test.js'), 'utf8'), /timeout:/, said);
     assert.deepStrictEqual(marksOf(output, 'options.test.js'), [
       '⊘ reads a card: needs a card reader', '✓ outlasts the limit it stated', '✓ runs after them',
@@ -1047,9 +1047,24 @@ describe('the door a converted file names', () => {
     assert.deepStrictEqual(doorsOf(afterFirst['targets/api/test/notes.test.js']), ['@omega.js/backend/test']);
   });
 
-  test('any other suite names devkit door', () => {
+  test('any other suite, with no manager above it, names devkit door', () => {
     assert.deepStrictEqual(doorsOf(afterFirst['targets/app/test/sums.test.js']), ['@omega.js/devkit/test'], first);
     assert.deepStrictEqual(doorsOf(afterFirst['test/e2e/flow.test.js']), ['@omega.js/devkit/test'], first);
+  });
+
+  test('in a brand on the manager, its test/e2e and a custom target name the manager door, and a framework target its own', () => {
+    const dir = writeTree({
+      ...inputs,
+      'package.json': JSON.stringify({ name: 'a-brand', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/manager': '*' } }),
+      'targets/worker/package.json': JSON.stringify({ name: 'worker' }),
+      'targets/worker/test/sums.test.js': GROUP,
+    }, WORLD);
+    const output = convert(dir);
+    const after = snapshot(dir);
+
+    assert.deepStrictEqual(doorsOf(after['test/e2e/flow.test.js']), ['@omega.js/manager/test'], output);
+    assert.deepStrictEqual(doorsOf(after['targets/worker/test/sums.test.js']), ['@omega.js/manager/test'], output);
+    assert.deepStrictEqual(doorsOf(after['targets/api/test/notes.test.js']), ['@omega.js/backend/test'], output);
   });
 
   test('a file already on a framework door is left unchanged and not listed', () => {

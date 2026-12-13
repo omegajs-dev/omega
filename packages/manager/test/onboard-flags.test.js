@@ -41,7 +41,7 @@ async function omega(t, cwd, args) {
 }
 
 describe('onboard-flags', () => {
-  test('#1031 case 11: --company and --admins with no terminal write that company and those account admins', async (t) => {
+  test('--company and --admins with no terminal write that company and those account admins', async (t) => {
     companyBrand('acme-co');
     const root = folder('acme');
 

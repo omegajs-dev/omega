@@ -1,7 +1,7 @@
 /**
- * #531 — `.omega-price-card` is MARKETING vocabulary, not /pricing furniture.
+ * `.omega-price-card` is MARKETING vocabulary, not /pricing furniture.
  *
- * The homepage plan band (`marketing/pricing-cards`, #493) is the first
+ * The homepage plan band (`marketing/pricing-cards`) is the first
  * surface that composes price cards outside /pricing, and on neobrutalism and
  * newsflash the theme's card skin lived in `css/pages/pricing/index.scss` — a
  * page sheet only /pricing loads. Everywhere else the cards fell back to the
@@ -47,7 +47,7 @@ const THEMES = [
 
 describe('price-card-layer', () => {
   for (const theme of THEMES) {
-    test(`#531: ${theme.name} carries the price-card skin in the main bundle`, () => {
+    test(`${theme.name} carries the price-card skin in the main bundle`, () => {
       const css = compileMain(theme.name);
 
       assert.match(css, /\.omega-price-card\b/, 'the card vocabulary is in the sheet every page loads');
@@ -59,7 +59,7 @@ describe('price-card-layer', () => {
       assert.match(css, /\.omega-price-card__popular\s*\{[^}]*position:\s*absolute/, 'the "Most popular" flag is pinned to the card, not left in flow');
     });
 
-    test(`#531: ${theme.name} keeps no price-card rules in the /pricing page sheet`, () => {
+    test(`${theme.name} keeps no price-card rules in the /pricing page sheet`, () => {
       const sheet = pricingSheet(theme.name);
       if (!fs.existsSync(sheet)) return; // classy forks no pricing page sheet
 

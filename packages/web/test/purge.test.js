@@ -1,9 +1,8 @@
 /**
- * cp140 — Cloudflare cache purge (the UJM cloudflare-purge successor,
- * de-ITW'd): direct API with the brand's own token, zone from config
- * `edge.providers.cloudflare.zone` or looked up by the brand URL's apex, clean skips
- * without a token, dry-run plans without purging. All over an injected
- * fetch recorder — no live Cloudflare in the suite.
+ * Cloudflare cache purge: direct API with the brand's own token, zone from
+ * config `edge.providers.cloudflare.zone` or looked up by the brand URL's
+ * apex, clean skips without a token, dry-run plans without purging. All over
+ * an injected fetch recorder: no live Cloudflare in the suite.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');

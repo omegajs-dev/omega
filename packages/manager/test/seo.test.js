@@ -205,7 +205,7 @@ describe('seo', () => {
     assert.match(result.reason, /no SEO content configured.*seo\.json5/);
   });
 
-  test('#1037 seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async (t) => {
+  test('seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async (t) => {
     t.after(useGh(null));
 
     // No seoApi: the service's real setup path, with content configured

@@ -61,7 +61,7 @@ describe('deploy --direct: the host platform, and only the host platform', () =>
     assert.strictEqual(directPlatform(undefined, 'linux'), 'linux');
   }));
 
-  test('the host platform in OMEGA\'s own vocabulary is accepted, in any case (#867)', step(() => {
+  test('the host platform in OMEGA\'s own vocabulary is accepted, in any case', step(() => {
     assert.strictEqual(directPlatform('mac', 'darwin'), 'mac');
     assert.strictEqual(directPlatform('MAC', 'darwin'), 'mac');
     assert.strictEqual(directPlatform('windows', 'win32'), 'windows');
@@ -69,7 +69,7 @@ describe('deploy --direct: the host platform, and only the host platform', () =>
     assert.strictEqual(directPlatform('linux', 'linux'), 'linux');
   }));
 
-  test('a host NAME from another vocabulary is refused, naming the one OMEGA speaks (#867)', step(() => {
+  test('a host NAME from another vocabulary is refused, naming the one OMEGA speaks', step(() => {
     // The flag speaks mac | windows | linux and nothing else: the node and
     // runner spellings of the SAME host are foreign words here, and a
     // refusal names the host in the vocabulary the flag does accept.
@@ -89,7 +89,7 @@ describe('deploy --direct: the host platform, and only the host platform', () =>
     assert.throws(() => directPlatform(undefined, 'aix'), { message: /Dispatch the CI build/ });
   }));
 
-  test('--direct never runs the NETWORK precheck: a local deploy publishes no secrets (#872)', step(async () => {
+  test('--direct never runs the NETWORK precheck: a local deploy publishes no secrets', step(async () => {
     const ran = [];
     const restores = [
       stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => ran.push('ensure-target') }),
@@ -121,7 +121,7 @@ describe('deploy --direct: the host platform, and only the host platform', () =>
   // One pipeline, two environments: the runner's publishing legs and this
   // laptop's `--direct` run the SAME publish, so the three links between them
   // (the workflow step, the script and the verb) are read from the files here.
-  test('--direct runs the ONE publish CI runs: the workflow\'s release:local script, local flag and all (#865)', step(async () => {
+  test('--direct runs the ONE publish CI runs: the workflow\'s release:local script, local flag and all', step(async () => {
     // 1. What the runner runs, taken from the workflow the scaffold writes.
     const legs = ciPublishLegs();
 

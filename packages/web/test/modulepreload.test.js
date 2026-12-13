@@ -115,7 +115,7 @@ const manifestEntries = (manifest) => [
 describe('modulepreload', () => {
   after(() => fs.rmSync(OUT, { recursive: true, force: true }));
 
-  test('case 11: each module entry a page loads preloads every chunk in its static chain, once, and nothing else', async () => {
+  test('each module entry a page loads preloads every chunk in its static chain, once, and nothing else', async () => {
     const { manifest, pages } = await fixture();
 
     // The premise, on /signin: the main entry and the page entry share a chunk,
@@ -146,7 +146,7 @@ describe('modulepreload', () => {
     }
   });
 
-  test('case 12: a chunk reached only by a dynamic import is on disk and never preloaded', async () => {
+  test('a chunk reached only by a dynamic import is on disk and never preloaded', async () => {
     const { manifest, pages } = await fixture();
 
     const staticAll = new Set(manifestEntries(manifest).flatMap((url) => [...staticChain(url)]));

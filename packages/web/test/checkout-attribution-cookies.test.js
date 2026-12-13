@@ -1,19 +1,12 @@
 /**
- * The platform cookies riding the intent (`core/js/pages/payment/checkout/
- * modules/api.js`) — stage D of [#302](https://github.com/Omega-JS-Stack/omega/issues/302)
- * ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)).
+ * The platform cookies riding the checkout intent (the checkout's
+ * `modules/api.js`). Meta's `_fbc`/`_fbp` and TikTok's `_ttp` let a SERVER
+ * conversion match the browser session that clicked the ad, so the intent
+ * carries them, read FRESH at send time and never persisted: a stale value from
+ * an earlier session would match the wrong click.
  *
- * Meta's `_fbc`/`_fbp` and TikTok's `_ttp` are written by the platforms' own
- * pixels into `document.cookie`. They are what lets a SERVER conversion be
- * matched to the browser session that clicked the ad, so the one payload that
- * leaves the browser at checkout has to carry them — read FRESH at send time,
- * never persisted into the stored attribution, where a stale value from an
- * earlier session would match the wrong click.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention checkout-decline.test.js set. The assertion is the payload the
- * intent route would have received.
+ * The harness drives the REAL file through esbuild; the assertion is the payload
+ * the intent route would have received.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

@@ -59,9 +59,9 @@ describe('User create custom token', () => {
     assert.strictEqual(response.data.response, undefined, 'The legacy response envelope must not exist');
   });
 
-  // Test 6: The retired legacy command lane must not mint tokens: a POST to
-  // the API root with a `command` body is not dispatched.
-  test('legacy-command-lane-does-not-mint', async () => {
+  // Test 6: A legacy client's command must not mint tokens: a POST to the API
+  // root with a `command` body is not dispatched.
+  test('a-legacy-clients-command-does-not-mint', async () => {
     const http = (await emulator()).http.as('basic');
     const response = await http.post('omega', {
       command: 'user:create-custom-token',

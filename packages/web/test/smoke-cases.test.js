@@ -6,13 +6,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, run, runOk, mkTmp, seeded, verbEnv, SPAWN_DEADLINE } = require('@omega.js/web/test');
+const { describe, test, before, run, runOk, mkTmp, seeded, verbEnv, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { webTarget, CLI_RUN } = require('./lib/web-target.js');
 
 const DOOR = require.resolve('@omega.js/web/test');
 
-// A production build takes several spawn deadlines on a loaded pool.
-const BUILD_DEADLINE = SPAWN_DEADLINE * 4;
+// A production build takes several spawn timeouts on a loaded pool.
+const BUILD_TIMEOUT = SPAWN_TIMEOUT * 4;
 
 const SMOKE = {
   pages: 'the build wrote pages',
@@ -25,7 +25,7 @@ const SMOKE = {
 // The fixture target, built once per process by the real build verb, copied whole per case.
 const built = seeded((dir) => {
   fs.cpSync(webTarget({}, 'omega-web-smoke-fixture-'), dir, { recursive: true });
-  runOk(process.execPath, [CLI_RUN, 'build'], { cwd: dir, env: verbEnv(), deadline: BUILD_DEADLINE });
+  runOk(process.execPath, [CLI_RUN, 'build'], { cwd: dir, env: verbEnv(), timeout: BUILD_TIMEOUT });
 });
 
 // A copy of the built fixture holding the scaffold's one-call smoke suite, as a brand's target holds it.
@@ -59,8 +59,8 @@ const outcomes = (result) => Object.fromEntries(Object.values(SMOKE).map((name) 
 const allPassBut = (failing) => Object.fromEntries(Object.values(SMOKE).map((name) => [name, name === failing ? 'fail' : 'pass']));
 
 describe('smokeCases', () => {
-  // The first build pays its cost here, under the build's own deadline, never a case's.
-  before(() => built(mkTmp('omega-web-smoke-seed-')), { timeout: BUILD_DEADLINE });
+  // The first build pays its cost here, under the build's own timeout, never a case's.
+  before(() => built(mkTmp('omega-web-smoke-seed-')), { timeout: BUILD_TIMEOUT });
 
   test('against a built fixture site, every smoke case passes', () => {
     const result = runSmoke(site());

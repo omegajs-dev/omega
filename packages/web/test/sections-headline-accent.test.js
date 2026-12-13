@@ -1,13 +1,10 @@
 /**
- * The head cluster's accent, everywhere it has a headline (#471).
+ * The head cluster's accent, everywhere it has a headline.
  *
- * marketing/bento, marketing/product-demo, marketing/showcase, about/timeline
- * and about/principles rendered a headline but never declared
- * `headline_accent`, so a ported page's split copy warned as unknown and lost
- * its tail — "Everything you" with no accent and no error. This finishes the
- * #436/#439 family: the arg is accepted wherever a headline exists and rides
- * the same <em> mechanism the siblings use. The pricing page's inline FAQ head
- * takes the same forward — pinned in pricing.test.js, where the page builds.
+ * `headline_accent` is accepted wherever a headline exists and rides one <em>
+ * mechanism, so a page's split copy never warns as unknown or loses its tail.
+ * The pricing page's inline FAQ head takes the same forward, pinned in
+ * pricing.test.js, where the page builds.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -50,7 +47,7 @@ const DROPPERS = [
 
 describe('sections-headline-accent', () => {
   for (const [name, body] of DROPPERS) {
-    test(`#471: ${name} accepts headline_accent, warn-free`, async () => {
+    test(`${name} accepts headline_accent, warn-free`, async () => {
       const { engine, warnings } = makeEngine();
       const html = await engine.parseAndRender(
         `{% section "${name}" %}\nheadline: "What builders"\nheadline_accent: "say"\n${body}{% endsection %}`,
@@ -63,7 +60,7 @@ describe('sections-headline-accent', () => {
     });
   }
 
-  test('#471: a band without accent copy renders exactly as it always did', async () => {
+  test('a band without accent copy renders exactly as it always did', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/principles" %}\nheadline: "What we stand for"\nitems:\n  - title: "Ship it simple"\n    description: "The smallest thing wins."\n{% endsection %}`,

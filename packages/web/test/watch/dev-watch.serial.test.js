@@ -1,5 +1,5 @@
 /**
- * `omega dev`'s watch rebuild must serve what was just written (#49). The dev
+ * `omega dev`'s watch rebuild must serve what was just written. The dev
  * loop keeps ONE Eleventy instance alive, and Eleventy only re-runs the config
  * callback when a changed file triggers a config reset — so layout content
  * (captured at config time by the virtual-template registration) and the
@@ -7,9 +7,8 @@
  * both go stale on an edit: the rebuild logs "Wrote N files" and serves the
  * PREVIOUS render until the server is restarted.
  *
- * Real execution: a real temp app, a real Eleventy watcher, real file edits,
- * real written output — no mocks and no sleeps; the assertions poll the
- * written page until the rebuild lands, deadlined.
+ * Real execution: a real temp app, Eleventy watcher, file edits and written
+ * output; the assertions poll the written page until the rebuild lands.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,10 +22,10 @@ const { registerTemplateWatchTargets, watchAssetSources } = require('../../dist/
 const { refreshLiveManifest } = require('../../dist/live-manifest.js');
 
 // A rebuild is chokidar's write-settle window (150ms) plus one build of the
-// fixture; the deadline is the point at which "the edit never landed" is the
-// only remaining explanation. It scales with the lane's load knob (#211) and
-// with this machine's measured contention (#615).
-const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../lib/deadlines.js');
+// fixture; the timeout is the point at which "the edit never landed" is the
+// only remaining explanation. It scales with the lane's load knob and
+// with this machine's measured contention.
+const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../lib/timeouts.js');
 // Consecutive quiet polls (no build running) that mean the watch loop is done.
 const DRAIN_QUIET_POLLS = 20;
 
@@ -47,7 +46,7 @@ function app() {
   // The packaged tree lives OUTSIDE the target root: in a real linked brand the
   // symlink resolves to the monorepo, far outside cwd, and an escaping `../`
   // relative watch target makes Eleventy re-root its watcher and drop EVERY
-  // reset. In-root would hide that regression.
+  // reset. In-root would hide that.
   const packaged = mkTmp('omega-dev-pkg-');
   const root = writeLinkedTree({}, 'omega-dev-watch-', { '@omega.js/web': packaged });
   const src = path.join(root, 'src');
@@ -79,7 +78,7 @@ function app() {
   for (const set of ['sample-posts', 'sample-team', 'sample-updates']) {
     fs.mkdirSync(path.join(packaged, 'defaults', set), { recursive: true });
   }
-  // Packaged default pages + showcase pages (#136): layout-less, because the
+  // Packaged default pages + showcase pages: layout-less, because the
   // real ones render against the real core layouts, which this fixture
   // replaces. Both are read at CONFIG time and registered as virtual
   // templates, so an edit only lands through a config reset.
@@ -129,15 +128,15 @@ function app() {
  * instance, real watcher, no server) and hand back a reader that WAITS for the
  * rendered page to carry an expected marker. The watcher drives the rebuild —
  * exactly the path a hand edit takes — so the wait is a poll of the written
- * output, deadlined: green resolves as soon as the rebuild lands, a rebuild
- * that serves the stale capture fails at the deadline.
+ * output: green resolves as soon as the rebuild lands, a rebuild
+ * that serves the stale capture fails at the timeout.
  */
 async function startWatch(t, fixture, options = {}) {
   const Eleventy = require('@11ty/eleventy').default;
   // Eleventy re-runs the config callback ONLY on a config reset — counting
   // the runs is how a reset is told apart from an incremental rebuild.
   const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message (#615).
+  // What the watcher actually did, for a timeout's failure message.
   const builds = buildRecorder();
   const elev = new Eleventy(fixture.src, fixture.out, {
     quietMode: true,
@@ -153,7 +152,7 @@ async function startWatch(t, fixture, options = {}) {
         coreDir: fixture.coreDir,
         defaultsDir: fixture.defaultsDir,
       });
-      // What `omega dev` registers beside them (the asset manifest, #765).
+      // What `omega dev` registers beside them (the asset manifest).
       (options.watchTargets || []).forEach((target) => eleventyConfig.addWatchTarget(target));
       if (options.chokidarConfig) eleventyConfig.setChokidarConfig(options.chokidarConfig);
       return configureOmega(eleventyConfig, {

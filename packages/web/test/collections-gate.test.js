@@ -1,28 +1,13 @@
 /**
- * The collections half of the render gate (#200 Lane B). A framework default
- * page is registered unconditionally and decides per build whether it ships;
- * `eleventyExcludeFromCollections` is what keeps a SHUT one out of every
- * collection, so nothing downstream (blog listings, sitemap, feeds) can see a
- * page that writes no file.
+ * The collections half of the render gate: `eleventyExcludeFromCollections`
+ * keeps a SHUT default page out of every collection, so no listing, sitemap or
+ * feed sees a page that writes no file. Eleventy reads the key off RAW
+ * frontmatter when it expands pagination, so a PAGINATED template must carry it
+ * literally.
  *
- * Two things can silently break that, and neither shows up in rendered output:
- *   - a PAGINATED template trusting the computed gate — Eleventy reads the key
- *     off raw frontmatter when it expands pagination, long before any computed
- *     value exists, so the gate is invisible there;
- *   - the gate narrowing a template's OWN answer on the way through.
- *
- * The sweep covers every template the engine registers: the packaged defaults
- * on disk, and the pages synthesized for a brand's own collections (#207),
- * which are paginated by definition.
- *
- * ONE family is exempt, deliberately (#564): a canonical LISTING, whose page 1
- * is the collection's own URL (`/blog`, `/docs`) and belongs in sitemap.xml.
- * Eleventy adds only page 0 of a paginated template to collections, so the
- * exemption exposes exactly that page — never `/blog/page/N`, which the index
- * flag marks noindex anyway — and a SHUT listing still writes no file, which
- * every machine-file walk skips on `unless item.url`. An ALIAS-paginated
- * template (one page per taxonomy term) gets no such exemption: its page 0 is
- * one arbitrary term.
+ * ONE family is exempt: a canonical LISTING (`/blog`, `/docs`), whose page 1
+ * belongs in sitemap.xml. Eleventy adds only page 0 of a paginated template to
+ * collections, so the exemption never exposes `/blog/page/N`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,7 +52,7 @@ function stubConfig() {
     addTransform: noop,
     addCollection: noop,
     addWatchTarget: noop,
-    // Eleventy hands a function plugin the config itself (#488's slugifier).
+    // Eleventy hands a function plugin the config itself.
     addPlugin: (plugin, ...args) => plugin(config, ...args),
     on: noop,
     ignores: new Set(),
@@ -97,7 +82,7 @@ function gates() {
 
 const excludeGate = (data) => data.eleventyComputed.eleventyExcludeFromCollections;
 
-// The canonical listings (#564): page 1 of each IS a real URL of the site, so
+// The canonical listings: page 1 of each IS a real URL of the site, so
 // it stays in the collections the machine files walk. Every other paginated
 // default excludes itself.
 const LISTING_DEFAULTS = ['pages/blog.md'];
@@ -122,15 +107,15 @@ describe('collections-gate', () => {
       + 'collections a suppressed page must stay out of');
   });
 
-  test('#564: the canonical listing is the ONE exemption, and it is not an alias generator', () => {
+  test('the canonical listing is the ONE exemption, and it is not an alias generator', () => {
     const listings = LISTING_DEFAULTS.map((rel) => ({ rel, frontmatter: frontmatterOf(fs.readFileSync(path.join(DEFAULTS, rel), 'utf8')) }));
 
     for (const entry of listings) {
       assert.ok(PAGINATES.test(entry.frontmatter), `${entry.rel} paginates`);
       assert.ok(!ALIAS.test(entry.frontmatter), `${entry.rel} must paginate a LISTING, not one page per term: an alias generator's page 0 is one arbitrary term, `
-        + 'and putting that in the sitemap while its siblings stay out is exactly the disagreement #564 reports');
+        + 'and the sitemap would list that one term while its siblings stay out');
       assert.ok(!EXCLUDES.test(entry.frontmatter), `${entry.rel} must NOT exclude itself from collections: its page 1 is the canonical listing URL, and a page `
-        + 'cannot be in sitemap.xml if it is not in the walk sitemap.xml reads (#564)');
+        + 'cannot be in sitemap.xml if it is not in the walk sitemap.xml reads');
     }
   });
 
@@ -158,7 +143,7 @@ describe('collections-gate', () => {
       // category generator is an alias generator and keeps the key.
       if (entry.virtual.endsWith('/index.html')) {
         assert.ok(!EXCLUDES.test(frontmatter), `${entry.virtual} is the collection's canonical listing: excluding it from collections is what kept `
-          + '/blog and /docs out of sitemap.xml (#564)');
+          + '/blog and /docs out of sitemap.xml');
         continue;
       }
 

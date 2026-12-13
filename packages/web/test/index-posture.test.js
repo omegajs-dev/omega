@@ -1,22 +1,13 @@
 /**
- * The index posture (#564, found by the optiic blind verify): the robots meta
- * and sitemap.xml must AGREE about every page.
- *
- * The optiic build emitted 255 `<loc>` entries where the legacy UJM sitemap
- * had 745 — 310 tag pages, 120 category pages and 34 `/blog/page/N` were
- * missing from the sitemap while every one of them still shipped
- * `<meta name="robots" content="index">`. The posture settles which way each
- * family goes, and makes the two signals ONE decision: `meta.index: false` is
- * what both read, so a page cannot be noindex and in the sitemap (or the
- * reverse) ever again.
+ * The index posture: the robots meta and sitemap.xml AGREE about every page, because
+ * both read ONE decision, `meta.index: false`.
  *
  *   INDEXED   posts, authored pages, collection items, every listing's page 1
  *   NOINDEX   the blog taxonomy (tag AND category terms, both hubs), a
  *             listing's page 2..N, auth, account, checkout, 404, /test
  *
- * Thin-taxonomy EXCLUSION is the posture: a term page is a list of links to
- * pages that are themselves indexed, so it earns nothing and competes with
- * them. The canonical listing (`/blog`, `/digest`) stays indexed and listed.
+ * A term page is a list of links to pages that are themselves indexed, so it earns
+ * nothing and competes with them. The canonical listing (`/blog`, `/digest`) is indexed.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -83,7 +74,7 @@ describe('index-posture', () => {
     assert.ok(sitemap, 'the sitemap built');
   });
 
-  test('#564: posts, authored pages and collection items are indexed AND in the sitemap', () => {
+  test('posts, authored pages and collection items are indexed AND in the sitemap', () => {
     const post = urlLike(/^\/blog\/[a-z-]+$/, 'blog post');
     const item = urlLike(/^\/updates\/[^/]+$/, 'collection item');
 
@@ -93,7 +84,7 @@ describe('index-posture', () => {
     }
   });
 
-  test('#564: the whole blog taxonomy (tag AND category terms, and both hubs) is noindex AND out of the sitemap', () => {
+  test('the whole blog taxonomy (tag AND category terms, and both hubs) is noindex AND out of the sitemap', () => {
     const tag = urlLike(/^\/blog\/tags\/[^/]+$/, 'blog tag');
     const category = urlLike(/^\/blog\/categories\/[^/]+$/, 'blog category');
 
@@ -103,7 +94,7 @@ describe('index-posture', () => {
     }
   });
 
-  test('#564: a paginated listing page past the first is noindex AND out of the sitemap', () => {
+  test('a paginated listing page past the first is noindex AND out of the sitemap', () => {
     const paged = urlLike(/^\/blog\/page\/\d+$/, 'blog pagination');
 
     assert.strictEqual(robots(paged), 'noindex', `${paged} is noindex: page 1 is the canonical listing`);
@@ -112,7 +103,7 @@ describe('index-posture', () => {
     assert.ok(inSitemap('/blog'), '/blog is the canonical listing and stays listed');
   });
 
-  test('#564: a CONSUMER listing leaves the sitemap by the FLAG, and a URL that merely reads /page/ does not', async () => {
+  test('a CONSUMER listing leaves the sitemap by the FLAG, and a URL that merely reads /page/ does not', async () => {
     // The framework's own paginated pages are ALSO out of `collections.allByUrl` (a
     // paginated default carries a literal `eleventyExcludeFromCollections`), so they
     // cannot prove WHICH rule drops them. A consumer's listing carries no such key,
@@ -167,14 +158,14 @@ describe('index-posture', () => {
     }
   });
 
-  test('#564: auth, account, checkout and 404 are noindex AND out of the sitemap', () => {
+  test('auth, account, checkout and 404 are noindex AND out of the sitemap', () => {
     for (const url of ['/signin', '/signup', '/account', '/dashboard/account', '/payment/checkout', '/404']) {
       assert.strictEqual(robots(url), 'noindex', `${url} is noindex`);
       assert.ok(!inSitemap(url), `${url} is out of the sitemap`);
     }
   });
 
-  test('#468: a default page the framework keeps OUT of the sitemap says noindex too', () => {
+  test('a default page the framework keeps OUT of the sitemap says noindex too', () => {
     // The sitemap-orphan check reads a page's opt-out off the BUILD, and there is
     // only ONE opt-out to read: a page dropped from the sitemap while still saying
     // `index` cannot happen, because the sitemap follows the very flag the robots
@@ -185,7 +176,7 @@ describe('index-posture', () => {
     assert.ok(!inSitemap(url), `${url} is out of the sitemap`);
   });
 
-  test('#564: the framework dev surfaces under /test say noindex too', () => {
+  test('the framework dev surfaces under /test say noindex too', () => {
     // A production build emits none of them; a DEV build must not tell a
     // crawler something the sitemap already contradicts.
     const dev = [...pages.keys()].find((url) => /^\/test\//.test(url) && /<meta name="robots"/.test(pages.get(url)));
@@ -198,7 +189,7 @@ describe('index-posture', () => {
   // There is no config `meta` section: meta lives in page frontmatter and its
   // page-level data lane alone. Whatever sets `meta.index: false` moves BOTH
   // signals together.
-  test('#564: a page\'s own `meta.index: false` drops it from the sitemap AND says noindex', async () => {
+  test('a page\'s own `meta.index: false` drops it from the sitemap AND says noindex', async () => {
     const consumerDir = path.join(mkTmp('omega-index-posture-'), 'src');
     fs.cpSync(BARE, consumerDir, { recursive: true });
     const home = path.join(consumerDir, 'pages', 'index.html');
@@ -218,7 +209,7 @@ describe('index-posture', () => {
 
   // A target's keys land at the top level of the resolved config, so the site
   // data a build receives carries `targets.web.meta.index` as `meta.index`.
-  test('#564: `targets.web.meta.index: false` noindexes the whole site and empties the machine files', async () => {
+  test('`targets.web.meta.index: false` noindexes the whole site and empties the machine files', async () => {
     const off = await buildBare({ meta: { index: false } }, 'index-posture-site-off');
 
     const shipped = robotsPages(off);
@@ -231,7 +222,7 @@ describe('index-posture', () => {
     assert.deepStrictEqual(JSON.parse(off.get('/pages.json')), [], 'the search index is empty');
   });
 
-  test('#564: a page\'s own `meta.index: true` wins over a site-wide `targets.web.meta.index: false`', async () => {
+  test('a page\'s own `meta.index: true` wins over a site-wide `targets.web.meta.index: false`', async () => {
     // ONE name, and the specific level wins BOTH directions (`meta.index: false`
     // under a site-wide true is the test above): the site value is only the seed
     // the page's own meta walk merges over.
@@ -245,7 +236,7 @@ describe('index-posture', () => {
     assert.strictEqual(robotsIn(off, '/404'), 'noindex', 'the rest of the site is still off');
   });
 
-  test('#564: absence is today\'s behavior: the switch changes nothing until it is the literal false', async () => {
+  test('absence is on: the switch changes nothing until it is the literal false', async () => {
     // Consequential-feature doctrine: turning a whole site off search is
     // irreversible-shaped, so only the literal `false` does it.
     const on = await buildBare({ meta: { index: true } }, 'index-posture-site-on');
@@ -264,7 +255,7 @@ describe('index-posture', () => {
   // redirect stubs, a listing's pages 2..N) and every output reads it, so no
   // machine file keeps its own rule list, and a draft or a redirect stub never
   // tells a crawler "index" while the sitemap leaves it out.
-  test('#564: a draft and a redirect stub say noindex, the same flag that drops them from the machine files', async () => {
+  test('a draft and a redirect stub say noindex, the same flag that drops them from the machine files', async () => {
     const consumerDir = path.join(WEB, '.omega', 'index-posture-auto-src');
     fs.rmSync(consumerDir, { recursive: true, force: true });
     fs.cpSync(MINI, consumerDir, { recursive: true });

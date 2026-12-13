@@ -34,7 +34,7 @@ function terminal(t) {
 }
 
 describe('onboard-owner', () => {
-  test('#889 case 2, in the wizard: the org holding <brand id>-omega ranks first, and a probe that fails counts as not the holder', async (t) => {
+  test('in the wizard: the org holding <brand id>-omega ranks first, and a probe that fails counts as not the holder', async (t) => {
     t.after(useGh({ user: 'jane', orgs: ['beta', 'zz-holder', 'alpha'], repos: { 'zz-holder/acme-omega': {} }, failing: ['beta/acme-omega'] }));
     const root = folder('holder');
     const { tty } = terminal(t);
@@ -52,7 +52,7 @@ describe('onboard-owner', () => {
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'zz-holder' });
   });
 
-  test('#889 case 3: an origin of someone/acme-omega makes someone the default, and a run with no terminal writes repo.owner: someone', async (t) => {
+  test('an origin of someone/acme-omega makes someone the default, and a run with no terminal writes repo.owner: someone', async (t) => {
     const headless = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     await quietly(t, () => runOnboard(headless, { id: 'acme', ...FLAGS }));
     assert.deepStrictEqual(readConfig(headless).repo, { owner: 'someone' });
@@ -65,7 +65,7 @@ describe('onboard-owner', () => {
     assert.deepStrictEqual(readConfig(typed).repo, { owner: 'someone' });
   });
 
-  test('#889 case 4: --owner=acme-co writes repo: { owner: \'acme-co\' }', async (t) => {
+  test('--owner=acme-co writes repo: { owner: \'acme-co\' }', async (t) => {
     const root = folder('flagged');
 
     await quietly(t, () => runOnboard(root, { id: 'acme', owner: 'acme-co', ...FLAGS }));
@@ -87,7 +87,7 @@ describe('onboard-owner', () => {
     await assert.rejects((() => quietly(t, () => runOnboard(root, { id: 'acme', owner: true, ...FLAGS })))(), { message: /Invalid --owner: pass the GitHub owner \(--owner=acme\)/ });
   });
 
-  test('#889 case 5: no terminal, no flag and no origin writes no repo block', async (t) => {
+  test('no terminal, no flag and no origin writes no repo block', async (t) => {
     const root = folder('ownerless');
 
     await quietly(t, () => runOnboard(root, { id: 'acme', ...FLAGS }));
@@ -95,7 +95,7 @@ describe('onboard-owner', () => {
     assert.ok(!('repo' in readConfig(root)), 'no repo block');
   });
 
-  test('#889 case 6: with no origin, a missing or signed-out GitHub CLI skips the question with the skip line, and writes no repo block', async (t) => {
+  test('with no origin, a missing or signed-out GitHub CLI skips the question with the skip line, and writes no repo block', async (t) => {
     const signedOut = folder('signed-out');
     const first = terminal(t);
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
@@ -113,7 +113,7 @@ describe('onboard-owner', () => {
     assert.ok(!('repo' in readConfig(missing)));
   });
 
-  test('#889 case 6, with an origin: in a terminal, a GitHub CLI that cannot answer leaves the origin owner as the answer, and no skip line', async (t) => {
+  test('with an origin: in a terminal, a GitHub CLI that cannot answer leaves the origin owner as the answer, and no skip line', async (t) => {
     const signedOut = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const first = terminal(t);
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
@@ -130,7 +130,7 @@ describe('onboard-owner', () => {
     assert.ok(!second.lines.join('\n').includes(SKIP_LINE));
   });
 
-  test('#889 case 6, an old GitHub CLI: when `gh api user/orgs` fails (no --slurp), the wizard skips the question and never throws', async (t) => {
+  test('an old GitHub CLI: when `gh api user/orgs` fails (no --slurp), the wizard skips the question and never throws', async (t) => {
     t.after(useGh({ user: 'jane', orgs: ['acme', 'beta'], noSlurp: true }));
     const root = folder('old-gh');
     const { tty } = terminal(t);
@@ -141,7 +141,7 @@ describe('onboard-owner', () => {
     assert.ok(!('repo' in readConfig(root)), 'no repo block');
   });
 
-  test('#1044 one `execFn` passed to runOnboard runs both the owner question and the plugin offer', async (t) => {
+  test('one `execFn` passed to runOnboard runs both the owner question and the plugin offer', async (t) => {
     // A machine with claude and no plugin, so the offer is made through the same runner
     const gh = createGh({ user: 'jane', orgs: ['acme', 'beta'] });
     const machine = createMachine({ published: require('../package.json').version });
@@ -170,7 +170,7 @@ describe('onboard-owner', () => {
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme' });
   });
 
-  test('#889 case 7:picking "create a new org" prints the GitHub page for it and asks again', async (t) => {
+  test('picking "create a new org" prints the GitHub page for it and asks again', async (t) => {
     t.after(useGh({ user: 'jane', orgs: ['zeta', 'acme', 'beta'] }));
     const root = folder('creator');
     const { tty, lines } = terminal(t);

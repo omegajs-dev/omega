@@ -1,10 +1,9 @@
 /**
- * /payment/checkout — the classy redesign (round 18) restyles AROUND an
- * untouchable functional contract: the page JS
- * (core/js/pages/payment/checkout/) binds by id, name, and data attribute, so
- * the regression that matters is that every one of those hooks survives the
- * markup. The first test checks a hand-kept hook list (update it with the
- * JS); the second genuinely derives the binding inventory from the rendered
+ * /payment/checkout: classy styles it AROUND an untouchable functional
+ * contract. The page JS (core/js/pages/payment/checkout/) binds by id, name,
+ * and data attribute, so what matters is that every hook survives the markup.
+ * The first test checks a hand-kept hook list (update it with the JS); the
+ * second genuinely derives the binding inventory from the rendered
  * page and checks it against the state module, so a dropped binding fails.
  */
 const fs = require('node:fs');
@@ -31,14 +30,14 @@ const JS_HOOKS = [
   'data-form-state="initializing"',
 ];
 
-// #642: the crypto button is back, because the Coinbase Commerce provider it
+// the crypto button is back, because the Coinbase Commerce provider it
 // starts an intent on now exists. It renders like every other method, and shows
 // only when payment.providers.coinbase.enabled says so.
 const PAYMENT_METHODS = ['card', 'paypal', 'apple-pay', 'google-pay', 'crypto'];
 const FREQUENCIES = ['annually', 'monthly', 'weekly', 'daily'];
 
 describe('checkout-page', () => {
-  test('contract: every JS selector the checkout page binds survives the redesign', async () => {
+  test('contract: every JS selector the checkout page binds is in its markup', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
     assert.ok(checkout, 'checkout page built');
@@ -102,7 +101,7 @@ describe('checkout-page', () => {
     assert.ok(checkout.includes('@hide checkout.error.show'), 'checkout content hides on error');
   });
 
-  test('#18: the page wears the classy language: panels, receipt card, brand-lockup head', async () => {
+  test('the page wears the classy language: panels, receipt card, brand-lockup head', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
 
@@ -111,7 +110,7 @@ describe('checkout-page', () => {
     const error = checkout.slice(checkout.indexOf('id="checkout-error-container"'), checkout.indexOf('id="checkout-content"'));
     assert.ok(error.includes('omega-display omega-display--section'), 'the serif display headline leads the error state');
     const panels = checkout.match(/omega-checkout__panel(?![-_])/g) || [];
-    assert.strictEqual(panels.length, 2, 'plan and account sit on panels: the pay zone is bare by design (#374)');
+    assert.strictEqual(panels.length, 2, 'plan and account sit on panels: the pay zone is bare by design');
     assert.ok(checkout.includes('omega-checkout__summary'), 'the order summary is a surface card');
     assert.ok(checkout.includes('omega-receipt__panel'), 'the money rows keep the shared receipt vocabulary');
     assert.ok(checkout.includes('omega-checkout__product-name'), 'the summary names the product');
@@ -125,7 +124,7 @@ describe('checkout-page', () => {
     }
   });
 
-  test('#18: the mobile one-screen contract survives: every card folds, the summary opens', async () => {
+  test('the mobile one-screen contract: every card folds, the summary opens', async () => {
     // The accordion is the phone's whole vocabulary: Billing cycle, Account AND
     // the Order summary fold to one-line rows that state what they hide. The
     // summary starts OPEN, its row carrying the total due today. NEITHER payment
@@ -142,8 +141,8 @@ describe('checkout-page', () => {
     assert.ok(summaryCollapse !== -1 && checkout.indexOf('omega-receipt__panel') > summaryCollapse, 'the price rows live inside the summary collapse now (open by default, so they still lead the phone view)');
 
     const heads = checkout.match(/omega-panel-head omega-checkout__panel-head/g) || [];
-    assert.strictEqual(heads.length, 3, 'plan, account and the summary: both pay zones are headless (#374)');
-    assert.strictEqual((checkout.match(/omega-checkout__panel-title[^>]*>\s*<span class="omega-icon-chip[^]*?<\/span>\s*Payment/g) || []).length, 0, 'no stack is headed: "Payment / Encrypted" is air on both viewports (#374)');
+    assert.strictEqual(heads.length, 3, 'plan, account and the summary: both pay zones are headless');
+    assert.strictEqual((checkout.match(/omega-checkout__panel-title[^>]*>\s*<span class="omega-icon-chip[^]*?<\/span>\s*Payment/g) || []).length, 0, 'no stack is headed: "Payment / Encrypted" is air on both viewports');
 
     const scss = fs.readFileSync(
       path.join(THEMES_DIR, 'classy', 'css', 'pages', 'payment', 'checkout', 'index.scss'), 'utf8',
@@ -156,7 +155,7 @@ describe('checkout-page', () => {
     assert.ok(!/#[0-9a-f]{3,6}/i.test(declarations.replace(/#fff\b|#3c4043|#f6f5f3|#ffc439|#eabc53|#e8ad2e|#333\b/g, '')), 'colors are tokens (only the sanctioned wallet-brand hexes remain)');
   });
 
-  test('#370: the folded rows speak desktop\'s vocabulary, and the summary folds with them, open', async () => {
+  test('the folded rows speak desktop\'s vocabulary, and the summary folds with them, open', async () => {
     // The phone speaks no copy of its own: no "Plan" row where every other
     // surface says "Billing cycle", no headless summary whose first line reads
     // as its title, no "Switch account" link floating alone over a gap.
@@ -179,7 +178,7 @@ describe('checkout-page', () => {
     assert.ok(summaryRow, 'the summary folds to a one-line row like the others');
     assert.match(summaryRow[0], /data-bs-target="#collapse-summary"/, 'and that row is the summary\'s own');
     assert.match(summaryRow[0], /<span class="omega-micro">Order summary<\/span>/, 'labeled the way the card is named, at every width');
-    assert.match(summaryRow[0], /@text order\.total/, 'and the folded row carries the total due today (the `order` root, so it waits for eligibility, #637)');
+    assert.match(summaryRow[0], /@text order\.total/, 'and the folded row carries the total due today (the `order` root, so it waits for eligibility)');
     assert.match(summaryRow[0], /omega-checkout__rowtoggle-chev/, 'chevron and all');
     assert.match(summaryRow[0], /aria-expanded="true"/, 'it starts open, so it is marked expanded');
     assert.ok(!summaryRow[0].includes('collapsed'), 'and it never wears Bootstrap\'s closed-toggle class');
@@ -225,7 +224,7 @@ describe('checkout-page', () => {
     assert.ok(!phoneBlock.includes('.omega-checkout__summary .omega-checkout__panel-title'), 'as did the micro-voice mirror of the summary title');
   });
 
-  test('#370: every card wears the summary\'s padding, phone and desktop', async () => {
+  test('every card wears the summary\'s padding, phone and desktop', async () => {
     // Parity: the summary's tighter values are the ones that look right, so
     // every card states the SAME padding at both widths. Each rule says it
     // twice: a base (phone) value and a desktop override.
@@ -256,7 +255,7 @@ describe('checkout-page', () => {
     assert.match(scss.slice(shortPhoneAt), /\.omega-checkout__panel,\s*\.omega-checkout__summary \{\s*padding:/, 'the short-phone tightening applies to every card, not just the panels');
   });
 
-  test('#370: the plan tiles bottom-align their prices, badge or no badge', async () => {
+  test('the plan tiles bottom-align their prices, badge or no badge', async () => {
     // The annual tile's SAVE chip wraps to a second line in a phone-width col-6.
     // The tiles are equal-height flex columns with the price pinned to the
     // bottom, so the two prices sit level with each other, at every width.
@@ -274,7 +273,7 @@ describe('checkout-page', () => {
     assert.match(price[1], /margin-top: auto/, 'the price is pinned to the tile foot, so both tiles align it');
   });
 
-  test('#370: every payment button is the same width and height, on every viewport', async () => {
+  test('every payment button is the same width and height, on every viewport', async () => {
     // WIDTH: both viewports stack one full-width column, never wallets paired
     // two-across. HEIGHT: the PayPal and Google marks are IMAGES, taller flex
     // items than a glyph+label line box, so the slab height is STATED, once per
@@ -300,7 +299,7 @@ describe('checkout-page', () => {
     assert.strictEqual(stated.length, 3, 'stated once per viewport: desktop, phone, short phone, and nowhere else');
   });
 
-  test('#374: the pay buttons live OUTSIDE any card AND under no head, on both viewports', async () => {
+  test('the pay buttons live OUTSIDE any card AND under no head, on both viewports', async () => {
     // The payment buttons live OUT of any card, desktop and mobile alike: the
     // commitment moment is the one zone with no chrome, and no head either (a
     // "Payment / Encrypted" row labels nothing the buttons do not say). One
@@ -325,7 +324,7 @@ describe('checkout-page', () => {
       .map((zone) => zone.slice(0, zone.indexOf('omega-checkout__terms')));
     for (const zone of zones) {
       assert.strictEqual((zone.match(/data-payment-method="/g) || []).length, PAYMENT_METHODS.length, 'all five methods stack inside the bare zone');
-      assert.match(zone, /class="d-grid gap-2 omega-binding-skeleton"/, 'and they keep the one full-width stack (#370)');
+      assert.match(zone, /class="d-grid gap-2 omega-binding-skeleton"/, 'and they keep the one full-width stack');
     }
 
     // Neither zone is headed: nothing stands between the last panel and the
@@ -351,7 +350,7 @@ describe('checkout-page', () => {
     assert.ok(!scss.includes('--mobile-pay'), 'and the dead mobile-pay modifier is gone from the sheet');
   });
 
-  test('#374: the trust chips AND the help line close the pay stack, centered, on both viewports', async () => {
+  test('the trust chips AND the help line close the pay stack, centered, on both viewports', async () => {
     // The capture is the WHOLE commitment block (buttons, terms, chips, help),
     // every line centered, one copy per pay zone, and the page foot below the
     // form is EMPTY. No "Encrypted" chip joins the row: SSL encrypted already
@@ -392,7 +391,7 @@ describe('checkout-page', () => {
       layout.indexOf('{% capture payment_buttons_content %}'), layout.indexOf('{% endcapture %}'),
     );
     assert.ok(captured.includes('omega-checkout__trust'), 'the trust row is written INSIDE the capture, not at the page foot');
-    assert.match(captured, /\{% iftruthy resolved\.pricing\.guarantee %\}[^]*?Money-back guarantee/, 'and the refund chip still rides the brand\'s guarantee gate in its new home (#273)');
+    assert.match(captured, /\{% iftruthy resolved\.pricing\.guarantee %\}[^]*?Money-back guarantee/, 'and the refund chip still rides the brand\'s guarantee gate in its new home');
     assert.ok(captured.includes('id="checkout-help-button"'), 'the help link came WITH them into the capture');
     assert.ok(captured.indexOf('id="checkout-help-button"') > captured.indexOf('omega-checkout__trust'), 'written after the trust block: the order the stack reads in');
     assert.match(captured, /<i class="fa-solid fa-circle-question fa-sm me-1"><\/i>/, 'and it kept its glyph verbatim through the move');
@@ -425,7 +424,7 @@ describe('checkout-page', () => {
     assert.ok(scss.includes('.omega-checkout__quiet-link'), 'and it keeps the quiet-link look the sheet already owns');
   });
 
-  test('#233: the discount label sits outside the input-group so the field keeps its rounded left corners', async () => {
+  test('the discount label sits outside the input-group so the field keeps its rounded left corners', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
 
@@ -443,7 +442,7 @@ describe('checkout-page', () => {
     assert.ok(/<label for="discount-code" class="visually-hidden"[^>]*data-omega-bind="@show checkout"[^>]*hidden>/.test(checkout), 'the field keeps a real label, bound to the same show condition as the group');
   });
 
-  test('#233: the billing cadence line is centered under the plan tiles', async () => {
+  test('the billing cadence line is centered under the plan tiles', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
 
@@ -452,7 +451,7 @@ describe('checkout-page', () => {
     assert.ok(cadence[1].includes('text-center'), 'it centers under the pair of plan cards, in every theme');
   });
 
-  test('#326: the summary reads like every other card, and the recurring row is gone', async () => {
+  test('the summary reads like every other card, with no recurring row', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
     const scss = fs.readFileSync(
@@ -474,7 +473,7 @@ describe('checkout-page', () => {
     assert.match(title[1], /data-omega-fa="solid\/receipt"><svg/, 'and the glyph rides the one icon mechanism, inlined at build');
 
     const heads = checkout.match(/omega-panel-head omega-checkout__panel-head/g) || [];
-    assert.strictEqual(heads.length, 3, 'billing, account and order summary all wear the same head: the pay zones wear none (#374)');
+    assert.strictEqual(heads.length, 3, 'billing, account and order summary all wear the same head: the pay zones wear none');
 
     for (const gone of ['omega-checkout__summary-head', 'omega-checkout__mark']) {
       assert.ok(!checkout.includes(gone), `the odd-one-out head is gone: ${gone}`);
@@ -482,7 +481,7 @@ describe('checkout-page', () => {
     }
   });
 
-  test('#326: the pay stack reveals in as one, and nothing trails it below the form', async () => {
+  test('the pay stack reveals in as one, and nothing trails it below the form', async () => {
     // The header, the panels and the summary all animate in, and so does every
     // line under the buttons: the terms, the chips AND the help line ride the
     // buttons' capture, so they animate in with the zone that carries them, and
@@ -521,7 +520,7 @@ describe('checkout-page', () => {
     assert.ok(!/\.omega-checkout__trust[^{]*\{[^}]*animation:/.test(scss), 'the trust foot animates through the library, not a page-local keyframe');
   });
 
-  test('#373: the checkout header is ONE brand lockup: the page\'s h1, linking home', async () => {
+  test('the checkout header is ONE brand lockup: the page\'s h1, linking home', async () => {
     // Like Shopify's, the checkout leads with the store's mark and nothing else:
     // no eyebrow, no serif display title, no second copy of the mark. A page
     // whose job is to be got through speaks in one lockup.
@@ -561,7 +560,7 @@ describe('checkout-page', () => {
     assert.match(scss, /max-height: 700px\)[^]*?\.omega-checkout__head \{\s*margin-bottom/, 'and the short-phone block still tightens it');
   });
 
-  test('#234: the page carries no dev chrome of its own: the palette owns it', async () => {
+  test('the page carries no dev chrome of its own: the palette owns it', async () => {
     const pages = await build();
     const checkout = pages.get('/payment/checkout');
 

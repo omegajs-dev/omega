@@ -1,7 +1,7 @@
 /**
  * Test: the disposable-domain seed/cache contract (libraries/email/disposable-domains.js)
  *
- * Issue #68 — a refresh must never dirty the git tree. Real seams throughout:
+ * A refresh must never dirty the git tree. Real seams throughout:
  * the only thing stubbed is the network fetch; the cache and seed are the real
  * files on disk, and git itself is asked whether anything moved.
  *

@@ -1,13 +1,11 @@
 /**
- * The exit popup's social proof (#44 item 21) — the "Join 10k+ happy
- * subscribers!" line renders its face stack again. Default: the four real
- * portraits the framework now SHIPS (legacy UJM hotlinked them from
- * i.pravatar.cc; they live in core/images/exit-popup and bridge to
- * /assets/images/core). A brand replaces them through
- * client.exitPopup.config.avatars, and an explicit empty list falls back to
- * neutral glyph slots.
+ * The exit popup's social proof: the "Join 10k+ happy subscribers!" line renders
+ * its face stack. Default: the four real portraits the framework SHIPS (in
+ * core/images/exit-popup, bridged to /assets/images/core, never hotlinked). A
+ * brand replaces them through client.exitPopup.config.avatars, and an explicit
+ * empty list falls back to neutral glyph slots.
  *
- * The same popup's heading order (#316): it mounts on every page, so a skip
+ * The same popup's heading order: it mounts on every page, so a skip
  * inside it fails the heading-order rule on pages whose own content is clean.
  */
 const fs = require('node:fs');
@@ -38,7 +36,7 @@ function popup(html) {
 }
 
 describe('exit-popup-social-proof', () => {
-  test('the popup\'s headings step one level at a time (#316)', async () => {
+  test('the popup\'s headings step one level at a time', async () => {
     const pages = await buildWith(miniData, {}, 'exit-popup-headings');
     const levels = [...popup(pages.get('/')).matchAll(/<h([1-6])\b/g)].map((match) => Number(match[1]));
 

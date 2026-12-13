@@ -1,10 +1,7 @@
 /**
- * The footer's link-column icons: a link carries its OWN Font Awesome classes
- * ([#619](https://github.com/Omega-JS-Stack/omega/issues/619),
- * [#850](https://github.com/Omega-JS-Stack/omega/issues/850)). The
- * name-to-markup `icons` config block it used to look each name up in is a
- * retired key, so an authored `icon: 'fa-brands fa-github'` renders as the
- * icon it names instead of resolving to nothing.
+ * The footer's link-column icons: a link carries its OWN Font Awesome classes, so
+ * an authored `icon: 'fa-brands fa-github'` renders as the icon it names, with
+ * no name-to-markup lookup in between.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,7 +20,7 @@ function linkColumn(html) {
 }
 
 describe('footer-link-icons', () => {
-  test('#850: a bare fa-* link icon renders, with no icons map in config', async (t) => {
+  test('a bare fa-* link icon renders, with no icons map in config', async (t) => {
     // The fixture copy lives UNDER cwd, the farm gotcha engine.js documents.
     const root = path.join(WEB, '.omega', `footer-link-icons-site-${process.pid}`);
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

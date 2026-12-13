@@ -1,13 +1,12 @@
 /**
  * The admin users page's on-demand user read (`core/js/pages/admin/users/`,
- * `fetchFullUser`) over the client's REAL Firestore wrapper
- * ([#950](https://github.com/Omega-JS-Stack/omega/issues/950)).
+ * `fetchFullUser`) over the client's REAL Firestore wrapper.
  *
  * The wrapper's snapshot exposes `exists()` as a FUNCTION, so a property read
- * is always truthy and a missing user used to come back as `{ id }` instead of
- * null. The page and the wrapper load through loadModule together (the harness
- * security-session-devices.test.js established); only the Firebase SDK calls
- * under the wrapper are answered in memory.
+ * is always truthy and turns a missing user into `{ id }` instead of null. The
+ * page and the wrapper load through loadModule together (the harness of
+ * security-session-devices.test.js); only the Firebase SDK calls under the
+ * wrapper are answered in memory.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -46,7 +45,7 @@ async function makeFetch(docs) {
 }
 
 describe('admin-users', () => {
-  test('#950: a missing user resolves to null, not a bare { id }', async () => {
+  test('a missing user resolves to null, not a bare { id }', async () => {
     const fetchFullUser = await makeFetch({ 'users/u1': { auth: { email: 'a@x.test' } } });
 
     assert.strictEqual(await fetchFullUser('ghost'), null);

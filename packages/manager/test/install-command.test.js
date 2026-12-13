@@ -120,7 +120,7 @@ describe('install-command', () => {
   });
 
   for (const [label, seed] of [['a machine with the published copy', PUBLISHED_INSTALLED], ['a machine with no plugin yet', {}]]) {
-    test(`case 11: omega i local on ${label} makes the local copy the user default: omega-local registered and on, omega@omega off`, async (t) => {
+    test(`omega i local on ${label} makes the local copy the user default: omega-local registered and on, omega@omega off`, async (t) => {
       const fake = machine(t, seed);
       const root = stageBrand();
       await omega(t, root, ['i', 'local']);
@@ -129,7 +129,7 @@ describe('install-command', () => {
     });
   }
 
-  test('case 11: omega i local on a machine whose user settings declare omega from a folder moves omega to GitHub', async (t) => {
+  test('omega i local on a machine whose user settings declare omega from a folder moves omega to GitHub', async (t) => {
     const fake = machine(t, {
       marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
       installed: { 'omega@omega': '1.0.0' },

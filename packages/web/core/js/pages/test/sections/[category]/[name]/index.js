@@ -1,14 +1,9 @@
-// Section gallery entry page (/test/sections/<id>) — ONE job: autosize the
-// embedded variant frames (#463), through the shared helper the component
-// gallery uses too (#549).
-// The key mirrors the component gallery's exactly (#602): both libraries spell
-// an entry `<index>/<category>/<name>`, so both wildcards are two segments off
-// their index. The kind segment this file used to sit under went with the url.
-// A wildcard entry serves the whole generated family (one page per resolved
-// library entry). The page needs no JS to be usable: every variant renders
-// stacked and the rail's links are plain anchor jumps (#540), and the inline
-// min-height keeps an unmeasured frame usable (it scrolls instead of
-// collapsing).
+// Section gallery entry page (/test/sections/<id>). ONE job: autosize the embedded
+// variant frames, through the shared helper the component gallery uses too.
+// The key mirrors the component gallery's: both spell an entry
+// `<index>/<category>/<name>`, and one wildcard entry serves the whole family.
+// The page needs no JS to be usable: every variant renders stacked, the rail's links
+// are plain anchor jumps, and the inline min-height lets an unmeasured frame scroll.
 
 // Libraries
 import omega from '@omega.js/web/runtime';

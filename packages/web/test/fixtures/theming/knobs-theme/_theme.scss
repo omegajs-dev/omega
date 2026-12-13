@@ -1,7 +1,7 @@
 // A PARTIAL consumer theme with its own TYPE and SHAPE identity: it inherits
 // the packaged chain through the hatch and re-values classy's per-component
-// knobs in the same breath (#253). Everything it doesn't name keeps classy's
-// value — the point of the knobs is re-shaping ONE surface at a time.
+// knobs in the same breath. Everything it doesn't name keeps classy's value: the
+// point of the knobs is re-shaping ONE surface at a time.
 @forward 'omega:theme' with (
   $headings-font-family: 'Knobtest Display',
   $btn-border-radius: 3.0404px,

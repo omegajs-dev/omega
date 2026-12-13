@@ -67,7 +67,7 @@ async function publishRejected(t, stores, stderr) {
 describe('publish task: the snapshot lane, the AMO listing metadata, and the release on the brand releases repo', () => {
   const step = steps();
 
-  test('publish mode with a file: @omega.js dependency reaches the zip check, never a local-packages refusal (#872)', step(async () => {
+  test('publish mode with a file: @omega.js dependency reaches the zip check, never a local-packages refusal', step(async () => {
     // The exact manifest the snapshot lane pushes: the framework as a
     // packed tarball under omega_modules/. No zips are staged, so the task
     // stops at its own "run build first" line, before any store call.
@@ -88,7 +88,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // The GitHub release lives in the task: the repo is DERIVED (`<brand.id>-releases` under
   // repo.owner), so no YAML types a repo name, and the tag is namespaced by
   // target so a second extension target publishes beside the first.
-  test('the release targets the brand releases repo, tagged per target (#883)', step(async () => {
+  test('the release targets the brand releases repo, tagged per target', step(async () => {
     const tmp = stageProject({
       pkg: PKG('3.1.4'),
       files: { 'packaged/chrome/extension.zip': 'chrome', 'packaged/firefox/extension.zip': 'firefox' },
@@ -131,7 +131,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // the categories and the license are needed exactly once, on the publish
   // that CREATES the add-on. Without them a first `web-ext sign` comes back
   // "Bad Request" after a green build, and the listing has to be made by hand.
-  test('a FIRST publish signs with --amo-metadata carrying summary, categories and license (#884)', step(async () => {
+  test('a FIRST publish signs with --amo-metadata carrying summary, categories and license', step(async () => {
     const tmp = stageProject({
       pkg: `{ "name": "staged-ext", "version": "2.0.0", "license": "UNLICENSED" }`,
       config: `{ brand: { id: 'staged' }, targets: { extension: { type: 'extension' } } }`,
@@ -169,7 +169,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
-  test('an UPDATE signs with no metadata and no --id: the packaged gecko id addresses the listing (#884)', step(async () => {
+  test('an UPDATE signs with no metadata and no --id: the packaged gecko id addresses the listing', step(async () => {
     const tmp = stageProject({ pkg: PKG('2.0.1') });
 
     let command = '';
@@ -193,7 +193,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // A publish writes NO config, first or not: it runs on the runner's throwaway
   // checkout, where a write never reaches the brand tree. The id is pinned on the
   // laptop by the local scaffold, before the snapshot this publish rides.
-  test('a first firefox publish never writes the brand config (#893): the scaffold pinned the id on the laptop', step(async (t) => {
+  test('a first firefox publish never writes the brand config: the scaffold pinned the id on the laptop', step(async (t) => {
     const source = `{\n  brand: { id: 'staged', name: 'Staged', description: 'A demo extension.', url: 'https://staged.example.com' },\n  targets: { extension: { type: 'extension' } },\n}\n`;
     const tmp = stageProject({ pkg: PKG('2.0.0'), config: source });
     stageGeckoManifest(tmp, 'extension@staged.example.com');
@@ -213,7 +213,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
-  test('an UPDATE writes nothing back: the id is already the config\'s (#893)', step(async () => {
+  test('an UPDATE writes nothing back: the id is already the config\'s', step(async () => {
     const source = `{\n  brand: { id: 'staged', name: 'Staged' },\n  targets: { extension: { type: 'extension', listings: { firefox: { id: 'extension@staged.example.com' } } } },\n}\n`;
     const tmp = stageProject({ pkg: PKG('2.0.1'), config: source });
     stageGeckoManifest(tmp, 'extension@staged.example.com');
@@ -233,7 +233,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // The chrome and edge ids have no publish that can mint them: the store
   // assigns each when a human creates the listing, so the publish names the
   // config path to paste it into (the manage walk asks for it).
-  test('chrome refuses with the CONFIG path when no listing id is declared (#893)', step(async () => {
+  test('chrome refuses with the CONFIG path when no listing id is declared', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     let message = '';
@@ -249,7 +249,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
-  test('edge refuses with the CONFIG path when no listing id is declared (#893)', step(async () => {
+  test('edge refuses with the CONFIG path when no listing id is declared', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     let message = '';
@@ -267,7 +267,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // The DECLARATION is the switch: a kept store is published to, a dropped one
   // never touched, one with no listing id yet gets the manual step, and a declared
   // one with no developer key refuses before any upload, naming key and walk.
-  test('the stores are the DECLARED ones, and a dropped one is never asked for credentials (#867)', step(async () => {
+  test('the stores are the DECLARED ones, and a dropped one is never asked for credentials', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     await inProject(tmp, async (task) => {
@@ -288,7 +288,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
-  test('a store with no listing id yet gets the manual step instead of a publish (#867)', step(async () => {
+  test('a store with no listing id yet gets the manual step instead of a publish', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     await inProject(tmp, async (task) => {
@@ -320,7 +320,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     fs.rmSync(tmp, { recursive: true, force: true });
   }));
 
-  test('a declared store with no developer key REFUSES, naming the key and the walk (#867)', step(async () => {
+  test('a declared store with no developer key REFUSES, naming the key and the walk', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     await inProject(tmp, async (task) => {
@@ -343,7 +343,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // no store credentials or a failed store upload still leaves the zips there.
   // Read off the task source (a gulp `series` crashes its process rather than
   // rejecting), the way the web deploy pins its push-then-Pages order.
-  test('the release upload runs after the zip check and BEFORE the store gate (#883)', step(() => {
+  test('the release upload runs after the zip check and BEFORE the store gate', step(() => {
     const source = fs.readFileSync(TASK_PATH, 'utf8');
 
     const zipCheck = source.indexOf('Extension zips not found for:');
@@ -357,14 +357,13 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
     assert.strictEqual(zipCheck < release, true);
     assert.strictEqual(release < storeGate, true);
 
-    // And exactly one call: the old site after the store results is gone,
-    // so a run can never upload the same zips twice.
+    // And exactly one call, so a run can never upload the same zips twice.
     assert.strictEqual(source.split('await publishToGitHubRelease();').length - 1, 1);
   }));
 
   // Half an address uploads nowhere: the same repo a download button on the
   // site already points at is named in config, never guessed here.
-  test('a config that names no owner refuses instead of publishing somewhere (#883)', step(async () => {
+  test('a config that names no owner refuses instead of publishing somewhere', step(async () => {
     const tmp = stageProject({ pkg: PKG('1.0.0') });
 
     let message = '';
@@ -387,7 +386,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // A store that already holds the version FAILS the publish, and the report
   // says why and that a bump fixes it. The stderr below is web-ext's real shape
   // (npm warnings first), thrown by the real firefox lane through the store runner.
-  test('a duplicate version FAILS, and the table line and the throw name the version and the bump (#940)', step(async (t) => {
+  test('a duplicate version FAILS, and the table line and the throw name the version and the bump', step(async (t) => {
     const conflict = [
       'npm warn exec The following package was not found and will be installed: web-ext@10.7.0',
       'npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation',
@@ -419,7 +418,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // human reads: the last line that is not npm's, a JSON body or a stack
   // frame, which is web-ext's `WebExtError:` line on firefox and the
   // itemError detail on chrome. The npm warnings are never it.
-  test('any other rejection FAILS with the store\'s own last line as the reason, never the npm noise (#940)', step(async (t) => {
+  test('any other rejection FAILS with the store\'s own last line as the reason, never the npm noise', step(async (t) => {
     const firefoxRejection = [
       'npm warn exec The following package was not found and will be installed: web-ext@10.7.0',
       'WebExtError: Submission failed (2): Bad Request',
@@ -448,7 +447,7 @@ describe('publish task: the snapshot lane, the AMO listing metadata, and the rel
   // chrome-webstore-upload-cli writes a rejected item as `Error: <code>`
   // then the detail line, on stderr, and npx's own warning sits above it:
   // the detail is the reason, never the npm line.
-  test('a chrome itemError rejection reads its detail line, never npx\'s warning (#940)', step(async (t) => {
+  test('a chrome itemError rejection reads its detail line, never npx\'s warning', step(async (t) => {
     const { thrown, lines } = await publishRejected(t, ['chrome'], () => CHROME_ITEM_ERROR);
 
     assert.strictEqual(thrown instanceof Error, true);

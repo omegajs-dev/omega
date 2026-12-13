@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * A BROKEN upstream for the spawn-deadline and refresh-deadline tests: it
+ * A BROKEN upstream for the spawn-timeout and refresh-connect-timeout tests: it
  * writes garbage to stdout and never answers initialize, so a client.connect()
- * against it never settles on its own. That is the shape that used to wedge an
+ * against it never settles on its own: without a timeout, that wedges an
  * upstream for a whole session.
  *
  * Every start appends a line to the file named by HANG_MARKER, which is how
  * the test proves a second call spawned a FRESH child instead of awaiting the
- * stuck one. Extra argv is accepted and ignored: refresh-deadline.test.js
+ * stuck one. Extra argv is accepted and ignored: refresh-connect-timeout.test.js
  * passes a unique tag argument as its pgrep handle for child-liveness checks.
  */
 

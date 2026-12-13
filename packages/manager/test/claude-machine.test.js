@@ -42,7 +42,7 @@ const userScoped = (argv) => {
   return at === -1 || argv[at + 1] === 'user';
 };
 
-// ─── Case 11: the developer switch ───────────────────────────────────────────
+// ─── The developer switch ───────────────────────────────────────────
 
 /**
  * The local copy is registered for the user through the CLI (a source record a
@@ -83,7 +83,7 @@ describe('claude-machine', () => {
     assert.deepStrictEqual(bare.mutations(), [], 'reading the state changes nothing');
   });
 
-  test('#1044 machinePluginState runs every call through execFn, the program named first', async (t) => {
+  test('machinePluginState runs every call through execFn, the program named first', async (t) => {
     const fake = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
     const files = [];
     const execFn = (file, args, options) => {
@@ -97,7 +97,7 @@ describe('claude-machine', () => {
     assert.ok(files.every((file) => file === 'claude'), JSON.stringify(files));
   });
 
-  test('#1042 ensureMachinePlugin acts on the machine it is handed, without reading it again', async (t) => {
+  test('ensureMachinePlugin acts on the machine it is handed, without reading it again', async (t) => {
     const behind = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
     const state = await machinePluginState({ execFn: behind.exec });
     const read = behind.calls().length;
@@ -110,8 +110,8 @@ describe('claude-machine', () => {
     assert.ok(after.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated');
   });
 
-  // ─── Case 8: no claude ───────────────────────────────────────────────────────
-  test('case 8: with claude not on the machine, the helper does nothing and reports no error', async (t) => {
+  // ─── No claude ───────────────────────────────────────────────────────
+  test('with claude not on the machine, the helper does nothing and reports no error', async (t) => {
     const none = machine(t, { missing: true });
 
     assert.strictEqual((await machinePluginState({ execFn: none.exec })).claude, false);
@@ -121,8 +121,8 @@ describe('claude-machine', () => {
     assert.deepStrictEqual(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), [], 'nothing was written for a machine with no Claude Code');
   });
 
-  // ─── Case 9: register and install ────────────────────────────────────────────
-  test('case 9: an omega record that points at a folder is moved to GitHub', async (t) => {
+  // ─── Register and install ────────────────────────────────────────────
+  test('an omega record that points at a folder is moved to GitHub', async (t) => {
     const old = machine(t, {
       marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
       installed: { 'omega@omega': '1.0.0' },
@@ -137,7 +137,7 @@ describe('claude-machine', () => {
     assert.ok(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name');
   });
 
-  test('case 9: a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user', async (t) => {
+  test('a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user', async (t) => {
     const fresh = machine(t, { published: '1.0.0' });
 
     await ensureMachinePlugin({ execFn: fresh.exec, familyVersion: '1.0.0' });
@@ -150,7 +150,7 @@ describe('claude-machine', () => {
     assert.ok(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`);
   });
 
-  test('case 9: a registered GitHub record with no install is installed, not re-added', async (t) => {
+  test('a registered GitHub record with no install is installed, not re-added', async (t) => {
     const half = machine(t, { marketplaces: { omega: PUBLISHED }, published: '1.0.0' });
 
     await ensureMachinePlugin({ execFn: half.exec, familyVersion: '1.0.0' });
@@ -159,8 +159,8 @@ describe('claude-machine', () => {
     assert.strictEqual(ran(half.mutations(), ['marketplace', 'add']), false, 'a GitHub record is already right');
   });
 
-  // ─── Case 10: updates follow releases ────────────────────────────────────────
-  test('case 10: an installed plugin older than the brand\'s OMEGA gets the two update commands', async (t) => {
+  // ─── Updates follow releases ────────────────────────────────────────
+  test('an installed plugin older than the brand\'s OMEGA gets the two update commands', async (t) => {
     const behind = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
 
     await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0' });
@@ -172,7 +172,7 @@ describe('claude-machine', () => {
     assert.strictEqual(behind.state().installed['omega@omega'][0].version, '1.4.0');
   });
 
-  test('case 10: an installed plugin equal to or newer than the brand\'s OMEGA runs no command', async (t) => {
+  test('an installed plugin equal to or newer than the brand\'s OMEGA runs no command', async (t) => {
     // 1.10.0 is newer than 1.9.0: versions compare by number, never as text
     for (const [installed, family] of [['1.4.0', '1.4.0'], ['1.5.0', '1.4.0'], ['1.10.0', '1.9.0']]) {
       const current = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': installed }, published: installed });
@@ -183,7 +183,7 @@ describe('claude-machine', () => {
     }
   });
 
-  test('case 11: a consumer machine becomes a developer machine: local on, published off, for the user', async (t) => {
+  test('the developer switch turns the local copy on and the published one off, for the user', async (t) => {
     const consumer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
 
     await ensureLocalDefault({ execFn: consumer.exec, monorepoRoot: MONOREPO });
@@ -192,7 +192,7 @@ describe('claude-machine', () => {
     assert.ok(consumer.mutations().every(userScoped), 'every change is for the user, never a project');
   });
 
-  test('case 11: a machine with no plugin at all gets the same default', async (t) => {
+  test('the developer switch makes the local copy the default on a machine with no plugin at all', async (t) => {
     const bare = machine(t, {});
 
     await ensureLocalDefault({ execFn: bare.exec, monorepoRoot: MONOREPO });
@@ -200,7 +200,7 @@ describe('claude-machine', () => {
     assertLocalDefault(bare);
   });
 
-  test('case 11: a second run on a developer machine adds nothing and changes nothing', async (t) => {
+  test('a second developer switch on the same machine adds nothing and changes nothing', async (t) => {
     const developer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
     await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
     const before = JSON.stringify(developer.state());
@@ -213,7 +213,7 @@ describe('claude-machine', () => {
     assertLocalDefault(developer);
   });
 
-  test('case 11: the switch heals an omega record that points at a folder: removed, then added from GitHub', async (t) => {
+  test('the developer switch heals an omega record that points at a folder: removed, then added from GitHub', async (t) => {
     const old = machine(t, {
       marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
       installed: { 'omega@omega': '1.0.0' },
@@ -229,7 +229,7 @@ describe('claude-machine', () => {
     assertLocalDefault(old);
   });
 
-  test('case 11: a claude failure in the switch is a warning, never a throw', async (t) => {
+  test('a claude failure in the developer switch is a warning, never a throw', async (t) => {
     const broken = machine(t, { failing: [['marketplace', 'add']] });
     const lines = captureConsole(t, ['log', 'warn', 'error']);
     const result = await ensureLocalDefault({ execFn: broken.exec, monorepoRoot: MONOREPO });

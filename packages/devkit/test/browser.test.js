@@ -122,6 +122,7 @@ describe('browser', () => {
 
     assert.strictEqual(browser.launched.headless, true);
     assert.deepStrictEqual(browser.launched.args, LAUNCH_ARGS);
+    assert.strictEqual(browser.launched.protocolTimeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
   });
 
   test('extra args append to the lane args, and other launch options pass through', async () => {

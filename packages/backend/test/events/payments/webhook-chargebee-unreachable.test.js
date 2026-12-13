@@ -1,19 +1,16 @@
 /**
  * Test: a Chargebee webhook the Chargebee API cannot answer writes NOTHING
  *
- * The trigger used to degrade to the payload the webhook carried (flagged stale)
- * whenever the provider lookup failed, and wrote real subscription state from it —
- * an object supplied by whoever posted the event
- * ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)). An unreachable
- * provider is not a provider saying anything at all, so the event now DEFERS: the
- * doc is marked failed, the retry sweep re-pends it, and no user doc, order or
- * intent is written off the payload in the meantime.
+ * The payload is an object supplied by whoever posted the event, so it is never a
+ * fallback for a failed lookup. An unreachable provider is not a provider saying
+ * anything at all: the event DEFERS, the doc is marked failed, the retry sweep
+ * re-pends it, and no user doc, order or intent is written in the meantime.
  *
  * Chargebee is unconfigured in this brand (no CHARGEBEE_API_KEY), so the lookup
  * fails for real, locally, with no network call and no credential.
  */
 
-// The suite's own seeded persona ([#406](https://github.com/Omega-JS-Stack/omega/issues/406)):
+// The suite's own seeded persona:
 // exclusive to this suite, declared in the seed roster, and the half the seed
 // owns here is the AUTH USER — the doc is deleted below on purpose, and proving
 // nothing recreates it is the point.

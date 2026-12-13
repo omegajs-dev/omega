@@ -1,5 +1,5 @@
 {
-  // Consumer override of the packaged sidebar data — the #319 repro shape: the
+  // Consumer override of the packaged sidebar data, sized to overflow: the
   // selector module on, and a menu of 14 `owner/name` slugs whose text runs
   // wider than the 264px rail and whose height passes half a viewport (the
   // workkit tower's real menu).

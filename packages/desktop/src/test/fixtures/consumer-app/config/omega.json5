@@ -6,7 +6,7 @@
   brand: {
     id: 'desktop-fixture',
     name: 'Desktop Fixture Consumer',
-    // The .deb target needs a homepage and a maintainer (#872): build-config
+    // The .deb target needs a homepage and a maintainer: build-config
     // refuses the config without them, so the fixture spells both.
     url: 'https://desktop-fixture.test',
     contact: {

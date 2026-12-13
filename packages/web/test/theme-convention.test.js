@@ -1,20 +1,13 @@
 /**
- * #177 markup-convention guards: the base/skin/fork contract of
- * docs/web/sections.md, "Markup convention: base, skin, fork", pinned
- * mechanically so drift fails the suite.
+ * The base/skin/fork contract of docs/web/sections.md, "Markup convention".
  *
- * Guard 1 (class discipline): every class token in theme markup is omega-*
- * BEM (legal everywhere), <theme>-* BEM (legal only inside that theme's own
- * forks; classy- is legal nowhere because classy ships no markup), or known
- * shared vocabulary enumerated in fixtures/theme-class-allowlist.json5. A
- * new bare class fails until it is prefixed per the convention or
- * deliberately allowlisted in review.
+ * Class discipline: every class token in theme markup is omega-* BEM, <theme>-*
+ * BEM (only inside that theme's own forks; classy- nowhere, since classy ships
+ * no markup), or enumerated in fixtures/theme-class-allowlist.json5.
  *
- * Guard 2 (fork boundaries): each skin theme's README carries a "## Forks"
- * section whose bullets each name exactly one backticked package-relative
- * path; the listed set must equal the theme's markup files on disk in both
- * directions. Classy ships zero markup files, and base appears in no fork
- * list.
+ * Fork boundaries: each skin theme's README carries a "## Forks" section whose
+ * bullets each name one backticked package-relative path, and the listed set
+ * equals the theme's markup files on disk in both directions.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +25,7 @@ const THEMES = ['base', 'classy', 'newsflash', 'neobrutalism'];
 const NON_CENSUS_DIRS = ['bootstrap', '_template'];
 
 // Markup class prefix -> the one theme whose files may carry it. classy maps
-// to null: classy has no markup, so a classy-* class is a regression anywhere.
+// to null: classy has no markup, so a classy-* class is wrong anywhere.
 const PREFIX_OWNERS = { 'newsflash-': 'newsflash', 'neo-': 'neobrutalism', 'classy-': null };
 
 // Skin themes with fork lists (theme dir -> its fork class prefix).
@@ -116,7 +109,7 @@ function collectJson5Tokens(source) {
 const allowed = (token) => ALLOWLIST.literals.includes(token)
   || ALLOW_PREFIXES.some((prefix) => token.startsWith(prefix) && token.length > prefix.length);
 
-// ─── Guard 2: fork boundaries ───────────────────────────────────────────────
+// ─── Fork boundaries ───────────────────────────────────────────────
 
 /**
  * Parse a theme README's "## Forks" section into its listed paths. Each
@@ -140,8 +133,8 @@ function parseForkList(theme) {
 }
 
 describe('theme-convention', () => {
-  // ─── Guard 1: class-discipline census ───────────────────────────────────────
-  test('#177 guard 1: every theme class token is omega-*, own-theme-*, or allowlisted', () => {
+  // ─── Class-discipline census ────────────────────────────────────────────────
+  test('every theme class token is omega-*, own-theme-*, or allowlisted', () => {
     const violations = [];
     let fileCount = 0;
     let tokenCount = 0;
@@ -196,7 +189,7 @@ describe('theme-convention', () => {
     assert.deepStrictEqual(violations, [], `class-discipline violations:\n  ${violations.join('\n  ')}`);
   });
 
-  test('#177 guard 2: skin fork lists match markup on disk in both directions', () => {
+  test('skin fork lists match markup on disk in both directions', () => {
     for (const theme of FORK_THEMES) {
       const listed = parseForkList(theme);
       const onDisk = walk(path.join(THEMES_DIR, theme))
@@ -219,7 +212,7 @@ describe('theme-convention', () => {
     }
   });
 
-  test('#177 guard 2: classy is a skin and ships zero markup files', () => {
+  test('classy is a skin and ships zero markup files', () => {
     const markup = walk(path.join(THEMES_DIR, 'classy'))
       .filter((file) => file.endsWith('.html'))
       .map(rel);

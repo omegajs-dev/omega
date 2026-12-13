@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/intent — what a one-time checkout stamps on the charge
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/intent — what a one-time checkout stamps on the charge.
  *
  * A one-time Checkout Session carries the productId in its OWN metadata, but the
  * charge Stripe creates behind it only inherits `payment_intent_data.metadata` —

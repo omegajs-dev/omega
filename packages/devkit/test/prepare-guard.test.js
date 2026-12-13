@@ -1,15 +1,10 @@
-// Unit + real-npm tests for tools/prepare-guard.js — the gate that stops a
-// CONSUMER install from rebuilding a file:-linked monorepo package in place
-// (#350), the install-path half of the read-only contract #281 established for
-// build verbs.
+// Unit + real-npm tests for tools/prepare-guard.js, the gate that stops a
+// CONSUMER install from rebuilding a file:-linked monorepo package in place.
 //
 // Real-execution only (no mocks): the decision cases feed the env npm actually
-// exports (captured from npm 11.12.1), and the end-to-end cases run a REAL
-// `npm install` (offline — every dependency is a local file: path) against a
-// scratch monorepo, once WITHOUT the guard (the red baseline: npm rebuilds the
-// linked package) and once with it. The rewire cases run the REAL
-// prepare-package against a scratch package, which is what overwrites
-// `scripts.prepare` on every build.
+// exports, the end-to-end cases run a REAL offline `npm install` on a scratch
+// monorepo, once WITHOUT the guard (the red baseline) and once with it, and the
+// rewire cases run the REAL prepare-package, which overwrites `scripts.prepare`.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, run, runOk, describeRun, withEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
@@ -132,7 +127,7 @@ function captured(t, fn) {
  * @param {boolean} [options.hooked] - Wire the after chain.
  * @param {boolean} [options.failing] - Make the FIRST after hook exit nonzero
  *   (what the vendor hook does on a bad reference), so the chain stops before
- *   the rewire entry ever runs (#870).
+ *   the rewire entry ever runs.
  * @param {string} [options.prepare] - The prepare script to write (default the
  *   shipped gate; a scratch package needs the guard by absolute path).
  * @returns {string} The package directory.
@@ -171,7 +166,7 @@ function prepareScript(packageDir) {
   return JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')).scripts.prepare;
 }
 
-// ── surviving a failed hook (#870) ──────────────────────────────────────────
+// ── surviving a failed hook ──────────────────────────────────────────
 
 // The gated one-liner exactly as every dist-building package.json carries it.
 // Hard-coded on purpose: the rule these cases pin is that a prepare leaves THIS
@@ -311,6 +306,17 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
+  test('an install root inside the monorepo whose folder name opens with two dots is still the monorepo\'s own', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
+    const { packageDir } = writeMonorepo(scratch);
+    const inside = path.join(scratch, '..x');
+    fs.mkdirSync(inside);
+
+    const decision = prepareDecision({ packageDir, env: { npm_command: 'install', npm_config_local_prefix: inside } });
+
+    assert.strictEqual(decision.reason, 'monorepo-install');
+  });
+
   test('npm update, rebuild and dedupe in a consumer skip too — each re-runs a file:-linked prepare', () => {
     const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
@@ -425,7 +431,7 @@ describe('prepare-guard', () => {
   });
 
   // ── real npm ────────────────────────────────────────────────────────────────
-  test('WITHOUT the guard, a consumer npm install rebuilds the linked package (the bug)', () => {
+  test('WITHOUT the guard, a consumer npm install rebuilds the linked package', () => {
     const scratch = mkTmp('omega-prepare-guard-');
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'), { guarded: false });
     const consumer = writeConsumer(path.join(scratch, 'brand'), packageDir);
@@ -520,7 +526,7 @@ describe('prepare-guard', () => {
     assert.strictEqual(GUARDED_PREPARE, GATED_SCRIPT);
   });
 
-  test('a prepare whose after hook FAILS still leaves the gate wired (#870)', () => {
+  test('a prepare whose after hook FAILS still leaves the gate wired', () => {
     const scratch = mkTmp('omega-prepare-guard-');
     linkPreparePackage(scratch);
     const packageDir = writePreparable(path.join(scratch, 'widget'), {
@@ -538,7 +544,7 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the gate is back even though the chain died');
   });
 
-  test('a prepare that ends on a string nobody owns exits NONZERO (C4)', () => {
+  test('a prepare that ends on a string nobody owns exits NONZERO', () => {
     const scratch = mkTmp('omega-prepare-guard-');
     linkPreparePackage(scratch);
     const packageDir = writePreparable(path.join(scratch, 'widget'), {
@@ -547,7 +553,7 @@ describe('prepare-guard', () => {
     });
 
     // An after hook that leaves scripts.prepare on a THIRD string: rewire refuses
-    // to touch a prepare nobody owns, so the build ends with the #350 gate off.
+    // to touch a prepare nobody owns, so the build ends with the guard off.
     // npm buffers the warning away from a plain install, so the only signal a
     // lane can act on is the exit code.
     const manifestPath = path.join(packageDir, 'package.json');
@@ -565,7 +571,7 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareScript(packageDir), 'node scripts/build.js', 'the deliberate prepare is left alone');
   });
 
-  test('the freshness heal never leaves a manifest its prepare stripped (#870)', () => {
+  test('the freshness heal never leaves a manifest its prepare stripped', () => {
     const scratch = mkTmp('omega-prepare-guard-');
     const root = path.join(scratch, 'monorepo');
     const packageDir = path.join(root, 'packages', 'widget');
@@ -661,7 +667,7 @@ describe('prepare-guard', () => {
       gated.push(name);
       assert.strictEqual(manifest.scripts.prepare, GATED_SCRIPT, `${name}'s prepare is the gate`);
       // The prepare:watch lane never runs scripts.prepare, so its only restore is
-      // this hook: it goes FIRST, ahead of a vendor hook that can die (#870)
+      // this hook: it goes FIRST, ahead of a vendor hook that can die
       const after = ((manifest.preparePackage || {}).hooks || {}).after || [];
       assert.strictEqual(after[0], rewireHook, `${name} rewires before any hook that can fail`);
     }

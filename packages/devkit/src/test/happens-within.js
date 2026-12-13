@@ -14,26 +14,12 @@ const { waitTimedOut } = require('workkit-core/test');
  * @throws {Error} When the last look threw anything but a failed check, or none finished in the window
  */
 async function happensWithin(t, look, options) {
-  // Node's waitFor answers a look that throws with a timer for the next one, the
-  // look in flight at its timeout included: polling that never stops. Once the
-  // window is over a throw ends here, so no timer holds the file's process open.
-  let over = false;
-  const lookInWindow = async () => {
-    try {
-      await look();
-    } catch (error) {
-      if (!over) throw error;
-    }
-  };
-
   try {
-    await t.waitFor(lookInWindow, options);
+    await t.waitFor(look, options);
     return true;
   } catch (error) {
     if (!waitTimedOut(error)) throw error;
     return false;
-  } finally {
-    over = true;
   }
 }
 

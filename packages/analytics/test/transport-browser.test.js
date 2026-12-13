@@ -1,6 +1,5 @@
 /**
- * Browser transport tests — the #306 contract: a missing or blocked page
- * global is a silent no-op, never a ReferenceError that takes the customer's
+ * Browser transport tests. The contract: a missing or blocked page global is a silent no-op, never a ReferenceError that takes the customer's
  * action with it.
  *
  * The globals are set on globalThis and deleted again, so each case runs
@@ -79,8 +78,8 @@ describe('transport-browser', () => {
   test('a mapping that names a pixel METHOD calls it instead of ttq.track', (t) => {
     // TikTok documents its page view as the SDK-managed `ttq.page()`, and
     // `ttq.track('Pageview')` appears nowhere in that surface — sending one would
-    // risk a Pageview metric that silently reads zero
-    // ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)). So the catalog
+    // risk a Pageview metric that silently reads zero.
+    // So the catalog
     // names the method and the transport calls exactly that.
     clearGlobals();
     t.after(clearGlobals);
@@ -99,7 +98,7 @@ describe('transport-browser', () => {
     clearGlobals();
     t.after(clearGlobals);
 
-    // The blocked-global contract (#306) reaches the method lane too: an older
+    // The blocked-global contract reaches the method lane too: an older
     // pixel build, or a stub an extension left behind, has no `page`.
     globalThis.ttq = { track: () => {} };
 

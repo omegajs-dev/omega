@@ -3,7 +3,7 @@
  *
  * The raw-HTML passthrough is internal-caller only: this route is the API lane (and the
  * surface behind the MCP `send_email` tool), so an admin-authenticated caller — human or
- * AI — must be turned away with a coded 400 instead of bypassing the escaped lane (#90).
+ * AI — must be turned away with a coded 400 instead of bypassing the escaped lane.
  *
  * Lives outside email.test.js because that group is gated behind TEST_EXTENDED_MODE
  * (it sends for real). These probes are rejected before SendGrid is ever touched, so

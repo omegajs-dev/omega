@@ -7,6 +7,7 @@
 // looks wrong: if this image is correct but capture isn't, the bug is between
 // the renderer and the window server, not in your CSS.
 
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const client = require('./client');
 
 module.exports = async function (options) {
@@ -16,5 +17,5 @@ module.exports = async function (options) {
   }
 
   await client.screenshot(String(matcher), String(outPath));
-  console.log(`saved ${outPath}`);
+  console.log(`saved ${shownPath(String(outPath))}`);
 };

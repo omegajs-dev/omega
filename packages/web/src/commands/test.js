@@ -1,14 +1,12 @@
 /**
- * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a web
- * target: scaffold the target, then through devkit's one entry check the paths
- * against each chosen scope, run the production build (a path run too), await
- * each chosen scope's `test/_init.js` `setup()` once, and start the kit's runner
- * over each scope (the target's own `test/`, the framework's shipped `test/`
- * against the target), exiting with its code. The scaffolded
+ * `omega test [--scope=brand|framework|all] [--filter=<text>] [--pool=<n>] [paths]` in a web
+ * target: scaffold the target, then through devkit's one entry check the paths,
+ * read from the cwd, against each scope, run the production build (a path run
+ * too), await each chosen scope's `test/_init.js` `setup()` once, and start the
+ * kit's runner over each scope (the target's own `test/`, the framework's shipped
+ * `test/` against the target), exiting with its code. The scaffolded
  * `test/smoke.test.js` holds the smoke cases. A path naming no suite in any
- * scope fails the run before the build; under a brand fan-out, forwarded paths
- * this target does not carry answer the no-match code instead, and each is
- * named in the walk's unmatched file.
+ * scope ends the run before the build.
  */
 const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
@@ -26,7 +24,7 @@ const logger = new Logger('test');
 
 module.exports = async function (options) {
   // Web owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, refused } = readTestArgs(options, 'target', []);
+  const { scope, paths, filter, pool, refused } = readTestArgs(options, 'target', []);
   if (refused !== null) {
     logger.error(refused);
     return exitFlushed(1);
@@ -49,6 +47,7 @@ module.exports = async function (options) {
     frameworkRoot: PACKAGE_ROOT,
     paths,
     filter,
+    pool,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
     // logFile: false, since this run already owns logs/test.log.

@@ -15,6 +15,7 @@
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 const yaml    = require('js-yaml');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 const build = require('../../build.js');
 
 const logger = build.logger('package-quick');
@@ -83,7 +84,7 @@ module.exports = function packageQuick(done) {
 
   builder.build(opts)
     .then((artifacts) => {
-      const list = (artifacts || []).map((a) => path.relative(projectRoot, a));
+      const list = (artifacts || []).map((a) => shownFile(a));
       logger.log(`Produced ${list.length} artifact(s):`);
       list.forEach((a) => logger.log(`  • ${a}`));
 

@@ -19,7 +19,7 @@ const { describe, test, withEnv } = require('@omega.js/backend/test');
 const EMAIL = 'contact.person@omegajs-test.dev';
 
 // What each provider answers a contact call with: the payloads the closing line
-// used to serialize whole.
+// must never serialize whole.
 const SENDGRID_RESULT = { success: true, jobId: 'job-710', contact: { id: 'contact-710', email: EMAIL } };
 const BEEHIIV_RESULT = { success: true, subscriber: { id: 'sub-710', email: EMAIL } };
 

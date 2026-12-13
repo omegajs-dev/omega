@@ -1,5 +1,5 @@
 /**
- * Repo service tests (#883): the two roles the walk owns, against the REAL
+ * Repo service tests: the two roles the walk owns, against the REAL
  * @omega.js/devkit github-repo module driven by a fake `gh` exec.
  *
  * Nothing about the repo shapes is mocked (the plans, the idempotency and the
@@ -146,7 +146,7 @@ function convergedWorld() {
   };
 }
 
-// ─── Runners (#872, #879) ────────────────────────────────────────────────────
+// ─── Runners ────────────────────────────────────────────────────
 
 const RUNNERS_LINK = 'https://github.com/organizations/fixture-org/settings/actions/runner-groups';
 
@@ -168,7 +168,7 @@ async function runDesktop(runners, { config = desktopBrand(), isPrivate = false,
   const root = brandRoot(isPrivate);
 
   // The brand's COMPOSED workflows, where GitHub actually runs them: the repo
-  // root's `.github/workflows/` (#875).
+  // root's `.github/workflows/`.
   for (const [name, content] of Object.entries(workflows)) {
     jetpack.write(path.join(root, '.github', 'workflows', name), content);
   }
@@ -221,10 +221,9 @@ async function captureRun(t, body) {
 
 
 
-// ─── secrets: the manage-lane call of the ONE publisher (#891) ──────────────
-// The push is a deploy PRECHECK first, but "it could happen elsewhere like
-// manage too" (Ian 2026-09-12), so the walk that owns the brand's repos owns
-// this too. The transport is devkit's; what these prove is the framing.
+// ─── secrets: the manage-lane call of the ONE publisher ──────────────
+// The push is a deploy PRECHECK first, and the walk that owns the brand's repos
+// runs it too. The transport is devkit's; what these prove is the framing.
 
 /**
  * A brand root with one target, its .env, and the target entry shape the walk
@@ -252,7 +251,7 @@ function brandWithTarget({ target, brandEnv = '', extra = {} }) {
   jetpack.write(path.join(targetPath, 'package.json'), { name: `fixture-brand-${target}`, private: true });
 
   // A real checkout of the brand's own SOURCE repo: the origin gate the walk's
-  // setup and the publisher share reads it (#934), and it agrees.
+  // setup and the publisher share reads it, and it agrees.
   withOrigin(root, `https://github.com/${SOURCE}.git`);
 
   return { root, targets: [{ name: target, dir: `targets/${target}`, path: targetPath, target }] };
@@ -276,7 +275,7 @@ describe('repo', () => {
     await assert.rejects((() => run(config, client(ghWorld())))(), { message: /brand\.id/ });
   });
 
-  test('repo service: an origin that is not the derived source repo REFUSES before anything is ensured (#934)', async () => {
+  test('repo service: an origin that is not the derived source repo REFUSES before anything is ensured', async () => {
     // A real checkout, with the remote a rename leaves behind: same org, another
     // name, so the owner-only compare this replaced would have walked on and
     // ensured fixture-org/fixture-brand-omega beside the repo origin points at.
@@ -293,7 +292,7 @@ describe('repo', () => {
   });
 
   test('repo service: the operations are the two roles, the runner check, then the secrets push', () => {
-    // `secrets` is LAST (#891): it publishes into the repos the roles above make.
+    // `secrets` is LAST: it publishes into the repos the roles above make.
     assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['repo', 'website', 'runners', 'secrets']);
   });
 
@@ -328,7 +327,7 @@ describe('repo', () => {
     assert.strictEqual(api.planReads, 0, 'a public brand needs no plan to know the answer');
   });
 
-  test('visibility: a brand root with no `private` key at all is private (#883)', async () => {
+  test('visibility: a brand root with no `private` key at all is private', async () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn), { root: brandRoot(undefined), options: { dryRun: true } });
 
@@ -447,7 +446,7 @@ describe('repo', () => {
     assert.deepStrictEqual(domain, ['api', 'repos/fixture-org/fixture-brand-community/pages', '-X', 'PUT', '-f', 'cname=community.fixture-brand.test']);
   });
 
-  // C5/#366: a project site's url IS its Pages address, so the walk has no custom
+  // a project site's url IS its Pages address, so the walk has no custom
   // domain to claim. The derivation is @omega.js/config's ONE `pagesHost`, the
   // same one the web deploy writes its CNAME file from: claiming
   // `<owner>.github.io` here would take the site off the address it serves at.
@@ -494,7 +493,7 @@ describe('repo', () => {
     assert.deepStrictEqual(api.groupReads, [], 'visibility all already answers for every repo');
   });
 
-  test('runners: a selected-repositories group that lists the SOURCE repo passes (#879)', async () => {
+  test('runners: a selected-repositories group that lists the SOURCE repo passes', async () => {
     const { result, api } = await runDesktop({
       groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
       repositories: { repositories: [{ name: 'fixture-brand-omega', full_name: SOURCE }] },
@@ -505,7 +504,7 @@ describe('repo', () => {
     assert.strictEqual(result.output.runners.group, 'Signers');
   });
 
-  test('runners: a selected-repositories group without the source repo FAILS the walk (#879)', async () => {
+  test('runners: a selected-repositories group without the source repo FAILS the walk', async () => {
     const { result } = await runDesktop({
       groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
       repositories: { repositories: [{ name: 'other-omega', full_name: 'fixture-org/other-omega' }] },
@@ -518,7 +517,7 @@ describe('repo', () => {
     assert.deepStrictEqual(result.failed, [{ operation: 'runners', reason: result.error }]);
   });
 
-  test('runners: a later allowing group serves the repo when an earlier selected group leaves it out (#879)', async () => {
+  test('runners: a later allowing group serves the repo when an earlier selected group leaves it out', async () => {
     const { result, api } = await runDesktop({
       groups: {
         runner_groups: [
@@ -534,7 +533,7 @@ describe('repo', () => {
     assert.deepStrictEqual(api.groupReads, [['fixture-org', 7]]);
   });
 
-  test('runners: a token without the scope to read a group\'s repositories warns with the link (#879)', async () => {
+  test('runners: a token without the scope to read a group\'s repositories warns with the link', async () => {
     const { result } = await runDesktop({
       groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
       repositoriesError: 'gh api failed: HTTP 403: Resource not accessible by integration',
@@ -545,7 +544,7 @@ describe('repo', () => {
     assert.ok(result.output.runners.unreadable.includes(RUNNERS_LINK));
   });
 
-  test('runners: a repositories read that fails for any other reason is an error, never "check it by hand" (#879)', async () => {
+  test('runners: a repositories read that fails for any other reason is an error, never "check it by hand"', async () => {
     const { result } = await runDesktop({
       groups: { runner_groups: [{ id: 7, name: 'Signers', allows_public_repositories: true, visibility: 'selected' }] },
       repositoriesError: 'gh api failed: HTTP 500: Internal Server Error',
@@ -586,7 +585,7 @@ describe('repo', () => {
     assert.strictEqual(result.output.runners.skipped, 'Windows signing strategy is cloud');
   });
 
-  test('runners: the signing strategy is read off the desktop-TYPED entry, whatever it is named (#886)', async () => {
+  test('runners: the signing strategy is read off the desktop-TYPED entry, whatever it is named', async () => {
     const config = brandConfig({
       targets: { web: { type: 'web' }, app: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud' } } } } },
     });
@@ -603,12 +602,12 @@ describe('repo', () => {
     assert.strictEqual(noDesktop.result.output.runners.skipped, 'no desktop target');
   });
 
-  // ─── runners: the stray-trigger warning (#875) ───────────────────────────────
+  // ─── runners: the stray-trigger warning ───────────────────────────────
   // The org runner group says whether a dispatch REACHES the self-hosted signer;
   // this says what ELSE could reach it. A workflow with a job on the box fires on
   // a dispatch and nothing else, so a `push` or `pull_request` trigger in one is
   // warned on by name.
-  test('runners: a push trigger in a workflow that targets a self-hosted runner warns, naming the file and the trigger (#875)', async (t) => {
+  test('runners: a push trigger in a workflow that targets a self-hosted runner warns, naming the file and the trigger', async (t) => {
     const { result, lines } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push:\n    branches: [main]') } },
@@ -625,7 +624,7 @@ describe('repo', () => {
     assert.match(warning, /self-hosted/);
   });
 
-  test('runners: a pull_request trigger is warned on too, and both are named at once (#875)', async (t) => {
+  test('runners: a pull_request trigger is warned on too, and both are named at once', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  push:\n  pull_request:\n  workflow_dispatch:') } },
@@ -639,7 +638,7 @@ describe('repo', () => {
     assert.match(result.warned.at(-1).reason, /desktop-build\.yml \(push\), desktop-build\.yml \(pull_request\)/);
   });
 
-  test('runners: the dispatch-only workflows a brand actually composes warn about nothing (#875)', async (t) => {
+  test('runners: the dispatch-only workflows a brand actually composes warn about nothing', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:') } },
@@ -650,7 +649,7 @@ describe('repo', () => {
     assert.strictEqual(result.output.runners.strayTriggers, undefined);
   });
 
-  test('runners: a push trigger on a HOSTED-runner workflow is nobody\'s emergency (#875)', async (t) => {
+  test('runners: a push trigger on a HOSTED-runner workflow is nobody\'s emergency', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'web-build.yml': workflow('  push:\n  workflow_dispatch:', 'ubuntu-latest') } },
@@ -659,7 +658,7 @@ describe('repo', () => {
     assert.strictEqual(result.status, 'success');
   });
 
-  test('runners: a trigger with a trailing COMMENT is still a stray trigger (B3)', async (t) => {
+  test('runners: a trigger with a trailing COMMENT is still a stray trigger', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: # only main, for now') } },
@@ -669,7 +668,7 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: a FLOW-style trigger is still a stray trigger (C7)', async (t) => {
+  test('runners: a FLOW-style trigger is still a stray trigger', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: { branches: [main] }') } },
@@ -679,7 +678,7 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: the QUOTED `"on":` key reads like the bare one (C7)', async (t) => {
+  test('runners: the QUOTED `"on":` key reads like the bare one', async (t) => {
     // YAML 1.1 reads a bare `on` as the boolean true, so a quoted key is a
     // spelling a real workflow carries, not a curiosity.
     const quoted = workflow('  workflow_dispatch:\n  push:').replace(/^on:$/m, '"on":');
@@ -693,7 +692,7 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: a stray trigger never softens the runner-group ERROR it rides with (#875)', async (t) => {
+  test('runners: a stray trigger never softens the runner-group ERROR it rides with', async (t) => {
     const { result } = await captureRun(t, () => runDesktop(
       { groups: { runner_groups: [{ name: 'Default', allows_public_repositories: false }] } },
       { workflows: { 'desktop-build.yml': workflow('  push:') } },

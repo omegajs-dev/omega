@@ -1,20 +1,14 @@
 /**
- * A config reset must never restart the dev server (#206).
+ * A config reset must never restart the dev server.
  *
- * Eleventy re-runs the `config:` callback on every config reset, and
- * `EleventyServe.hasOptionsChanged()` compares the resulting `serverOptions`
- * with `assert.deepStrictEqual` — where differing FUNCTION references never
- * compare equal. A freshly built middleware array therefore made every reset
- * look like a server-options change, and Eleventy answered each one with a
- * full `restart()`: dev-server close + relisten. An edit burst queues a
- * follow-up build, whose second restart re-listened on a socket the first had
- * not finished releasing — `ERR_SERVER_ALREADY_LISTEN`, process dead (it took
- * the newsflash stack down live on 2026-08-06).
+ * Eleventy re-runs the `config:` callback on every reset and compares the resulting
+ * `serverOptions` with `assert.deepStrictEqual`, where differing FUNCTION references
+ * never compare equal. A freshly built middleware array would make every reset a full
+ * `restart()`, and an edit burst's second one re-listens on a socket the first has not
+ * released: `ERR_SERVER_ALREADY_LISTEN`, process dead.
  *
- * Real execution: a real temp app, a real Eleventy watcher, a real listening
- * dev server, a real edit. The assertions are the restart's own fingerprints —
- * a new dev-server instance and a `close` on the listening socket — plus an
- * HTTP GET proving the same server still answers after the reset.
+ * Real app, watcher, server and edit. The assertions are the restart's fingerprints (a
+ * new dev-server instance, a `close` on the socket) plus a GET the same server answers.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,10 +21,10 @@ const { configureOmega } = require('../../dist/index.js');
 const { registerTemplateWatchTargets, devServerOptions } = require('../../dist/commands/dev.js');
 
 // A rebuild is chokidar's write-settle window plus one build of this (tiny)
-// fixture; the deadline is the point at which "the edit never landed" is the
-// only remaining explanation. It scales with the lane's load knob (#211) and
-// with this machine's measured contention (#615).
-const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../lib/deadlines.js');
+// fixture; the timeout is the point at which "the edit never landed" is the
+// only remaining explanation. It scales with the lane's load knob and
+// with this machine's measured contention.
+const { POLL_MS, buildRecorder, caseTimeoutMs, waitForRebuild, waitForWatched } = require('../lib/timeouts.js');
 // Consecutive quiet polls (no build running) that mean the watch loop is done
 // — the restart, if one is coming, rides the END of the rebuild (Eleventy
 // reloads the server after write), so the assertions wait for silence first.
@@ -110,7 +104,7 @@ async function startDevServer(t, fixture) {
   // Eleventy re-runs the config callback ONLY on a config reset — counting the
   // runs is how a reset is told apart from an incremental rebuild.
   const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message (#615).
+  // What the watcher actually did, for a timeout's failure message.
   const builds = buildRecorder();
   const elev = new Eleventy(fixture.src, fixture.out, {
     quietMode: true,

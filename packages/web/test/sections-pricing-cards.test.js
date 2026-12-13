@@ -1,11 +1,11 @@
 /**
- * #493: marketing/pricing-cards — the minimal plan band, on the homepage.
+ * marketing/pricing-cards: the minimal plan band, on the homepage.
  *
  * The catalog already resolves (`resolved.pricing`, the same view-model
  * /pricing renders) and the home layout simply never surfaced it. Pins: the
  * band renders from that ONE source (no copied numbers), the family `enabled`
- * gate (#473) removes it, an empty catalog renders nothing rather than fiction,
- * the monthly-equivalent figure is the resolver's floored one (#477), and the
+ * gate removes it, an empty catalog renders nothing rather than fiction,
+ * the monthly-equivalent figure is the resolver's floored one, and the
  * base index layout composes it directly under the WHY band.
  */
 const fs = require('node:fs');
@@ -24,7 +24,7 @@ const SITE = { site: { brand: { name: 'ACME' } } };
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
-// The top-level `features` catalog (#647): each feature defined ONCE; the
+// The top-level `features` catalog: each feature defined ONCE; the
 // products below name only their value.
 const FEATURES = {
   requests: { name: 'Requests', icon: 'sparkles', definition: 'API requests per month.', usage: {} },
@@ -91,7 +91,7 @@ function cards(html) {
 }
 
 describe('sections-pricing-cards', () => {
-  test('#493: the band renders one card per catalog plan, from the resolved view-model', async () => {
+  test('the band renders one card per catalog plan, from the resolved view-model', async () => {
     const { engine, warnings } = makeEngine();
     const html = await renderBand(engine);
 
@@ -105,7 +105,7 @@ describe('sections-pricing-cards', () => {
     assert.deepStrictEqual(warnings, [], 'every arg is declared: no unknown-arg warning');
   });
 
-  test('#493: each card carries exactly one CTA, and it is a real link', async () => {
+  test('each card carries exactly one CTA, and it is a real link', async () => {
     const { engine } = makeEngine();
     const html = await renderBand(engine);
 
@@ -117,7 +117,7 @@ describe('sections-pricing-cards', () => {
     assert.ok(html.includes('Get free trial'), 'the trial CTA comes from product.trial.days, like /pricing');
   });
 
-  test('#493: the monthly-equivalent figure is the resolver\'s floored one (#477)', async () => {
+  test('the monthly-equivalent figure is the resolver\'s floored one', async () => {
     const { engine } = makeEngine();
     const annual = await renderBand(engine, { annual: true });
 
@@ -126,7 +126,7 @@ describe('sections-pricing-cards', () => {
     assert.ok(!annual.includes('8.33'), 'no band-side arithmetic');
   });
 
-  test('#493: enabled: false removes the band entirely (#473 family gate)', async () => {
+  test('enabled: false removes the band entirely', async () => {
     const { engine, warnings } = makeEngine();
     const html = await renderBand(engine, { data: { enabled: false } });
 
@@ -134,7 +134,7 @@ describe('sections-pricing-cards', () => {
     assert.deepStrictEqual(warnings, [], 'the gate is a declared arg');
   });
 
-  test('#493: no catalog renders nothing: never fiction', async () => {
+  test('no catalog renders nothing: never fiction', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender('{% section "marketing/pricing-cards" %}', SITE);
 
@@ -148,7 +148,7 @@ describe('sections-pricing-cards', () => {
    * both surfaces compose, and the overflow line reads `and:` (the wording
    * /pricing carries too).
    */
-  test('#539: the band carries /pricing\'s hoverable feature surface, from the one component', async () => {
+  test('the band carries /pricing\'s hoverable feature surface, from the one component', async () => {
     const { engine, warnings } = makeEngine();
     const html = await renderBand(engine);
 
@@ -160,11 +160,11 @@ describe('sections-pricing-cards', () => {
     assert.deepStrictEqual(warnings, [], 'the component call declares every arg it passes');
   });
 
-  test('#539: the overflow line reads "and:"', async () => {
+  test('the overflow line reads "and:"', async () => {
     const { engine } = makeEngine();
     const html = await renderBand(engine);
 
-    assert.match(html, /Everything in\s*<strong>Basic<\/strong>, and:/, 'Ian\'s wording (2026-08-24), on the band');
+    assert.match(html, /Everything in\s*<strong>Basic<\/strong>, and:/, 'the overflow wording, on the band');
     assert.ok(!html.includes('and more:'), 'the wording it replaced is gone');
     assert.ok(html.includes('omega-price-card__tier-note'), 'the line wears /pricing\'s own tier-note vocabulary');
   });
@@ -175,7 +175,7 @@ describe('sections-pricing-cards', () => {
    * So the band's wording IS the wording, and `and more:` is gone from the
    * framework.
    */
-  test('#539: /pricing\'s overflow line reads "and:" too: one wording, both surfaces', async () => {
+  test('/pricing\'s overflow line reads "and:" too: one wording, both surfaces', async () => {
     const consumerDir = path.join(mkTmp('omega-pricing-parity-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
 
@@ -183,13 +183,13 @@ describe('sections-pricing-cards', () => {
     const html = pages.get('/pricing');
 
     assert.ok(html, 'the packaged /pricing default built');
-    assert.match(html, /Everything in\s*<strong>Basic<\/strong>, and:/, 'Ian\'s wording (2026-08-24 PM), on the page too');
+    assert.match(html, /Everything in\s*<strong>Basic<\/strong>, and:/, 'the same overflow wording, on the page too');
     assert.ok(!html.includes('and more:'), 'the old page-only wording is gone');
     assert.ok(html.includes('data-bs-title="API requests per month."'), 'and its feature definitions still hover');
     assert.match(html, /text-decoration-underline text-decoration-dotted cursor-help/, 'through the same affordance');
   });
 
-  test('#493: the base index layout composes the band under the WHY band', async () => {
+  test('the base index layout composes the band under the WHY band', async () => {
     const consumerDir = path.join(mkTmp('omega-pricing-cards-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
     fs.writeFileSync(
@@ -208,7 +208,7 @@ describe('sections-pricing-cards', () => {
     const demoAt = html.indexOf('marketing/product-demo');
     assert.ok(whyAt > -1 && bandAt > whyAt, 'the band lands UNDER the WHY band, not above it');
     if (demoAt > -1) {
-      assert.ok(bandAt < demoAt, 'and above the bands that used to follow it');
+      assert.ok(bandAt < demoAt, 'and above the product demo band');
     }
 
     // Exactly one h1 still: the band's head is an h2, its plan names h3s.

@@ -35,15 +35,15 @@ function extensionTarget(files, { built = false } = {}) {
 }
 
 /**
- * Run `omega test <args>` in `dir` to its end through runTestVerb, so a deadline
+ * Run `omega test <args>` in `dir` to its end through runTestVerb, so a timeout
  * ends the verb and every Chrome it started, on verbEnv's env without colour.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
- * @param {{env?: object, deadline: number}} options - Vars over verbEnv's, and the run's deadline
+ * @param {{env?: object, timeout: number}} options - Vars over verbEnv's, and the run's timeout
  * @returns {Promise<{status: number|null, pid: number, output: string, timedOut: boolean}>}
  */
-function runVerb(dir, args, { env = {}, deadline }) {
-  return runTestVerb(CLI_RUN, dir, args, { env: verbEnv({ NO_COLOR: '1', ...env }), deadline });
+function runVerb(dir, args, { env = {}, timeout }) {
+  return runTestVerb(CLI_RUN, dir, args, { env: verbEnv({ NO_COLOR: '1', ...env }), timeout });
 }
 
 module.exports = { extensionTarget, runVerb, PACKAGE_ROOT, CLI_RUN };

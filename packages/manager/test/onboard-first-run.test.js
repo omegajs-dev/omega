@@ -32,7 +32,7 @@ const since = (mark, kind) => calls.slice(mark).filter((call) => call.kind === k
 
 describe('onboard-first-run', () => {
   // ─── The brand id ────────────────────────────────────────────────────────────
-  test('#1023 case 5: a first run in a folder named acme-omega, with no flags and no terminal, makes the brand acme', async (t) => {
+  test('a first run in a folder named acme-omega, with no flags and no terminal, makes the brand acme', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
 
     const { report } = await quietly(t, () => runOnboard(root, { dev: false }));
@@ -41,7 +41,7 @@ describe('onboard-first-run', () => {
     assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
-  test('#1023 case 6: an origin of someone/acme-omega makes the brand acme', async (t) => {
+  test('an origin of someone/acme-omega makes the brand acme', async (t) => {
     const root = stageTemplate(withOrigin(folder('my-clone'), 'https://github.com/someone/acme-omega.git'));
 
     const { report } = await quietly(t, () => runOnboard(root, { dev: false }));
@@ -50,7 +50,7 @@ describe('onboard-first-run', () => {
     assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
-  test('#1023 case 7: an origin repo named my-site with the id acme prints the mismatch line and carries on', async (t) => {
+  test('an origin repo named my-site with the id acme prints the mismatch line and carries on', async (t) => {
     const root = stageTemplate(withOrigin(folder('my-site'), 'https://github.com/someone/my-site.git'));
 
     const { report, output } = await quietly(t, () => runOnboard(root, { id: 'acme', dev: false }));
@@ -61,7 +61,7 @@ describe('onboard-first-run', () => {
   });
 
   // ─── The handover ────────────────────────────────────────────────────────────
-  test('#1023 case 8: a first run writes the project, then installs, then starts the dev stack', async (t) => {
+  test('a first run writes the project, then installs, then starts the dev stack', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
@@ -82,7 +82,7 @@ describe('onboard-first-run', () => {
     assert.strictEqual(report.devExitCode, 0);
   });
 
-  test('#1023 case 8: --no-dev stops before the dev stack', async (t) => {
+  test('--no-dev stops before the dev stack', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
@@ -94,7 +94,7 @@ describe('onboard-first-run', () => {
     assert.notStrictEqual(typeof report.devExitCode, 'number');
   });
 
-  test('#1023 case 8: a first run with zero targets starts no dev stack and prints the command that adds one', async (t) => {
+  test('a first run with zero targets starts no dev stack and prints the command that adds one', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
@@ -105,7 +105,7 @@ describe('onboard-first-run', () => {
     assert.ok(output.includes('npx omega onboard --targets=web'), `the command that adds a target: ${output}`);
   });
 
-  test('#1023 case 9: a folder with no marker prints the next steps and offers manage, as today', async (t) => {
+  test('a folder with no marker prints the next steps and offers manage', async (t) => {
     const root = folder('plain-brand');
     const mark = calls.length;
     const tty = openTtyPrompt();
@@ -142,7 +142,7 @@ describe('onboard-first-run', () => {
   });
 
   // ─── Help ────────────────────────────────────────────────────────────────────
-  test('#1023 case 12: the "New here?" block in omega help shows the template path', async (t) => {
+  test('the "New here?" block in omega help shows the template path', async (t) => {
     const lines = captureConsole(t, CONSOLE_METHODS);
     await new Main({}).process({ _: ['help'] });
 

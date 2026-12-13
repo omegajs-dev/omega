@@ -52,7 +52,7 @@ function pathWithoutMachineTools() {
 }
 
 describe('status-command', () => {
-  test('#1031 case 8: --json prints one JSON object with the report\'s fields, and nothing else on stdout', () => {
+  test('--json prints one JSON object with the report\'s fields, and nothing else on stdout', () => {
     const out = status(stageTemplate(folder('acme-omega')), ['--json']);
 
     let report;
@@ -66,7 +66,7 @@ describe('status-command', () => {
     assert.strictEqual(JSON.parse(empty.stdout).state, 'empty', `${empty.stdout}\n${empty.stderr}`);
   });
 
-  test('#1031 status: the plain report names the state and ends on the one next command', () => {
+  test('status: the plain report names the state and ends on the one next command', () => {
     const out = status(stageTemplate(folder('acme-omega')));
 
     assert.strictEqual(out.status, 0, describeRun(out));
@@ -75,7 +75,7 @@ describe('status-command', () => {
     assert.match(last, /npm start/, `the last line is the next command: ${out.stdout}`);
   });
 
-  test('#1031 status: a finished brand with missing keys names npm run manage once for going live, prints the operator-only keys as optional, and ends on npm start', async (t) => {
+  test('status: a finished brand with missing keys names npm run manage once for going live, prints the operator-only keys as optional, and ends on npm start', async (t) => {
     const root = await websiteBrand(t);
 
     const out = status(root);
@@ -96,7 +96,7 @@ describe('status-command', () => {
     assert.deepStrictEqual(OPERATOR_ONLY_KEYS.filter((key) => !optional.includes(key)), []);
   });
 
-  test('#1031 status: a brand missing only optional keys prints no going-live header, only the optional line', async (t) => {
+  test('status: a brand missing only optional keys prints no going-live header, only the optional line', async (t) => {
     const root = await websiteBrand(t);
     const owed = JSON.parse(status(root, ['--json']).stdout).missing.env.filter((entry) => !entry.optional);
     assert.notStrictEqual(owed.length, 0, 'the fixture starts owing a going-live key');
@@ -113,7 +113,7 @@ describe('status-command', () => {
     assert.match(optionalLine, /SLAPFORM_SERVICE_ACCOUNT/);
   });
 
-  test('#1032 case 9: on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async (t) => {
+  test('on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async (t) => {
     const root = folder('acme');
     const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web,backend' };
     // The onboarding itself finds every tool present, so it never probes this machine's own

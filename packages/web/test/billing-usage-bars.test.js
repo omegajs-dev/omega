@@ -23,7 +23,7 @@ const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'a
 
 // The FEATURES CATALOG: `saves` is counted and paced (the default), `exports`
 // is counted but opted out of pacing, `support` is a perk.
-// A catalog `icon` carries the FULL Font Awesome class string (#929), so a
+// A catalog `icon` carries the FULL Font Awesome class string, so a
 // brand can name any family its set carries: `saves` proves a brand mark.
 const FEATURE_CATALOG = {
   saves: { name: 'Saves', icon: 'fa-brands fa-figma', definition: 'Notes you can save each month.', usage: {} },
@@ -161,7 +161,7 @@ describe('billing-usage-bars', () => {
     const html = await renderUsage(paidAccount(PERSONA_STATES['untouched']));
 
     assert.strictEqual(cards(html).length, 2, `saves and exports, never the perk: ${html}`);
-    assert.ok(cardFor(html, 'Saves').html.includes('class="fa-brands fa-figma'), 'the catalog icon, emitted exactly as authored (#929)');
+    assert.ok(cardFor(html, 'Saves').html.includes('class="fa-brands fa-figma'), 'the catalog icon, emitted exactly as authored');
     assert.ok(!html.includes('fa-solid fa-fa-'), 'and never re-wrapped by the card');
     assert.ok(!html.includes('Priority support'), 'a perk draws no card');
 
@@ -171,7 +171,7 @@ describe('billing-usage-bars', () => {
     assert.ok(containerClasses.includes('omega-usage-grid'), `the layout's usage container: ${container && container[0]}`);
   });
 
-  test('#833 case 1: half spent on a paced feature: the month headline, a 50% warn fill, a day row', async () => {
+  test('half spent on a paced feature: the month headline, a 50% warn fill, a day row', async () => {
     const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['half spent'])), 'Saves');
 
     assert.ok(saves.text.includes('1,550 of 3,100'), `the month figure is the headline: ${saves.html}`);
@@ -182,7 +182,7 @@ describe('billing-usage-bars', () => {
     assert.ok(saves.text.includes(dayResetText()), `with the day's reset: ${saves.html}`);
   });
 
-  test('#833 case 2: a feature that opted out of pacing has no day row and no day reset', async () => {
+  test('a feature that opted out of pacing has no day row and no day reset', async () => {
     const exports_ = cardFor(await renderUsage(paidAccount({ exports: { monthly: 10, daily: 10 } })), 'Exports');
 
     assert.ok(exports_.text.includes('10 of 50'), `the month headline: ${exports_.html}`);
@@ -190,7 +190,7 @@ describe('billing-usage-bars', () => {
     assert.ok(!exports_.text.includes('Day resets'), 'and no day reset');
   });
 
-  test("#833 case 3: day cap hit: nothing left today, and when the day resets in the viewer's time", async () => {
+  test("day cap hit: nothing left today, and when the day resets in the viewer's time", async () => {
     const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['day cap hit'])), 'Saves');
 
     // 3,100 a month over a 28-31 day month is 100..111 a day
@@ -201,7 +201,7 @@ describe('billing-usage-bars', () => {
     assert.ok(saves.text.includes('775 of 3,100'), 'the month still has room');
   });
 
-  test('#833 case 4: month cap hit: a full danger fill and the month reset date', async () => {
+  test('month cap hit: a full danger fill and the month reset date', async () => {
     const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['month cap hit'])), 'Saves');
 
     assert.ok(saves.text.includes('3,100 of 3,100'), `the headline: ${saves.html}`);
@@ -210,7 +210,7 @@ describe('billing-usage-bars', () => {
     assert.ok(saves.text.includes(monthResetText()), `expected "${monthResetText()}": ${saves.html}`);
   });
 
-  test('#833 case 5: override credits are IN the headline limit and named in a chip', async () => {
+  test('override credits are IN the headline limit and named in a chip', async () => {
     const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['override credits'])), 'Saves');
 
     assert.ok(saves.text.includes('3,100 of 6,200'), `the override is the limit that counts: ${saves.html}`);
@@ -237,7 +237,7 @@ describe('billing-usage-bars', () => {
     assert.ok(!equal.text.includes('credits'), 'an override equal to the plan grants nothing either');
   });
 
-  test('#833 case 6: unlimited says so, with no fill and no reset rows', async () => {
+  test('unlimited says so, with no fill and no reset rows', async () => {
     const html = await renderUsage(paidAccount({ saves: { monthly: 90000, daily: 10 } }), {
       currency: 'USD',
       products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 }, features: { saves: -1 } }],
@@ -251,7 +251,7 @@ describe('billing-usage-bars', () => {
     assert.ok(!html.includes('NaN') && !html.includes('Infinity'), 'and no arithmetic leaks');
   });
 
-  test('#833 case 7: a plan that meters nothing says so', async () => {
+  test('a plan that meters nothing says so', async () => {
     const html = await renderUsage(new User({
       subscription: { product: { id: 'basic' }, status: 'active' },
       usage: {},
@@ -260,7 +260,7 @@ describe('billing-usage-bars', () => {
     assert.ok(html.includes('Usage tracking not available for this plan.'), html);
   });
 
-  test('#833 case 9: every persona state renders from theme tokens: no Bootstrap progress, no color class, no inline color', async () => {
+  test('every persona state renders from theme tokens: no Bootstrap progress, no color class, no inline color', async () => {
     const FORBIDDEN = ['bg-success', 'bg-warning', 'bg-danger', 'progress', 'progress-bar'];
 
     for (const [state, usage] of Object.entries(PERSONA_STATES)) {
@@ -277,7 +277,7 @@ describe('billing-usage-bars', () => {
     }
   });
 
-  test('#945: the cards read the plan off the User: a cancelled paid plan draws the basic limits', async () => {
+  test('the cards read the plan off the User: a cancelled paid plan draws the basic limits', async () => {
     const html = await renderUsage(new User({
       subscription: { product: { id: 'premium' }, status: 'cancelled' },
       usage: { saves: { monthly: 40, daily: 5 } },

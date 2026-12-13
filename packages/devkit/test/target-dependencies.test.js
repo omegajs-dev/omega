@@ -1,7 +1,7 @@
 /**
  * Unit tests for src/target-dependencies.js — the shared peer-dependency and
  * framework-freshness checks every framework's ensure-target / deploy-precheck
- * rides ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * rides.
  *
  * The installer is injected, so nothing here touches npm or the network.
  */

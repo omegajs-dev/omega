@@ -56,9 +56,9 @@ const NASTY = `// Fixture Brand — hand-edited, every comment is load-bearing f
 }
 `;
 
-// ─── Remove (#612) ───
+// ─── Remove ───
 
-// A converted brand config still carrying the two retired page maps (#610),
+// A converted brand config still carrying the two retired page maps,
 // each documented by the converter's own comment.
 const CONVERTED = `// Fixture Brand — converted from UJM, comments carried across
 {
@@ -234,7 +234,7 @@ describe('edit', () => {
 `);
   });
 
-  // ─── Inserted comments (the manage-run heal, #478) ───
+  // ─── Inserted comments (the manage-run heal) ───
   test('an inserted block is documented by dot-path: the property AND the keys inside it', () => {
     const source = `{
   brand: { id: 'a' },
@@ -335,7 +335,7 @@ describe('edit', () => {
     assert.throws(() => applyConfigEdits(source, { 'marketing.campaigns.providers.sendgrid.listId': 'x' }), { message: /'marketing' is not an object/ });
     assert.throws(() => applyConfigEdits(source, { 'payment.products[3].id': 'x' }), { message: /index 3 is out of range/ });
     assert.throws(() => applyConfigEdits(source, { 'payment.products.first.id': 'x' }), { message: /expected a \[0\] position or \[key=value\] matcher/ });
-    // The old dotted spelling of a position is a plain key now, never an index
+    // A dotted number is a plain key, never an index
     assert.throws(() => applyConfigEdits(source, { 'payment.products.1.id': 'x' }), { message: /expected a \[0\] position or \[key=value\] matcher, got '1'/ });
   });
 
@@ -386,7 +386,7 @@ describe('edit', () => {
     assert.throws(() => writeConfigValues(empty, { 'brand.id': 'x' }), { message: /No omega\.json5 found/ });
   });
 
-  // ─── The real thing: a scaffold-shaped config takes the full cp59 write set ───
+  // ─── The real thing: a scaffold-shaped config takes the full manage-run write set ───
   test('scaffold-shaped omega.json5 absorbs the manage-run writeback set with every comment intact', () => {
     const scaffold = `// Acme — brand-level omega.json5: the shared config layer every target
 // under targets/ inherits. Local files override any key per-surface; key presence

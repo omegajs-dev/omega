@@ -15,6 +15,7 @@ const path = require('path');
 const { createRequire } = require('module');
 
 const Logger = require('./logger.js');
+const { shownFile } = require('./typed-path.js');
 const { frameworkDependencyNames, frameworkDepsPattern } = require('./framework-deps.js');
 const { stripDevBlocksPlugin } = require('./strip-dev-blocks-plugin.js');
 const { BROWSER_TARGET } = require('./browser-floor.js');
@@ -113,7 +114,7 @@ function timingPlugin(destination, entryCount, watching) {
         const seconds = ((Date.now() - started) / 1000).toFixed(2);
         const label = `${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}`;
         const failed = result.errors.length ? ` — ${result.errors.length} error(s)` : '';
-        logger.log(`${label} → ${path.relative(process.cwd(), destination) || destination} in ${seconds}s${failed}`);
+        logger.log(`${label} → ${shownFile(destination) || destination} in ${seconds}s${failed}`);
 
         // esbuild's own printer is OFF (see the `logLevel` note below), so this
         // is where its findings reach a human. Warnings always: they are the

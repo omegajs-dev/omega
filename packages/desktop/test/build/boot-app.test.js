@@ -11,21 +11,21 @@ const { prepareBootApp, bootFacts } = require('../../dist/test/runners/boot-app.
 const PACKAGE_TEMP = path.resolve(__dirname, '..', '..', '.temp');
 
 describe('the boot app prepare', () => {
-  test('a stage that throws removes the fixture links the prepare made', () => {
+  test('a stage that throws removes the fixture links the prepare made', async () => {
     // A file where the staged app's folder goes: the stage throws once the links exist.
     const root = writeTree({ 'package.json': '{}', '.omega': 'not a folder' }, 'omega-desktop-boot-app-');
 
-    assert.throws(() => prepareBootApp(root), /ENOTDIR|EEXIST/);
+    await assert.rejects(() => prepareBootApp(root), /ENOTDIR|EEXIST/);
     assert.strictEqual(fs.existsSync(path.join(root, 'node_modules')), false, 'the links and the folders made for them are gone');
   });
 
-  test('a boot prepare of a project inside the package plants no link', () => {
+  test('a boot prepare of a project inside the package plants no link', async () => {
     fs.mkdirSync(PACKAGE_TEMP, { recursive: true });
     const root = fs.mkdtempSync(path.join(PACKAGE_TEMP, 'boot-app-'));
     fs.writeFileSync(path.join(root, 'package.json'), '{}');
     try {
       // No build: the links are made before it, and a missing bundle is only the facts' error.
-      const run = withEnv({ OMEGA_TEST_SKIP_BUILD: '1' }, () => bootFacts(root));
+      const run = await withEnv({ OMEGA_TEST_SKIP_BUILD: '1' }, () => bootFacts(root));
       const planted = fs.existsSync(path.join(root, 'node_modules'));
       run.done();
       assert.strictEqual(planted, false, 'a link back to the package is a cycle a recursive walk loops on');

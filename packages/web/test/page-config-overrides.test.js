@@ -1,17 +1,12 @@
 /**
- * The three namespaces (#607): a page overrides omega.json5 under a `config:`
+ * The three namespaces: a page overrides omega.json5 under a `config:`
  * parent, `meta` is page machinery that never appears in the config file, and
  * the `site` global keeps build facts only.
  *
- * Before this, a page restating a config section bare merged into the same
- * flat `resolved` tree the config seeded — `theme:` in frontmatter silently
- * overrode `theme` in omega.json5, and nothing else did, so the two namespaces
- * drifted with no signal either way.
- *
- * The membership rule runs BOTH ways (Ian's 2026-08-26 addendum): in the
- * config file means under `config:`, and not in the config file means not
- * allowed under `config:`. A typo there — `config: { them: … }` — would
- * otherwise merge a key nothing reads and change nothing, silently.
+ * The membership rule runs BOTH ways: in the config file means under `config:`, never
+ * restated bare, and not in the config file means not allowed under `config:`. A
+ * typo there (`config: { them: … }`) would otherwise merge a key nothing reads and
+ * change nothing, silently.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -201,7 +196,7 @@ describe('page-config-overrides', () => {
     assert.match(html, new RegExp(`id="brand">${bareData.brand.name}<`), 'the whole config is under it, not a filtered subset');
   });
 
-  test('the `site` global carries BUILD FACTS only: every config section moved to resolved.config', () => {
+  test('the `site` global carries BUILD FACTS only: every config section is on resolved.config', () => {
     const globals = {};
     const noop = () => {};
     const stub = {
@@ -229,6 +224,6 @@ describe('page-config-overrides', () => {
 
     const strays = Object.keys(globals.site).filter((key) => !SITE_FACT_KEYS.includes(key));
     assert.deepStrictEqual(strays, [], `site.${strays.join(', site.')} is config, not a build fact: it belongs in resolved.config `
-      + '(a collection this brand declares is a legitimate site key too, #593; the bare fixture declares none)');
+      + '(a collection this brand declares is a legitimate site key too; the bare fixture declares none)');
   });
 });

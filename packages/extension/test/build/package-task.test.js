@@ -62,7 +62,7 @@ function runPackage(task) {
 describe('package task: the one build.js ships, no build.json sidecar, manifest version guard, icon prune', () => {
   const step = steps();
 
-  test('the packaged artifact carries the ONE build.js, and no build.json (#743)', step(async () => {
+  test('the packaged artifact carries the ONE build.js, and no build.json', step(async () => {
     // The snapshot is one file at the artifact's root, written by the bundle
     // task and copied here with the rest of dist: the page template loads it
     // with a script tag and background.js with importScripts. No sidecar
@@ -120,7 +120,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('the manifest\'s dev origin is the RESOLVED website origin, never a baked literal (#262)', step(async () => {
+  test('the manifest\'s dev origin is the RESOLVED website origin, never a baked literal', step(async () => {
     // Same staging as the dev.ports test: a brand with a live website app
     // that published a bumped, https origin beside its port.
     const brand = mkTmp('extension-dev-origin-brand-');
@@ -276,7 +276,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('externally_connectable: an explicitly EMPTY consumer array ships NO origins (#260)', step(async () => {
+  test('externally_connectable: an explicitly EMPTY consumer array ships NO origins', step(async () => {
     const tmp = stageProject({
       files: { 'dist/manifest.json': MANIFEST(`externally_connectable: { matches: [] }`) },
     });
@@ -293,7 +293,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('externally_connectable: a consumer array REPLACES the default, absent keeps it (#260)', step(async () => {
+  test('externally_connectable: a consumer array REPLACES the default, absent keeps it', step(async () => {
     const declared = stageProject({
       files: { 'dist/manifest.json': MANIFEST(`externally_connectable: { matches: ['https://example.com/*'] }`) },
     });
@@ -322,7 +322,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('background.scripts: a declared consumer array REPLACES the framework bundle entry (#260)', step(async () => {
+  test('background.scripts: a declared consumer array REPLACES the framework bundle entry', step(async () => {
     const declared = stageProject({
       files: {
         'dist/manifest.json': MANIFEST(`
@@ -363,7 +363,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('gecko.data_collection_permissions.required: a declared consumer array REPLACES the default (#260)', step(async () => {
+  test('gecko.data_collection_permissions.required: a declared consumer array REPLACES the default', step(async () => {
     const tmp = stageProject({
       files: {
         'dist/manifest.json': MANIFEST(`
@@ -396,7 +396,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('the release upload uploads the zips the package task actually writes (#265)', step(async () => {
+  test('the release upload uploads the zips the package task actually writes', step(async () => {
     // The upload lives in the publish task, so both halves are driven for real:
     // the package task writes the zips, the publish task uploads them, and a
     // drift in either one's path is a failed copy rather than a green build.
@@ -410,7 +410,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     });
 
     try {
-      // No YAML names a zip path any more: the workflow calls the task.
+      // No YAML names a zip path: the workflow calls the task.
       const workflow = fs.readFileSync(path.join(SRC, 'defaults', '.github', 'workflows', 'publish.yml'), 'utf8');
       assert.doesNotMatch(workflow, /packaged\/[^\s"']*\.zip/);
 
@@ -454,7 +454,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('firefox: side_panel maps to sidebar_action, every chrome-only permission is dropped, chrome keeps them (#264, #957)', step(async () => {
+  test('firefox: side_panel maps to sidebar_action, every chrome-only permission is dropped, chrome keeps them', step(async () => {
     const tmp = stageProject({
       files: {
         'dist/manifest.json': MANIFEST(`
@@ -491,7 +491,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('firefox: a missing browser_specific_settings.gecko.id FAILS the compile (#264)', step(async () => {
+  test('firefox: a missing browser_specific_settings.gecko.id FAILS the compile', step(async () => {
     const tmp = stageProject({
       files: { 'dist/manifest.json': MANIFEST(`description: 'no gecko id anywhere'`) },
     });
@@ -513,7 +513,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('firefox: a missing gecko id DERIVES from the brand config: url host first, brand id fallback (#264)', step(async () => {
+  test('firefox: a missing gecko id DERIVES from the brand config: url host first, brand id fallback', step(async () => {
     // A fresh scaffold declares no gecko id but always has brand facts:
     // its first build must produce a working firefox artifact, not a throw.
     const withUrl = stageProject({
@@ -545,7 +545,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('deriveFirefoxId: the url host first, the brand id next, then nothing (#893)', step(() => {
+  test('deriveFirefoxId: the url host first, the brand id next, then nothing', step(() => {
     // The derivation has ONE home (lib/listings.js), because two readers ask
     // it the same question: the package task, for the gecko id it writes
     // into the manifest, and the local scaffold, which pins that same value
@@ -557,7 +557,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     assert.strictEqual(deriveFirefoxId({}), '');
   }));
 
-  test('firefox: the CONFIG listing id is the gecko id, and a contradicting manifest fails (#893)', step(async () => {
+  test('firefox: the CONFIG listing id is the gecko id, and a contradicting manifest fails', step(async () => {
     // One home for the AMO add-on id: a brand declares it in config and the
     // manifest is written from it, so a publish and a package can never
     // address two different add-ons.
@@ -592,7 +592,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('store description assets ship RENDERED brand tokens: English and translated (#289)', step(async () => {
+  test('store description assets ship RENDERED brand tokens: English and translated', step(async () => {
     // The scaffolded config/description.md is written with `{{ brand.name }}`
     // tokens; copied verbatim they reach the live store listing unrendered.
     const source = `{{ brand.name }} makes browsing better.\nGet it at {{ brand.url }}.`;
@@ -624,7 +624,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('homepage_url is baked from brand.url on every target, declared wins, absent ships nothing (#576)', step(async () => {
+  test('homepage_url is baked from brand.url on every target, declared wins, absent ships nothing', step(async () => {
     const derived = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com/extension' } }`,
       files: { 'dist/manifest.json': MANIFEST(`description: 'no homepage_url declared'`) },
@@ -669,7 +669,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('config tokens in the manifest resolve before writing, an unresolved one fails the compile (#958)', step(async () => {
+  test('config tokens in the manifest resolve before writing, an unresolved one fails the compile', step(async () => {
     const config = `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com' } }`;
     const SCRIPT = (match) => MANIFEST(`content_scripts: [{ matches: ['${match}'], js: ['content.js'] }]`);
     const resolved = stageProject({ config, files: { 'dist/manifest.json': SCRIPT('{{ brand.url }}/*') } });
@@ -696,7 +696,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('every manifest match pattern is checked, an illegal one fails the compile naming it (#957)', step(async () => {
+  test('every manifest match pattern is checked, an illegal one fails the compile naming it', step(async () => {
     const config = `{ brand: { id: 'staged', name: 'Staged' } }`;
     const LEGAL = ['*://*.example.com/*', 'https://example.com/*', 'http://localhost:*/*', 'file:///*', '<all_urls>'];
     const ILLEGAL = ['htp://example.com/*', 'https://example.com'];
@@ -750,7 +750,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     assert.deepStrictEqual(illegalMatchPatterns({}), []);
   }));
 
-  test('externally_connectable: a build-mode default is the BRAND origin, no dev origin (#583)', step(async () => {
+  test('externally_connectable: a build-mode default is the BRAND origin, no dev origin', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com' } }`,
       files: { 'dist/manifest.json': MANIFEST(`description: 'no externally_connectable anywhere'`) },
@@ -770,7 +770,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('externally_connectable: a dev default carries the brand origin AND the dev origin (#583)', step(async () => {
+  test('externally_connectable: a dev default carries the brand origin AND the dev origin', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com/' } }`,
       files: { 'dist/manifest.json': MANIFEST(`description: 'no externally_connectable anywhere'`) },
@@ -793,7 +793,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('externally_connectable: a DECLARED consumer value still wins in build mode (#583, #260)', step(async () => {
+  test('externally_connectable: a DECLARED consumer value still wins in build mode', step(async () => {
     const declared = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com' } }`,
       files: { 'dist/manifest.json': MANIFEST(`externally_connectable: { matches: ['https://partner.example.com/*'] }`) },
@@ -824,7 +824,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('build hooks run from the NESTED hooks/build/pre.js setup migrates to (#571)', step(async () => {
+  test('build hooks run from the NESTED hooks/build/pre.js setup migrates to', step(async () => {
     const tmp = stageHookProject({ 'hooks/build/pre.js': HOOK('nested') });
     try {
       await inProject(tmp, async (task) => {
@@ -837,7 +837,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('a build hook receives the ONE OMEGA ctx shape: { build, projectRoot, mode } (#591)', step(async () => {
+  test('a build hook receives the ONE OMEGA ctx shape: { build, projectRoot, mode }', step(async () => {
     const tmp = stageHookProject({ 'hooks/build/pre.js': HOOK('nested') });
     try {
       await inProject(tmp, async (task) => {
@@ -854,7 +854,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('a build hook run under OMEGA_BUILD_MODE gets mode: production (#591)', step(async () => {
+  test('a build hook run under OMEGA_BUILD_MODE gets mode: production', step(async () => {
     const tmp = stageHookProject({ 'hooks/build/pre.js': HOOK('nested') });
     try {
       await withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true' }, () => inProject(tmp, async (task) => {
@@ -870,7 +870,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
     }
   }));
 
-  test('a project with no hook at all logs the miss through the framework logger, never a bare console.warn (#571)', step(async (t) => {
+  test('a project with no hook at all logs the miss through the framework logger, never a bare console.warn', step(async (t) => {
     const tmp = stageHookProject({});
     const warned = captureConsole(t, ['warn']);
     try {

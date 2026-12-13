@@ -1,12 +1,12 @@
 /**
- * Watch deadlines for the rebuild-watching suites: dev-watch, live-decisions,
+ * Watch timeouts for the rebuild-watching suites: dev-watch, live-decisions,
  * dev-server-restart and client-dist-watch poll a built artifact until the
- * watcher rebuilds it. The deadline that makes a solo run fail FAST is the one
+ * watcher rebuilds it. The timeout that makes a solo run fail FAST is the one
  * that flakes under load, so it is DERIVED from this machine's CONTENTION right
  * now, the 1-minute load average per CPU: a run beside other work waits
  * proportionally longer for the watcher. Contention, not a timed build: these
  * fixtures rebuild in the same time idle or loaded, so a timed build says nothing
- * of what makes the WATCHER late. The floor is the solo deadline and the load
+ * of what makes the WATCHER late. The floor is the solo timeout and the load
  * factor is capped, so a real hang still fails in bounded time.
  */
 const assert = require('node:assert/strict');
@@ -14,8 +14,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout } = require('node:timers/promises');
 
-// The solo floor. No derived deadline is ever shorter than this.
-const BASE_REBUILD_DEADLINE_MS = 30000;
+// The solo floor. No derived timeout is ever shorter than this.
+const BASE_REBUILD_TIMEOUT_MS = 30000;
 
 // The ceiling on the contention multiplier. A wedged machine must still reach
 // a verdict: 6 × 30s is the longest a hang may hide behind "it was busy".
@@ -40,31 +40,31 @@ function loadFactor(options) {
 }
 
 /**
- * The rebuild-watch deadline for this run.
+ * The rebuild-watch timeout for this run.
  * @param {object} [options]
  * @param {number} [options.load] - 1-minute load average (defaults to the real one)
  * @param {number} [options.cpus] - CPU count (defaults to the real one)
  * @returns {number} milliseconds
  */
-function rebuildDeadlineMs(options) {
+function rebuildTimeoutMs(options) {
   const { load, cpus } = options || {};
 
-  return Math.round(BASE_REBUILD_DEADLINE_MS * loadFactor({ load, cpus }));
+  return Math.round(BASE_REBUILD_TIMEOUT_MS * loadFactor({ load, cpus }));
 }
 
 /**
- * A watch case's own timeout: the deadline's ceiling (the floor at the capped
+ * A watch case's own timeout: the rebuild timeout's ceiling (the floor at the capped
  * load factor) three times over, so a case holding several sequential waits
  * ends on its waits' verdict, never a bare timeout.
  * @returns {number} milliseconds
  */
 function caseTimeoutMs() {
-  return BASE_REBUILD_DEADLINE_MS * MAX_LOAD_FACTOR * 3;
+  return BASE_REBUILD_TIMEOUT_MS * MAX_LOAD_FACTOR * 3;
 }
 
 /**
  * A record of the build events a suite saw, so a timeout can say whether the
- * watcher was working or asleep (#615). Wired to Eleventy's own
+ * watcher was working or asleep. Wired to Eleventy's own
  * `eleventy.before`/`eleventy.after`, or to whatever function IS the rebuild.
  * @returns {object} recorder
  */
@@ -98,60 +98,36 @@ function buildRecorder() {
 }
 
 /**
- * Poll `read()` until it matches `pattern`, to the derived deadline.
- *
- * On a timeout the message names the elapsed time, how the deadline was
- * derived, and the last rebuild event seen — so the next sighting says whether
- * this was a loaded machine or a watcher that stopped rebuilding, instead of
- * only "it did not match in 30s".
- *
- * `now`/`sleep` are injectable so the deadline's OWN suite can drive a virtual
- * clock: a test about load-sensitivity must not itself be load-sensitive.
- *
- * The optional `nudge` re-fires the SAME edit while the watcher shows no sign
- * of life (#688): a freshly created watch root's FSEvents stream can still be
- * initializing when the first edit lands, so the one save falls before the
- * stream's start and is never replayed — a human just saves again. Nudging
- * stops the moment a build starts after the wait began: a rebuild that woke
- * but served stale bytes still fails, which is the staleness regression (#49)
- * these suites exist to catch.
- *
- * @param {object} options
- * @param {function} options.read - reads the built artifact (a string)
- * @param {RegExp} options.pattern - what the rebuild must produce
- * @param {string} options.message - what this wait is proving
- * @param {object} [options.builds] - a buildRecorder()
- * @param {function} [options.nudge] - re-fires the edit (needs `builds`)
- * @param {number} [options.nudgeMs] - gap between re-fires
- * @param {number} [options.pollMs] - gap between reads
- * @param {number} [options.load] - 1-minute load average (defaults to the real one)
- * @param {number} [options.cpus] - CPU count (defaults to the real one)
- * @param {function} [options.now] - clock (defaults to Date.now)
- * @param {function} [options.sleep] - waiter (defaults to setTimeout)
+ * Poll `read()` until it matches `pattern`, to the derived timeout, whose
+ * message says whether the machine was loaded or the watcher stopped rebuilding.
+ * The optional `nudge` re-fires the SAME edit until a build starts: a fresh watch
+ * root's FSEvents stream can miss the first save and never replays it. A rebuild
+ * that woke but served stale bytes is never nudged, so it still fails.
+ * @param {object} options - each named at its line below
  * @returns {Promise<void>}
  */
 async function waitForRebuild(options) {
   const {
-    read,
-    pattern,
-    message,
-    builds = null,
-    nudge = null,
-    nudgeMs = 2000,
-    pollMs = POLL_MS,
-    load,
-    cpus,
-    now = Date.now,
+    read, // reads the built artifact (a string)
+    pattern, // what the rebuild must produce
+    message, // what this wait is proving
+    builds = null, // a buildRecorder()
+    nudge = null, // re-fires the edit (needs `builds`)
+    nudgeMs = 2000, // gap between re-fires
+    pollMs = POLL_MS, // gap between reads
+    load, // 1-minute load average, the real one when unset
+    cpus, // CPU count, the real one when unset
+    now = Date.now, // the clock and the waiter, so the timeout's OWN suite drives a virtual one
     sleep = setTimeout,
   } = options;
 
-  const deadlineMs = rebuildDeadlineMs({ load, cpus });
+  const timeoutMs = rebuildTimeoutMs({ load, cpus });
   const startedAt = now();
   const startedBuilds = builds ? builds.state.started : 0;
   let lastNudgeAt = startedAt;
   let rendered = read();
 
-  while (!pattern.test(rendered) && now() - startedAt < deadlineMs) {
+  while (!pattern.test(rendered) && now() - startedAt < timeoutMs) {
     await sleep(pollMs);
     if (nudge && builds && builds.state.started === startedBuilds && now() - lastNudgeAt >= nudgeMs) {
       nudge();
@@ -163,7 +139,7 @@ async function waitForRebuild(options) {
   if (pattern.test(rendered)) return;
 
   const factor = loadFactor({ load, cpus });
-  const derivation = `deadline ${deadlineMs}ms = ${BASE_REBUILD_DEADLINE_MS}ms floor × ${factor.toFixed(2)} load factor`;
+  const derivation = `timeout ${timeoutMs}ms = ${BASE_REBUILD_TIMEOUT_MS}ms floor × ${factor.toFixed(2)} load factor`;
 
   assert.match(
     rendered,
@@ -189,7 +165,7 @@ function unwatchedFiles(watcher, files) {
 }
 
 /**
- * Poll a chokidar watcher until it lists every file, to the derived deadline.
+ * Poll a chokidar watcher until it lists every file, to the derived timeout.
  *
  * chokidar emits `ready` before its directory walk ends whenever a watch root
  * is missing (Eleventy always registers some), so an edit made the moment
@@ -201,24 +177,24 @@ function unwatchedFiles(watcher, files) {
  */
 async function waitForWatched(options) {
   const { watcher, files } = options;
-  const deadlineMs = rebuildDeadlineMs();
+  const timeoutMs = rebuildTimeoutMs();
   const startedAt = Date.now();
   let pending = unwatchedFiles(watcher, files);
 
-  while (pending.length && Date.now() - startedAt < deadlineMs) {
+  while (pending.length && Date.now() - startedAt < timeoutMs) {
     await setTimeout(POLL_MS);
     pending = unwatchedFiles(watcher, files);
   }
 
-  assert.deepEqual(pending, [], `the watcher never armed these files in ${Date.now() - startedAt}ms (deadline ${deadlineMs}ms)`);
+  assert.deepEqual(pending, [], `the watcher never armed these files in ${Date.now() - startedAt}ms (timeout ${timeoutMs}ms)`);
 }
 
 module.exports = {
-  BASE_REBUILD_DEADLINE_MS,
+  BASE_REBUILD_TIMEOUT_MS,
   MAX_LOAD_FACTOR,
   POLL_MS,
   loadFactor,
-  rebuildDeadlineMs,
+  rebuildTimeoutMs,
   caseTimeoutMs,
   buildRecorder,
   waitForRebuild,

@@ -18,8 +18,9 @@ const jetpack = require('fs-jetpack');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const WatchCommand = require('../../dist/cli/commands/watch.js');
 const assert = require('node:assert/strict');
-const { describe, test, start, alive, mkTmp, withEnv, applyEnv, freePort, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, start, alive, mkTmp, withEnv, applyEnv, freePort, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { replaceEnv } = require('../../dist/vendor/devkit/test/replace-env.js');
+const { STOP_GRACE_MS } = require('../../dist/vendor/devkit/process-tree.js');
 
 const { isStoppableEmulatorProcess, listListeningPids, PORT_LOOKUP_TIMEOUT_MS } = EmulatorCommand;
 
@@ -71,6 +72,17 @@ function stopAll(pids) {
   for (const pid of pids) {
     try { process.kill(pid, 'SIGKILL'); } catch (e) { /* already gone */ }
   }
+}
+
+/** A PATH whose first `ps` fails for this one pid and is the machine's own for every other read. */
+function pathWithoutRow(pid) {
+  const dir = mkTmp('omega-stand-in-ps-');
+  jetpack.file(path.join(dir, 'ps'), {
+    content: `#!/bin/sh\ncase " $* " in *" -p ${pid} "*) echo 'ps is out of order' >&2; exit 1;; esac\nPATH="\${PATH#*:}"\nexec ps "$@"\n`,
+    mode: '755',
+  });
+
+  return `${dir}${path.delimiter}${process.env.PATH}`;
 }
 
 /** Kernel-assigned ports for every emulator name: free, so nothing bumps, and nowhere near the classic map. */
@@ -185,14 +197,16 @@ function realWatcherStandIn(t) {
  * something signals it. `$$` is the group leader the run spawned; `$!` is a
  * member only the GROUP signal reaches. Neither ever binds a port.
  * @param {string} groupPath - Where the stub records its two pids.
+ * @param {boolean} ready - Whether it reports ready; one that does not is a boot still going.
  * @returns {string} The script body.
  */
-function firebaseGroupThenIdles(groupPath) {
+function firebaseGroupThenIdles(groupPath, ready) {
   return [
     '#!/bin/sh',
+    '[ "$1" = "--version" ] && exit 0',
     "node -e 'setTimeout(() => {}, 30000)' &",
     `printf '%s %s\\n' "$$" "$!" > "${groupPath}"`,
-    'echo "All emulators ready!"',
+    ready ? 'echo "All emulators ready!"' : 'echo "Starting emulators"',
     'wait',
     '',
   ].join('\n');
@@ -201,12 +215,13 @@ function firebaseGroupThenIdles(groupPath) {
 /**
  * The run under test, as a REAL child process: a signal is only a signal when
  * it arrives at a process. The recorded-pid reap is proven by the cases above,
- * and here would look at ports outside the throwaway project, so it stands down.
+ * and here would look at ports outside the throwaway project, so it stands down
+ * to a step that takes `reapMs` and then adds a mark to the reap file.
  */
 const SIGNAL_DRIVER = `
 const fs = require('fs');
 const { spawn } = require('child_process');
-const [, , projectDir, commandPath, watchPath, statePath] = process.argv;
+const [, , projectDir, commandPath, watchPath, statePath, reapPath, reapMs, stageMs] = process.argv;
 
 const EmulatorCommand = require(commandPath);
 const WatchCommand = require(watchPath);
@@ -226,26 +241,40 @@ const command = new EmulatorCommand({
 });
 
 command.attachVerbLog = () => '';
-command.ensureStaged = () => {};
+command.ensureStaged = async () => {
+  console.log('Staging the target');
+  await new Promise((resolve) => setTimeout(resolve, Number(stageMs)));
+};
 command.startStageWatch = () => ({ close: () => {} });
-command.terminateRecordedEmulatorProcesses = async () => {};
+command.terminateRecordedEmulatorProcesses = async () => {
+  await new Promise((resolve) => setTimeout(resolve, Number(reapMs)));
+  fs.appendFileSync(reapPath, 'reaped ');
+  return [];
+};
 
 command.execute();
 `;
 
+// The line each step of a boot prints once the run is in it.
+const STEP_LINE = { staging: /Staging the target/, booting: /Starting emulators/, ready: /Emulator ready/ };
+
 /**
- * Boot the emulator command in its own process group and wait for it to report
- * ready. Answers the run plus every pid it is now responsible for.
+ * Boot the emulator command in its own process group and wait for it to be in
+ * `step`. Its firebase reports ready unless the step is `booting`.
+ * @param {object} t - The case's context.
+ * @param {{step?: 'staging'|'booting'|'ready', reapMs?: number, stageMs?: number}} [options] - The step, and how long the reap and the stage take.
+ * @returns {Promise<object>} The run, every pid it is responsible for when read, and how many reaps ran to their end.
  */
-async function bootedRun(t) {
+async function bootedRun(t, { step = 'ready', reapMs = 0, stageMs = 0 } = {}) {
   const dir = mkTmp('omega-signal-');
   const groupPath = path.join(dir, 'group.txt');
   const statePath = path.join(dir, 'watcher.txt');
+  const reapPath = path.join(dir, 'reap.txt');
 
   jetpack.write(path.join(dir, 'firebase.json'), JSON.stringify({ emulators: await freeEmulatorPorts() }, null, 2));
   jetpack.dir(path.join(dir, 'dist'));
   jetpack.write(path.join(dir, 'driver.js'), SIGNAL_DRIVER);
-  jetpack.file(path.join(dir, 'bin', 'firebase'), { content: firebaseGroupThenIdles(groupPath), mode: '755' });
+  jetpack.file(path.join(dir, 'bin', 'firebase'), { content: firebaseGroupThenIdles(groupPath, step !== 'booting'), mode: '755' });
 
   // Detached: the run leads its OWN process group, so the signal lands on that
   // ONE process, as `omega dev`'s stop and a closed terminal deliver it.
@@ -255,14 +284,17 @@ async function bootedRun(t) {
     require.resolve('../../dist/cli/commands/emulator.js'),
     require.resolve('../../dist/cli/commands/watch.js'),
     statePath,
+    reapPath,
+    String(reapMs),
+    String(stageMs),
   ], {
     env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}` },
     detached: true,
-    deadline: SPAWN_DEADLINE * 2,
+    timeout: SPAWN_TIMEOUT * 2,
   });
   const pids = () => {
     const [leader, member] = String(jetpack.read(groupPath) || '').trim().split(/\s+/).map(Number);
-    return { stub: [leader, member].filter(Number.isInteger), watcher: Number(jetpack.read(statePath)) };
+    return { stub: [leader, member].filter((pid) => pid > 0), watcher: Number(jetpack.read(statePath)) };
   };
   t.after(async () => {
     const { stub, watcher } = pids();
@@ -270,9 +302,12 @@ async function bootedRun(t) {
     await run.end('SIGKILL');
   });
 
-  await t.waitFor(() => assert.ok(/Emulator ready/.test(run.output()) && jetpack.exists(groupPath) && jetpack.exists(statePath), `the run must come up before it can be stopped: ${run.output()}`), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => {
+    assert.ok(STEP_LINE[step].test(run.output()) && pids().watcher > 0, `the run must reach its step before it can be stopped: ${run.output()}`);
+    assert.strictEqual(pids().stub.length, step === 'staging' ? 0 : 2, 'the stub emulator reported its group leader and a member');
+  }, { timeout: SPAWN_TIMEOUT });
 
-  return { run, ...pids() };
+  return { run, pids, reaps: () => String(jetpack.read(reapPath) || '').split(' ').filter(Boolean).length };
 }
 
 /**
@@ -280,18 +315,23 @@ async function bootedRun(t) {
  * Every process signalled here is one this case started.
  * @param {object} t - The case's context.
  * @param {string} signal - The stop signal under test.
+ * @param {{step?: string, reapMs?: number, stageMs?: number, copied?: boolean, pressed?: boolean}} [options] - bootedRun's options, whether a copy of the signal follows it, and whether it is sent again until the run ends.
+ * @returns {Promise<{status: number|null, reaps: number, booted: boolean}>} The run's exit code, how many reaps ran to their end, and whether its firebase ever started.
  */
-async function stopsEverything(t, signal) {
-  const { run, stub, watcher } = await bootedRun(t);
-
-  assert.strictEqual(stub.length, 2, 'the stub emulator reported its group leader and a member');
-  assert.strictEqual(Number.isInteger(watcher), true, 'the run started a background watcher');
+async function stopsEverything(t, signal, { copied = false, pressed = false, ...options } = {}) {
+  const { run, pids, reaps } = await bootedRun(t, options);
 
   process.kill(run.pid, signal);
+  if (copied) process.kill(run.pid, signal);
+  if (pressed) await askUntilEnded(run, signal);
 
-  await t.waitFor(() => assert.ok(exited(run.child), `the run must take its stop path on ${signal}: ${run.output()}`), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => assert.ok(exited(run.child), `the run must take its stop path on ${signal}: ${run.output()}`), { timeout: SPAWN_TIMEOUT });
+  // Read once the run has ended: a stop during the stage may come ahead of the spawn
+  const { stub, watcher } = pids();
   await t.waitFor(() => assert.deepStrictEqual(stub.filter((pid) => alive(pid)), [], `the emulator process group must be gone after ${signal}`), { timeout: GONE_WITHIN_MS });
   await t.waitFor(() => assert.strictEqual(alive(watcher), false, `no watcher may outlive the run on ${signal}`), { timeout: GONE_WITHIN_MS });
+
+  return { status: run.child.exitCode, reaps: reaps(), booted: stub.length > 0 };
 }
 
 // The stop path also sweeps the ports it was handed, and on a defaults run the
@@ -335,6 +375,23 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
 
     assert.strictEqual(alive(neighbour), true, "another brand's live jar must survive our recorded pid");
+  });
+
+  test('a-recorded-pid-that-cannot-be-read-is-said-and-never-signalled-and-the-rest-are-stopped', { skip: process.platform === 'win32' && 'no ps on Windows' }, async (t) => {
+    const unreadable = spawnDetached(FIRESTORE_JAR);
+    const pubsub = spawnDetached(PUBSUB_JAR);
+    t.after(() => stopAll([unreadable, pubsub]));
+    const { command, lines } = commandWithRecord([unreadable, pubsub]);
+
+    await withEnv({ PATH: pathWithoutRow(unreadable) }, async () => {
+      await command.terminateRecordedEmulatorProcesses({ firestore: await freePort() }, NO_SHARED_SWEEP);
+      // The port sweep meets the same pid again, recorded as this run's own.
+      await command.terminateOrphanedEmulatorProcesses({ firestore: 1 }, { ...NO_SHARED_SWEEP, isFree: async () => false, listPids: () => [unreadable] });
+    });
+
+    assert.strictEqual(alive(pubsub), false, 'the readable one is stopped');
+    assert.strictEqual(alive(unreadable), true, 'neither path signals a pid it could not read');
+    assert.strictEqual(lines.filter((line) => line.includes(`process ${unreadable} could not be read`)).length, 2, `each path says so: ${lines.join(' | ')}`);
   });
 
   test('a-port-still-held-by-somebody-else-is-reported-not-killed', async (t) => {
@@ -458,6 +515,7 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     command.terminateRecordedEmulatorProcesses = async (emulatorPorts, options) => {
       await sleep(LATE_MS);
       reaped.push({ emulatorPorts, options });
+      return [];
     };
 
     await command.execute();
@@ -474,7 +532,7 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     const watchers = realWatcherStandIn(t);
     const { command } = await bootableCommand(t, FIREBASE_DIES_BEFORE_READY);
     const reaped = [];
-    command.terminateRecordedEmulatorProcesses = async () => { reaped.push(true); };
+    command.terminateRecordedEmulatorProcesses = async () => { reaped.push(true); return []; };
 
     // The one stub the framework's rules name outright: a real exit here
     // takes the test runner with it mid-assertion.
@@ -513,7 +571,38 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
   });
 
   test('a-closed-terminal-takes-the-whole-stack-down', async (t) => {
-    // A closed terminal sends SIGHUP, which orphaned the same tree.
+    // A closed terminal sends SIGHUP, and nothing else would end the same tree.
     await stopsEverything(t, 'SIGHUP');
+  });
+
+  test('a-copy-of-the-signal-is-the-same-ask-and-the-teardown-reaches-its-reap-once', async (t) => {
+    // npm sends each signal on right behind the terminal's own.
+    const { status, reaps } = await stopsEverything(t, 'SIGINT', { copied: true, reapMs: LATE_MS });
+
+    assert.deepStrictEqual({ status, reaps }, { status: 0, reaps: 1 });
+  });
+
+  test('a-second-ask-ends-everything-at-once-whatever-the-teardown-waits-on', async (t) => {
+    const { status, reaps } = await stopsEverything(t, 'SIGINT', { pressed: true, reapMs: SPAWN_TIMEOUT * 4 });
+
+    assert.deepStrictEqual({ status, reaps }, { status: 130, reaps: 0 });
+  });
+
+  test('a-stop-while-the-stack-still-boots-waits-its-reap-out-past-the-step-grace', async (t) => {
+    const answer = await stopsEverything(t, 'SIGTERM', { step: 'booting', reapMs: STOP_GRACE_MS + 1000 });
+
+    assert.deepStrictEqual(answer, { status: 0, reaps: 1, booted: true });
+  });
+
+  test('a-stop-while-the-target-stages-takes-down-the-stack-that-comes-up-after-it', async (t) => {
+    const answer = await stopsEverything(t, 'SIGTERM', { step: 'staging', stageMs: STOP_GRACE_MS / 2 });
+
+    assert.deepStrictEqual(answer, { status: 0, reaps: 1, booted: true });
+  });
+
+  test('a-stop-over-a-stage-that-never-ends-still-ends-the-run', async (t) => {
+    const answer = await stopsEverything(t, 'SIGTERM', { step: 'staging', stageMs: SPAWN_TIMEOUT * 4 });
+
+    assert.deepStrictEqual(answer, { status: 0, reaps: 0, booted: false });
   });
 });

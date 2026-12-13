@@ -1,23 +1,14 @@
 /**
- * The account page's CONNECT button while the browser is leaving
- * ([#797](https://github.com/Omega-JS-Stack/omega/issues/797)).
+ * The account page's CONNECT button while the browser is leaving.
  *
- * `handleConnect()` used to set `location.href` and RETURN. FormManager reads a
- * resolved submit callback as success, so with the default `allowResubmit` it
- * flipped the form back to `ready`, re-enabled the controls, and the
- * `statechange` listener redrew the card with a clickable Connect. Navigation
- * is asynchronous, so the visitor saw Connect come back before the provider's
- * page appeared and clicked it a second time. The connect path never resolves
- * now: the form stays `submitting` until the page unloads.
+ * The connect path never resolves: the form stays `submitting` until the page unloads.
+ * FormManager reads a resolved submit callback as success and flips the form back to
+ * `ready`, and navigation is asynchronous, so a resolved one would put a clickable
+ * Connect back before the provider's page appears.
  *
- * The REAL FormManager runs here, because the bug lives in the interaction
- * between the page's submit handler and the state machine that calls it. Only
- * the client SINGLETON is stubbed, at the boundary the page imports it from
- * (the convention connections-return.test.js and connections-cards.test.js
- * set). Node has no DOM and web pulls in no jsdom, so the document is
- * hand-rolled to what FormManager and the section actually touch, with the
- * card ids and the form markup the base theme's connection-card include
- * renders.
+ * The REAL FormManager runs here, since what is pinned is the submit handler and the
+ * state machine together. Only the client SINGLETON is stubbed; the document is
+ * hand-rolled with the markup the base theme's connection-card include renders.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -233,7 +224,7 @@ async function bootConnections() {
 }
 
 describe('connections-connect-state', () => {
-  test('#797: the Connect button stays disabled while the browser is leaving for the provider', async () => {
+  test('the Connect button stays disabled while the browser is leaving for the provider', async () => {
     const { $form, $connect, location, submit } = await bootConnections();
 
     assert.strictEqual($form.getAttribute('data-form-state'), 'ready', 'the card starts with a clickable Connect');
@@ -246,7 +237,7 @@ describe('connections-connect-state', () => {
     assert.ok($connect.innerHTML.includes('Connecting...'), `and it still says what is happening: ${$connect.innerHTML}`);
   });
 
-  test('#797: the back button lands on a usable form', async () => {
+  test('the back button lands on a usable form', async () => {
     const { $form, $connect, submit, restore } = await bootConnections();
 
     await submit();

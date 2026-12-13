@@ -6,7 +6,7 @@
  * row: a fan-out verb runs `npm run <verb>` in every target and steps aside
  * loudly when the script is missing; only the framework's own script
  * (exactly `omega <verb>`) hears the brand's flags after `--`. A single-target
- * verb passes through to the framework's CLI with the argv as typed. And the
+ * verb passes through to the framework's CLI with the argv it is given. And the
  * ONE place deciding WHERE a target's scaffold comes from: the framework's
  * `./ensure-target` subpath, run in-process; a custom target steps aside.
  */

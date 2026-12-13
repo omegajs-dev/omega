@@ -1,5 +1,5 @@
 /**
- * Targets keyed by NAME (#886): a brand runs two web-typed targets by
+ * Targets keyed by NAME: a brand runs two web-typed targets by
  * declaring two names, and every manager surface addresses them by that one
  * word. What this holds:
  *   - discovery types both dirs from the brand's own `type`, no dir convention;
@@ -16,7 +16,7 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { loadBrand } = require('../src/lib/brand.js');

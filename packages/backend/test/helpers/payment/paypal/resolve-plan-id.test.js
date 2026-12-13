@@ -1,6 +1,5 @@
 /**
- * Test: PayPal resolvePlanId(), which TWIN a checkout subscribes to
- * ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)).
+ * Test: PayPal resolvePlanId(), which TWIN a checkout subscribes to.
  *
  * PayPal puts a trial on the PLAN, never on the subscribe call, so the manager's
  * payment walk mints two active plans per interval on a product that configures
@@ -53,7 +52,7 @@ describe('PayPal resolvePlanId(): the twin a checkout lands on', () => {
 
   test('a-skip-trial-checkout-takes-the-no-trial-twin', async () => {
     // The trial twin is first in the list and matches interval + amount, so
-    // this is exactly the pick the old matcher got wrong
+    // a match on those two alone would pick it
     assert.strictEqual(await resolveAgainst(BOTH_TWINS, false), 'P-NO-TRIAL', 'The plan with no free cycle to skip');
   });
 

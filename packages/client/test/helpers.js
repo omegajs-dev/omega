@@ -4,7 +4,7 @@ require('./setup.js');
 
 // Shared test config (Firebase + Sentry disabled for unit tests).
 //
-// `environment` is NOT optional (#817): it is the one input this runtime
+// `environment` is NOT optional: it is the one input this runtime
 // answers from in a browser, the build fact every OMEGA surface bakes into
 // OMEGA_BUILD_JSON, and a config without it throws by name rather than reading
 // as "not development". A unit-test config is a testing artifact, so it says so.
@@ -46,8 +46,8 @@ function disposeOmega() {
   }
 }
 
-// Stamp the #355 base path on <html>, the way the web build's HTML pass does,
-// and hand back the undo — every module that mounts under a prefix reads it
+// Stamp the base path on <html>, the way the web build's HTML pass does, and
+// hand back the undo: every module that mounts under a prefix reads it
 // from that one stamp, so every suite exercising one starts here.
 function setPathPrefix(prefix) {
   const dataset = document.documentElement.dataset;

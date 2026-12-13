@@ -1,9 +1,8 @@
 /**
- * providers.js — the one provider shape (#425). Key presence in a role's
- * `providers` block IS the pick, so this read replaces every flat
- * `provider: 'x'` string the config used to carry. The tri-state (absent =
- * unset, `false` = disabled, object = chosen) is the contract every
- * single-provider role gates on, which is why it is pinned here.
+ * providers.js — the one provider shape. Key presence in a role's
+ * `providers` block IS the pick, never a flat `provider: 'x'` string. The
+ * tri-state (absent = unset, `false` = disabled, object = chosen) is the
+ * contract every single-provider role gates on, which is why it is pinned here.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

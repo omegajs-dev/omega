@@ -1,9 +1,7 @@
 /**
  * launch-omega-extension tests. The upstream is only as portable as this
- * resolution, and since [#927](https://github.com/Omega-JS-Stack/omega/issues/927)
- * there is only one thing to resolve: the server file this package ships
- * beside the launcher. It used to be hunted down inside an installed
- * `@omega.js/manager`, which never publishes the tree it lived in.
+ * resolution, and there is only one thing to resolve: the server file this
+ * package ships beside the launcher.
  */
 
 const assert = require('node:assert/strict');
@@ -55,8 +53,8 @@ describe('launch-omega-extension', () => {
     assert.strictEqual(calls[0].command, '/usr/bin/node');
     assert.deepStrictEqual(calls[0].args, [SERVER]);
     assert.strictEqual(calls[0].options.stdio, 'inherit');
-    // No env override at all: a NODE_PATH used to carry this package's
-    // node_modules to a server that sat in someone else's tree.
+    // No env override at all: the server sits in this package's own tree, so no
+    // NODE_PATH has to carry the package's node_modules to it.
     assert.strictEqual(calls[0].options.env, undefined);
     assert.deepStrictEqual(exits, [0]);
   });

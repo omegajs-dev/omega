@@ -636,7 +636,7 @@ describe('the converter on in-app suites', () => {
     ]);
   });
 
-  test('setup and cleanup become the frame before and after, their context reads now omega', () => {
+  test('setup and cleanup become the frame before and after, their context reads omega', () => {
     const text = afterFirst[FILES.session];
     const frame = frameOf(text);
     assert.deepStrictEqual(frame.handed, ['after', 'before', 'omega', 'steps', 'test']);

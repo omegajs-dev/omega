@@ -12,7 +12,7 @@ const GITHUB = path.join(__dirname, '..', '..', 'dist', 'utils', 'github.js');
 describe('utils/github: the octokit factory, and only that', () => {
   const step = steps();
 
-  test('github utils exports the octokit surface, no discovery (#799) and no ensure (#883)', step(() => {
+  test('github utils exports the octokit surface, no discovery and no ensure', step(() => {
     const mod = require(GITHUB);
     assert.strictEqual(typeof mod.getOctokit, 'function');
     // The git-remote fallback is gone: in a brand monorepo it answered the

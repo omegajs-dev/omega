@@ -1,21 +1,13 @@
 /**
- * /payment/checkout — a one-time product's summary line prices what is
- * actually being bought ([#558](https://github.com/Omega-JS-Stack/omega/issues/558)).
+ * /payment/checkout: a one-time product's summary line prices what is actually
+ * being bought.
  *
- * The bug this pins: `buildBindingsState()` built `frequencyPaymentText` from
- * `product.prices[state.frequency]` — and `frequency` is the URL default
- * (`annually`) for every product, cadence or not. A one-time product has no
- * `annually` key, so the line under the product name read "$0.00 annually"
- * while SUBTOTAL and TOTAL DUE TODAY (which go through calculatePrices(), the
- * one place that knows the `once` key) correctly read $49.99. The buyer saw a
- * contradictory summary right before paying.
+ * `frequency` is the URL default (`annually`) for every product, and a one-time
+ * product has no `annually` price, so a line priced off it reads "$0.00
+ * annually" beside a correct total. `once` is not a cadence: nothing may say a
+ * cadence word about it.
  *
- * The sibling of #282 on the confirmation side: `once` is not a cadence, so
- * nothing may say a cadence word about it.
- *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL state module through
- * esbuild — the convention checkout-discount.test.js sets — with the client
+ * The harness drives the REAL state module through esbuild with the client
  * stubbed.
  */
 const assert = require('node:assert/strict');
@@ -56,7 +48,7 @@ async function bindingsFor(product, { frequency = 'annually' } = {}) {
 }
 
 describe('checkout-one-time-summary', () => {
-  test('#558: a one-time product\'s summary line reads the one-time price', async () => {
+  test('a one-time product\'s summary line reads the one-time price', async () => {
     const bound = await bindingsFor(ONE_TIME);
 
     assert.strictEqual(bound.checkout.product.isSubscription, false, 'a one-time buy is not a subscription');
@@ -65,7 +57,7 @@ describe('checkout-one-time-summary', () => {
     assert.strictEqual(bound.order.total, '$49.99', 'and with TOTAL DUE TODAY');
   });
 
-  test('#558: nothing a one-time summary renders says a cadence word or $0.00', async () => {
+  test('nothing a one-time summary renders says a cadence word or $0.00', async () => {
     // The whole pricing block is what the summary renders: no value in it may
     // claim a recurring charge that does not exist, or a zero the card will not
     // be charged. Both halves of it: the build-config prices and the money line
@@ -84,7 +76,7 @@ describe('checkout-one-time-summary', () => {
     assert.strictEqual(bound.order.showTerms, false, 'and no subscription terms sentence rides along');
   });
 
-  test('#558: a subscription keeps its cadence line exactly as it was', async () => {
+  test('a subscription has its cadence line, annual and monthly alike', async () => {
     const annual = await bindingsFor(SUBSCRIPTION, { frequency: 'annually' });
     assert.strictEqual(annual.checkout.pricing.frequencyPaymentText, '$100.00 annually', 'the annual cycle still names itself');
 
@@ -93,7 +85,7 @@ describe('checkout-one-time-summary', () => {
     assert.strictEqual(monthly.checkout.product.isSubscription, true, 'the cadence tiles still render for a plan');
   });
 
-  test('#637: a one-time buy never waits on trial eligibility: its money line paints at once', async () => {
+  test('a one-time buy never waits on trial eligibility: its money line paints at once', async () => {
     // A one-time product has no trial to be eligible for, so asking the server
     // buys nothing and costs the buyer a shimmering total and a "Checking your
     // plan" placeholder for as long as a cold backend takes to answer.

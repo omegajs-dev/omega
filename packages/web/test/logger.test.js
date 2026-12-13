@@ -3,7 +3,7 @@
  * line prints `[@omega.js/web:<module>] message` with NO timestamp (devtools
  * stamps runtime lines; only the build-time devkit logger prefixes
  * [HH:MM:SS]). Mirrors @omega.js/client's `createLogger` API on purpose, but
- * with web's own package segment ([#12]).
+ * with web's own package segment.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -28,7 +28,7 @@ function capture(method, fn) {
  * command constructs `new Logger('<verb>')` and the devkit derives the package
  * segment from the constructing file, so the line renders
  * `[HH:MM:SS] [@omega.js/web:<verb>]`. Naming the package (or `omega:`) in the
- * module argument doubles the tag ([#706]).
+ * module argument doubles the tag.
  */
 const fs = require('fs');
 const path = require('path');

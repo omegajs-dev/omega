@@ -1,23 +1,12 @@
 /**
- * marketing/hero contract pins — the REAL base section through the real
- * engine: the two CTA buttons obey ONE enabled contract (#438), ported stat
- * `cards` render warn-free (#435), the `form` demo type renders its field
- * cluster on the framework's own showcase frame (#437), `demo.placement: side`
- * sets the demo beside the copy (#475), the buttons take the legacy
- * `icon`/`class` args (#476), the `video` demo type renders in both
- * placements (#486), and a demo that IS the hero visual — a side demo of any
- * type (#496), a video demo in any placement (#486) — suppresses the frame.
+ * marketing/hero contract pins: the REAL base section through the real
+ * engine. A demo that IS the hero visual (a side demo of any type, a video demo
+ * in any placement) suppresses the product frame.
  *
- * The build-level pins read the SHOWCASE gallery's per-variant frame pages
- * (#463): the shipped `demo:` roster in the hero's own json5 is the authored
- * composition now, and each variant renders on its own /test/sections/…/frames/
- * page — the hero-demo-* default pages folded into it.
- *
- * Plus the three pre-ship pins on that demo work: a video is muted only when
- * its author (or autoplay) says so, the input lane's defaults stay off every
- * other demo type, and an authored `headline_accent` beats the default rotator.
+ * The build-level pins read the SHOWCASE gallery's per-variant frame pages: the
+ * `demo:` roster in the hero's own json5 is the authored composition, and each
+ * variant renders on its own /test/sections/…/frames/ page.
  */
-const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
@@ -34,7 +23,7 @@ const SITE = { site: { brand: { name: 'ACME' } } };
 /**
  * Fresh engine over the REAL base theme layer with a captured warn sink —
  * the shipped section.json5 IS the schema under test, so no fixture stands in.
- * Icons are native markup (#619) — the section emits `<i class="fa-solid
+ * Icons are native markup — the section emits `<i class="fa-solid
  * fa-<name>">` and the build's inlining pass fills it later, so the class is
  * what the assertions read.
  */
@@ -54,7 +43,7 @@ function makeEngine() {
   return { engine, warnings };
 }
 
-// ─── #476: button icon + class ───────────────────────────────────────────────
+// ─── Button icon + class ─────────────────────────────────────────────────────
 
 /** The one hero CTA anchor (open tag through close) carrying `text`. */
 function ctaFor(html, text) {
@@ -62,7 +51,7 @@ function ctaFor(html, text) {
   return anchors.find((anchor) => anchor.includes(text)) || null;
 }
 
-// ─── #486: the video demo type ───────────────────────────────────────────────
+// ─── The video demo type ─────────────────────────────────────────────────────
 
 /** The one `<video>` open tag (attributes included) in a render. */
 function videoTag(html) {
@@ -70,7 +59,7 @@ function videoTag(html) {
   return match ? match[0] : null;
 }
 
-// ─── #513: the breadcrumb trail ──────────────────────────────────────────────
+// ─── The breadcrumb trail ────────────────────────────────────────────────────
 
 /** The one breadcrumb nav (open tag through close) in a render. */
 function breadcrumbNav(html) {
@@ -80,7 +69,7 @@ function breadcrumbNav(html) {
 
 describe('sections-hero', () => {
   // ─── One enabled contract for both CTA buttons ───────────────────────────────
-  test('#438: primary_button.enabled false hides it; absent enabled keeps it visible', async () => {
+  test('primary_button.enabled false hides it; absent enabled keeps it visible', async () => {
     const { engine, warnings } = makeEngine();
     const hidden = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nprimary_button:\n  enabled: false\n  text: "Start writing free"\n{% endsection %}',
@@ -97,7 +86,7 @@ describe('sections-hero', () => {
   });
 
   // ─── Ported stat cards ───────────────────────────────────────────────────────
-  test('#435: hero cards render (count + content) and warn-free: ported stat cards survive', async () => {
+  test('hero cards render (count + content) and warn-free: ported stat cards survive', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ncards:\n'
@@ -119,7 +108,7 @@ describe('sections-hero', () => {
   });
 
   // ─── The form demo type ──────────────────────────────────────────────────────
-  test('#437: demo type "form" renders the field cluster on the shipped showcase frame', async () => {
+  test('demo type "form" renders the field cluster on the shipped showcase frame', async () => {
     const pages = await buildWith(miniData);
     const page = pages.get('/test/sections/marketing/hero/frames/form');
     assert.ok(page, 'the Form variant frame built');
@@ -138,7 +127,7 @@ describe('sections-hero', () => {
   });
 
   // ─── demo.placement ──────────────────────────────────────────────────────────
-  test('#475: demo.placement side sets the demo BESIDE the copy', async () => {
+  test('demo.placement side sets the demo BESIDE the copy', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  placement: side\n  options:\n'
@@ -164,7 +153,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, [], 'placement rides the declared demo object: no unknown-arg warning');
   });
 
-  test('#475: the default placement keeps the demo centred under the CTAs', async () => {
+  test('the default placement keeps the demo centred under the CTAs', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  options:\n    placeholder: "Your work email"\n{% endsection %}',
@@ -185,7 +174,7 @@ describe('sections-hero', () => {
     assert.ok(!empty.includes('omega-hero__split'), 'a disabled demo never splits the hero');
   });
 
-  test('#476: an authored class replaces the default and an authored icon renders', async () => {
+  test('an authored class replaces the default and an authored icon renders', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\n'
@@ -210,7 +199,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, [], 'icon/class ride the declared button objects: no unknown-arg warning');
   });
 
-  test('#476: no icon, no class: today\'s render, arrow nudge intact', async () => {
+  test('no icon, no class: the default render, arrow nudge included', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\n'
@@ -253,7 +242,7 @@ describe('sections-hero', () => {
     assert.ok(!neither.includes('<em></em>'), 'and no empty accent in its place');
   });
 
-  test('#486: demo type "video" renders the lazy player under the CTAs', async () => {
+  test('demo type "video" renders the lazy player under the CTAs', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  type: video\n  options:\n'
@@ -276,7 +265,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, [], 'the video lane rides the declared demo object: no unknown-arg warning');
   });
 
-  test('#486 pre-ship: a non-autoplay video is muted only when the author says so', async () => {
+  test('a non-autoplay video is muted only when the author says so', async () => {
     const { engine } = makeEngine();
 
     const off = await engine.parseAndRender(
@@ -313,7 +302,7 @@ describe('sections-hero', () => {
     assert.ok(forcedTag.includes('autoplay') && forcedTag.includes('muted'), `autoplay forces muted over an authored false: ${forcedTag}`);
   });
 
-  test('#486 pre-ship: the input lane\'s copy and wrapper never leak onto another demo type', async () => {
+  test('the input lane\'s copy and wrapper never leak onto another demo type', async () => {
     const { engine } = makeEngine();
 
     const video = await engine.parseAndRender(
@@ -335,7 +324,7 @@ describe('sections-hero', () => {
     assert.ok(input.includes('<div class="card mw-md mx-auto">'), `the input card keeps its default width: ${input.slice(input.indexOf('<div class="card'), input.indexOf('<div class="card') + 80)}`);
   });
 
-  test('#486: an unauthored video plays nothing on its own: controls, no autoplay', async () => {
+  test('an unauthored video plays nothing on its own: controls, no autoplay', async () => {
     const { engine } = makeEngine();
     const plain = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  type: video\n  options:\n'
@@ -357,7 +346,7 @@ describe('sections-hero', () => {
     assert.ok(noisyTag.includes('autoplay') && noisyTag.includes('muted'), `autoplay forces muted: ${noisyTag}`);
   });
 
-  test('#486: the video demo renders in the side placement too, inside the demo column', async () => {
+  test('the video demo renders in the side placement too, inside the demo column', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  type: video\n  placement: side\n  options:\n'
@@ -375,7 +364,7 @@ describe('sections-hero', () => {
   });
 
   // ─── The side demo IS the hero visual ────────────────────────────────────────
-  test('#496: demo.placement side renders no centred visual, even an authored one', async () => {
+  test('demo.placement side renders no centred visual, even an authored one', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nframe:\n  enabled: true\n  title: "ACME · Overview"\n'
@@ -391,7 +380,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#486: a CENTRED video demo suppresses the product frame too: a video IS the hero visual', async () => {
+  test('a CENTRED video demo suppresses the product frame too: a video IS the hero visual', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nframe:\n  enabled: true\n  title: "ACME · Overview"\n'
@@ -419,7 +408,7 @@ describe('sections-hero', () => {
     assert.ok(input.includes('omega-mock__topbar'), 'mock and all');
   });
 
-  test('#496: the default placement keeps the centred frame', async () => {
+  test('the default placement keeps the centred frame', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\ndemo:\n  enabled: true\n  options:\n    placeholder: "Your work email"\n{% endsection %}',
@@ -429,7 +418,7 @@ describe('sections-hero', () => {
     assert.ok(html.includes('omega-mock__topbar'), 'with its dashboard mock');
   });
 
-  test('#486 + #496: the shipped gallery frames: the video IS the visual, centred and beside', async () => {
+  test('the shipped gallery frames: the video IS the visual, centred and beside', async () => {
     const pages = await buildWith(miniData);
 
     const centred = pages.get('/test/sections/marketing/hero/frames/video');
@@ -437,7 +426,7 @@ describe('sections-hero', () => {
     assert.ok(centred.includes('<video'), 'the authored video type renders');
     assert.ok(centred.includes('sample-demo-1.webm'), 'with the source the variant asks for');
     assert.ok(centred.includes('<em>action</em>'), 'and its authored accent is live text, not dead words under the default rotator');
-    assert.ok(!centred.includes('omega-hero__frame'), '#486: nothing stacks a product frame under a centred video');
+    assert.ok(!centred.includes('omega-hero__frame'), 'nothing stacks a product frame under a centred video');
 
     const side = pages.get('/test/sections/marketing/hero/frames/side-placement');
     assert.ok(side, 'the Side placement variant frame built');
@@ -445,10 +434,10 @@ describe('sections-hero', () => {
     const demoAt = side.indexOf('class="omega-hero__demo"');
     assert.ok(demoAt > -1, 'the demo column opens');
     assert.ok(side.slice(demoAt).includes('<video'), 'the side hero\'s visual is the video demo');
-    assert.ok(!side.includes('omega-hero__frame'), '#496: and no centred visual beside it');
+    assert.ok(!side.includes('omega-hero__frame'), 'and no centred visual beside it');
   });
 
-  test('#476: the shipped gallery frame\'s legacy button args finally render', async () => {
+  test('the shipped gallery frame\'s button args render', async () => {
     const pages = await buildWith(miniData);
     const page = pages.get('/test/sections/marketing/hero/frames/input-capture');
     assert.ok(page, 'the Input capture variant frame built');
@@ -464,7 +453,7 @@ describe('sections-hero', () => {
   });
 
   // ─── The headline's level is an arg ──────────────────────────────────────────
-  test('#500: heading_level renders the headline at the authored level, same classes', async () => {
+  test('heading_level renders the headline at the authored level, same classes', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nheadline: "See it running"\nheadline_accent: "below"\nheading_level: 2\n{% endsection %}',
@@ -478,7 +467,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, [], 'heading_level is a declared arg: no unknown-arg warning');
   });
 
-  test('#500: the default is h1: an unauthored hero is unchanged', async () => {
+  test('the default is h1: an unauthored hero is unchanged', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender('{% section "marketing/hero" %}', SITE);
 
@@ -486,7 +475,7 @@ describe('sections-hero', () => {
     assert.ok(!html.includes('<h2 class="omega-display omega-display--hero"'), 'and never demotes itself');
   });
 
-  test('#500: the two-instance composition (#496) ships exactly ONE h1', async () => {
+  test('the two-instance composition ships exactly ONE h1', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nheadline: "One stack for"\nheadline_accent: "every surface"\n'
@@ -502,7 +491,7 @@ describe('sections-hero', () => {
     assert.ok(html.includes('One stack for') && html.includes('The dashboard,'), 'both bands render');
   });
 
-  test('#513: the breadcrumb arg renders a labeled trail, current page unlinked', async () => {
+  test('the breadcrumb arg renders a labeled trail, current page unlinked', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nbreadcrumb:\n'
@@ -526,7 +515,7 @@ describe('sections-hero', () => {
     assert.deepStrictEqual(warnings, [], 'breadcrumb is a declared arg: no unknown-arg warning');
   });
 
-  test('#513: no breadcrumb arg renders nothing: zero change to existing pages', async () => {
+  test('no breadcrumb arg renders nothing: zero change to existing pages', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender('{% section "marketing/hero" %}', SITE);
 
@@ -540,7 +529,7 @@ describe('sections-hero', () => {
     assert.strictEqual(breadcrumbNav(emptied), null, 'an emptied trail renders nothing either');
   });
 
-  test('#513: the shipped gallery frame renders the trail', async () => {
+  test('the shipped gallery frame renders the trail', async () => {
     const pages = await buildWith(miniData);
     const page = pages.get('/test/sections/marketing/hero/frames/breadcrumb');
     assert.ok(page, 'the Breadcrumb variant frame built');

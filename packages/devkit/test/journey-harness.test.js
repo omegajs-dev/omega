@@ -135,7 +135,7 @@ describe('journey-harness', () => {
     }
   });
 
-  test('runJourney and step are gone; checkPreconditions, latestRunFile and discoverBrandTargets stay exported', () => {
+  test('the harness exports checkPreconditions, latestRunFile and discoverBrandTargets, and no runJourney or step', () => {
     assert.strictEqual('runJourney' in harness, false, 'runJourney export');
     assert.strictEqual('step' in JourneyRun.prototype, false, 'JourneyRun.prototype.step');
     for (const name of ['checkPreconditions', 'latestRunFile', 'discoverBrandTargets']) {

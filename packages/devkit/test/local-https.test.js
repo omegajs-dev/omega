@@ -37,7 +37,7 @@ describe('local-https', () => {
   });
 
   // The root CA path is what a spawned process trusts through
-  // NODE_EXTRA_CA_CERTS (#795), so "no mkcert" has to answer null rather than a
+  // NODE_EXTRA_CA_CERTS, so "no mkcert" has to answer null rather than a
   // path that verifies nothing. The lookup is injected — no real mkcert runs.
   test('mkcertCaRootPem: no mkcert on the host → null', () => {
     const answer = mkcertCaRootPem({ exec: () => { throw new Error('command not found: mkcert'); } });

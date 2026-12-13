@@ -72,7 +72,7 @@ describe('utils/url-helpers: getApiUrl resolves env, then the baked dev.ports, t
   // No copy of the classic numbers lives in this module: they are defined once,
   // in @omega.js/config, and reach a browser context only through the map the
   // bundle task bakes.
-  test('no classic constants live in this module (#834)', step(() => {
+  test('no classic constants live in this module', step(() => {
     const source = require('fs').readFileSync(HELPERS, 'utf8');
     const code = source.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
     for (const classic of ['4000', '5001', '5002', '9099']) {

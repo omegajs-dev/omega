@@ -1,6 +1,5 @@
 /**
- * Test: `omega --version` dispatches the version command
- * ([#81](https://github.com/Omega-JS-Stack/omega/issues/81) parity sweep).
+ * Test: `omega --version` dispatches the version command.
  *
  * The dispatcher matches raw argv tokens verbatim, so the alias list must
  * carry the literal `--version` every sibling CLI accepts. A single-dash

@@ -1,6 +1,5 @@
 /**
- * Test: required Firestore indexes cover the queries @omega.js/backend runs
- * ([#225](https://github.com/Omega-JS-Stack/omega/issues/225)).
+ * Test: required Firestore indexes cover the queries @omega.js/backend runs.
  *
  * `required-indexes.js` is the SSOT `omega setup` materializes into every
  * brand's firestore.indexes.json. A framework query with no entry there works

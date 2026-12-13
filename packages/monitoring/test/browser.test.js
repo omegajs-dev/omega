@@ -1,5 +1,5 @@
 /**
- * browser tests — the client-side send gate (#380).
+ * browser tests — the client-side send gate.
  *
  * The doctrine under test: only errors from OUR bundles leave a page, the
  * environment gates still hold, and the user that rides is scrubbed.
@@ -108,7 +108,7 @@ describe('browser', () => {
   test('the resolved options carry the release, environment and sampling knobs', () => {
     // `config` is the SENTRY PROVIDER BLOCK — @omega.js/web's page Configuration
     // and @omega.js/extension's build map `monitoring.providers.sentry` into the
-    // client's `sentry.config` contract (#425), so nothing role-level arrives here.
+    // client's `sentry.config` contract, so nothing role-level arrives here.
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN, sampleRate: 0.5 },
@@ -180,7 +180,7 @@ describe('browser', () => {
     assert.deepStrictEqual(sent.user, { id: 'abc123', email: 'user@example.com' });
   });
 
-  test('the auth params that ARE credentials never survive a url (#661)', () => {
+  test('the auth params that ARE credentials never survive a url', () => {
     assert.strictEqual(scrubAuthParams('https://brand.test/signin?authPrivateKey=pk-test-abc'), 'https://brand.test/signin', 'the only param goes, and the empty query with it');
     assert.strictEqual(scrubAuthParams('https://brand.test/signin?returnUrl=%2Fdashboard&authPrivateKey=pk-test-abc&utm_source=dock'), 'https://brand.test/signin?returnUrl=%2Fdashboard&utm_source=dock', 'its neighbours stay put');
     assert.strictEqual(scrubAuthParams('https://brand.test/signin?authCustomToken=tok-test-abc'), 'https://brand.test/signin', 'the custom-token lane has the identical exposure');
@@ -190,7 +190,7 @@ describe('browser', () => {
     assert.strictEqual(scrubAuthParams('/signin?authPrivateKey=pk-test-abc&returnUrl=%2Fdashboard'), '/signin?returnUrl=%2Fdashboard', 'a relative url is scrubbed and stays relative');
   });
 
-  test('a navigation breadcrumb carries no key — not even the strip that removed it (#661)', () => {
+  test('a navigation breadcrumb carries no key — not even the strip that removed it', () => {
     const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN } });
 
     // What the SDK records when session-params.js calls history.replaceState to
@@ -206,7 +206,7 @@ describe('browser', () => {
     assert.deepStrictEqual(other, { category: 'console', message: 'Signing in with private key' }, 'nothing else is touched');
   });
 
-  test('the request url an event ships carries no key either (#661)', (t) => {
+  test('the request url an event ships carries no key either', (t) => {
     silenceConsole(t);
     const options = buildInitOptions({
       Sentry: FakeSentry,

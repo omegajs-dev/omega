@@ -1,7 +1,7 @@
-// Styleguide page (/test/styleguide, #549) — wires the Bootstrap
+// Styleguide page (/test/styleguide) — wires the Bootstrap
 // widgets that need explicit init (popovers, toasts). Tooltips are initialized
 // theme-wide on DOM ready already, and the password eye is the shared
-// `omega-password-toggle` click trigger (#16), armed by the global module.
+// `omega-password-toggle` click trigger, armed by the global module.
 
 // Libraries
 import omega from '@omega.js/web/runtime';

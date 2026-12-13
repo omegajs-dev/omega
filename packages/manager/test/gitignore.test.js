@@ -59,7 +59,7 @@ describe('gitignore', () => {
     assert.strictEqual(contents.includes(EM_DASH), false, 'no em dash');
   });
 
-  test('case 7: a scaffolded brand\'s .gitignore lists .claude/settings.local.json, and git ignores the file', () => {
+  test('a scaffolded brand\'s .gitignore lists .claude/settings.local.json, and git ignores the file', () => {
     const { entries } = halves(renderBrandGitignore());
     assert.strictEqual(entries.filter((entry) => entry === PRIVATE_SETTINGS).length, 1, 'listed once, in the Default section');
 
@@ -75,7 +75,7 @@ describe('gitignore', () => {
     assert.strictEqual(run('git', ['-C', root, 'check-ignore', '-q', '.claude/settings.json']).status, 1, 'the committed file is not');
   });
 
-  test('case 7: a brand scaffolded before the private file heals the entry into its Default section', () => {
+  test('a brand whose .gitignore lacks .claude/settings.local.json heals the entry into its Default section', () => {
     const root = mkTmp('omega-gitignore-');
     const before = `${DEFAULT}\nnode_modules/\ndist/\n.omega/\nlogs/\ntest/e2e/.logs/\n.env\n.env.*\n.DS_Store\n\n${CUSTOM}\nmine/\n`;
     fs.writeFileSync(path.join(root, '.gitignore'), before);
@@ -167,7 +167,7 @@ describe('gitignore', () => {
     assert.strictEqual(readGitignore(brandRoot), renderBrandGitignore());
   });
 
-  test('#971: the workspace op under --dry-run plans the heal and writes nothing', async () => {
+  test('the workspace op under --dry-run plans the heal and writes nothing', async () => {
     const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
 

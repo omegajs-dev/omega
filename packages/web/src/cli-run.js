@@ -2,16 +2,9 @@
  * run() — the omega bin body for @omega.js/web, shared by bin/omega (via
  * src/omega-bin.js) and cross-framework dispatch ('@omega.js/web/cli').
  */
-// The value-LESS flags, the only list a CLI owes the parse: every other flag
-// takes the next token as its value, so an undeclared `--extended some/target`
-// would become extended='some/target' with NO target. @omega.js/backend's CLI
-// declares the same.
-const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
-
-const BOOLEAN_FLAGS = [
-  'extended', 'dry-run', 'local', 'direct', 'secrets', 'list', 'a',
-  'major', 'force-fresh', 'https', 'cached-only', ...GONE_SWITCHES,
-];
+// The value-less flags this CLI owes the parse: every other flag takes the next
+// token as its value. Those of a verb that takes paths are on its verb row.
+const BOOLEAN_FLAGS = ['dry-run', 'local', 'direct', 'secrets', 'a', 'major', 'force-fresh', 'https'];
 
 async function run() {
   // Local-dist freshness guard: a stale locally-linked dist rebuilds and the

@@ -13,10 +13,10 @@
 const assert = require('node:assert/strict');
 const build = require('@omega.js/extension/build');
 const {
-  describe, test, steps, extension, callPage, SPAWN_DEADLINE,
+  describe, test, steps, extension, callPage, SPAWN_TIMEOUT,
 } = require('@omega.js/extension/test');
 
-const SETTLE = { timeout: SPAWN_DEADLINE };
+const SETTLE = { timeout: SPAWN_TIMEOUT };
 
 describe('options + content: "save selection as note" (packaged)', () => {
   const step = steps();

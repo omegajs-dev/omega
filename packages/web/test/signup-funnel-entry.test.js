@@ -1,26 +1,12 @@
 /**
- * The signup funnel's ENTRY event
- * ([#408](https://github.com/Omega-JS-Stack/omega/issues/408), inventory gap 1
- * of [#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * The signup funnel's ENTRY event: `sign_up_started` fires on the first real
+ * ENGAGEMENT with the form (a keystroke, or a provider button), EXACTLY once per
+ * page view, and the neighboring signin form fires nothing.
  *
- * `sign_up_started` is what gives the funnel a top: without it the only signal
- * is `sign_up`, so every visitor who reached the form and left again was
- * invisible. The honest entry is the first real ENGAGEMENT with the form — the
- * first keystroke, or the press of a provider button — which is why the three
- * things pinned here are the ones a regression would break: it fires on the
- * first interaction, it fires EXACTLY once per page view (two listeners feed
- * one flag), and the neighboring signin form fires nothing at all.
- *
- * The module is browser code behind the two bundler aliases, so the harness
- * drives the REAL `core/js/libs/auth/forms.js` through esbuild — the convention
- * auth-policy.test.js sets — with the client and FormManager stubbed and the
- * DOM hand-rolled to the minimum the module touches.
- *
- * The one thing stubbed that analytics-blocked.test.js drives for real is the
- * facade itself: `sign_up_started` maps to NO provider (the signup funnel is
- * ours to read, not an ad platform's), so there is no gtag/fbq/ttq call
- * downstream to observe. The CANONICAL call is the whole contract here, and the
- * last test holds it to the real catalog so the capture cannot drift from it.
+ * The harness drives the REAL `core/js/libs/auth/forms.js` through esbuild with
+ * the client and FormManager stubbed. The analytics facade is stubbed too: the
+ * event maps to NO provider, so there is no gtag/fbq/ttq call to observe. The
+ * last test holds the canonical call to the real catalog.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -104,7 +90,7 @@ async function wireForm(initializer) {
 }
 
 describe('signup-funnel-entry', () => {
-  test('#408: the first keystroke in the signup form counts the funnel entry, once', async () => {
+  test('the first keystroke in the signup form counts the funnel entry, once', async () => {
     const { $form, events } = await wireForm('initializeSignupForm');
 
     assert.deepStrictEqual(events, [], 'reaching the form is not starting a signup: a bounce would count as one');
@@ -121,7 +107,7 @@ describe('signup-funnel-entry', () => {
     assert.strictEqual(events.length, 1, 'one fire per page view, not one per keystroke');
   });
 
-  test('#408: pressing a provider button counts the entry under that provider', async () => {
+  test('pressing a provider button counts the entry under that provider', async () => {
     // The two listeners are what makes a provider signup countable at all: that
     // visitor never types. The method is the button's, not the email default.
     const { $form, events } = await wireForm('initializeSignupForm');
@@ -135,7 +121,7 @@ describe('signup-funnel-entry', () => {
     assert.strictEqual(events.length, 1, 'the flag is shared across both listeners');
   });
 
-  test('#408: the signin form counts no funnel entry: it is not the signup page', async () => {
+  test('the signin form counts no funnel entry: it is not the signup page', async () => {
     const { $form, events } = await wireForm('initializeSigninForm');
 
     $form.dispatch('input', typing());
@@ -144,7 +130,7 @@ describe('signup-funnel-entry', () => {
     assert.deepStrictEqual(events, [], 'a returning user signing in never entered the signup funnel');
   });
 
-  test('#408: the entry speaks the catalog: name and params, not a local invention', async () => {
+  test('the entry speaks the catalog: name and params, not a local invention', async () => {
     const { $form, events } = await wireForm('initializeSignupForm');
 
     $form.dispatch('input', typing());

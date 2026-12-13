@@ -63,7 +63,7 @@ function deployWithSeam(t, resolveLicenseStamp) {
   return require(deployPath);
 }
 
-describe('The deploy lane loads the .env cascade before the license check (#320)', () => {
+describe('The deploy lane loads the .env cascade before the license check', () => {
   test('the-deploy-lane-resolves-the-license-with-the-brand-root-key', async (t) => {
     const { projectDir } = makeBrand();
     const attachLogFile = require('../../dist/cli/utils/attach-log-file');

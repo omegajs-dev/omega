@@ -1,21 +1,14 @@
 /**
- * Test: POST /payments/cancel — only "already gone" force-cancels
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/cancel — only "already gone" force-cancels.
  *
- * A suspended subscriber whose provider record no longer exists gets their
- * subscription reset directly, so they can re-subscribe. That write used to fire
- * on ANY provider error: a network blip, an expired key, a rate limit — each
- * one silently downgraded a paying user to Basic and reported success. Now the
- * force-cancel answers to one classification only, and everything else returns
- * the failure with NOTHING written.
- *
- * Two layers, each proving what it can:
- *  - the classifier against REAL SDK error objects (the Stripe SDK's own error
- *    classes; the exact strings the PayPal and Chargebee clients in this repo
- *    throw) — the only place a live 404 can be represented offline;
- *  - the route against a genuine transient failure: a `stripe` subscription with
- *    no STRIPE_SECRET_KEY configured, which is exactly the misconfiguration that
- *    used to fake a cancellation.
+ * A suspended subscriber whose provider record is gone gets their subscription reset
+ * directly, so they can re-subscribe. Any other provider error (a network blip, an
+ * expired key, a rate limit) returns the failure with NOTHING written: it must never
+ * downgrade a paying user to Basic and report success. Two layers:
+ *  - the classifier against REAL SDK error objects (Stripe's own error classes, the
+ *    exact strings this repo's PayPal and Chargebee clients throw), the only place a
+ *    live 404 can be represented offline;
+ *  - the route against a real failure: a `stripe` subscription, no STRIPE_SECRET_KEY.
  */
 const Stripe = require('stripe');
 const { buildUser, callHandler } = require('./_route-harness.js');

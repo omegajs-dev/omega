@@ -1,22 +1,9 @@
 /**
- * Internal-only send-field policy test — four fields hand the renderer raw HTML (or
- * the trust to render it), and none of them may arrive over the API.
- *
- * - `data.content.html` skips markdown entirely (the transactional/campaign body).
- * - `html` is the top-level override that replaces the rendered MJML document outright
- *   — a documented MCP `send_email` parameter until Ian's #125 ruling closed it.
- * - `contentHtml` is the pre-rendered campaign HTML the newsletter generator hands to
- *   `sendCampaign()` — read AHEAD of the escaped renderer, and it persists into the
- *   stored campaign doc that cron sends later.
- * - `trustedContent: true` flips the body renderer to `html: true`.
- *
- * First-party callers depend on all three, but a caller arriving over the API —
- * including an admin-authenticated AI on the MCP `send_email` / `create_campaign` /
- * `update_campaign` tools — must be turned away with a coded-400 permanent fault, or
- * the escaped lane is one field away from being bypassed (#90).
- *
- * The external lanes assert the boundary through `prepare.internalOnlyFieldFault()`; the
- * internal lane never calls it, so its passthrough must still work end to end.
+ * Internal-only send-field policy: `data.content.html`, `html`, `contentHtml` and
+ * `trustedContent` hand the renderer raw HTML (or the trust to render it), so a
+ * caller arriving over the API, an admin-authenticated AI on MCP included, gets a
+ * coded-400 permanent fault from `prepare.internalOnlyFieldFault()`. The internal
+ * lane never calls it, and its passthrough must still work end to end.
  *
  * Plain-node unit test (no emulator, no network). The route round-trips that prove the
  * boundary is WIRED live in test/routes/admin/email-content-html.test.js and
@@ -39,7 +26,7 @@ function transactionalBuild(settings) {
   const omega = {
     config: {
       brand: { id: 'testbrand', name: 'Test Brand', url: 'https://test.dev', contact: { email: 'hello@test.dev' }, images: {} },
-      // The account's unsubscribe group ids (#649) — every send resolves one from config
+      // The account's unsubscribe group ids — every send resolves one from config
       marketing: { campaigns: { providers: { sendgrid: { groups: { orders: 900001, hello: 900002, account: 900003, marketing: 900004, security: 900005, newsletter: 900006, internal: 900007 } } } } },
     },
     project: { websiteUrl: 'https://test.dev' },
@@ -103,7 +90,7 @@ describe('Email internal-only send fields (content.html, html, contentHtml, trus
     assert.ok(prepare.internalOnlyFieldFault({ html: '' }) instanceof Error, 'empty html passed');
   });
 
-  test('the MCP send_email tool no longer advertises an html parameter', () => {
+  test('the MCP send_email tool advertises no html parameter', () => {
     // The tool schema is what an admin-authenticated AI reads. A 'Raw HTML body
     // (alternative to template)' parameter there would advertise the bypass.
     const sendEmail = require('../../dist/mcp/tools.js').find((tool) => tool.name === 'send_email');

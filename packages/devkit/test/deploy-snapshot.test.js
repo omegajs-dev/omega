@@ -1,5 +1,5 @@
 // Unit tests for src/deploy-snapshot.js: the snapshot half of the ONE deploy
-// lane ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+// lane.
 //
 // REAL git against a REAL bare repo in a temp dir, because what is being pinned
 // is git's own behavior: a commit whose root is the BRAND FOLDER (never the
@@ -200,7 +200,7 @@ function pushStaged(brandRoot, bare, required = ['omega_modules', 'package-lock.
   });
 }
 
-// ─── The resolved company layer (#677) ───
+// ─── The resolved company layer ───
 
 /**
  * Give the fixture brand a company layer and push it under that machine's home.
@@ -228,7 +228,7 @@ async function pushWithCompany({ base, brandRoot, bare }) {
   }));
 }
 
-// ─── The composed workflows on the default branch (#915) ───
+// ─── The composed workflows on the default branch ───
 //
 // The ONE write a deploy makes outside the deploy branch: GitHub registers a
 // workflow from the default branch, so the composed files have to be there, and
@@ -332,7 +332,7 @@ describe('deploy-snapshot', () => {
       token: TOKEN,
       message: 'chore(deploy): snapshot',
       // What a LINKED brand's deploy staged, and therefore what this push exists
-      // to carry (#872)
+      // to carry
       require: ['omega_modules', 'package-lock.json'],
       execFn: localRemote(bare, calls),
       fetchFn: mirrorApi(bare).fetchFn,
@@ -366,10 +366,10 @@ describe('deploy-snapshot', () => {
     expectAuthed(t, calls, 'ls-remote');
   });
 
-  // #883: this lane and the web deploy's gh-pages push both push to a repo their
-  // checkout is not authenticated for, and each used to spell the delivery and
-  // the redaction itself. One helper, so a credential cannot leak out of the lane
-  // that forgot a rule the other one kept.
+  // this lane and the web deploy's gh-pages push both push to a repo their
+  // checkout is not authenticated for. One helper spells the delivery and the
+  // redaction, so a credential cannot leak out of a lane that forgot a rule the
+  // other one kept.
   test('git-auth: the credential travels as config env, and a scrub covers both its forms', () => {
     assert.deepStrictEqual(gitAuthEnv(TOKEN), {
       GIT_CONFIG_COUNT: '1',
@@ -455,8 +455,8 @@ describe('deploy-snapshot', () => {
   test('a tip left by an older parentless snapshot becomes the next snapshot\'s parent', async () => {
     const { base, brandRoot, bare } = buildFixture();
 
-    // The old lane's commit, built inside the mirror by hand, so the
-    // developer's repo has never held it.
+    // A commit built inside the mirror by hand, so the developer's repo has
+    // never held it.
     const env = { ...process.env, GIT_INDEX_FILE: path.join(base, 'old-snapshot.index') };
     const inBare = (args) => runOk('git', ['--git-dir', bare, '--work-tree', brandRoot, ...args], { cwd: brandRoot, env }).trim();
     runOk('git', ['config', 'user.email', 'snapshot@example.com'], { cwd: bare });
@@ -477,7 +477,7 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
   });
 
-  test('a remote tip with a parent is re-rooted on its own tree server-side, and the snapshot chains on that root, unforced (#1147)', async () => {
+  test('a remote tip with a parent is re-rooted on its own tree server-side, and the snapshot chains on that root, unforced', async () => {
     const { brandRoot, bare } = buildFixture();
     const first = await pushTo(brandRoot, bare, 'omega-deploy');
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
@@ -509,7 +509,7 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
   });
 
-  test('no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless (#1147)', async () => {
+  test('no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless', async () => {
     for (const [answered, empty] of [['404', false], ['409', true]]) {
       const { brandRoot, bare } = buildFixture();
       const api = mirrorApi(bare, { empty });
@@ -522,7 +522,7 @@ describe('deploy-snapshot', () => {
     }
   });
 
-  test('a re-root write GitHub refuses rejects naming the step, token scrubbed, and pushes nothing (#1147)', async () => {
+  test('a re-root write GitHub refuses rejects naming the step, token scrubbed, and pushes nothing', async () => {
     const said = {};
     for (const [step, named] of [['create', /commit/i], ['patch', /ref/i]]) {
       const { brandRoot, bare } = buildFixture();
@@ -544,7 +544,7 @@ describe('deploy-snapshot', () => {
     assert.notStrictEqual(said.create, said.patch, 'each refusal names its own step');
   });
 
-  test('a ref read that trails the re-root is polled until it answers the root, and only then fetched (#1147)', async () => {
+  test('a ref read that trails the re-root is polled until it answers the root, and only then fetched', async () => {
     const { brandRoot, bare } = buildFixture();
     await pushTo(brandRoot, bare, 'omega-deploy');
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
@@ -569,7 +569,7 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(countOf(bare, 'omega-deploy'), '2');
   });
 
-  test('a ref that never answers the re-rooted root rejects naming the ref and the root it waited for, and pushes nothing (#1147)', async () => {
+  test('a ref that never answers the re-rooted root rejects naming the ref and the root it waited for, and pushes nothing', async () => {
     const { brandRoot, bare } = buildFixture();
     await pushTo(brandRoot, bare, 'omega-deploy');
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
@@ -776,7 +776,7 @@ describe('deploy-snapshot', () => {
     assert.ok(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved');
 
     const carried = JSON5.parse(runOk('git', ['show', 'main:config/company-resolved.json5'], { cwd: bare }));
-    // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
+    // `webhooks` rides too: the runner's readers need the brand's opt-out
     // statement as much as its public facts.
     // So does the parent's Firebase block: a runner has no parent repo to load it from.
     assert.deepStrictEqual(carried.company, {
@@ -810,7 +810,7 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(treeOf(bare, 'main').includes('config/company-resolved.json5'), false);
   });
 
-  test('pushWorkflowFiles: every file already matches, so the default branch is NOT touched (#915)', async () => {
+  test('pushWorkflowFiles: every file already matches, so the default branch is NOT touched', async () => {
     const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
     const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n', 'backend-deploy.yml': 'name: backend\n' });
     const lines = [];
@@ -832,7 +832,7 @@ describe('deploy-snapshot', () => {
     assert.match(lines[0], /already carries/);
   });
 
-  test('pushWorkflowFiles: one missing and one changed ride ONE conventional commit (#915)', async () => {
+  test('pushWorkflowFiles: one missing and one changed ride ONE conventional commit', async () => {
     const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
     const brandRoot = brandWithWorkflows({
       'backend-deploy.yml': 'name: backend\n',
@@ -864,7 +864,7 @@ describe('deploy-snapshot', () => {
     });
   });
 
-  test('pushWorkflowFiles: an EMPTY repo gets a parentless commit and a created ref (#915)', async () => {
+  test('pushWorkflowFiles: an EMPTY repo gets a parentless commit and a created ref', async () => {
     const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
     const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n' });
     const github = githubDouble({ held: {}, head: null });
@@ -883,7 +883,7 @@ describe('deploy-snapshot', () => {
     });
   });
 
-  test('pushWorkflowFiles: a RETIRED composed file leaves in the same commit, a hand-written one stays (#932)', async () => {
+  test('pushWorkflowFiles: a RETIRED composed file leaves in the same commit, a hand-written one stays', async () => {
     const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
     const webHeader = '# GENERATED by the targets/web framework scaffold \u2014 do not edit.\n';
     const websiteHeader = '# GENERATED by the targets/website framework scaffold \u2014 do not edit.\n';

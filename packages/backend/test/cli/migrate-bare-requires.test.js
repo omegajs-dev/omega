@@ -36,7 +36,7 @@ function seedTarget(manifest) {
 }
 
 
-describe('migrateTarget: the backend target\'s bare-require scan (#600)', () => {
+describe('migrateTarget: the backend target\'s bare-require scan', () => {
   test('a-ported-route-requiring-an-undeclared-package-is-reported-by-file-and-line', async () => {
     const targetPath = seedTarget({
       name: 'legacy-backend',

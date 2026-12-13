@@ -6,12 +6,21 @@
  */
 
 /**
- * @param {string} lane - The `--lane=` value
- * @param {string[]} lanes - The lanes the framework declares
+ * @param {string|boolean} lane - The `--lane=` value; a bare `--lane`, or one with no text, names none
+ * @param {string[]|null} lanes - The lanes the framework declares; null where a root has no list of its own
  * @returns {string} The refusal line
  */
 function unknownLane(lane, lanes) {
-  return `Unknown lane "${lane}" (lanes: ${lanes.join(', ') || 'none declared'})`;
+  const misuse = isLaneName(lane) ? `Unknown lane "${lane}"` : '--lane needs a name';
+  return lanes === null ? misuse : `${misuse} (lanes: ${lanes.join(', ') || 'none declared'})`;
 }
 
-module.exports = { unknownLane };
+/**
+ * @param {string|boolean} lane - The `--lane=` value
+ * @returns {boolean} Whether it names a lane at all
+ */
+function isLaneName(lane) {
+  return typeof lane === 'string' && lane !== '';
+}
+
+module.exports = { unknownLane, isLaneName };

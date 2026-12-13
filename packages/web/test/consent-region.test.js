@@ -1,5 +1,5 @@
 /**
- * Region detection (`core/js/libs/consent-region.js`, #383) — the heuristic
+ * Region detection (`core/js/libs/consent-region.js`) — the heuristic
  * that decides whether a visitor is asked BEFORE anything loads (opt-in) or
  * told after (opt-out).
  *

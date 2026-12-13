@@ -12,7 +12,7 @@ const { describe, test } = require('@omega.js/devkit/test');
 const compat = require('../src/jekyll-compat.js');
 
 describe('jekyll-compat', () => {
-  test('#830: COMPAT_REPLACEMENTS maps each retired Jekyll filter to its omega_* successor', () => {
+  test('COMPAT_REPLACEMENTS maps each retired Jekyll filter to its omega_* successor', () => {
     assert.deepStrictEqual(compat.COMPAT_REPLACEMENTS, {
       slugify: 'omega_slugify',
       date_to_xmlschema: 'omega_date_xmlschema',

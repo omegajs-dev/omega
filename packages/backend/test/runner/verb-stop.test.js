@@ -6,11 +6,11 @@
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, alive, pidIn, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, alive, pidIn, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, startVerb } = require('./_backend-target.js');
 
 // The target's checks and stage, then the runner's start.
-const HOLD_DEADLINE = SPAWN_DEADLINE * 2;
+const HOLD_TIMEOUT = SPAWN_TIMEOUT * 2;
 
 // A suite that names, at the target root, the kit runner and the worker it runs under, then holds until it is ended.
 // It runs in Node's test child of a kit worker, so the runner is that worker's parent.
@@ -28,16 +28,16 @@ test('hold', async () => {
 `;
 
 describe('omega test on a backend target', () => {
-  test('a SIGKILL to the verb mid-run ends the kit runner it started, and the runner\'s worker', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: HOLD_DEADLINE * 2 }, async (t) => {
+  test('a SIGKILL to the verb mid-run ends the kit runner it started, and the runner\'s worker', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: HOLD_TIMEOUT * 2 }, async (t) => {
     const dir = backendTarget({ 'test/hold/hold.test.js': HOLD_SUITE }, { custom: true });
-    const verb = startVerb(dir, ['hold'], { deadline: HOLD_DEADLINE });
+    const verb = startVerb(dir, ['test/hold'], { timeout: HOLD_TIMEOUT });
     const pids = () => [pidIn(path.join(dir, 'runner.pid')), pidIn(path.join(dir, 'worker.pid'))];
     t.after(async () => {
       for (const pid of pids()) if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL');
       await verb.end();
     });
 
-    await t.waitFor(() => assert.ok(pids().every((pid) => pid > 0), `the hold suite started\n${verb.output()}`), { timeout: HOLD_DEADLINE, interval: 100 });
+    await t.waitFor(() => assert.ok(pids().every((pid) => pid > 0), `the hold suite started\n${verb.output()}`), { timeout: HOLD_TIMEOUT, interval: 100 });
     const [runner, worker] = pids();
     verb.child.kill('SIGKILL');
     await verb.done;

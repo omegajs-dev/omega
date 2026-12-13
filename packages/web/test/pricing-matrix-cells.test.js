@@ -1,24 +1,13 @@
 /**
- * The comparison matrix reads a catalog value the way the plan cards do
- * (#562).
+ * The comparison matrix reads a catalog value the way the plan cards do.
  *
- * A product's `features` value of "Included" — the legacy catalog word,
- * verbatim — rendered two ways from ONE catalog: the plan cards printed the
- * label beside their check, and the matrix fell through to the bare
- * `omega_commaify` branch (only `_cell == true` drew an icon), so a row mixed
- * the word "Included" with `circle-xmark` icons for the negative cells. Legacy
- * UJM drew a green check for the same data, and no single catalog value
- * satisfied both surfaces — setting `true` blanks the card labels.
+ * A truthy non-`true` cell ("Included") is a YES with a label: the check icon
+ * plus the value, the shape the cards render. `true` is icon-only, falsy is the
+ * x icon.
  *
- * Ruling (manager, 2026-08-25): the matrix treats a truthy non-`true` cell as a
- * YES with a label — the check icon plus the value — which is exactly the shape
- * the cards already render. `true` stays icon-only, falsy stays the x icon. No
- * schema change.
- *
- * The fixture speaks the #647 shape: a feature is DEFINED once in the
- * top-level `features` catalog and each product names only its VALUE, so the
- * cell kinds this file walks are a perk string, a counted number, the `-1`
- * unlimited sentinel, a bare `true`, and a feature a tier does not name.
+ * A feature is DEFINED once in the top-level `features` catalog and each product
+ * names only its VALUE, so the cell kinds are a perk string, a counted number,
+ * the `-1` unlimited sentinel, a bare `true`, and a feature a tier does not name.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');
@@ -75,7 +64,7 @@ describe('pricing-matrix-cells', () => {
     page = await buildWith({ ...miniData, features: FEATURES, payment: CATALOG }).then((pages) => pages.get('/pricing'));
   });
 
-  test('#562: a string cell is a YES with a label: check icon plus the value', () => {
+  test('a string cell is a YES with a label: check icon plus the value', () => {
     const exports = row(page, 'Exports');
 
     assert.strictEqual((exports.match(/omega-compare__yes/g) || []).length, 2, 'both plans draw the check');
@@ -83,7 +72,7 @@ describe('pricing-matrix-cells', () => {
     assert.strictEqual((exports.match(/<span class="omega-compare__label">Included<\/span>/g) || []).length, 2, 'the catalog word rides the check as its label, the way the plan cards render it');
   });
 
-  test('#562: a number cell keeps its formatting, and the unlimited sentinel keeps its word', () => {
+  test('a number cell keeps its formatting, and the unlimited sentinel keeps its word', () => {
     const seats = row(page, 'Seats');
 
     assert.ok(seats.includes('<span class="omega-compare__label">1,000</span>'), 'omega_commaify still formats the number');
@@ -91,7 +80,7 @@ describe('pricing-matrix-cells', () => {
     assert.strictEqual((seats.match(/omega-compare__yes/g) || []).length, 2, 'both cells are a yes');
   });
 
-  test('#562: `true` stays icon-only and a missing feature stays the x icon', () => {
+  test('`true` stays icon-only and a missing feature stays the x icon', () => {
     const support = row(page, 'Priority support');
 
     assert.strictEqual((support.match(/omega-compare__yes/g) || []).length, 1, 'premium declares it');
@@ -99,7 +88,7 @@ describe('pricing-matrix-cells', () => {
     assert.ok(!support.includes('omega-compare__label'), 'a bare true carries no label: the icon says it');
   });
 
-  test('#562: the two surfaces now agree on one catalog value', () => {
+  test('the two surfaces agree on one catalog value', () => {
     // The whole point: the cards print "Included" beside their check and so does
     // the matrix, off the same value: one definition in the catalog, one value
     // per product, no second key.

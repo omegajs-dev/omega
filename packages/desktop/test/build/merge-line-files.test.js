@@ -110,7 +110,7 @@ ${CUSTOM_MARKER}
   // line a user typed into the framework block cannot be told apart, and the
   // block header says it is overwritten on every setup, so a line the new
   // block does not carry leaves the file.
-  test('gitignore: a Default line the new defaults no longer carry DROPS instead of migrating (#926)', step(() => {
+  test('gitignore: a Default line the new defaults no longer carry DROPS instead of migrating', step(() => {
     const existing = `${DEFAULT_MARKER}
 node_modules/
 my-fork-only.txt
@@ -130,7 +130,7 @@ ${CUSTOM_MARKER}
 
   // The value a retired key holds is the user's DATA, so it still migrates
   // (the case above); an EMPTY retired key holds nothing and drops.
-  test('env: an EMPTY retired key drops instead of migrating to Custom (#926)', step(() => {
+  test('env: an EMPTY retired key drops instead of migrating to Custom', step(() => {
     const existing = `${DEFAULT_MARKER}
 GH_TOKEN="mine"
 MY_EMPTY_KEY=

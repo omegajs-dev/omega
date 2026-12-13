@@ -28,6 +28,7 @@ const outputRoot  = require('../../utils/dist-root.js')(projectRoot);
 // because gulp tasks run pre-Electron, with only the build module available.
 const templating = require('../../lib/templating.js');
 const { unresolvedTokens, unresolvedTokensError } = require('@omega.js/devkit/tokens');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 
 module.exports = function htmlTask(done) {
   const viewsDir = path.join(projectRoot, 'src', 'views');
@@ -54,7 +55,7 @@ module.exports = function htmlTask(done) {
       const rel = path.relative(viewsDir, src);
       const dest = path.join(outputRoot, 'views', rel);
       jetpack.copy(src, dest, { overwrite: true });
-      logger.log(`emitted dist/views/${rel} (raw)`);
+      logger.log(`emitted ${shownFile(dest)} (raw)`);
     });
     return done();
   }
@@ -90,12 +91,12 @@ module.exports = function htmlTask(done) {
     // A token nothing resolves would ship literally in the page
     const leftover = unresolvedTokens(final);
     if (leftover.length > 0) {
-      return done(unresolvedTokensError(`src/views/${rel.replace(/\\/g, '/')}`, leftover));
+      return done(unresolvedTokensError(shownFile(src).replace(/\\/g, '/'), leftover));
     }
 
     const dest = path.join(outputRoot, 'views', rel);
     jetpack.write(dest, final);
-    logger.log(`emitted dist/views/${rel} (page=${pageName})`);
+    logger.log(`emitted ${shownFile(dest)} (page=${pageName})`);
   }
 
   done();

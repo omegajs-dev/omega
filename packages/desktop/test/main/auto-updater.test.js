@@ -731,7 +731,7 @@ describe('auto-updater (main)', () => {
       } finally { u._library = origLib; }
     }), (checkCalls) => assert.strictEqual(checkCalls, 0));
 
-    test('checkNow: _userInitiated does NOT leak when state is non-ready (1.2.39 fix)', step(async () => {
+    test('checkNow: _userInitiated does NOT leak when state is non-ready', step(async () => {
       // A background periodic check sets _userInitiated=false and starts downloading;
       // a user's "Check for Updates" then calls checkNow({userInitiated: true}), whose
       // check is skipped, so the flag must stay false or idle-install breaks.

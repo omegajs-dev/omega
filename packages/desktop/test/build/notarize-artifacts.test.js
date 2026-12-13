@@ -42,7 +42,7 @@ function withCredentials(body) {
   return withEnv({ APPLE_API_KEY: keyFile, APPLE_API_KEY_ID: 'TESTKEYID1', APPLE_API_ISSUER: 'issuer-uuid' }, () => body(keyFile));
 }
 
-describe('notarize-artifacts: every DMG is notarized, stapled and proved before its upload (#891)', () => {
+describe('notarize-artifacts: every DMG is notarized, stapled and proved before its upload', () => {
   const step = steps();
 
   test('a .dmg artifact is submitted, stapled, validated and assessed; other artifacts are ignored', step(() => withCredentials(async (keyFile) => {

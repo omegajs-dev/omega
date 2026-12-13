@@ -150,10 +150,9 @@ describe('collections', () => {
     assert.deepStrictEqual(categories.find((c) => c.slug === 'marketing').posts.map((p) => p.page.fileSlug), ['a', 'b', 'c'], 'term posts keep the date-desc post order');
   });
 
-  test('a term DISPLAYS humanized: hyphens are word breaks, legacy UJM parity (#457)', () => {
-    // The clockii regressions, verbatim: legacy UJM's blog-taxonomy generator
-    // titleized every term it named a page after, so a migrating brand's
-    // taxonomy titles must not drift. The URL (slug) never moves.
+  test('a term DISPLAYS humanized: hyphens are word breaks, legacy UJM parity', () => {
+    // Legacy UJM titleizes every term it names a page after, so a migrating
+    // brand's taxonomy titles must not drift. The URL (slug) never moves.
     const items = [
       post({ slug: 'a', date: '2024-03-01', tags: ['time-tracking-tools'] }),
       post({ slug: 'b', date: '2024-02-01', tags: ['employee-well-being'] }),
@@ -169,7 +168,7 @@ describe('collections', () => {
     ]);
   });
 
-  test('an apostrophe term keeps its UJM slug: deleted, never a separator (#597)', () => {
+  test('an apostrophe term keeps its UJM slug: deleted, never a separator', () => {
     // soundgrail's live categories: UJM published `beginners-guides`, and a
     // slugifier that separates on the apostrophe moves the URL to
     // `beginner-s-guides`. Straight and typographic spellings are ONE term:
@@ -188,12 +187,11 @@ describe('collections', () => {
     ]);
   });
 
-  test('underscores break words too, and separator RUNS collapse (#457)', () => {
+  test('underscores break words too, and separator RUNS collapse', () => {
     const items = [
       post({ slug: 'a', date: '2024-02-01', categories: ['product_updates'] }),
-      // Legacy shipped two spellings of titleize and they disagree only here
-      // (blog-taxonomy.rb left a double space, dynamic-pages.rb did not): a
-      // double space in a <title> is an artifact, so runs collapse.
+      // A run of separators: a double space in a <title> is an artifact, so runs
+      // collapse.
       post({ slug: 'b', date: '2024-01-01', categories: ['ai --_ ops'] }),
     ];
 

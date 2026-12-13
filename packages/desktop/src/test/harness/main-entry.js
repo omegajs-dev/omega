@@ -2,16 +2,18 @@
  * The harness app of one `main` or `renderer` inApp call: runners/electron.js
  * spawns Electron on this directory with OMEGA_TEST_SPEC naming the call. It boots
  * the real main-process `omega`, runs the call's cases and writes one kit event
- * line per case on stdout. `main` requires the suite file here, its call taking
+ * line per case on stdout. `main` loads the suite file here, its call taking
  * the real `fn`; `renderer` runs the payload in a hidden window on the harness
  * page. A fatal goes to stderr and exits 1.
  */
 
 const path = require('path');
 const vm = require('vm');
+const { registerHooks } = require('node:module');
+const { pathToFileURL } = require('node:url');
 const jetpack = require('fs-jetpack');
 const { app, BrowserWindow, ipcMain } = require('electron');
-const { IN_APP_GLOBAL } = require('../app-door.js');
+const { IN_APP_GLOBAL, appDoorSource } = require('../app-door.js');
 const { runInWindow } = require('./window-run.js');
 const { endRun } = require('../../utils/end-run.js');
 const { handedValues } = require('@omega.js/devkit/test/handed');
@@ -131,7 +133,15 @@ async function runMainFile(spec, omega) {
     // The spec's own folder, which runners/electron.js removes when the call ends.
     scratchRoot: path.dirname(process.env.OMEGA_TEST_SPEC),
   };
-  require(spec.file);
+  // The door the suite imports or requires answers the app's words, never the kit's.
+  const door = pathToFileURL(require.resolve('../index.mjs')).href;
+  registerHooks({
+    load: (url, context, nextLoad) => (url === door
+      ? { format: 'module', source: appDoorSource(spec.words), shortCircuit: true }
+      : nextLoad(url, context)),
+  });
+  // import() loads a CommonJS suite and an ES one alike.
+  await import(pathToFileURL(spec.file).href);
   if (!started) throw new Error(`${spec.file} made no inApp call number ${spec.call} when it loaded in the app`);
   await started;
 }
@@ -163,7 +173,7 @@ async function runRendererPayload(spec, omega) {
   // A real crash of the asking page, so a suite can see a lost renderer end its run.
   try { ipcMain.removeHandler('desktop:__test:crash-renderer'); } catch (_) { /* ignore */ }
   ipcMain.handle('desktop:__test:crash-renderer', (evt) => { evt.sender.forcefullyCrashRenderer(); });
-  // Analytics sender tap ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)):
+  // Analytics sender tap:
   // renderer-originated omega.analytics() calls forward over IPC and must fire
   // through main's ONE sender, so a renderer suite needs to read back what that
   // sender was handed. The harness boots with no GA credentials (the sender is

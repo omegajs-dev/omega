@@ -1,17 +1,13 @@
 /**
- * Test: the user projection the request pipeline logs
- * ([#275](https://github.com/Omega-JS-Stack/omega/issues/275)).
+ * Test: the user projection the request pipeline logs.
  *
- * The middleware used to hand its "User (...)" line the ENTIRE user document,
- * which carries `api.privateKey` — a live credential. That put a copy of every
- * caller's key into Cloud Logging on every authenticated request, and log
- * retention keeps it there long after the request is gone. The line now carries
- * a projection built by allow-list: id, plan id/status, roles.
+ * The user document carries `api.privateKey`, a live credential, and log retention
+ * keeps a line long after its request is gone. So the middleware's "User (...)" line
+ * carries a projection built by allow-list: id, plan id/status, roles.
  *
- * The projection is pure (a doc in, a small object out), so it runs here
- * directly against the REAL account schema's shape — nothing is hand-rolled
- * beyond the document itself. The wiring half is proven by the emulator: every
- * authenticated route suite still round-trips green through this same line.
+ * The projection is pure (a doc in, a small object out), so it runs directly here,
+ * against the REAL account schema's shape. The wiring half is proven by the
+ * emulator: every authenticated route suite round-trips through this same line.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const { USER_SCHEMA } = require('../../dist/vendor/account/index.js');

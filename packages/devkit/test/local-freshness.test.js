@@ -1,8 +1,8 @@
 // Unit tests for src/local.js ensureFreshLocalDist/freshnessBoot — the
 // local-dist freshness guard: detect a stale linked dist at CLI boot, heal a
 // plain local checkout, and STOP on a monorepo link whose watch is running,
-// because that watch owns the build (#281) — with the watch down the boot heals
-// that link too, since nothing else will (#398).
+// because that watch owns the build — with the watch down the boot heals
+// that link too, since nothing else will.
 //
 // Real-execution only (no mocks): every scenario runs against a scratch
 // package on disk, and the rebuild path spawns the fixture's REAL
@@ -50,7 +50,7 @@ function setTreeTimes(dir, seconds) {
  * @param {number} [options.buildMs] - Make the build take this long (concurrency probes).
  * @param {number} [options.holdPurgeMs] - Hold the build WITH dist purged for this
  *   long, writing purged.marker first — the window a sibling process requires
- *   into (#340). Zero (default) purges and recopies back to back.
+ *   into. Zero (default) purges and recopies back to back.
  */
 function makePkg(dir, options = {}) {
   const { withPrepare = true, withDist = true, manifest = {}, buildMs = 0, holdPurgeMs = 0 } = options;
@@ -145,7 +145,7 @@ function makeFakeMonorepo(root) {
   fs.writeFileSync(path.join(root, 'packages', 'devkit', 'src', 'index.js'), 'module.exports = 1;\n');
 }
 
-// ---- declared vendorAssets: the exemption is not a free pass (#199)
+// ---- declared vendorAssets: the exemption is not a free pass
 
 // @omega.js-scoped like the real declarations — the staleness loop skips
 // foreign scopes outright (their short name can't map to packages/<name>)
@@ -167,7 +167,7 @@ function writeVendoredCopy(pkgDir, relative) {
   jetpack.write(path.join(pkgDir, 'dist', relative), 'vendored\n');
 }
 
-// ---- the boot walk: the host AND its @omega.js/* runtime deps (#198)
+// ---- the boot walk: the host AND its @omega.js/* runtime deps
 
 const HOST_NAME = '@omega.js/scratch-host';
 const DEP_NAME = '@omega.js/scratch-dep';
@@ -191,7 +191,7 @@ function runWiredCli(consumer, packageName) {
   return run(process.execPath, [cliPath], { cwd: consumer, env });
 }
 
-// ---- the fan-out sweep: ONE check pass, before any lane spawns (#340)
+// ---- the fan-out sweep: ONE check pass, before any lane spawns
 
 const HOST_B_NAME = '@omega.js/scratch-host-b';
 
@@ -226,7 +226,7 @@ function captureError(t, fn) {
   return lines.join('\n');
 }
 
-// ---- the fan-out race the sweep closes (#340)
+// ---- the fan-out race the sweep closes
 
 /**
  * A lane entry point shaped like a framework bin: the dispatcher hop
@@ -257,12 +257,12 @@ async function runLane(binPath, consumer) {
 }
 
 // How long the fixture build may take to reach its purged window.
-const PURGE_DEADLINE = 20000;
+const PURGE_TIMEOUT = 20000;
 
 /** Wait, in case <t>, for the build to reach its purged window. */
 function awaitPurged(t, pkgDir) {
   const marker = path.join(pkgDir, 'purged.marker');
-  return t.waitFor(() => assert.ok(fs.existsSync(marker), 'the fixture build never reached its purged window'), { timeout: PURGE_DEADLINE });
+  return t.waitFor(() => assert.ok(fs.existsSync(marker), 'the fixture build never reached its purged window'), { timeout: PURGE_TIMEOUT });
 }
 
 /** A stale local checkout with a lane bin, linked into one consumer. */
@@ -274,7 +274,7 @@ function stageLanes() {
   makeConsumer(consumer, pkgDir);
   const binPath = writeLaneBin(pkgDir, consumer);
   setTreeTimes(path.join(pkgDir, 'dist'), 1000);
-  setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale at boot — the incident's starting state
+  setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale at boot
   return { pkgDir, consumer, binPath };
 }
 
@@ -381,23 +381,23 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(root, 'packages', 'devkit', 'src'), 2500); // devkit edited after the vendor copy
     writeWatchLock(root);
 
-    // A monorepo link under a live watch: detected, reported, and left alone (#281)
+    // A monorepo link under a live watch: detected, reported, and left alone
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked');
     assert.strictEqual(result.reason, 'dist/vendor/devkit is older than packages/devkit/src');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  // ---- per-file evidence (#195: the whole-tree mtime compare could be fooled)
+  // ---- per-file evidence (the whole-tree mtime compare could be fooled)
   freshTest('a newer vendor write inside dist no longer masks a src file dist never got', () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
     makePkg(pkgDir);
     makeConsumer(consumer, pkgDir);
-    // The 2026-08-05 shape: a new src file that never reached dist, and a vendor
-    // hook write landing in dist AFTER it — the newest dist mtime out-runs the
-    // newest src mtime, so the old whole-tree compare read FRESH.
+    // A new src file that never reached dist, and a vendor hook write landing in
+    // dist AFTER it: the newest dist mtime out-runs the newest src mtime, so a
+    // whole-tree compare would read FRESH.
     fs.writeFileSync(path.join(pkgDir, 'src', 'new.js'), 'module.exports = 2;\n');
     fs.mkdirSync(path.join(pkgDir, 'dist', 'vendor', 'devkit'), { recursive: true });
     fs.writeFileSync(path.join(pkgDir, 'dist', 'vendor', 'devkit', 'index.js'), 'module.exports = 1;\n');
@@ -441,7 +441,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'removed.js')), false);
   });
 
-  freshTest('runtime-mutable state under dist/test/fixtures/ is never an orphan (#352)', () => {
+  freshTest('runtime-mutable state under dist/test/fixtures/ is never an orphan', () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -532,7 +532,7 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    assert.strictEqual(result.status, 'stale-linked'); // a monorepo link under a live watch: reported, never built here (#281)
+    assert.strictEqual(result.status, 'stale-linked'); // a monorepo link under a live watch: reported, never built here
     assert.strictEqual(result.reason, `dist/assets/themes is older than ${ASSET_SOURCE}'s themes`);
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
@@ -847,7 +847,7 @@ describe('local-freshness', () => {
     assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // the command ran ONCE, in the re-exec
   });
 
-  freshTest('a stale @omega.js/* runtime dep of the host heals too (#198)', () => {
+  freshTest('a stale @omega.js/* runtime dep of the host heals too', () => {
     const scratch = mkTmp('omega-freshness-');
     const hostDir = path.join(scratch, 'host');
     const depDir = path.join(scratch, 'dep');
@@ -955,8 +955,8 @@ describe('local-freshness', () => {
   });
 
   // ---- linked into the monorepo is READ-ONLY to consumer builds WHILE THE WATCH
-  // RUNS (#281) — and heals itself when it does not (#398)
-  freshTest('a stale monorepo-linked package under a live watch is reported, never rebuilt in place (#281)', () => {
+  // RUNS — and heals itself when it does not
+  freshTest('a stale monorepo-linked package under a live watch is reported, never rebuilt in place', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -982,7 +982,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(path.join(pkgDir, '.omega')), false); // not even a lock is written
   });
 
-  freshTest('a stale monorepo link with the watch DOWN heals in place under the heal lock (#398)', () => {
+  freshTest('a stale monorepo link with the watch DOWN heals in place under the heal lock', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1002,7 +1002,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false); // taken like any heal, and released
   });
 
-  freshTest('the watch-down heal re-execs the invocation and still warns about the dead watch (#398)', () => {
+  freshTest('the watch-down heal re-execs the invocation and still warns about the dead watch', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1023,7 +1023,7 @@ describe('local-freshness', () => {
     assert.strictEqual(run.stderr.includes('read-only to consumer builds'), false);
   });
 
-  freshTest('a watch-down heal whose prepare FAILS is heal-failed, not a continue-on-stale (#398)', () => {
+  freshTest('a watch-down heal whose prepare FAILS is heal-failed, not a continue-on-stale', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1046,7 +1046,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false); // released, failure and all
   });
 
-  freshTest('a failed watch-down heal stops the boot, naming the prepare to run by hand (#398)', () => {
+  freshTest('a failed watch-down heal stops the boot, naming the prepare to run by hand', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1058,14 +1058,14 @@ describe('local-freshness', () => {
 
     const run = runWiredCli(consumer, PKG_NAME);
 
-    assert.notStrictEqual(run.status, 0, run.stdout); // before #398 this booted on the stale dist
+    assert.notStrictEqual(run.status, 0, run.stdout); // never boots on the stale dist
     assert.match(run.stderr, new RegExp(escapeRegex(PKG_NAME)));
     assert.match(run.stderr, /npm run prepare/); // what to run
     assert.strictEqual(run.stderr.includes(pkgDir), true, run.stderr); // and where
     assert.strictEqual(run.stdout.includes('CLI_RAN'), false); // the command never ran
   });
 
-  freshTest('the sweep unions the lanes\' check lists and heals a shared dep ONCE (#340)', () => {
+  freshTest('the sweep unions the lanes\' check lists and heals a shared dep ONCE', () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     for (const dir of [path.join(scratch, 'host-a'), path.join(scratch, 'host-b')]) {
@@ -1086,7 +1086,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(builtSentinel(depDir)), true); // and the dist a lane spawned now would load is complete
   });
 
-  freshTest('the sweep still checks under the boot re-exec guard — a re-execed dev hands the lanes nothing (#340)', () => {
+  freshTest('the sweep still checks under the boot re-exec guard: a re-execed dev hands the lanes nothing', () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     setTreeTimes(path.join(depDir, 'dist'), 1000);
@@ -1100,7 +1100,7 @@ describe('local-freshness', () => {
     assert.strictEqual(guardAfter, '1', 'and the guard is put back for whatever runs next');
   });
 
-  freshTest('the sweep honours OMEGA_SKIP_FRESHNESS — the test/CI hatch is not a fan-out loophole (#340)', () => {
+  freshTest('the sweep honours OMEGA_SKIP_FRESHNESS: the test/CI hatch is not a fan-out loophole', () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     setTreeTimes(path.join(depDir, 'dist'), 1000);
@@ -1111,7 +1111,7 @@ describe('local-freshness', () => {
     assert.strictEqual(buildCount(depDir), 0);
   });
 
-  freshTest('a monorepo-linked stale dist under a live watch comes back from the sweep as the loud stop, nothing built (#340)', (t) => {
+  freshTest('a monorepo-linked stale dist under a live watch comes back from the sweep as the loud stop, nothing built', (t) => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1134,7 +1134,7 @@ describe('local-freshness', () => {
     assert.strictEqual(buildCount(pkgDir), 0);
   });
 
-  freshTest('a monorepo-linked heal that FAILS comes back from the sweep as a loud stop too (#398)', (t) => {
+  freshTest('a monorepo-linked heal that FAILS comes back from the sweep as a loud stop too', (t) => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1157,10 +1157,10 @@ describe('local-freshness', () => {
     assert.match(stderr, /npm run prepare/); // the lanes never spawn; the sweep says what to fix
   });
 
-  freshTest('RED baseline: an unswept fan-out kills the sibling lane — its dispatcher requires a purged dist (#340)', async (t) => {
+  freshTest('RED baseline: an unswept fan-out kills the sibling lane, whose dispatcher requires a purged dist', async (t) => {
     const { pkgDir, consumer, binPath } = stageLanes();
 
-    // The incident: lane one heals the stale dist (prepare PURGES dist before
+    // Lane one heals the stale dist (prepare PURGES dist before
     // recopying) while lane two dispatches through the same package.
     const laneOne = runLane(binPath, consumer);
     await awaitPurged(t, pkgDir);
@@ -1172,7 +1172,7 @@ describe('local-freshness', () => {
     assert.strictEqual((await laneOne).status, 0, 'while the rebuilding lane finished fine');
   });
 
-  freshTest('swept first, both lanes boot on a complete dist and neither rebuilds (#340)', async () => {
+  freshTest('swept first, both lanes boot on a complete dist and neither rebuilds', async () => {
     const { pkgDir, consumer, binPath } = stageLanes();
 
     const sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
@@ -1185,7 +1185,7 @@ describe('local-freshness', () => {
     assert.strictEqual(buildCount(pkgDir), 1, 'the ONE rebuild happened before the fan-out — no lane ran a second prepare');
   });
 
-  freshTest('a monorepo-linked dep with no dist fails the build loudly under a live watch, naming it (#281)', () => {
+  freshTest('a monorepo-linked dep with no dist fails the build loudly under a live watch, naming it', () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');

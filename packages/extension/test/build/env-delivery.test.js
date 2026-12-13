@@ -63,8 +63,8 @@ function checkout(dir, remote) {
   if (remote) execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', remote]);
 }
 
-describe('env delivery (#627): the workflow block, the bake list, and the secrets publish from ONE schema', () => {
-  test('the publish workflow renders the schema block: every CI key, no token left (#627, #582)', () => {
+describe('env delivery: the workflow block, the bake list, and the secrets publish from ONE schema', () => {
+  test('the publish workflow renders the schema block: every CI key, no token left', () => {
     const tmp = tmpTarget();
 
     scaffoldDefaults({ outputDir: tmp });
@@ -114,7 +114,7 @@ describe('env delivery (#627): the workflow block, the bake list, and the secret
     });
   });
 
-  test('the bake REFUSES a configured stream with no secret in build mode, warns in development (#626)', () => {
+  test('the bake REFUSES a configured stream with no secret in build mode, warns in development', () => {
     // A CI publish runs with no `.env`, so a brand with a GA4 stream id and no
     // Measurement Protocol secret would bake an empty string and ship an
     // extension that sends no events, silently, forever.
@@ -176,7 +176,7 @@ describe('env delivery (#627): the workflow block, the bake list, and the secret
     assert.deepStrictEqual(gh.slice(2).map((c) => c.input), ['chrome-id', 'brand-token', 'mp-secret', 'custom']);
   });
 
-  test('the secrets publish skips LOUDLY on CI, an empty cascade and no remote, and REFUSES a stranger\'s repo (#934)', async () => {
+  test('the secrets publish skips LOUDLY on CI, an empty cascade and no remote, and REFUSES a stranger\'s repo', async () => {
     const noGh = () => { throw new Error('gh must not run'); };
     const messages = [];
     const loud = { log: (m) => messages.push(m), warn: (m) => messages.push(m), error: (m) => messages.push(m) };
@@ -219,7 +219,7 @@ describe('env delivery (#627): the workflow block, the bake list, and the secret
     assert.ok(said.includes('no GitHub remote'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('no GitHub remote')}`);
   });
 
-  test('the deploy precheck runs push-secrets after the freshness check (#680), and it is FATAL (#891)', () => {
+  test('the deploy precheck runs push-secrets after the freshness check, and it is FATAL', () => {
     assert.deepStrictEqual(STEPS.map((step) => step.name), ['framework-freshness', 'push-secrets']);
     // The dispatched publish reads what this step sends, so a refused or
     // half publish stops the deploy on all four frameworks.

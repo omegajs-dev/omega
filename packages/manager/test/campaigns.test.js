@@ -64,7 +64,7 @@ const DNS_FIXTURE = {
   dkim2: { type: 'cname', host: `s2._domainkey.${DOMAIN}`, data: 's2.domainkey.u123.wl001.sendgrid.net' },
 };
 
-// Link branding (#693): the `emailurl.<domain>` host, and SendGrid's validate
+// Link branding: the `emailurl.<domain>` host, and SendGrid's validate
 // answer for it — a top-level `valid`, the same field the list read reports.
 const LINK_SUBDOMAIN = 'emailurl';
 const LINK_HOST = `${LINK_SUBDOMAIN}.${DOMAIN}`;
@@ -85,8 +85,8 @@ const VALIDATION_PENDING = { validation_results: { mail_cname: { valid: false },
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-// `company` is the RESOLVED section (#677): a brand with no company of its own
-// resolves to its OWN url, which is what the retired `parent: 'self'` said.
+// `company` is the RESOLVED section: a brand with no company of its own
+// resolves to its OWN url.
 function brandConfig({ url = `https://${DOMAIN}`, company = null, webhooks = true, address = ADDRESS, listId = null, groups = null, campaigns = {} } = {}) {
   return {
     brand: {
@@ -145,7 +145,7 @@ function fakeSendgrid(responses = {}) {
  *
  * The zone is STATEFUL: a created record is visible to the next read, which is
  * what the link-branding flow depends on — it writes the branded-link CNAMEs
- * and then has to find one of them again to flip it proxied (#693).
+ * and then has to find one of them again to flip it proxied.
  */
 function fakeCf({ zone = { id: 'zone-1', name: DOMAIN }, records = [] } = {}) {
   const api = { requests: [] };
@@ -325,7 +325,7 @@ describe('campaigns', () => {
     assert.match(result.reason, /marketing\.campaigns\.providers\.other/);
   });
 
-  test('campaigns: an empty providers block means none chosen — the service skips (#425)', async (t) => {
+  test('campaigns: an empty providers block means none chosen — the service skips', async (t) => {
     const result = await runService(t, brandConfig({ campaigns: { providers: {} } }), { sendgrid: fakeSendgrid() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no marketing\.campaigns\.providers entry/);
@@ -364,9 +364,8 @@ describe('campaigns', () => {
   });
 
   test('campaigns: the defaults carry no company parent URL', () => {
-    // omega-manager defaulted parent to the company's brand URL — the manager
-    // defaults layer must leave the choice to config. Since #677 the parent IS
-    // the resolved company, and `parent` is retired outright.
+    // The parent IS the resolved company, so the defaults layer carries no
+    // `parent` and leaves the choice to config.
     assert.strictEqual('parent' in DEFAULTS, false);
     assert.strictEqual(DEFAULTS.marketing.campaigns.providers.sendgrid.listId, null);
   });
@@ -450,7 +449,7 @@ describe('campaigns', () => {
     assert.strictEqual(result.output.domainAuth.manualRecords[0].name, `emailauth.${DOMAIN}`);
   });
 
-  // ─── link-branding (#693) ────────────────────────────────────────────────────
+  // ─── link-branding ────────────────────────────────────────────────────
   // Run 1 on a fresh brand: the edge service wrote NO SendGrid records (its live
   // domain-auth read found nothing yet), so this operation owns both link CNAMEs
   // — and they must land BEFORE SendGrid is asked to validate them.
@@ -679,7 +678,7 @@ describe('campaigns', () => {
     assert.deepStrictEqual(api.callsTo('createVerifiedSender'), []);
   });
 
-  test('campaigns: a missing brand.address is ASKED for once, behind ONE gate, and every row is made with it (#635)', async (t) => {
+  test('campaigns: a missing brand.address is ASKED for once, behind ONE gate, and every row is made with it', async (t) => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
 
@@ -709,7 +708,7 @@ describe('campaigns', () => {
     }
   });
 
-  test('campaigns: skipping the address gate keeps the CAN-SPAM warn and writes nothing (#635)', async (t) => {
+  test('campaigns: skipping the address gate keeps the CAN-SPAM warn and writes nothing', async (t) => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const api = fakeSendgrid({ ...convergedResponses(), getVerifiedSenders: [] });
 
@@ -883,7 +882,7 @@ describe('campaigns', () => {
   });
 
   // ─── custom-fields ───────────────────────────────────────────────────────────
-  test('campaigns: the two name fields SendGrid stores natively are never custom fields (#695)', async (t) => {
+  test('campaigns: the two name fields SendGrid stores natively are never custom fields', async (t) => {
     // First/last name live in SendGrid's RESERVED contact columns, native on its
     // provider row, so the one `fieldsForProvider()` derivation leaves them out on
     // BOTH sides: never provisioned here, never written by the contact sync.
@@ -975,7 +974,7 @@ describe('campaigns', () => {
   });
 
   // ─── event-webhook ───────────────────────────────────────────────────────────
-  test('campaigns: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async (t) => {
+  test('campaigns: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async (t) => {
     const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
 
     await runService(t, brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, webhookKey: false });
@@ -1025,7 +1024,7 @@ describe('campaigns', () => {
     assert.strictEqual(result.output.eventWebhook, undefined);
   });
 
-  test('campaigns: company.webhooks = false is the deliberate account opt-out (#677)', async (t) => {
+  test('campaigns: company.webhooks = false is the deliberate account opt-out', async (t) => {
     // The playground's real state: the SendGrid ACCOUNT is shared with brands
     // this walk does not own, and its one account-level webhook is theirs.
     const api = fakeSendgrid(convergedResponses());

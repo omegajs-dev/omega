@@ -2,10 +2,9 @@
  * run(): the CLI body, shared by bin/omega (via dist/omega-bin.js, the
  * dispatcher) and cross-framework dispatch ('@omega.js/extension/cli').
  */
-// The value-LESS flags, the only list a CLI owes the parse: every other flag
-// takes the next token as its value (`--filter auth` keeps `auth`). Mirrors the
-// same fix in @omega.js/backend's CLI.
-const BOOLEAN_FLAGS = ['extended', 'direct', 'dry-run', 'secrets', 'major', 'force-fresh', 'cached-only'];
+// The value-less flags this CLI owes the parse: every other flag takes the next
+// token as its value. Those of a verb that takes paths are on its verb row.
+const BOOLEAN_FLAGS = ['direct', 'dry-run', 'secrets', 'major', 'force-fresh'];
 
 async function run() {
   // Local-dist freshness guard: a stale locally-linked dist rebuilds and the

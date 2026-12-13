@@ -1,5 +1,5 @@
 /**
- * icon-core tests — the shared Font Awesome semantics (C4 cp108): name/style
+ * icon-core tests, the shared Font Awesome semantics: name/style
  * validation, candidate lookup order, root-attribute injection, and alias
  * mapping. ESM like its siblings, required straight from dist (require(esm))
  * like desktop main does.
@@ -77,7 +77,7 @@ describe('icon-core', () => {
       assert.strictEqual(parse('btn btn-primary'), null);
     });
 
-    test('icon-core > #619: country flags are the second namespace, on the same lookup', async () => {
+    test('icon-core > country flags are the second namespace, on the same lookup', async () => {
       await beforeHook();
       await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));
@@ -90,7 +90,7 @@ describe('icon-core', () => {
       assert.strictEqual(parse('omega-flag'), null);
     });
 
-    test('icon-core > #183: every size class the shared sheet ships parses as a modifier, not a name', async () => {
+    test('icon-core > every size class the shared sheet ships parses as a modifier, not a name', async () => {
       await beforeHook();
       await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));

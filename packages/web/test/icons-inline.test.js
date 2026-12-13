@@ -1,5 +1,5 @@
 /**
- * #619 — the ONE icon system: native Font Awesome markup everywhere, inlined
+ * the ONE icon system: native Font Awesome markup everywhere, inlined
  * at build, upgraded at runtime.
  *
  * The build half. `inlineIcons` is a post-render pass over the finished HTML,
@@ -27,8 +27,8 @@ const load = createIconLoader({
   aliasFile: fa.aliasFile,
 });
 
-// ---- The retired mechanisms (#607 rides this issue): one system means the
-//      old two are GONE from the tree, not merely unused.
+// ---- One icon system: the other two mechanisms are absent from the tree, not
+//      merely unused.
 
 const SWEPT_DIRS = ['core', 'defaults', 'themes', 'dist', 'runtime', 'scaffold'];
 
@@ -50,7 +50,7 @@ function sourceFiles(root) {
 }
 
 describe('icons-inline', () => {
-  test('#619: native fa-* markup gets its SVG inlined and the renderer stamp', () => {
+  test('native fa-* markup gets its SVG inlined and the renderer stamp', () => {
     const out = inlineIcons('<p>hi <i class="fa-solid fa-rocket"></i></p>', load);
 
     assert.match(out, /<i class="fa-solid fa-rocket" data-omega-fa="solid\/rocket">/, 'the runtime stamp, emitted at build');
@@ -60,14 +60,14 @@ describe('icons-inline', () => {
     assert.ok(out.startsWith('<p>hi <i') && out.endsWith('</i></p>'), 'surrounding markup untouched');
   });
 
-  test('#619: modifier classes ride along and never read as the icon name', () => {
+  test('modifier classes ride along and never read as the icon name', () => {
     const out = inlineIcons('<i class="fa-solid fa-spinner fa-spin fa-2xl me-2"></i>', load);
 
     assert.match(out, /data-omega-fa="solid\/spinner"/, 'fa-spin/fa-2xl/me-2 are modifiers, not names');
     assert.match(out, /class="fa-solid fa-spinner fa-spin fa-2xl me-2"/, 'the author class list survives verbatim');
   });
 
-  test('#619: an inlined icon never terminates a surrounding HTML comment', () => {
+  test('an inlined icon never terminates a surrounding HTML comment', () => {
     // body.html keeps the flash-sale alert COMMENTED OUT, and Font Awesome's own
     // `<!--! … -->` license comment in an inlined SVG would end that outer comment
     // early with its `-->`, rendering the dead banner (and a stray `-->`) on every
@@ -80,14 +80,14 @@ describe('icons-inline', () => {
     assert.ok(out.indexOf('-->') > out.indexOf('</div>'), 'the commented-out block stays commented to its real close');
   });
 
-  test('#619: a brands name resolves through the brands fallback', () => {
+  test('a brands name resolves through the brands fallback', () => {
     const out = inlineIcons('<i class="fa-brands fa-github"></i>', load);
 
     assert.match(out, /data-omega-fa="brands\/github"/);
     assert.match(out, /<svg/, 'the github mark inlined');
   });
 
-  test('#619: an alias resolves to its canonical glyph', () => {
+  test('an alias resolves to its canonical glyph', () => {
     // 'search' is an alias of 'magnifying-glass' in the set's own metadata.
     const out = inlineIcons('<i class="fa-solid fa-search"></i>', load);
 
@@ -95,7 +95,7 @@ describe('icons-inline', () => {
     assert.match(out, /<svg/, '…and the canonical glyph is what landed');
   });
 
-  test('#619: flags are the second namespace on the same pipeline', () => {
+  test('flags are the second namespace on the same pipeline', () => {
     const out = inlineIcons('<i class="omega-flag omega-flag-us"></i>', load);
 
     assert.match(out, /data-omega-fa="flags\/us"/, 'one stamp, both namespaces');
@@ -104,7 +104,7 @@ describe('icons-inline', () => {
     assert.match(out, /width="1em"/);
   });
 
-  test('#619: an unresolvable icon is marked, reported, and left for the runtime', () => {
+  test('an unresolvable icon is marked, reported, and left for the runtime', () => {
     const missed = [];
     const out = inlineIcons('<i class="fa-solid fa-not-a-real-glyph"></i>', load, (key) => missed.push(key));
 
@@ -114,7 +114,7 @@ describe('icons-inline', () => {
     assert.ok(!out.includes('<svg'), 'a missing icon is empty, never a wrong-glyph fallback');
   });
 
-  test('#619: non-icon <i> elements are none of this pass\'s business', () => {
+  test('non-icon <i> elements are none of this pass\'s business', () => {
     const html = [
       '<i>emphasis</i>',
       '<i class="fa-spin"></i>',
@@ -125,7 +125,7 @@ describe('icons-inline', () => {
     assert.strictEqual(inlineIcons(html, load), html, 'italics, name-less modifier lists, filled wrappers and non-<i> tags pass through');
   });
 
-  test('#619: the mini-site build inlines its chrome icons', async () => {
+  test('the mini-site build inlines its chrome icons', async () => {
     const pages = await buildWith(miniData, {}, 'icons-inline-test');
     const html = pages.get('/');
 
@@ -134,7 +134,7 @@ describe('icons-inline', () => {
     assert.ok(!html.includes('data-omega-icon-missing'), 'stock chrome resolves every icon it names');
   });
 
-  test('#619/#607: omega_icon, prerender_icons and the prerendered-icons lib are gone', () => {
+  test('web names no omega_icon, prerender_icons or prerendered-icons lib', () => {
     const offenders = [];
 
     for (const dir of SWEPT_DIRS) {
@@ -150,7 +150,7 @@ describe('icons-inline', () => {
     assert.deepStrictEqual([...new Set(offenders)], []);
   });
 
-  test('#619: the omega_icon tag is gone from template-kit too', () => {
+  test('template-kit names no omega_icon tag either', () => {
     const kit = TEMPLATE_KIT;
     const offenders = sourceFiles(kit)
       .filter((file) => fs.readFileSync(file, 'utf8').includes('omega_icon'))

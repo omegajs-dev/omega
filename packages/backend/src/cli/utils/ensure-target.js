@@ -45,6 +45,7 @@ const omegaConfig = require('@omega.js/config');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 // Called through the module object, read at call time, so a suite can swap
 // the installer for one run.
 const targetDependencies = require('@omega.js/devkit/target-dependencies');
@@ -350,7 +351,7 @@ async function ensureTarget(options) {
   });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
-    if (files.length > 0) log(`${label} ${files.join(', ')}`);
+    if (files.length > 0) log(`${label} ${files.map((file) => shownPath(file)).join(', ')}`);
   }
 
   return result;

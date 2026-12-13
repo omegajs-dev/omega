@@ -10,6 +10,7 @@
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 const build = require('../../build.js');
 const { assertStoreLogins } = require('./build-config.js');
 
@@ -38,8 +39,7 @@ module.exports = function packageApp(done) {
     return done(new Error(`Could not resolve electron-builder: ${e.message}. Run \`npm i -D electron-builder\` in the consumer.`));
   }
 
-  const relConfig = path.relative(projectRoot, config);
-  logger.log(`Packaging via electron-builder (config=${relConfig})...`);
+  logger.log(`Packaging via electron-builder (config=${shownFile(config)})...`);
 
   const opts = {
     config,
@@ -49,7 +49,7 @@ module.exports = function packageApp(done) {
   // electron-builder's programmatic API returns a Promise<string[]> of artifact paths.
   builder.build(opts)
     .then((artifacts) => {
-      const list = (artifacts || []).map((a) => path.relative(projectRoot, a));
+      const list = (artifacts || []).map((a) => shownFile(a));
       logger.log(`Packaged ${list.length} artifact(s):`);
       list.forEach((a) => logger.log(`  • ${a}`));
       done();

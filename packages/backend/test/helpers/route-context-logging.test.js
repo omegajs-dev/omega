@@ -1,7 +1,7 @@
 /**
  * Test: Context logging — the ONE identity tag
- * ([#121](https://github.com/Omega-JS-Stack/omega/issues/121)) and the local
- * timestamp ([#130](https://github.com/Omega-JS-Stack/omega/issues/130)).
+ * and the local
+ * timestamp.
  *
  * Every ctx line opens with `[@omega.js/backend:<module>]`, where the module
  * segment is the invocation's function name. The invocation id and any log

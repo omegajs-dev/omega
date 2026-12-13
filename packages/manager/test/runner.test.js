@@ -10,7 +10,7 @@ const { onUnlessOff } = require('@omega.js/config/env-when');
 const { createServiceRunner, splitReturn } = require('../src/lib/service-runner.js');
 const { CONSENT_REQUIRED } = require('../src/lib/google-auth.js');
 
-// A handler that hits the Google consent gate headlessly (#228): the throw is
+// A handler that hits the Google consent gate headlessly: the throw is
 // CODED, so the runner steps the operation aside instead of failing the walk.
 const CONSENT_THROW = `module.exports = async () => {
   const error = new Error('Google consent required (scopes: webmasters) — run the service once interactively to grant it');
@@ -133,7 +133,7 @@ describe('runner', () => {
     assert.deepStrictEqual(result.output, { findings: ['x'], ok: true });
   });
 
-  // ─── Consent gates are pending, not failures (#228) ──────────────────────────
+  // ─── Consent gates are pending, not failures ──────────────────────────
   test('runner: a consent-required ensure throw warns with the ⚑ marker and the walk continues', async () => {
     const serviceDir = stageService({
       'ensure/consent.js': CONSENT_THROW,
@@ -264,7 +264,7 @@ describe('runner', () => {
     assert.strictEqual(result.state.pushedId, 'w-1');
   });
 
-  // ─── Warned/failed operations are named, with their reason (#643) ────────────
+  // ─── Warned/failed operations are named, with their reason ────────────
   test('runner: records each warned operation with the reason it returned', async () => {
     const serviceDir = stageService({
       'ensure/zone.js': `module.exports = async () => ({ status: 'warned', reason: 'no zone available' });`,

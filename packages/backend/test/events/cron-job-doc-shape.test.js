@@ -1,18 +1,11 @@
 /**
- * Test: the documented cron job actually RUNS
- * ([#495](https://github.com/Omega-JS-Stack/omega/issues/495)).
+ * Test: the documented cron job actually RUNS.
  *
- * `docs/backend/routes.md` § "New Cron Job (Consumer Project)" documented a
- * `Job.prototype.main` constructor shape, but the runner does
- * `await handler({ ctx, omega, context })` — a job written to the
- * doc was called as a plain function, its body never ran, and nothing errored.
- * That is the defect class that made legacy playlisteer's clear-promotions
- * route 500 for years (a pre-BEM export shape meeting a newer middleware).
- *
- * So the doc's example is not read here, it is EXECUTED: lifted out of the
- * markdown verbatim, dropped into a jobs directory, and run through the
- * runner's own `loadAndExecuteJobs`. A doc that drifts from the call shape goes
- * red the day it drifts.
+ * The runner does `await handler({ ctx, omega, context })`, and a job written to
+ * another shape never runs its body, with no error. So the example of
+ * `docs/backend/routes.md` § "New Cron Job (Consumer Project)" is not read here,
+ * it is EXECUTED: lifted out of the markdown verbatim, dropped into a jobs
+ * directory, and run through the runner's own `loadAndExecuteJobs`.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');

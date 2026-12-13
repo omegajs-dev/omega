@@ -9,7 +9,15 @@
  */
 
 // A case's limit when its options set none.
-const CASE_TIMEOUT = 30000;
+const IN_APP_CASE_TIMEOUT = 30000;
+
+/**
+ * How long a case may run in the app: its own `timeout`, else the default. Node
+ * reads it here too, for how long it waits on a silent app.
+ * @param {{timeout?: number}} options - The case's options, or any object carrying its `timeout`.
+ * @returns {number} Milliseconds.
+ */
+const caseLimit = ({ timeout }) => timeout || IN_APP_CASE_TIMEOUT;
 
 /**
  * Poll a condition until it returns a truthy value, in the call form of Node's
@@ -112,7 +120,7 @@ async function runCase(item) {
     after(fn) { cleanups.push(fn); },
   };
 
-  const limit = item.options.timeout || CASE_TIMEOUT;
+  const limit = caseLimit(item.options);
   let timer;
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(() => {
@@ -190,5 +198,5 @@ async function runInApp(fn, handed, emit) {
 
 // An inliner reaches `runInApp` as a local; only a CommonJS loader has `module`.
 if (typeof module !== 'undefined') {
-  module.exports = { runInApp };
+  module.exports = { runInApp, caseLimit };
 }

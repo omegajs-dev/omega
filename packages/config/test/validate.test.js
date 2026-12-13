@@ -106,7 +106,7 @@ describe('validate', () => {
     assert.deepStrictEqual(errors, [`config.brand.contact.person.name ${UNDECLARED}`]);
   });
 
-  test('parent is not a key, and its last meaning is company.webhooks (#677)', () => {
+  test('parent is not a key, and its last meaning is company.webhooks', () => {
     // Every shape of it fails like any unknown key: the loader knows no old
     // name, and `omega migrate` is what names the new home.
     for (const value of [false, 'self', 'https://api.example.com', true]) {
@@ -121,7 +121,7 @@ describe('validate', () => {
       .some((e) => e.includes('config.company.webhooks has wrong type')));
   });
 
-  test('company: the id is the one typed key, and the rest is resolved (#677)', () => {
+  test('company: the id is the one typed key, and the rest is resolved', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, company: { id: 'itw-creative-works' } }).errors, []);
     assert.deepStrictEqual(validateConfig({ ...VALID, company: { id: 'self' } }).errors, []);
 
@@ -129,7 +129,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.company.id has wrong type')));
   });
 
-  test('auth.signup.maxPerIpPerDay is a positive integer (backend rule, #133)', () => {
+  test('auth.signup.maxPerIpPerDay is a positive integer (backend rule)', () => {
     const opts = { target: 'backend' };
 
     // A brand raising the per-IP cap (shared NAT/CGNAT/VPN egress)
@@ -146,7 +146,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay has wrong type') && e.includes('integer')));
   });
 
-  test('#1061: connections.<provider>.max is a positive whole number, on a packaged provider and a brand\'s own', () => {
+  test('connections.<provider>.max is a positive whole number, on a packaged provider and a brand\'s own', () => {
     for (const provider of ['google', 'house-sso']) {
       for (const max of [0, 1.5]) {
         const { errors } = validateConfig({ ...VALID, connections: { [provider]: { enabled: true, max } } });
@@ -160,7 +160,7 @@ describe('validate', () => {
     assert.deepStrictEqual(raised.errors, [], 'max: 2 passes');
   });
 
-  test('#1061: the max default is 1, and it resolves without being written into a brand file', () => {
+  test('the max default is 1, and it resolves without being written into a brand file', () => {
     const connections = schemaDefaults().connections;
 
     for (const [provider, entry] of Object.entries(connections)) {
@@ -198,7 +198,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.translation.providers has wrong type')));
   });
 
-  test('monitoring + marketing in the new shape validate clean, and their role-level keys stay put (#425)', () => {
+  test('monitoring + marketing in the new shape validate clean, and their role-level keys stay put', () => {
     assert.deepStrictEqual(validateConfig({
         ...VALID,
         monitoring: {
@@ -233,7 +233,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.seo has wrong type')));
   });
 
-  test('the six manager-level sections are shared keys: a website-only brand carries them at the top level (#277)', () => {
+  test('the six manager-level sections are shared keys: a website-only brand carries them at the top level', () => {
     // The manager reads these at brand level UNFOLDED (manage.js loads the brand
     // config with no target), so a brand whose only target is web still needs a
     // home for them, and adding targets.backend just to hold them would falsely
@@ -260,9 +260,8 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.dataRequest has wrong type')));
   });
 
-  test('directory + sponsorships are shared keys, typed shared, and secret-free (#246)', () => {
-    // The manager's directory service reads both at brand level, unfolded, the
-    // same way as the #277 six.
+  test('directory + sponsorships are shared keys, typed shared, and secret-free', () => {
+    // The manager's directory service reads both at brand level, unfolded.
     const participating = {
       ...VALID,
       targets: { web: { type: 'web' } },
@@ -294,7 +293,7 @@ describe('validate', () => {
     assert.ok(secret.errors.some((e) => e.includes('config.sponsorships.apiSecret looks like a secret')));
   });
 
-  test('an unrecognized top-level key is an error: the six manager sections are NAMED keys (#277)', () => {
+  test('an unrecognized top-level key is an error: the six manager sections are NAMED keys', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, bogusSection: { a: 1 } }).errors, ['config.bogusSection.a is not a key the schema declares. Remove it, or if it is a legacy key run `npx omega migrate` at the brand root (report) and `--execute` to convert (docs/shared/config.md → Validation)']);
 
     // A secret-shaped key still bounces as a secret alongside a bogus one
@@ -307,7 +306,7 @@ describe('validate', () => {
   });
 
   // ─── validateConfig: targets sanity ───
-  test('#886: every entry declares a type, and the KEY is only a name', () => {
+  test('every entry declares a type, and the KEY is only a name', () => {
     const { errors } = validateConfig({
       ...VALID,
       targets: {
@@ -324,7 +323,7 @@ describe('validate', () => {
     assert.strictEqual(errors.length, 3);
   });
 
-  test('#886: the retired instance ARRAY names its replacement, a sibling key', () => {
+  test('the retired instance ARRAY names its replacement, a sibling key', () => {
     const { errors } = validateConfig({
       ...VALID,
       targets: { web: [{ id: 'main' }, { id: 'admin' }] },
@@ -335,7 +334,7 @@ describe('validate', () => {
         && e.includes('docs/shared/breaking-changes.md 2026-09-11')), `the array form must bounce with the migration pointer: ${errors.join(' | ')}`);
   });
 
-  test('#886: a key that is not a dir-safe slug is an error, since the name IS the folder', () => {
+  test('a key that is not a dir-safe slug is an error, since the name IS the folder', () => {
     const { errors } = validateConfig({
       ...VALID,
       targets: { 'Admin Console': { type: 'web' } },
@@ -345,7 +344,7 @@ describe('validate', () => {
     assert.strictEqual(errors.length, 1);
   });
 
-  test('#886: any NAME is legal when its type is, so targets/website is a brand\'s own choice', () => {
+  test('any NAME is legal when its type is, so targets/website is a brand\'s own choice', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, targets: { website: { type: 'web' }, community: { type: 'web' }, api: { type: 'custom' } } }).errors, []);
   });
 
@@ -355,7 +354,7 @@ describe('validate', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, targets }).errors, []);
   });
 
-  test('#886: more than one backend target is a WARNING, never an error', () => {
+  test('more than one backend target is a WARNING, never an error', () => {
     const multi = validateConfig({ ...VALID, targets: { backend: { type: 'backend' }, eu: { type: 'backend' } } });
 
     assert.deepStrictEqual(multi.errors, []);
@@ -377,7 +376,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.startup.mode') && e.includes('must be one of [normal, hidden]')));
   });
 
-  test('desktop remoteScripts is a declared key: the opt-in shape passes, wrong types are reported (#21)', () => {
+  test('desktop remoteScripts is a declared key: the opt-in shape passes, wrong types are reported', () => {
     const armed = { ...VALID, remoteScripts: { enabled: true, url: 'https://acme.example.com/data/scripts/main.js' } };
     assert.deepStrictEqual(validateConfig(armed, { target: 'desktop' }).errors, []);
 
@@ -389,7 +388,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.remoteScripts.url') && e.includes('does not match')));
   });
 
-  test('desktop releases.enabled is a declared key: booleans pass, a string bounces (#124)', () => {
+  test('desktop releases.enabled is a declared key: booleans pass, a string bounces', () => {
     const gated = { ...VALID, releases: { enabled: false } };
     assert.deepStrictEqual(validateConfig(gated, { target: 'desktop' }).errors, []);
 
@@ -400,7 +399,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.releases.enabled has wrong type')));
   });
 
-  test('extension listings are declared keys: valid urls pass, a non-url bounces (#85)', () => {
+  test('extension listings are declared keys: valid urls pass, a non-url bounces', () => {
     const listed = {
       ...VALID,
       listings: {
@@ -418,7 +417,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.listings.chrome.url') && e.includes('does not match')));
   });
 
-  test('extension listing IDS are declared keys beside the url, one home for the store identifier (#893)', () => {
+  test('extension listing IDS are declared keys beside the url, one home for the store identifier', () => {
     // A store item id is public by design (it is IN the listing URL), so it lives
     // in config beside the url it belongs to, never in .env, which holds secrets.
     const identified = {
@@ -438,7 +437,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.listings.chrome.id has wrong type')));
   });
 
-  test('extension categories are AMO slugs: the live list passes, anything else names the list (#884)', () => {
+  test('extension categories are AMO slugs: the live list passes, anything else names the list', () => {
     // The first Firefox publish sends these to addons.mozilla.org verbatim, so a
     // slug AMO does not know is a submission that fails at the store instead of
     // in the build. Every live slug validates, because the list IS the schema's.
@@ -465,7 +464,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret')));
   });
 
-  // ─── validateConfig: a product price is a number (#674) ───
+  // ─── validateConfig: a product price is a number ───
   test('a bare-number price catalog passes, at every frequency and for `once`', () => {
     const { errors } = validateConfig({
       ...VALID,
@@ -481,7 +480,7 @@ describe('validate', () => {
     assert.deepStrictEqual(errors, []);
   });
 
-  test('an object-shaped price is refused, naming the product and the key (#674)', () => {
+  test('an object-shaped price is refused, naming the product and the key', () => {
     // The disagreement it closes: the checkout page unwrapped `{ amount: N }` and
     // every backend reader took the bare number, so this shape priced the summary
     // correctly and put `[object Object]` in the confirmation URL's amount.
@@ -498,7 +497,7 @@ describe('validate', () => {
     assert.ok(errors[0].includes('once'), errors[0]);
   });
 
-  test('a subscription price carrying the same object shape is refused too (#674)', () => {
+  test('a subscription price carrying the same object shape is refused too', () => {
     const { errors } = validateConfig({
       ...VALID,
       payment: { products: [{ id: 'premium', type: 'subscription', prices: { monthly: { amount: 9.99 }, annually: 99.99 } }] },
@@ -508,7 +507,7 @@ describe('validate', () => {
     assert.ok(errors[0].includes('monthly'), errors[0]);
   });
 
-  // ─── validateConfig: authDomain is the brand's own host (cp268) ───
+  // ─── validateConfig: authDomain is the brand's own host ───
   test('an authDomain equal to the brand host passes (the playground shape)', () => {
     const { errors } = validateConfig({
       ...VALID,
@@ -544,11 +543,9 @@ describe('validate', () => {
     assert.ok(errors[0].includes('playground.omegajs.dev'), 'the brand host');
   });
 
-  // #588 (Ian 2026-09-01): the authDomain is a BRAND fact. One Firebase project,
-  // one backend, shared by every instance a brand runs, so the comparison reads
-  // brand.url and never the instance's own top-level `url` (which a multi-instance
-  // target now derives from the instance id). Reading it the other way made a
-  // `targets/website-admin` load fail its own brand's authDomain.
+  // The authDomain is a BRAND fact: one Firebase project, shared by every instance
+  // a brand runs, so the comparison reads brand.url and never the instance's own
+  // top-level `url`, which a multi-instance target derives from the instance id.
   test('authDomain compares against the BRAND host, never the instance url', () => {
     const base = {
       ...VALID,
@@ -587,8 +584,8 @@ describe('validate', () => {
     assert.deepStrictEqual(demo.errors, []);
   });
 
-  test('#564: `targets.web.meta.index` is LIVE, the site-wide default of the page flag', () => {
-    // Authored shape: nothing in the block is retired any more.
+  test('`targets.web.meta.index` is LIVE, the site-wide default of the page flag', () => {
+    // Authored shape: nothing in the block is a retired key.
     assert.deepStrictEqual(validateConfig({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } }, { target: 'web' }).errors, [], 'the authored site default carries no retired key');
 
     // Resolved shape: a target's keys land at the top level, which is where the
@@ -599,11 +596,11 @@ describe('validate', () => {
     assert.ok(bad.errors.some((e) => e.includes('meta.index') && e.includes('boolean')), `a non-boolean must bounce: ${bad.errors.join(' | ')}`);
   });
 
-  // ─── one repo block, one hosting key (#883) ───────────────────────────────
+  // ─── one repo block, one hosting key ───────────────────────────────
   // `repo: { provider, owner }` is the whole declaration, and the owner holds
   // every repo the brand's names derive under. A block with no owner would let
   // every derivation answer null and every reader skip in its own quiet way.
-  test('#883: the repo block is provider + owner, and the owner is required when the block is there', () => {
+  test('the repo block is provider + owner, and the owner is required when the block is there', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, repo: { owner: 'Acme-Org' } }).errors, []);
     assert.deepStrictEqual(validateConfig({ ...VALID, repo: { provider: 'github', owner: 'Acme' } }).errors, []);
 
@@ -622,7 +619,7 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.startsWith('config.repo.org ') && e.includes('npx omega migrate')), `repo.org must fail the load: ${errors.join(' | ')}`);
   });
 
-  test('#883: repo.provider names a host OMEGA builds for', () => {
+  test('repo.provider names a host OMEGA builds for', () => {
     const { errors } = validateConfig({ ...VALID, repo: { provider: 'gitlab', owner: 'Acme-Org' } });
 
     assert.ok(errors.some((e) => e.includes('config.repo.provider "gitlab" is not a host OMEGA builds for')
@@ -632,7 +629,7 @@ describe('validate', () => {
   // Only a web target has a built site to serve, so `hosting` anywhere else is a
   // statement nothing reads: the deploy would publish nothing and the manage walk
   // would create no repo for it.
-  test('#883: hosting is a WEB target key, and its provider is table-checked', () => {
+  test('hosting is a WEB target key, and its provider is table-checked', () => {
     assert.deepStrictEqual(validateConfig({
         ...VALID,
         repo: { owner: 'Acme-Org' },
@@ -652,9 +649,9 @@ describe('validate', () => {
     assert.ok(wrongProvider.errors.some((e) => e.includes('config.targets.web.hosting.provider "vercel" is not a host OMEGA builds for')), `an unbuilt hosting provider must bounce: ${wrongProvider.errors.join(' | ')}`);
   });
 
-  // `releases: {}` stays the presence switch for the site's download links: only
-  // the owner/repo override left with #883.
-  test('#883: a bare releases block still validates, with no repo to name', () => {
+  // `releases: {}` is the presence switch for the site's download links, and it
+  // takes no owner/repo override.
+  test('a bare releases block still validates, with no repo to name', () => {
     assert.deepStrictEqual(validateConfig({
         ...VALID,
         repo: { owner: 'Acme-Org' },
@@ -720,7 +717,7 @@ describe('validate', () => {
     assert.strictEqual(formatErrors(['a', 'b']), '  1. a\n  2. b');
   });
 
-  // #272 — brand.color is documented (packages/web/README.md) and consumed by
+  // brand.color is documented (packages/web/README.md) and consumed by
   // the engine (head.html builds the --omega-accent ramps from it), so the
   // schema owes it a shape: the ramp composer reads a hex string.
   test('brand.color is optional, hex-validated when present', () => {
@@ -735,7 +732,7 @@ describe('validate', () => {
     assert.ok(typed.errors.some((e) => e.includes('config.brand.color has wrong type')), 'a number is not a color');
   });
 
-  // #250 — the purge pass now READS targets.web.purgecss.safelist
+  // the purge pass now READS targets.web.purgecss.safelist
   // (packages/web/src/assets.js mergeSafelist), so the schema owes it a shape:
   // the object form's lanes and the array shorthand PurgeCSS itself accepts.
   test('targets.web.purgecss.safelist is declared — both accepted shapes pass, a mistyped one is loud', () => {
@@ -749,7 +746,7 @@ describe('validate', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, purgecss: { safelist: ['collapse'] } }, { target: 'web' }).errors, [], 'the array shorthand passes');
     assert.deepStrictEqual(validateConfig(VALID, { target: 'web' }).errors, [], 'absence stays valid');
 
-    // The typo that used to purge a brand's classes silently.
+    // A bare string is a typo that would purge a brand's classes silently.
     const bare = validateConfig({ ...VALID, purgecss: { safelist: 'brand-' } }, { target: 'web' });
     assert.ok(bare.errors.some((e) => e.includes('config.purgecss.safelist has wrong type')), `a bare string is not a safelist: ${bare.errors.join(' | ')}`);
 
@@ -760,7 +757,7 @@ describe('validate', () => {
     assert.ok(section.errors.some((e) => e.includes('config.purgecss has wrong type')), 'the section itself is an object');
   });
 
-  // ─── targets.backend.projectType (#584) ───
+  // ─── targets.backend.projectType ───
   test('targets.backend.projectType takes firebase or custom, and nothing else', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, projectType: 'firebase' }, { target: 'backend' }).errors, []);
     assert.deepStrictEqual(validateConfig({ ...VALID, projectType: 'custom' }, { target: 'backend' }).errors, []);
@@ -973,7 +970,7 @@ describe('validate', () => {
 
   // The drift guard: a framework's ANNOTATED DEFAULT is the checklist of what
   // its runtime reads, so it must declare itself completely.
-  test('the desktop annotated default carries no undeclared paths (#911)', () => {
+  test('the desktop annotated default carries no undeclared paths', () => {
     const path = require('node:path');
     const { loadConfig } = require('../src/load.js');
 

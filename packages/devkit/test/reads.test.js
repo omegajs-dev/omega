@@ -1,6 +1,5 @@
 /**
- * reads.js — the captured-read helper (#200 Lane A). Reading through it IS
- * the watch registration, so this suite pins the RECORDING rules that make
+ * reads.js, the captured-read helper. Reading through it IS the watch registration, so this suite pins the RECORDING rules that make
  * that safe: directory granularity, a miss still arms, realpath outside the
  * consumer dir, and one scope per config build.
  *
@@ -77,7 +76,7 @@ describe('reads', () => {
 
     reads.readdir(path.join(linked, 'core', '_layouts'));
 
-    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'core', '_layouts')], 'Eleventy\'s watcher ignores node_modules wholesale — the resolved path sidesteps it (#134)');
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'core', '_layouts')], 'Eleventy\'s watcher ignores node_modules wholesale — the resolved path sidesteps it');
   });
 
   test('a MISSING path outside the consumer dir resolves through its nearest existing ancestor', (t) => {
@@ -92,7 +91,7 @@ describe('reads', () => {
     // exactly what Eleventy's watcher refuses to look through.
     reads.dirExists(path.join(linked, 'defaults', 'showcase'));
 
-    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'defaults', 'showcase')], 'the node_modules form would arm a path Eleventy ignores wholesale (#134)');
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'defaults', 'showcase')], 'the node_modules form would arm a path Eleventy ignores wholesale');
   });
 
   test('a path inside the consumer dir is recorded as read', (t) => {
@@ -147,7 +146,7 @@ describe('reads', () => {
     assert.strictEqual(handled.length, 1);
   });
 
-  // ---- Lane B: the rescan kind (#200)
+  // ---- The rescan kind
   test('a rescan capture records its dirs as rescan, never as reset', (t) => {
     const root = fixture(t, { 'src/pages/index.html': 'page', 'src/_includes/nav.json': '{}' });
     reads.openScope({ consumerDir: path.join(root, 'src') });
@@ -217,7 +216,7 @@ describe('reads', () => {
     assert.deepStrictEqual(dirsOf(handled[0].rescans), [path.join(root, 'src', 'pages')]);
   });
 
-  // ---- Containment pruning (#200 Lane B)
+  // ---- Containment pruning
   test('a recorded dir covered by a recorded ancestor is pruned', (t) => {
     const root = fixture(t, { 'src/_sections/toy/section.html': 'toy', 'src/_sections/deep/nested/section.html': 'deep' });
     reads.openScope({ consumerDir: path.join(root, 'src') });

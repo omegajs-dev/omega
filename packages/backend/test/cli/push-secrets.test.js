@@ -26,7 +26,7 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 /**
  * The schema-required backend keys as a `.env` fragment. A publish refuses when
- * a required key resolves empty ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)),
+ * a required key resolves empty,
  * so any fixture that PUBLISHES carries them. Placeholders, never real values.
  */
 const REQUIRED_ENV = 'OMEGA_WEBHOOK_KEY="fixture-webhook"\n'
@@ -52,7 +52,7 @@ function seedBrand({ brandEnv, owner } = {}) {
 /**
  * Publish from a real checkout of the brand's own SOURCE repo, `gh` injected,
  * returning the recorded `gh` calls. The fixture carries no package.json, so
- * the brand root the origin gate reads (#934) is the target dir itself: the
+ * the brand root the origin gate reads is the target dir itself: the
  * checkout goes THERE, with the origin the config derives.
  */
 function publish(targetDir, gh) {
@@ -68,7 +68,7 @@ function publish(targetDir, gh) {
   });
 }
 
-describe('backend secrets (#872): the composed env plus the service-account FILE', () => {
+describe('backend secrets: the composed env plus the service-account FILE', () => {
   test('the-service-account-file-travels-as-its-own-secret', async () => {
     const { root, targetDir } = seedBrand({
       owner: 'acme',
@@ -85,7 +85,7 @@ describe('backend secrets (#872): the composed env plus the service-account FILE
 
       assert.ok(result.published.includes('OMEGA_SERVICE_ACCOUNT_JSON'), 'the runner cannot authenticate without it');
       assert.ok(result.published.includes('OMEGA_ADMIN_KEY'), 'the runtime keys ride too, so the workflow can write the .env');
-      assert.ok(result.published.includes('OMEGA_LICENSE_KEY'), 'and the license key, so the runner resolves a verdict instead of keyless (#320)');
+      assert.ok(result.published.includes('OMEGA_LICENSE_KEY'), 'and the license key, so the runner resolves a verdict instead of keyless');
 
       // The CONTENTS travel, never this laptop's path to the file, and
       // every value goes on stdin rather than argv.

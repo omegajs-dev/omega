@@ -29,27 +29,29 @@ A feature is not done when it works. It is done when every surface it exposes is
 
 ```bash
 npx omega test                               # production build, then every suite under the target: the smoke cases and your test/ suites
-npx omega test build/notes.test.js           # build, then only that file
-npx omega test build                         # build, then every suite under that folder
+npx omega test test/build/notes.test.js      # build, then only that file
+npx omega test test/build                    # build, then every suite under that folder
+npx omega test "test/**/*.notes.test.js"     # build, then every suite file the quoted glob matches
 npx omega test --filter=sitemap              # build, then only the cases whose name holds the text
 npx omega test --scope=framework             # build, then @omega.js/web's own shipped suites against this target
 npx omega test --scope=all                   # build, then your suites, then the framework's
 ```
 
-- A path is a suite file or a folder, read against each chosen scope's `test/` folder first, then the scope's root, so `build` and `test/build` name the same folder.
-  - A path naming no suite in any chosen scope stops the run before the build: `No test file matches "<path>".`, exit 1, so a typo costs a second rather than a whole build.
+- A path is a suite file, a folder or a quoted glob, read from the folder the command runs in ([testing.md](../shared/testing.md#the-flags)).
+  - One of @omega.js/web's own suites is named by where it is, with no `--scope`: `npx omega test ../../node_modules/@omega.js/web/test/orphans.test.js`.
+  - A path picking no suite stops the run before the build: `No test file matches "<path>".`, exit 1, so a typo costs a second rather than a whole build.
   - A `--filter` that matches no case fails after it with the kit's `No case matches <text>`, exit 1.
 - `--scope=framework` starts the kit's runner in @omega.js/web's own package folder (the installed copy in a brand), with this target's root in `OMEGA_TEST_TARGET_ROOT` ([testing.md](../shared/testing.md#how-a-scope-runs)).
-- A prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, a framework id such as `web:`) is refused naming `--scope`, and nothing runs; so is a `--filter` with no text.
+- A prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, a framework id such as `web:`) is refused naming `--scope`, and nothing runs; so is a `--filter` with no text after `=`.
 - `--extended` sets `TEST_EXTENDED_MODE=true` for the build, the hook and every suite, and prints the shared warning first.
-- Under a brand-root run (`OMEGA_TEST_FANOUT=1`), the two misses answer the no-match code 3 instead, so the brand counts a miss, not a failure ([testing.md § Brand root](../shared/testing.md#brand-root-cp94b)): forwarded paths none of which this target carries, before the build (it runs only those it carries), and a filter matching no case, after it. Each forwarded path the target does not carry is also named in the file the brand root hands it (`OMEGA_TEST_UNMATCHED`), so the brand run names a path no target ran, even beside one that did.
+- Under a brand-root run (`OMEGA_TEST_FANOUT=1`), a filter matching no case answers the no-match code 3 instead, so the brand counts a miss, not a failure ([testing.md § Brand root](../shared/testing.md#brand-root-cp94b)). The brand root checks the paths itself and hands this target only those that reach it.
 
 ### What a run does, in order
 
 1. **It names `testing`** for the whole run: `OMEGA_ENVIRONMENT=testing`, so every suite, the project `_init.js` and every child process read `isTesting()` as true ([docs/shared/config.md](../shared/config.md)).
 2. **It tees the run to `logs/test.log`** at the target root, truncated per run and ANSI-stripped: the build's lines and the runner's whole output, its totals line included. Grep it rather than re-running ([docs/shared/logging.md](../shared/logging.md)).
 3. **`ensureTarget`** heals the target's framework-owned files, as every verb does, `test/smoke.test.js` among them when it is missing.
-4. **The paths are checked before the build**, against each chosen scope by the kit's own suite walk (`runScopes`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1.
+4. **The paths are checked before the build**, against each scope by the kit's own suite walk (`runScopes`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1.
 5. **The production build**, always, a path run too: the same code path as `npx omega build` (assets, Eleventy, PurgeCSS, `dist/`, plus translation when configured). The build names production for itself and puts back the environment it found when it ends, success or throw, so the suites still read `testing`.
 6. **Each chosen scope's `test/_init.js` `setup()`**, awaited once (below).
 7. **The kit's runner** over each chosen scope, `workkit test [paths] [--filter=<text>]`: in the target root for `brand`, in the web package for `framework`, brand first. Each prints every suite file it picks, then one totals line. Its output passes through the verb, so `logs/test.log` holds it.
@@ -153,7 +155,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - **Up to the machine's cores less one run at once.**
 - **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's five rebuild-polling suites under `test/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
 - **Each file's output prints whole, in sorted order**, so two files never interleave; the run ends on one totals line and the slowest files.
-- **A case's limit is the kit's `CASE_DEADLINE`** (120s) unless its own `timeout` option says otherwise; a file's process lives at most the kit's per-file deadline (`TEST_DEADLINE` seconds overrides it).
+- **A case's limit is the kit's `CASE_TIMEOUT`** (120000 ms) unless its own `timeout` option says otherwise; a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 
 ### Flags
 
@@ -161,8 +163,9 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - `--extended` sets `TEST_EXTENDED_MODE` for the run and prints the warning lines first.
 - `--lane=<name>` is refused for every name, before the build: web owns no lane runner.
 - `--scope=brand|framework|all` picks the scopes (above); an unknown value is refused naming the three.
-- `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` and `--seed-campaigns` are refused by name, and nothing runs.
-- Every other flag is forwarded to the build step, so `--cached-only` (skip cold-cache translation pages instead of translating them live) changes a test run too.
+- `--pool=<n>` is how many suite files run at once, handed to the kit.
+- `--cached-only` reaches the build step: it skips cold-cache translation pages instead of translating them live.
+- A flag no run takes is refused by name, and nothing runs ([testing.md](../shared/testing.md#the-flags)).
 - At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 
 ## Writing consumer tests

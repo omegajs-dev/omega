@@ -4,9 +4,7 @@
  * Parse-audit the framework source before the suite boots anything.
  *
  * Unloaded corners (CLI commands, setup tests, scaffold machinery) must still
- * PARSE: cp73c found three setup-tests modules that had been SyntaxErrors for
- * three checkpoints — a rename sweep corrupted their regex literals — while
- * every suite stayed green because nothing ever required them.
+ * PARSE: nothing requires them, so a SyntaxError there leaves every suite green.
  */
 
 const path = require('path');

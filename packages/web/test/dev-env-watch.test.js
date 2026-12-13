@@ -1,12 +1,11 @@
 /**
- * The dev loop treats the whole `.env` chain as a watch input
- * ([#681](https://github.com/Omega-JS-Stack/omega/issues/681)).
+ * The dev loop treats the whole `.env` chain as a watch input.
  *
  * The backend's stage watch already did — an edit to the brand root's .env
  * re-stages and the running emulator sees it — while web read the cascade once
  * at CLI boot and never noticed an edit. This pins the PATH RESOLUTION the dev
  * lane wires up (the same level the backend's stage-watch test pins): every
- * layer of the chain, and each layer's `.env.<environment>` overlay (#586).
+ * layer of the chain, and each layer's `.env.<environment>` overlay.
  *
  * Run: npm test -- test/dev-env-watch.test.js
  */
@@ -22,8 +21,8 @@ const { recordBrand } = require('../dist/vendor/config/index.js');
 const dev = require('../dist/commands/dev.js');
 
 /**
- * A web target inside a brand monorepo whose brand names a company
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)): the company's
+ * A web target inside a brand monorepo whose brand names a company:
+ * the company's
  * shared `.env` lives in the company brand's own `company/` tree, and WHERE
  * that brand is comes from the machine registry: pointed at this fixture's
  * own home so the developer's `~/.omega` never sees a line.

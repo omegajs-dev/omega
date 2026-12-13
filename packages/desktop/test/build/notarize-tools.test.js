@@ -9,7 +9,7 @@ const { describe, test, steps } = require('@omega.js/desktop/test');
 
 const { report, toolRunner } = require(path.join(__dirname, '..', '..', 'dist', 'hooks', 'lib', 'notarize-tools.js'));
 
-describe('notarize-tools: the runner reports a refusing tool\'s own words (#891)', () => {
+describe('notarize-tools: the runner reports a refusing tool\'s own words', () => {
   const step = steps();
 
   test('a command that exits non-zero still reports its stdout and stderr', step(async () => {

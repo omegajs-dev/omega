@@ -8,17 +8,19 @@
 
 ```bash
 npx omega test                          # the target's own suites in test/
-npx omega test build/config.test.js     # one file, read against test/
-npx omega test boot                     # one folder
+npx omega test test/build/config.test.js   # one file
+npx omega test test/boot                # one folder
+npx omega test "test/**/*.popup.test.js"   # every suite file the quoted glob matches
 npx omega test --filter=messaging       # only the cases whose name holds "messaging"
 npx omega test --scope=framework        # @omega.js/extension's shipped suites, against this target
 npx omega test --scope=all              # the target's suites, then the framework's
 npx omega test --extended               # extended suites against REAL external services (also: TEST_EXTENDED_MODE=true)
 ```
 
-- The flag set is the one every target takes ([testing.md](../shared/testing.md#the-flags)): a prefix word (`extension:`, `framework:`, `full:`, `mgr:`, ...) is refused naming `--scope`, and the gone `--layer`, `--reporter`, `--isolation`, `--root` and `--log` by name.
-- A path is a suite file or folder read against each chosen scope's `test/` folder first, then the scope's root, so `build/config.test.js` and `test/build/config.test.js` run the same file; one that matches nothing in any chosen scope fails before anything runs, naming it, exit 1.
-- Under a brand fan-out a path the target does not carry is named to the brand instead, and the no-match code 3 answers only a run where nothing ran ([testing.md](../shared/testing.md#brand-root-cp94b)).
+- The flag set is the one every target takes ([testing.md](../shared/testing.md#the-flags)): a prefix word (`extension:`, `framework:`, `full:`, `mgr:`, ...) is refused naming `--scope`, and any flag no run takes by name. `--pool` takes only 1, since each in-app call opens its own Chrome.
+- A path is a suite file, a folder or a quoted glob, read from the folder the command runs in ([testing.md](../shared/testing.md#the-flags)); one picking no suite fails before anything runs, naming it, exit 1.
+- One of @omega.js/extension's own suites is named by where it is, with no `--scope`: `npx omega test ../../node_modules/@omega.js/extension/test/build`.
+- Under a brand fan-out the no-match code 3 answers a run whose `--filter` matched no case ([testing.md](../shared/testing.md#brand-root-cp94b)).
 - `--lane` is refused for every name: extension owns no lane.
 
 ### What a run does, in order
@@ -32,7 +34,7 @@ npx omega test --extended               # extended suites against REAL external 
 
 - The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
 - A console line the worker or a page prints that is not a case event reaches stdout as it comes, tagged with where it came from (`[sw:log]`, `[page:error]`).
-- In @omega.js/extension itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture extension; its paths are read from the package root (`npm test -- test/boot`).
+- In @omega.js/extension itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture extension (`npm test -- test/boot` for one folder).
 
 ## Layers
 
@@ -136,6 +138,7 @@ describe('storage round-trip (background)', () => {
 - **Each `inApp` call launches its own Chrome** at its first selected case, runs its `before` hooks, each case under its limit, then its `after` hooks, and reports each case by name in the kit's output.
   - A failed `before` fails every case; a worker or page that ends early fails every case it had not reported.
   - An in-app case's limit is 30s unless its `timeout` option says otherwise.
+  - A Node case's limit is the kit's `CASE_TIMEOUT` (120000 ms); a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
   - No puppeteer installed, or (on `boot`) no built extension, reports every case skipped with the reason.
 - **A flow of steps** wraps each case with `steps()`: after a step fails, in Chrome or in its Node check, every later step of the flow is reported skipped, `an earlier step failed`.
 - **Inside Chrome**: `waitFor(condition, { timeout, interval })` polls until the condition returns a truthy value; `thrownBy(fn)` answers the message `fn` throws (null when it returns, a promise for an async `fn`).

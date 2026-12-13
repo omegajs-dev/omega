@@ -1,19 +1,13 @@
 /**
- * The site alerts' dismiss ([#719](https://github.com/Omega-JS-Stack/omega/issues/719))
- * — pressing the × on a `.main-alert` actually closes it.
+ * The site alerts' dismiss: pressing the × on a `.main-alert` closes it.
  *
- * #719 turned the dismiss into a real `<button>` so it is keyboard-reachable
- * and named, but nothing was listening: every alert `core/_includes/core/body.html`
- * ships (outdated browser, suspended payment method, the flash-sale banner)
- * carried an operable control that did nothing at all. The handler is delegated
- * off `document`, the idiom app-shell.js and appearance.js already use, so the
- * alerts stay pure markup — no per-alert wiring, and an alert injected after
+ * The handler is delegated off `document`, so the alerts in
+ * `core/_includes/core/body.html` stay pure markup and an alert injected after
  * boot is dismissible too.
  *
  * Browser code behind a bundler alias, so the harness drives the REAL file
- * through esbuild over a hand-rolled document that is only what the handler
- * touches (node has no DOM and web pulls in no jsdom) — the convention
- * consent-banner.test.js set.
+ * through esbuild over a hand-rolled document that holds only what the handler
+ * touches (node has no DOM and web pulls in no jsdom).
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, loadModule } = require('@omega.js/web/test');

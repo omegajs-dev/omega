@@ -1,21 +1,14 @@
 /**
- * Literal VALUE args never reach the page as markup (#580).
+ * Literal VALUE args never reach the page as markup.
  *
- * Found porting proxifly: `marketing/stats` emitted `stat.number` raw, so a
- * value like `<200ms` opened a tag the html minifier then ate — the page
- * printed a visible `< div>`. Kramdown escaped it in the legacy build, so the
- * defect only exists in OMEGA, and it exists on every band that prints an
- * authored value.
+ * Raw, a value like `<200ms` opens a tag the html minifier eats. So an arg naming a
+ * VALUE (a stat or hero card number, a timeline year, a shell command, a terminal line,
+ * a code-panel token, a catalog value) is TEXT and gets escaped. Prose args (headline,
+ * description, label, title, quote) stay raw: brands author inline `<em>` in them, and
+ * the `html` schema type / slot blocks are the finished-markup lane.
  *
- * The line the audit drew: an arg naming a literal VALUE — a stat number, a
- * hero card number, a timeline year, a shell command, a terminal transcript
- * line, a code-panel token, a price-card catalog value — is TEXT and gets
- * escaped. Prose args (headline, description, label, title, quote) stay raw:
- * brands author inline `<em>` in them today (the playground's pages do), and
- * the `html` schema type / slot blocks are the finished-markup lane by design.
- *
- * `escape_once` and not `escape`: a brand that worked around this by authoring
- * `&lt;200ms` keeps rendering `<200ms`, and the filter stays idempotent.
+ * `escape_once` and not `escape`: a value authored as `&lt;200ms` renders `<200ms`,
+ * and the filter stays idempotent.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -71,7 +64,7 @@ const VALUE_SLOTS = [
 
 describe('sections-value-escaping', () => {
   for (const [name, slot, body] of VALUE_SLOTS) {
-    test(`#580: ${name} escapes its ${slot}: a literal < never opens a tag`, async () => {
+    test(`${name} escapes its ${slot}: a literal < never opens a tag`, async () => {
       const { engine, warnings } = makeEngine();
       const html = await engine.parseAndRender(`{% section "${name}" %}\n${body}{% endsection %}`, {});
 
@@ -81,7 +74,7 @@ describe('sections-value-escaping', () => {
     });
   }
 
-  test('#580: the price card feature list escapes its catalog value too', async () => {
+  test('the price card feature list escapes its catalog value too', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% component "pricing/features" %}\nfeatures:\n  - name: "Latency"\n    value: "<200ms"\n{% endcomponent %}',
@@ -92,7 +85,7 @@ describe('sections-value-escaping', () => {
     assert.ok(!html.includes('<200ms'), 'and never opens a tag');
   });
 
-  test('#580: an already-escaped value is not double-escaped: the brand workaround keeps rendering', async () => {
+  test('an already-escaped value is not double-escaped: the brand workaround keeps rendering', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n  - number: "&lt;200ms"\n    label: "Median response"\n{% endsection %}',
@@ -103,7 +96,7 @@ describe('sections-value-escaping', () => {
     assert.ok(!html.includes('&amp;lt;'), 'no second pass over the ampersand');
   });
 
-  test('#580: prose args keep their authored markup: the <em> lane is untouched', async () => {
+  test('prose args keep their authored markup: the <em> lane is untouched', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n  - number: "99.98%"\n    label: "Uptime <em>always</em>"\n{% endsection %}',

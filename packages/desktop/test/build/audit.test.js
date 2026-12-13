@@ -140,7 +140,7 @@ describe('gulp/audit: config + filesystem validation', () => {
     }
   }));
 
-  test('publish mode: a bare `releases: {}` passes, since the repo derives as `<brand.id>-releases` (#799, #883)', step(async () => {
+  test('publish mode: a bare `releases: {}` passes, since the repo derives as `<brand.id>-releases`', step(async () => {
     const tmp = stageConsumer(
       { brand: { id: 'acme', name: 'Acme', images: { icon: 'icon.png' } }, repo: { provider: 'github', owner: 'Acme-Org' } },
       { releases: {} },
@@ -154,7 +154,7 @@ describe('gulp/audit: config + filesystem validation', () => {
     }
   }));
 
-  test('publish mode: an UNADDRESSABLE releases repo fails, naming the default (#799)', step(async () => {
+  test('publish mode: an UNADDRESSABLE releases repo fails, naming the default', step(async () => {
     // No brand.id and no repo owner: nothing in the config can name a repo,
     // which is the only way the gate fires now.
     const tmp = stageConsumer({ brand: { name: 'Acme', images: { icon: 'icon.png' } } }, { releases: {} });

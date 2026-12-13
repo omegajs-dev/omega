@@ -1,4 +1,4 @@
-// Unit tests for src/license.js — the deploy-time license verdict (#320).
+// Unit tests for src/license.js — the deploy-time license verdict.
 //
 // The endpoint is a CONSTANT (the omega brand's own api host), so there is no
 // base-URL seam to aim a local server at: `transport` is the injected fetch and
@@ -66,7 +66,7 @@ describe('license', () => {
     assert.deepStrictEqual(transport.calls, [], 'nothing to send means nothing is sent');
   });
 
-  test('a demo-* project is keyless-dev forever, key present or not (spec call 5)', async () => {
+  test('a demo-* project is keyless-dev forever, key present or not', async () => {
     const transport = stubTransport(userResponse(PAID_USER));
 
     const verdict = await resolveLicenseVerdict({
@@ -156,7 +156,7 @@ describe('license', () => {
     await assert.rejects((() => resolveLicenseVerdict({ config: LIVE_CONFIG, env: { OMEGA_LICENSE_KEY: 'live-key' }, transport }))(), { message: /could not be read/ });
   });
 
-  // ─── The stamp: what every consumer records (#320, half 2) ───
+  // ─── The stamp: what every consumer records (half 2) ───
   test('the stamp is the verdict without the reason — one shape for every target', () => {
     const licensed = licenseStamp({ licensed: true, payments: 'live', attribution: 'removed', reason: 'licensed by the omegajs.dev "pro" subscription' });
 
@@ -175,7 +175,7 @@ describe('license', () => {
       transport,
     });
 
-    assert.deepStrictEqual(transport.calls, [], 'no check runs outside a production build (spec call 5)');
+    assert.deepStrictEqual(transport.calls, [], 'no check runs outside a production build');
     assert.deepStrictEqual(stamp, { status: 'keyless', payments: 'gated', attribution: 'shown' });
   });
 

@@ -6,7 +6,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const door = require('@omega.js/desktop/test');
-const devkit = require('../../dist/vendor/devkit/test/index.js');
+const devkit = require('../../dist/vendor/devkit/test/index.mjs');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../dist/vendor/devkit/test/run-facts.js');
 const { FIXTURE_PROJECT } = require('../../dist/test/runners/boot-app.js');
 

@@ -1,5 +1,5 @@
 /**
- * CLI verb contract (#229) — `omega manage` is the ONE name for the service
+ * CLI verb contract — `omega manage` is the ONE name for the service
  * walk, and a bare `omega` prints help and touches nothing. The walk command
  * module is stubbed before cli.js resolves it, so "did the bare invocation
  * walk this brand?" is observable in-process without running anything.
@@ -48,13 +48,13 @@ describe('cli', () => {
     assert.strictEqual(manageCalls[0].dryRun, true);
   });
 
-  test('cli: the walk answers to ONE name: the old positional aliases are gone', async (t) => {
+  test('cli: the walk answers to ONE name, and `-m` and `run` are none of it', async (t) => {
     manageCalls.length = 0;
 
     captureConsole(t);
     await new Main({}).process({ _: [] , m: true });
-    assert.strictEqual(await new Main({}).process({ _: ['run'] }), 1, '`run` is an unknown command now');
+    assert.strictEqual(await new Main({}).process({ _: ['run'] }), 1, '`run` is an unknown command');
 
-    assert.strictEqual(manageCalls.length, 0, '`-m` and `run` no longer walk anything');
+    assert.strictEqual(manageCalls.length, 0, '`-m` and `run` walk nothing');
   });
 });

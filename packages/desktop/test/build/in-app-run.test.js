@@ -5,11 +5,12 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, runKitFixture, marked, fileBlock, failureOf,
+  describe, test, before, mkTmp, writeLinkedTree, runKitFixture, marked, fileBlock, failureOf,
 } = require('@omega.js/desktop/test');
 const { readRunFacts, writeRunFacts, RUN_FACTS_ENV } = require('../../dist/vendor/devkit/test/run-facts.js');
 const { CI_FLAGS } = require('../../dist/vendor/devkit/ci.js');
 
+const PKG = path.join(__dirname, '..', '..');
 // Run from the fixtures folder, so the `_` name that keeps it out of discovery does not hide it.
 const FIXTURES = path.join(__dirname, '..', '_in-app');
 // The verb builds the boot app only for a run that selects a boot suite, and this file is none.
@@ -50,6 +51,42 @@ for (const [layer, skip, jsonFault, actualLine, expectedLine] of LAYERS) {
       assert.ok(fixture.lines.some((line) => line.startsWith(`✗ ${layer} returns`)), fixture.output);
       assert.ok(fixture.output.includes(`the case returned a value that is not plain JSON: ${jsonFault}`), fixture.output);
     });
+  });
+}
+
+// How a suite of each module form takes assert and the door.
+const LOADS = {
+  mjs: 'import assert from \'node:assert/strict\';\nimport { inApp } from \'@omega.js/desktop/test\';',
+  cjs: 'const assert = require(\'node:assert/strict\');\nconst { inApp } = require(\'@omega.js/desktop/test\');',
+};
+// What each layer's case runs: `main` loads the whole file in the app, so its case reaches the file's own name.
+const FORM_RUNS = [
+  ['main', false, '() => HELD_BY_THE_FILE'],
+  ['renderer', false, '() => \'held by the file\''],
+  ['boot', NO_BOOT_APP, '() => \'held by the file\''],
+];
+
+for (const [layer, skip, runs] of FORM_RUNS) {
+  describe(`${layer} inApp cases of a suite named .mjs or .cjs`, { skip }, () => {
+    for (const [ext, loads] of Object.entries(LOADS)) {
+      test(`a .test.${ext} suite lists its case, runs it in the app and checks its value in Node`, () => {
+        const name = `${layer} runs from a .${ext} suite`;
+        const dir = writeLinkedTree({
+          [`form.test.${ext}`]: `${loads}
+
+const HELD_BY_THE_FILE = 'held by the file';
+
+inApp('${layer}', ({ test }) => {
+  test('${name}', ${runs}, (value) => assert.equal(value, 'held by the file'));
+});
+`,
+        }, 'desktop-suite-form-', { '@omega.js/desktop': PKG });
+        const { status, output } = runKitFixture(dir, [], RUN_ENV);
+
+        assert.equal(status, 0, output);
+        assert.ok(marked(output, '✓', name), output);
+      });
+    }
   });
 }
 
@@ -103,10 +140,11 @@ describe('a page whose renderer crashes', () => {
 
 describe('a main or renderer app that goes silent', () => {
   test('fails at its idle budget naming the last runtime.log line', () => {
+    // Two seconds for the launch and the one its case states.
     const { status, output } = runFixture('main-idle.test.js', { OMEGA_TEST_BOOT_TIMEOUT_MS: '2000' });
 
     assert.equal(status, 1, output);
-    assert.match(output, /the main app printed no case event for 2s; last runtime\.log line: "/);
+    assert.match(output, /the main app printed no case event for 3s; last runtime\.log line: "/);
   });
 });
 

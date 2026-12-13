@@ -47,7 +47,7 @@ describe('cli-router', () => {
     const Main = createCliRouter({ commandsDir: COMMANDS_DIR, aliases: ALIASES });
     assert.strictEqual(Main.config.commandsDir, COMMANDS_DIR);
     assert.deepStrictEqual(Main.config.aliases, ALIASES);
-    assert.strictEqual(Main.config.defaultCommand, 'help', 'the OMEGA default is help — setup is retired (#675)');
+    assert.strictEqual(Main.config.defaultCommand, 'help', 'the OMEGA default is help — setup is retired');
   });
 
   test('positional command name runs the matching module and returns exit code 0', async () => {
@@ -73,8 +73,8 @@ describe('cli-router', () => {
   });
 
   test('no positional or flag falls back to the default command (help)', async (t) => {
-    // #675 retired `setup`, so the OMEGA default is help: a bare `omega` prints
-    // the listing instead of silently running a command.
+    // The OMEGA default is help: a bare `omega` prints the listing instead of
+    // silently running a command.
     const options = { _: [] };
     const { out } = await captured(t, () => makeMain().process(options));
     assert.strictEqual(options.__ran, undefined, 'a bare invocation runs no command');
@@ -120,15 +120,15 @@ describe('cli-router', () => {
   test('command errors surface once (own stack, exit code 1) with no wrapper prefix or rethrow', async (t) => {
     const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['boom'] }));
     assert.match(err, /kaboom/);
-    // The other half of #706's rule: a BUG still prints its stack. The refusal
-    // twin below asserts the absence, so this one asserts the presence — together
+    // A BUG prints its stack, where a refusal prints its message alone. The refusal
+    // twin below asserts the absence, so this one asserts the presence: together
     // they pin the branch, which a message-only print would otherwise satisfy.
     assert.match(err, /\n\s+at /, 'a genuine error keeps its stack frames');
     assert.doesNotMatch(err, /Error executing command/);
     assert.strictEqual(exitCode, 1);
   });
 
-  test('a crafted refusal prints its message alone: no stack under it (#706)', async (t) => {
+  test('a crafted refusal prints its message alone: no stack under it', async (t) => {
     // A refused command renders the SAME way on every surface: the crafted lines,
     // nothing added. The stack belongs to a bug, and a refusal is not one.
     const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['refuse'] }));

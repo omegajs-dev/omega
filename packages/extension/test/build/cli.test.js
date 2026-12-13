@@ -60,7 +60,7 @@ describe('cli: alias resolution + dispatch', () => {
     }
   }));
 
-  test('no command prints help and runs nothing (#675: setup is retired)', step(async (t) => {
+  test('no command prints help and runs nothing, and lists no setup', step(async (t) => {
     const Main = freshCli();
     const lines = captureConsole(t, ['log']);
     await new Main().process({ _: [] });
@@ -69,7 +69,7 @@ describe('cli: alias resolution + dispatch', () => {
     assert.strictEqual(lines.join('\n').includes('  setup'), false);
   }));
 
-  test('unknown command prints the available listing + exit code 1 (no throw: wave-6 D7)', step(async (t) => {
+  test('unknown command prints the available listing + exit code 1 (no throw)', step(async (t) => {
     const Main = freshCli();
     const errors = captureConsole(t, ['error']);
     const code = await new Main().process({ _: ['totally-not-a-command-xyz'] });
@@ -99,9 +99,9 @@ describe('cli: alias resolution + dispatch', () => {
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     // A value-less flag never swallows the next positional.
-    const scoped = parse(['test', '--extended', 'mgr:build/cli']);
-    assert.strictEqual(scoped.extended, true);
-    assert.strictEqual(scoped._.join(' '), 'test mgr:build/cli');
+    const extended = parse(['test', '--extended', 'test/build/cli.test.js']);
+    assert.strictEqual(extended.extended, true);
+    assert.strictEqual(extended._.join(' '), 'test test/build/cli.test.js');
 
     // A value flag keeps its value in the space-separated form too.
     assert.strictEqual(parse(['test', '--filter', 'auth']).filter, 'auth');
@@ -142,7 +142,7 @@ describe('cli: alias resolution + dispatch', () => {
     assert.strictEqual(Boolean((await run(['update'])).dryRun), false);
   }));
 
-  test('mirrored aliases: -t routes to test, -d routes to deploy (wave-6 D6)', step(() => {
+  test('mirrored aliases: -t routes to test, -d routes to deploy', step(() => {
     const { aliases } = freshCli().config;
     assert.strictEqual(aliases.test.includes('-t'), true);
     assert.strictEqual(aliases.deploy.includes('-d'), true);

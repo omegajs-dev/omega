@@ -1,16 +1,13 @@
 /**
- * #23 — the de-branding rekey's END-TO-END wires, pinned by their exact dotted
- * paths so a future rekey breaks here loudly instead of silently emptying a
- * runtime read.
+ * Config keys pinned END-TO-END by their exact dotted paths, so a renamed key
+ * breaks here loudly instead of silently emptying a runtime read.
  *
- * D3: a configured slapform form id reaches the contact page's read path —
- *     config → toSiteGlobal → the OMEGA_BUILD_JSON snapshot → the exact string the
- *     page reads (`omega.config.forms?.providers?.slapform?.formId`).
- * D4: the chat widget's agent id + settings ride ONE home
- *     (`inbound.chat.providers.chatsy`) — the same dotted path the manager
- *     writes back (pinned on that side in packages/manager/test/chatsy.test.js).
- * D5: the conditional-module skip log tells the truth — "not configured" for
- *     an absent section, "disabled" for a present one that says so.
+ * - slapform: config → toSiteGlobal → the OMEGA_BUILD_JSON snapshot → the exact
+ *   string the contact page reads.
+ * - chatsy: the widget's agent id + settings ride ONE home, the same path the
+ *   manager writes back (packages/manager/test/chatsy.test.js pins that side).
+ * - the skip log: "not configured" for an absent section, "disabled" for a
+ *   present one that says so.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,8 +21,8 @@ const { WEB, CORE_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'config-rekey-test');
 
-// The exact strings the runtime reads. Pinned here on purpose: renaming a key
-// without renaming its reader is exactly the failure #23 exists to prevent.
+// The exact strings the runtime reads, pinned on purpose: a key renamed without
+// its reader fails here.
 const CONTACT_READ_PATH = "omega.config.forms?.providers?.slapform?.formId";
 const CHATSY_READ_PATH = 'this.config.inbound?.chat?.providers?.chatsy';
 
@@ -35,15 +32,15 @@ const AGENT_ID = 'agent_fixture23';
 const TEMPLATE_ID = 'TEMPLATEdonorId23';
 
 describe('config-rekey', () => {
-  // ─── D3: forms.providers.slapform.formId → the contact page ─────────────────
-  test('D3: the contact page reads the ONE slapform path: pinned string', () => {
+  // ─── forms.providers.slapform.formId → the contact page ─────────────────
+  test('the contact page reads the ONE slapform path: pinned string', () => {
     const page = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'contact', 'index.js'), 'utf8');
 
     assert.ok(page.includes(CONTACT_READ_PATH), `contact page reads ${CONTACT_READ_PATH}`);
     assert.ok(!page.includes('slapform-form-id'), 'the dead brand.contact key is gone');
   });
 
-  test('D3: a configured formId survives toSiteGlobal under its exact path', () => {
+  test('a configured slapform formId survives toSiteGlobal under its exact path', () => {
     const site = toSiteGlobal({
       brand: { id: 'acme', name: 'Acme' },
       forms: { providers: { slapform: { formId: FORM_ID } } },
@@ -52,7 +49,7 @@ describe('config-rekey', () => {
     assert.strictEqual(site.forms.providers.slapform.formId, FORM_ID);
   });
 
-  test('D3: the configured formId reaches the page as omega.config.forms.providers.slapform.formId', async () => {
+  test('the configured formId reaches the page as omega.config.forms.providers.slapform.formId', async () => {
     const pages = await buildWith({
       ...miniData,
       forms: {
@@ -77,8 +74,8 @@ describe('config-rekey', () => {
     assert.ok(!html.includes(TEMPLATE_ID), 'the donor template form id never reaches the page');
   });
 
-  // ─── D4: one chatsy home, manager writeback ≡ client read ───────────────────
-  test('D4: the client reads the chat widget from inbound.chat.providers.chatsy', () => {
+  // ─── One chatsy home, manager writeback ≡ client read ───────────────────
+  test('the client reads the chat widget from inbound.chat.providers.chatsy', () => {
     const client = fs.readFileSync(
       CLIENT_ENTRY,
       'utf8',
@@ -89,7 +86,7 @@ describe('config-rekey', () => {
     assert.ok(!/chatsy:\s*\{\s*\n\s*enabled: false,\s*\n\s*config:/.test(client), 'the separate client-side chatsy blob is gone: one home');
   });
 
-  test('D4: agentId + settings reach the page under the one chatsy home', async () => {
+  test('the chat widget\'s agentId + settings reach the page under the one chatsy home', async () => {
     const settings = { button: { position: 'bottom-left' } };
     const pages = await buildWith({
       ...miniData,
@@ -124,8 +121,8 @@ describe('config-rekey', () => {
     assert.ok(!html.includes('SPONSORSHIPSdonor23'), 'the sponsorships url never reaches the page');
   });
 
-  // ─── D5: the skip log tells the truth ───────────────────────────────────────
-  test('D5: an absent section logs "not configured", a disabled one logs "disabled"', () => {
+  // ─── The skip log tells the truth ───────────────────────────────────────
+  test('the module skip log: an absent section logs "not configured", a disabled one logs "disabled"', () => {
     const main = fs.readFileSync(path.join(CORE_DIR, 'js', 'main.js'), 'utf8');
 
     const match = main.match(/const why = moduleConfig \? (.+?);\n/);
@@ -139,7 +136,7 @@ describe('config-rekey', () => {
   });
 
   // ─── The browser subset is the gate, on the page like everywhere else ──────
-  test('#894: the page bakes the ONE wrapper, and no credential section reaches it', async () => {
+  test('the page bakes the ONE wrapper, and no credential section reaches it', async () => {
     const pages = await buildWith({
       ...miniData,
       // The public halves the browser really reads…

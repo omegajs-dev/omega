@@ -1,5 +1,5 @@
 /**
- * #451 — the contact blueprint's facts rail. The layout's median-reply
+ * the contact blueprint's facts rail. The layout's median-reply
  * default shipped a RAW `<15m` into markup: production minification reads
  * the bogus tag, eats the value's closing `</span>` and the item's `</div>`,
  * the remaining three facts nest inside the first, and visitors read a
@@ -17,7 +17,7 @@ const { buildSite, BARE } = require('./lib/build.js');
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
 describe('contact-facts', () => {
-  test('#451: the facts rail survives minification: four sibling facts, no literal `< span>`', async () => {
+  test('the facts rail survives minification: four sibling facts, no literal `< span>`', async () => {
     const pages = await buildSite(BARE, bareData, { environment: 'production' }, 'contact-facts');
     const html = pages.get('/contact');
     assert.ok(html, 'the packaged contact page built');

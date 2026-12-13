@@ -124,22 +124,22 @@ function portEnvNow(ports = {}) {
  * Start `omega test <args>` in `dir` through startTestVerb, on childEnv's env.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
- * @param {{env?: object, deadline: number, cli?: string}} options - Vars over childEnv's, the run's deadline, and the CLI file run (this package's own by default)
+ * @param {{env?: object, timeout: number, cli?: string}} options - Vars over childEnv's, the run's timeout, and the CLI file run (this package's own by default)
  * @returns {object} The kit's started child
  */
-function startVerb(dir, args, { env = {}, deadline, cli = CLI_RUN }) {
-  return startTestVerb(cli, dir, args, { env: childEnv(env), deadline });
+function startVerb(dir, args, { env = {}, timeout, cli = CLI_RUN }) {
+  return startTestVerb(cli, dir, args, { env: childEnv(env), timeout });
 }
 
 /**
  * Run `omega test <args>` in `dir` to its end through runTestVerb, on childEnv's env.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
- * @param {{env?: object, deadline: number, cli?: string}} options - Vars over childEnv's, the run's deadline, and the CLI file run
+ * @param {{env?: object, timeout: number, cli?: string}} options - Vars over childEnv's, the run's timeout, and the CLI file run
  * @returns {Promise<{status: number|null, pid: number, output: string, timedOut: boolean}>}
  */
-function runVerb(dir, args, { env = {}, deadline, cli = CLI_RUN }) {
-  return runTestVerb(cli, dir, args, { env: childEnv(env), deadline });
+function runVerb(dir, args, { env = {}, timeout, cli = CLI_RUN }) {
+  return runTestVerb(cli, dir, args, { env: childEnv(env), timeout });
 }
 
 module.exports = { backendTarget, freePins, startVerb, runVerb, childEnv, portEnvNow, MARK_SUITE };

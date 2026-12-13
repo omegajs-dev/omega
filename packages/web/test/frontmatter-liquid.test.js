@@ -20,12 +20,12 @@ describe('frontmatter-liquid', () => {
     assert.strictEqual(resolver.cacheSize(), 1, 'second render served from cache');
   });
 
-  test('#830 a retired Jekyll filter name in a frontmatter value throws naming its replacement', () => {
+  test('a retired Jekyll filter name in a frontmatter value throws naming its replacement', () => {
     const resolver = createFrontmatterResolver({ site });
     assert.throws(() => resolver.render('{{ site.brand.name | slugify }}'), { message: /omega_slugify/ }, 'LiquidJS has a slugify of its own; the thrower must win');
   });
 
-  test('legacy bracket refs are NOT accepted: the value renders untouched (#148)', () => {
+  test('legacy bracket refs are NOT accepted: the value renders untouched', () => {
     const resolver = createFrontmatterResolver({ site });
     const value = 'themes/[ site.theme.id ]/frontend/core/base';
     assert.strictEqual(resolver.render(value), value, 'brackets are literal text: `omega migrate` is the converter');

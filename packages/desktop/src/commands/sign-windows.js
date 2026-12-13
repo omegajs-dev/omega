@@ -10,6 +10,7 @@ const path    = require('path');
 const fs      = require('fs');
 const jetpack = require('fs-jetpack');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 const { execute } = require('node-powertools');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.js/config');
 
@@ -129,7 +130,7 @@ async function runSignCommand(options) {
 
   jetpack.dir(outDir);
 
-  logger.log(`Signing ${targets.length} artifact(s) — strategy=${strategy}, in=${path.relative(projectRoot, inDir)}, out=${path.relative(projectRoot, outDir)}`);
+  logger.log(`Signing ${targets.length} artifact(s): strategy=${strategy}, in=${shownFile(inDir)}, out=${shownFile(outDir)}`);
 
   if (strategy === 'self-hosted' || strategy === 'local') {
     if (strategy === 'local') {
@@ -353,7 +354,6 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
   const runVerify = exec || ((command) => execute(command, { log: false }));
   const log = deps.logger || logger;
 
-  const projectRoot = process.cwd();
   const { tokenRef, password, useThumbprint, signtool, timestampUrl } = resolveSigntoolEnv();
 
   // Track which signed installers are NSIS-style .exe so we can write latest.yml
@@ -376,7 +376,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
 
     const cmd = buildSignCommand({ signtool, tokenRef, password, timestampUrl, outPath });
 
-    log.log(`Signing ${path.relative(projectRoot, outPath)}${useThumbprint ? ' (thumbprint mode)' : ''}...`);
+    log.log(`Signing ${shownFile(outPath)}${useThumbprint ? ' (thumbprint mode)' : ''}...`);
 
     const fileBytes = (() => { try { return fs.statSync(outPath).size; } catch (_) { return null; } })();
     signEvents.emit('sign-start', {

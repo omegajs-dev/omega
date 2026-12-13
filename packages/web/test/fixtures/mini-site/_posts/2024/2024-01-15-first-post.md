@@ -5,7 +5,7 @@ post:
   description: "The first mini post"
   author: jane doe
   id: 1000001
-  # `A&R` is the #488 case: a term whose slug two slugifiers used to disagree on.
+  # `A&R` is a term whose slug two different slugifiers would disagree on.
   tags: ["automation", "growth-hacks", "A&R"]
   categories: ["Growth"]
 ---

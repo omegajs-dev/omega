@@ -1,22 +1,13 @@
 /**
- * #750 (Phase 2 of #467, item 3) — the main sheet stops render-blocking.
- *
- * `head.html` linked `assetManifest.css.main` as a plain blocking stylesheet,
- * which Lighthouse's RenderBlocking insight priced at ~548ms of mobile
- * FCP/LCP. The fix is the mechanism the pipeline lacked: the asset lane
- * extracts the FIRST-PAINT subset of the compiled main bundle (the chrome the
- * layouts render, the marketing nav, the app shell's topbar/sidebar, and the
- * hero sections), the head inlines it, and the full sheet loads through
- * `rel=preload` + an onload rel-swap with a <noscript> fallback.
+ * The main sheet does not render-block: the asset lane extracts the FIRST-PAINT
+ * subset of the compiled main bundle, the head inlines it, and the full sheet
+ * loads through `rel=preload` + an onload rel-swap with a <noscript> fallback.
  *
  * The subset is chosen by MARKUP, not by a hand-kept selector list: PurgeCSS
- * (already the pipeline's extractor) reads the first-paint templates as its
- * content. That is what keeps CLS at zero — every class the nav and the hero
- * actually render carries its rules into the inline block, the mobile menu's
- * `.collapse:not(.show)` guard included.
- *
- * A dev build ships no critical block (the dev lane never purges), so the head
- * keeps the plain blocking link there — no flash while you work.
+ * reads the first-paint templates as its content, so every class the nav and the
+ * hero render carries its rules and nothing shifts. A dev build ships no
+ * critical block (the dev lane never purges), so the head keeps the plain
+ * blocking link there.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,7 +18,7 @@ const { buildAssets } = require('../dist/assets.js');
 const { buildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// Own the out dir per process — assets.test.js's #182 rule, same reason.
+// Own the out dir per process, so a second run never wipes it.
 const OUT = path.join(WEB, '.omega', `critical-test-out-${process.pid}`);
 
 /**
@@ -95,7 +86,7 @@ describe('critical-css', () => {
     fs.rmSync(OUT, { recursive: true, force: true });
   });
 
-  test('#750: the css lane extracts the first-paint subset of the main bundle', async () => {
+  test('the css lane extracts the first-paint subset of the main bundle', async () => {
     const manifest = await buildCss(['classy', 'base']);
     const critical = manifest.css.critical;
     const main = fs.readFileSync(path.join(OUT, manifest.css.main.slice(1)), 'utf8');
@@ -152,7 +143,7 @@ describe('critical-css', () => {
     }
   });
 
-  test('#763: the critical block carries the reveal lane, or the first-paint fade has no starting state', async () => {
+  test('the critical block carries the reveal lane, or the first-paint fade has no starting state', async () => {
     const manifest = await buildCss(['classy', 'base']);
     const critical = manifest.css.critical;
 
@@ -172,7 +163,7 @@ describe('critical-css', () => {
     }
   });
 
-  test('#768: the inline block carries the metric-matched fallback faces', async () => {
+  test('the inline block carries the metric-matched fallback faces', async () => {
     // The block and the deferred sheet have to AGREE about the fallback, or the
     // first paint sets the text in one face and the sheet's arrival re-sets it
     // in another, a layout shift. The transform runs before the
@@ -185,7 +176,7 @@ describe('critical-css', () => {
     assert.ok(critical.includes('--omega-font-ui: \'Inter\', "Inter Fallback", -apple-system'), 'and the stack the first paint reads names it');
   });
 
-  test('#750: the inline block stays under the stated ceiling', async () => {
+  test('the inline block stays under the stated ceiling', async () => {
     // The heaviest packaged theme is the one that would breach first
     const manifest = await buildCss(['newsflash', 'base']);
     const bytes = Buffer.byteLength(manifest.css.critical);
@@ -199,13 +190,13 @@ describe('critical-css', () => {
     assert.ok(bytes < mainBytes / 2, `${bytes} bytes is a fraction of the ${mainBytes}-byte sheet it defers`);
   });
 
-  test('#750: a dev build ships no critical block, so its head stays blocking', async () => {
+  test('a dev build ships no critical block, so its head stays blocking', async () => {
     const manifest = await buildCss(['classy', 'base'], { dev: true, outDir: path.join(OUT, 'dev') });
 
     assert.strictEqual(manifest.css.critical, '', 'dev skips the extraction (the dev lane never purges either)');
   });
 
-  test('#750: the head inlines the critical block and defers the main sheet', async () => {
+  test('the head inlines the critical block and defers the main sheet', async () => {
     const page = await home(CRITICAL, 'critical-inline-test');
 
     assert.ok(page.includes(`<style>${CRITICAL}</style>`), 'the critical block is inlined verbatim');
@@ -231,7 +222,7 @@ describe('critical-css', () => {
     assert.ok(page.indexOf('rel="preload" as="style"') < page.indexOf('/assets/css/pages/index-TEST.css'), 'the main sheet keeps its place ahead of the page sheets');
   });
 
-  test('#750: without a critical block the main sheet stays a plain blocking link', async () => {
+  test('without a critical block the main sheet stays a plain blocking link', async () => {
     const page = await home('', 'critical-dev-head-test');
 
     assert.ok(page.includes('<link rel="stylesheet" type="text/css" href="/assets/css/main-TEST.css"/>'), 'the head falls back to the blocking link');

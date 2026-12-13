@@ -82,7 +82,7 @@ describe('machine-tools', () => {
     assert.strictEqual(missingTool(SNAPCRAFT, target, { platform: 'linux', execFn: probeRunner([]).execFn }), null, 'installed: no row');
   });
 
-  test('#1032 case 1: a backend whose Java probe fails gets one java row, with the platform\'s install command', () => {
+  test('a backend whose Java probe fails gets one java row, with the platform\'s install command', () => {
     for (const platform of PLATFORMS) {
       const { execFn } = probeRunner(['java']);
 
@@ -100,7 +100,7 @@ describe('machine-tools', () => {
     assert.notStrictEqual(backendTool('java').install.darwin, backendTool('java').install.win32, 'the install command is picked per platform');
   });
 
-  test('#1032 case 1: machineToolLine holds the name, the target and the install command', () => {
+  test('machineToolLine holds the name, the target and the install command', () => {
     const line = machineToolLine({
       target: 'api',
       type: 'backend',
@@ -112,7 +112,7 @@ describe('machine-tools', () => {
     assert.strictEqual(line, 'java is not installed (the api target needs it: the Firebase emulators run on it). Install with: brew install openjdk');
   });
 
-  test('#1032 case 1: the row the helper returns reads as the one line', () => {
+  test('the row the helper returns reads as the one line', () => {
     const { execFn } = probeRunner(['java']);
     const [miss] = missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: 'linux', execFn });
 
@@ -122,14 +122,14 @@ describe('machine-tools', () => {
     assert.ok(line.endsWith(`). Install with: ${backendTool('java').install.linux}`), line);
   });
 
-  test('#1032 case 2: with both probes passing, nothing is missing', () => {
+  test('with both probes passing, nothing is missing', () => {
     const { execFn, calls } = probeRunner([]);
 
     assert.deepStrictEqual(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: 'darwin', execFn }), []);
     assert.deepStrictEqual(calls, MACHINE_TOOLS.backend.map((tool) => tool.probe), 'each tool was probed with its own probe');
   });
 
-  test('#1032 case 3: a custom backend, or a web, desktop or extension target, is missing nothing even with every probe failing', () => {
+  test('a custom backend, or a web, desktop or extension target, is missing nothing even with every probe failing', () => {
     const targets = [
       { name: 'api', type: 'backend', projectType: 'custom' },
       { name: 'web', type: 'web' },
@@ -141,7 +141,7 @@ describe('machine-tools', () => {
     assert.deepStrictEqual(missingMachineTools(targets, { platform: 'darwin', execFn }), []);
   });
 
-  test('#1032 case 4: a brand with no backend target runs no Java or Firebase probe at all', () => {
+  test('a brand with no backend target runs no Java or Firebase probe at all', () => {
     const { execFn, calls } = probeRunner(['*']);
 
     missingMachineTools([{ name: 'web', type: 'web' }, { name: 'desktop', type: 'desktop' }], { platform: 'darwin', execFn });

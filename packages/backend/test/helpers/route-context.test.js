@@ -149,7 +149,7 @@ describe('Context shape + report() + one-door error semantics', () => {
     }
   });
 
-  test('retired-surface-stays-retired', async () => {
+  test('the-context-carries-no-second-name-for-what-it-hands-a-route', async () => {
     const ctx = new Context(omega());
 
     assert.strictEqual(ctx.errorify, undefined);

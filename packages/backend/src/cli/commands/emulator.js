@@ -15,11 +15,13 @@ const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
 const { pointAtEmulator } = require('../../test/emulator-admin.js');
 const emulatorOrphans = require('./emulator-orphans');
+const { addressInUsePort, formatAddressInUseFailure, tagLostPort } = require('./emulator-lost-port');
 const { writeJson } = require('@omega.js/devkit/write-json');
-const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { hearStop } = require('@omega.js/devkit/stop-signals');
+const { settlesWithin } = require('@omega.js/devkit/settles-within');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 // STOP_GRACE_MS is the orphan sweep's grace too, so both grant SIGTERM the same wait.
-const { readProcessTable, descendantsOf, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
+const { readProcessTable, readProcessRow, descendantsOf, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
 // Used by both `npx omega emulator` and `npx omega test` auto-start path.
 // Note: `emulators:start` enables the UI by default (controlled by firebase.json's
@@ -91,9 +93,9 @@ function commandProjectId(command) {
 const DEFAULT_READY_TIMEOUT_MS = 180000;
 
 /**
- * Resolve the emulator ready deadline from the environment.
+ * Resolve the emulator ready timeout from the environment.
  * @param {string} [raw] - The OMEGA_EMULATOR_READY_TIMEOUT value, in ms.
- * @returns {number} The deadline in milliseconds.
+ * @returns {number} The timeout in milliseconds.
  */
 function resolveReadyTimeout(raw) {
   if (raw === undefined || raw === '') {
@@ -102,8 +104,7 @@ function resolveReadyTimeout(raw) {
 
   const parsed = Number(raw);
 
-  // A junk override fails loudly instead of silently racing an unknown
-  // deadline — the same rule the #211 lane multiplier follows.
+  // A junk override fails loudly instead of silently racing an unknown timeout.
   if (!Number.isFinite(parsed) || parsed <= 0) {
     throw new Error(`OMEGA_EMULATOR_READY_TIMEOUT must be a positive number of milliseconds, got "${raw}"`);
   }
@@ -112,19 +113,10 @@ function resolveReadyTimeout(raw) {
 }
 
 /**
- * The subset of `ports` something is actually listening on.
- *
- * The sweeps below need a port to name a pid, and `lsof` is the only tool that
- * maps one. It stats every mounted filesystem before it answers, so a machine
- * with a network mount (an smbfs Time Machine volume) pays seconds per call,
- * and a boot ran one call per port whether or not anything was there: ~96s of
- * pure waste on a run with every port free, which pushed boot past the ready
- * deadline ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
- *
- * A port nothing holds cannot have a holder to name, so its lookup could only
- * ever come back empty. Probe first with the same bind primitive the allocator
- * uses (in-process, no shell, no filesystem walk) and look up only the ports
- * that answer. Same ports considered, same decisions, minus the empty calls.
+ * The subset of `ports` something is actually listening on, the only ones a sweep
+ * looks a holder up for: `lsof`, the one tool that maps a port to a pid, stats every
+ * mounted filesystem first, seconds a call on a machine with a network mount. The
+ * probe is the allocator's own bind primitive, in-process.
  * @param {number[]} ports - The ports a sweep is about to consider.
  * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable).
  * @returns {Promise<number[]>} The held subset, deduped.
@@ -238,7 +230,7 @@ function formatPortPreflightFailure(blocked) {
  * The allocator already relocates around a busy port (N7 bump-if-taken), so a
  * plan that still names a held port names one this run cannot move off. Left
  * to firebase, that boot never prints its ready marker and the run burns the
- * whole ready deadline before anything says why
+ * whole ready timeout before anything says why
  * ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
  * @param {Array<{name: string, port: number}>} planned - What the child will bind.
  * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable).
@@ -252,80 +244,6 @@ async function assertPlannedPortsFree(planned, isFree = isPortFree) {
   }
 
   throw new Error(formatPortPreflightFailure(planned.filter(({ port }) => held.includes(port))));
-}
-
-/**
- * The allocated port firebase-tools just failed to bind, or null.
- *
- * The probe and the bind are two moments, and on a machine running a second
- * brand's stack a foreign listener can take a port between them, and the boot
- * then dies on a port the allocator read as free seconds earlier
- * ([#778](https://github.com/Omega-JS-Stack/omega/issues/778)). The child says
- * so in one line, and the port is read out of it by matching against THIS
- * run's allocation rather than by parsing an address shape: node writes the
- * same failure as `127.0.0.1:9099`, `:::9099` and `port 9099` depending on
- * which layer reports it, and only a number this run actually asked for can be
- * the one it could not bind. firebase-tools' own pre-bind check says the same
- * as `Port N is not open`, ahead of a `port taken` line that names no port.
- * @param {string} text - A chunk of the child's output.
- * @param {number[]} ports - This attempt's allocated ports.
- * @returns {number|null}
- */
-function addressInUsePort(text, ports) {
-  const allocated = new Set(ports);
-
-  for (const line of String(text || '').split('\n')) {
-    if (!/EADDRINUSE|Port \d+ is not open/i.test(line)) {
-      continue;
-    }
-
-    for (const [number] of line.matchAll(/\d+/g)) {
-      if (allocated.has(Number(number))) {
-        return Number(number);
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
- * The report for a boot whose retry hit the same wall (#778).
- *
- * The holder is NAMED, never signalled: it is another session's live stack,
- * and this run has no proof of ownership over it, which is the same bar every
- * sweep in this file clears before it sends a signal.
- * @param {{port: number, name: string|null}} failed - The port the retry could not bind.
- * @param {Array<{pid: number, command: string}>} holders - Who holds it now.
- * @returns {string}
- */
-function formatAddressInUseFailure(failed, holders) {
-  const named = `port ${failed.port}${failed.name ? ` (${failed.name})` : ''}`;
-  const report = [`Emulator boot failed: ${named} was taken while the stack was coming up, and the bumped retry hit the same wall.`];
-
-  for (const { pid, command } of holders) {
-    report.push(`Port ${failed.port} is held by pid ${pid}${command ? `: ${command}` : ''}.`);
-  }
-
-  if (holders.length === 0) {
-    report.push(`Nothing answers for port ${failed.port} now: whatever took it came and went inside this boot.`);
-  }
-
-  report.push(`Stop whatever keeps taking ${failed.port} and run this again. This run's stack was shut down; nothing of it is left running.`);
-
-  return report.join('\n  ');
-}
-
-/**
- * The allocation's name for a port ('auth' for 9099), or null.
- * @param {object} ports - The resolved name to port map.
- * @param {number} port - The port to name.
- * @returns {string|null}
- */
-function portName(ports, port) {
-  const found = Object.entries(ports || {}).find(([, value]) => value === port);
-
-  return found ? found[0] : null;
 }
 
 /**
@@ -468,55 +386,6 @@ function ownershipFromRecord(record, now) {
 }
 
 /**
- * The command line a pid is running right now, or '' when it is gone.
- * @param {number|string} pid - The pid to read.
- * @returns {string}
- */
-function readProcessCommand(pid) {
-  const { execSync } = require('child_process');
-
-  try {
-    return execSync(`ps -o command= -p ${Number(pid)} 2>/dev/null`, { encoding: 'utf8' }).trim();
-  } catch (error) {
-    return '';
-  }
-}
-
-/**
- * The command line a pid is running right now AND who forked it, or null when
- * it is gone.
- *
- * The parent is half of the stale reap's identity proof, and it is only
- * readable in the same breath as the command line: two `ps` calls describe two
- * moments, and a number that changed hands between them reads as one process
- * that never existed ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
- * @param {number|string} pid - The pid to read.
- * @returns {{ppid: number, command: string}|null}
- */
-function readProcessInfo(pid) {
-  const { execSync } = require('child_process');
-
-  try {
-    const row = execSync(`ps -o ppid=,command= -p ${Number(pid)} 2>/dev/null`, { encoding: 'utf8' }).trim();
-    const match = row.match(/^\s*(\d+)\s+(.*)$/s);
-
-    return match ? { ppid: Number(match[1]), command: match[2] } : null;
-  } catch (error) {
-    // `ps` exiting 1 is the one provable answer: the pid does not exist. Any
-    // other failure (fork pressure, a spawn error) proves NOTHING — and it
-    // must read as alive-but-unprovable, never as gone, because the reap's
-    // root gate turns "gone" into a kill order. The sentinel is truthy (the
-    // root gate leaves the record alone) and matches no identity proof (a
-    // member read spares the pid) ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
-    if (error.status === 1) {
-      return null;
-    }
-
-    return { ppid: -1, command: '' };
-  }
-}
-
-/**
  * Every descendant pid of `rootPid`, from one ps snapshot.
  *
  * Taken while the stack is UP: firebase-tools puts each java emulator in its
@@ -552,11 +421,7 @@ class EmulatorCommand extends BaseCommand {
     //     write the file here as a boot default. Useful for inspecting the
     //     emulator before any tests fire. Note: the next `npx omega test`
     //     overwrites the file regardless of how the emulator booted.
-    {
-      const projectDir = this.main.firebaseProjectPath;
-      const envSubset = captureSyncedEnv(process.env);
-      writeTestMode(projectDir, envSubset);
-    }
+    writeTestMode(this.main.firebaseProjectPath, captureSyncedEnv(process.env));
 
     // Show the standard warning if the emulator boots in extended mode.
     if (process.env.TEST_EXTENDED_MODE) {
@@ -581,99 +446,85 @@ class EmulatorCommand extends BaseCommand {
     // ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)).
     this.backgroundWatcherPid = watcherChild ? watcherChild.pid : null;
 
-    // Keep-alive: boot emulators and wait for Ctrl+C. No "command" subprocess —
-    // the emulator child IS the foreground process from the user's perspective.
-    // HTTPS default-on for the interactive command (--no-https disables); the
-    // `omega test` auto-start path never passes it — the harness talks plain
-    // http to hosting directly.
-    // Kept outside the try so the failure path below can stop whatever came up.
-    let started = null;
+    // The watcher is not in the firebase child's process group, so no stop of
+    // the stack reaches it but this one, a failed boot's included.
+    const stopWatcher = () => {
+      if (!watcherChild) return;
+      try { watcherChild.kill('SIGTERM'); } catch (e) { /* already gone */ }
+    };
 
+    // Keep-alive: the emulator child IS the foreground process from the user's
+    // perspective. HTTPS default-on for the interactive command (--no-https
+    // disables); `omega test` never passes it, its harness talks plain http to hosting.
     try {
-      started = await this.startEmulators({
-        https: this.argv.https !== false,
-      });
-      const { shutdown, emulatorPorts, exitPromise } = started;
+      const stopped = await this.withStack({ https: this.argv.https !== false }, async ({ emulatorPorts, exitPromise }, stop) => {
+        // AFTER boot, so the forwarding targets the RESOLVED hosting port, not a
+        // classic that may have bumped
+        this.startStripeWebhookForwarding(emulatorPorts.hosting);
 
-      // Start Stripe webhook forwarding in background — AFTER boot so it
-      // targets the RESOLVED hosting port, not a classic that may have bumped
-      this.startStripeWebhookForwarding(emulatorPorts.hosting);
-
-      // Seed personas unless --no-seed was passed (the parse's negation rule:
-      // `--no-seed` parses as argv.seed === false). seedPersonas is fully
-      // non-fatal — any failure logs a warning and the emulator keeps running.
-      if (this.argv.seed !== false) {
-        await this.seedPersonas(emulatorPorts);
-      }
-
-      // NOTE: this line is a readiness MARKER for external drivers (the devkit
-      // e2e harness waits for it) — it must print AFTER seeding so drivers
-      // don't race the seed wipe. Change the text in lockstep with
-      // @omega.js/devkit/test/e2e-harness.js.
-      this.log(chalk.gray('\n  Emulator ready. Press Ctrl+C to shut down...\n'));
-
-      // Synchronous stop handler — must NOT be async. In Node, registering a
-      // listener for one of these signals suppresses the default "exit on signal"
-      // behavior, but only if the listener is present when the signal fires. An
-      // async handler loses the race: Node starts it, doesn't await it, and the
-      // process dies mid-shutdown. So: set a flag synchronously, kick off shutdown
-      // (no await), and let the main `await exitPromise` below resolve naturally
-      // once shutdown kills the child.
-      let stopCount = 0;
-      // The handler cannot await, but the run must not exit ahead of the
-      // shutdown it started: the jar reap runs AFTER the child is gone, and
-      // process.exit() below would cut it off mid-signal
-      // ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). Keep the
-      // promise and join it once the child has exited.
-      let shutdownRun = null;
-      const onStopSignal = () => {
-        stopCount++;
-        if (stopCount === 1) {
-          this.log(chalk.gray('\n  Shutting down emulator... (Ctrl+C again to force kill)'));
-          shutdownRun = shutdown();
-        } else {
-          this.log(chalk.gray('  Force killing emulator...'));
-          shutdownRun = shutdown();
+        // `--no-seed` parses as argv.seed === false. seedPersonas is fully
+        // non-fatal: any failure logs a warning and the emulator keeps running.
+        if (this.argv.seed !== false) {
+          await this.seedPersonas(emulatorPorts);
         }
-      };
-      // ONE handler, three signals: the stop path is the same whether the ask is
-      // Ctrl+C, `omega dev`'s SIGTERM, or the SIGHUP of a closed terminal
-      // ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)).
-      STOP_SIGNALS.forEach((signal) => process.on(signal, onStopSignal));
 
-      // Resolve when the emulator exits (via shutdown or crash)
-      await exitPromise;
-      // A child that exited on its own (a crash, firebase-tools stopping
-      // itself) started no shutdown — run one anyway, so the same reap covers
-      // both ways this line is reached. shutdown() owns the whole teardown now:
-      // the recorded jars, the orphan sweep, and the port verdict. The stop
-      // listeners stay active across it so Ctrl+C spam can't cut it short.
-      await (shutdownRun || shutdown());
-      // Reap the background watcher — it is NOT in the firebase child's
-      // process group, so nothing else kills it on a programmatic shutdown.
-      if (watcherChild) {
-        try { watcherChild.kill('SIGTERM'); } catch (e) { /* already gone */ }
-      }
-      STOP_SIGNALS.forEach((signal) => process.removeListener(signal, onStopSignal));
+        // NOTE: a readiness MARKER for external drivers: it must print AFTER
+        // seeding so drivers don't race the seed wipe. Change the text in
+        // lockstep with @omega.js/devkit/test/e2e-harness.js.
+        if (stop.ask() === null) this.log(chalk.gray('\n  Emulator ready. Press Ctrl+C to shut down...\n'));
+
+        // Settles on its own only when the emulator does (a crash, firebase-tools stopping itself)
+        await exitPromise;
+      });
+      stopWatcher();
       this.log(chalk.gray('  Emulator stopped.\n'));
-      if (stopCount > 0) {
-        process.exit(0);
-      }
+      if (stopped) process.exit(0);
     } catch (error) {
       this.logError(`Emulator error: ${error.message || error}`);
-      // A failed boot spawned things too: the stack (startEmulators stops its
-      // own before it throws) and this frame's background watcher, which
-      // nothing else signals — exiting here left an immortal nodemon behind
-      // ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). Anything
-      // that got as far as a handle gets the same stop path.
-      if (started) {
-        try { await started.shutdown(); } catch (e) { /* the stop path already reported */ }
-      }
-      if (watcherChild) {
-        try { watcherChild.kill('SIGTERM'); } catch (e) { /* already gone */ }
-      }
+      stopWatcher();
       process.exit(1);
     }
+  }
+
+  /**
+   * Boot the stack, run `work` on it, and take it down, however that ends. The
+   * first stop, heard from before the boot, starts the teardown: a firebase this
+   * run spawned, one still booting too, goes through its shutdown to the orphan
+   * sweep's end. A stop ahead of the spawn gives the stage one grace (2 s), so a
+   * boot that never settles ends too. A second stop ends everything at once, and
+   * what that skips the next boot clears.
+   * @param {object} options - startEmulators' options.
+   * @param {function(object, object): Promise<void>} work - Handed startEmulators' answer and the run's hearStop.
+   * @returns {Promise<boolean>} Whether a stop ended it. Rejects as the boot or the work did.
+   */
+  async withStack(options, work) {
+    const stop = hearStop();
+    const up = (async () => {
+      const started = await this.startEmulators(options);
+      if (stop.ask() === null) await work(started, stop);
+    })();
+    // The stack from its spawn on, whether or not its boot has answered. Every wait in it has an end.
+    const takeDown = async () => {
+      if (!this.spawned) return;
+      await this.spawned.shutdown();
+      await settlesWithin(this.spawned.exitPromise, STOP_GRACE_MS);
+    };
+
+    try {
+      await Promise.race([up, stop.asked]);
+      if (stop.ask() !== null) {
+        this.log(chalk.gray('\n  Shutting down emulator... (Ctrl+C again ends everything at once; the next boot clears what that leaves)'));
+      }
+    } finally {
+      await takeDown();
+      if (stop.ask() !== null) {
+        // A stage or a seed the stop cut short, whatever else this run started, and a stack the stage went on to spawn
+        await stop.endStep(up);
+        await takeDown();
+      }
+      stop.unhear();
+    }
+    return stop.ask() !== null;
   }
 
   /**
@@ -758,7 +609,7 @@ class EmulatorCommand extends BaseCommand {
    *   (OMEGA_ENVIRONMENT=testing), while the artifact they read was composed from
    *   `.env.development` — the file lane is the developer's local credentials,
    *   the runtime lane is "don't do real side effects".
-   * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<void>, emulatorPorts: object }>}
+   * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<number[]>, emulatorPorts: object }>}
    */
   async startEmulators(options) {
     const projectDir = this.main.firebaseProjectPath;
@@ -875,7 +726,7 @@ class EmulatorCommand extends BaseCommand {
    * @param {object|null} attempt.httpsCerts - The mkcert pair, when HTTPS is on.
    * @param {Set<number>} attempt.taken - Ports this attempt may not allocate:
    *   the ones a previous attempt proved something else is holding.
-   * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<void>, emulatorPorts: object, bumped: string[], exitPromise: Promise<object> }>}
+   * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<number[]>, emulatorPorts: object, bumped: string[], exitPromise: Promise<object> }>}
    */
   async bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken }) {
     // The stamp for THIS attempt, and the newest one owns the shared artifacts.
@@ -898,7 +749,7 @@ class EmulatorCommand extends BaseCommand {
     // Preflight: the allocator has relocated around every busy port it owns,
     // so anything still held is a port this run cannot move off. Report it now,
     // by name, instead of spawning a stack that never comes up and burning the
-    // whole ready deadline first
+    // whole ready timeout first
     // ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
     try {
       await this.preflightEmulatorPorts(projectDir, emulatorPorts);
@@ -1032,7 +883,7 @@ class EmulatorCommand extends BaseCommand {
 
     // The other end a boot can come to: firebase-tools failing to bind a port
     // the allocator handed it, because something took it in between (#778).
-    // Read here rather than left to the ready deadline, so the retry starts in
+    // Read here rather than left to the ready timeout, so the retry starts in
     // the second the child gave up instead of three minutes later, and TAGGED,
     // so the caller retries this failure and no other.
     let inUsePort = null;
@@ -1048,12 +899,7 @@ class EmulatorCommand extends BaseCommand {
       }
 
       inUsePort = port;
-      const name = portName(emulatorPorts, port);
-
-      readyReject(Object.assign(
-        new Error(`Emulator could not bind port ${port}${name ? ` (${name})` : ''}: something took it between the port probe and the bind`),
-        { addressInUsePort: port, addressInUseName: name },
-      ));
+      readyReject(tagLostPort(new Error(`Emulator could not bind port ${port}: something took it between the port probe and the bind`), emulatorPorts, port));
     };
 
     child.stdout.on('data', (data) => {
@@ -1112,7 +958,7 @@ class EmulatorCommand extends BaseCommand {
       exitPromiseResolve({ code, signal });
       // If we exited before becoming ready, fail the readiness wait too
       if (!ready) {
-        readyReject(new Error(`Emulator child exited before ready (code=${code}, signal=${signal})`));
+        readyReject(Object.assign(new Error(`Emulator child exited before ready (code=${code}, signal=${signal})`), { exitCode: code }));
       }
     });
 
@@ -1133,25 +979,16 @@ class EmulatorCommand extends BaseCommand {
         process.kill(-child.pid, signal);
       } catch (e) {
         // ESRCH = group already dead. EPERM = macOS kill(2) quirk when the
-        // group's remaining members are zombies awaiting reap. Either way the
-        // group is unreachable — and killGroup must NEVER throw out of
-        // shutdown(): the un-awaited shutdown() in the SIGINT handlers turns
-        // a throw into an unhandled rejection that crashes the CLI BEFORE
-        // the orphan sweep + ports-file cleanup run (this exact crash leaked
-        // 3 java emulators per e2e run). The port-based sweep after shutdown
-        // is the safety net for anything a failed signal left behind.
+        // group's remaining members are zombies awaiting reap. It must NEVER
+        // throw out of shutdown(), which would skip the orphan sweep: that
+        // sweep is the safety net for anything a failed signal left behind.
         if (e.code !== 'ESRCH' && e.code !== 'EPERM') {
           this.log(chalk.yellow(`  killGroup(${signal}) failed: ${e.message} — relying on the orphan sweep`));
         }
       }
     };
 
-    let shutdownDone = false;
-    const shutdown = async () => {
-      if (shutdownDone) {
-        return;
-      }
-
+    const takeStackDown = async () => {
       // 0. Re-record the pid set while the tree is still attached. The boot
       // snapshot misses anything spawned since (function runtime workers come
       // and go), and once the parent is gone the descendants reparent to PID 1
@@ -1159,24 +996,16 @@ class EmulatorCommand extends BaseCommand {
       // ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
       try {
         this.writeEmulatorPidRecord(child.pid, this.loadProjectId(projectDir), emulatorPorts);
-      } catch (error) { /* the boot record still stands */ }
+      } catch (error) { this.logWarning(`Could not re-record emulator pids (${error.message}): the boot record stands, so a process started since may be left running`); }
 
       // 1. Signal the process group (sh + firebase + direct children)
       if (child.exitCode === null && child.signalCode === null) {
         killGroup('SIGTERM');
 
         // Wait up to 5s for clean exit, then SIGKILL the group
-        const exited = await Promise.race([
-          exitPromise.then(() => true),
-          new Promise((r) => setTimeout(() => r(false), 5000)),
-        ]);
-
-        if (!exited) {
+        if (!await settlesWithin(exitPromise, 5000)) {
           killGroup('SIGKILL');
-          await Promise.race([
-            exitPromise.then(() => true),
-            new Promise((r) => setTimeout(() => r(false), 3000)),
-          ]);
+          await settlesWithin(exitPromise, 3000);
         }
       }
 
@@ -1184,31 +1013,32 @@ class EmulatorCommand extends BaseCommand {
       // orphaned outside the record, and prove the ports came back
       // ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). The
       // shared hub/storage ports belong to this run only when nothing bumped.
-      await this.terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared: bumped.length === 0 });
-
-      shutdownDone = true;
+      return this.terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared: bumped.length === 0 });
     };
+    // One teardown per stack: every caller waits on the same run of it
+    let shutdownRun = null;
+    const shutdown = () => (shutdownRun ??= takeStackDown());
+    this.spawned = { shutdown, exitPromise };
 
-    // Race the readiness marker against a deadline. A boot that never comes
+    // Race the readiness marker against a timeout. A boot that never comes
     // up has still spawned: the shell, firebase, and any jar it got as far as.
     // Throwing straight out of here left them running and handed the caller no
     // handle to stop them, so a failed boot takes the same stop path a normal
     // one does before it propagates
     // ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)). The
-    // deadline is env-tunable and defaults high enough to absorb a slow port
+    // timeout is env-tunable and defaults high enough to absorb a slow port
     // sweep ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
     const readyTimeoutMs = resolveReadyTimeout(process.env.OMEGA_EMULATOR_READY_TIMEOUT);
     try {
-      await Promise.race([
-        readyPromise,
-        new Promise((_, reject) => setTimeout(
-          () => reject(new Error(`Emulator did not print "All emulators ready" within ${readyTimeoutMs}ms`)),
-          readyTimeoutMs,
-        )),
-      ]);
+      if (!await settlesWithin(readyPromise, readyTimeoutMs)) {
+        throw new Error(`Emulator did not print "All emulators ready" within ${readyTimeoutMs}ms`);
+      }
     } catch (error) {
-      await shutdown();
-      throw error;
+      const held = await shutdown();
+      // A java emulator that cannot bind exits with no port named. Below 128 no signal ended it, so a port
+      // a stranger holds now this stack is down is the one it lost.
+      const lost = error.exitCode > 0 && error.exitCode < 128 ? held[0] : undefined;
+      throw lost ? tagLostPort(error, emulatorPorts, lost) : error;
     }
 
     // The stack is UP and every java emulator exists — record the pids now, so
@@ -1227,53 +1057,27 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Boot emulators and run a single command against them. Sends SIGTERM to the emulator
-   * when the command exits (or this process is interrupted) and waits for clean shutdown.
+   * Boot emulators and run a single command against them, the stack down when the
+   * command exits or the run is asked to stop, which ends the command too.
    *
-   * No current caller — `npx omega emulator`'s keep-alive flow boots through
-   * execute() now; kept for programmatic embedding.
-   * `npx omega test`'s auto-start path uses startEmulators() directly, so the runner
-   * child's output rides the verb's own tee (`logs/test.log`), apart from emulator.log.
+   * No current caller: `omega emulator` keeps its stack through execute(), and
+   * `omega test` boots through startEmulators(). Kept for programmatic embedding.
    *
    * @param {string} command - shell command to run while emulators are up
    */
   async runWithEmulator(command) {
-    // shutdown() carries the whole teardown (recorded jars, orphan sweep, port
-    // verdict), so both paths below just join it.
-    const { shutdown, exitPromise } = await this.startEmulators();
-
-    // Same synchronous handler and same three signals as execute() — see the
-    // comment there.
-    let stopCount = 0;
-    const onStopSignal = () => {
-      stopCount++;
-      shutdown();
-    };
-    STOP_SIGNALS.forEach((signal) => process.on(signal, onStopSignal));
-
-    try {
-      // Run the user command; when it exits we tear down the emulator.
+    let code = null;
+    await this.withStack({}, async () => {
       const cmdChild = spawnShell(command, {
         cwd: this.main.firebaseProjectPath,
         env: { ...process.env, FORCE_COLOR: '1' },
         stdio: 'inherit',
       });
+      code = await new Promise((resolve) => cmdChild.on('close', resolve));
+    });
 
-      const cmdExit = await new Promise((resolve) => {
-        cmdChild.on('close', (code, signal) => resolve({ code, signal }));
-      });
-
-      STOP_SIGNALS.forEach((signal) => process.removeListener(signal, onStopSignal));
-      await shutdown();
-      await exitPromise;
-
-      if (cmdExit.code !== 0) {
-        throw Object.assign(new Error(`Command exited with code ${cmdExit.code}`), { code: cmdExit.code });
-      }
-    } catch (e) {
-      STOP_SIGNALS.forEach((signal) => process.removeListener(signal, onStopSignal));
-      await shutdown();
-      throw e;
+    if (code !== 0) {
+      throw Object.assign(new Error(`Command exited with code ${code}`), { code });
     }
   }
 
@@ -1304,20 +1108,23 @@ class EmulatorCommand extends BaseCommand {
     return planned;
   }
 
+  /** The sweeps' one-process read (emulator-orphans.js), in this command's voice. */
+  sweepReader(readProcess = readProcessRow) {
+    return emulatorOrphans.sweepReader(readProcess, (message) => this.logWarning(`  ${message}`));
+  }
+
   /**
    * Who is listening on a port right now: pid and command line, for a report.
    *
    * READ ONLY, deliberately: a port this run could not bind is held by someone
-   * else's live process, and nothing in this file signals a process it cannot
-   * prove is its own ([#274](https://github.com/Omega-JS-Stack/omega/issues/274),
-   * [#778](https://github.com/Omega-JS-Stack/omega/issues/778)).
+   * else's live process, and nothing here signals one it cannot prove is its own.
    * @param {number} port - The port to name a holder for.
    * @param {object} [seams]
    * @param {Function} [seams.listPids] - Port to pid lookup (injectable).
    * @param {Function} [seams.readCommand] - The `ps` read (injectable).
-   * @returns {Array<{pid: number, command: string}>}
+   * @returns {Array<{pid: number, command: string}>} The command '' for a holder that is gone or could not be read.
    */
-  describePortHolders(port, { listPids = listListeningPids, readCommand = readProcessCommand } = {}) {
+  describePortHolders(port, { listPids = listListeningPids, readCommand = (pid) => this.sweepReader()(pid)?.command || '' } = {}) {
     return listPids(port).map((pid) => ({ pid: Number(pid), command: readCommand(pid) }));
   }
 
@@ -1438,29 +1245,26 @@ class EmulatorCommand extends BaseCommand {
    * @param {object} [options]
    * @param {boolean} [options.sweepShared] - Look at the shared hub/storage
    *   ports too (a defaults run owns them; a bumped run does not).
+   * @returns {Promise<number[]>} The ports still held, none of them by a process this run could prove its own.
    */
   async terminateRecordedEmulatorProcesses(emulatorPorts, { sweepShared = true } = {}) {
     const ownership = this.readEmulatorOwnership();
-    const targets = [];
+    const read = this.sweepReader();
+    // Each pid's row as the latest read answered it, so the force proves identity without one more `ps`.
+    const rows = new Map();
+    const alive = (pids) => pids.filter((pid) => rows.set(pid, read(pid)).get(pid) !== null);
+    const isOurs = (pid) => isStoppableEmulatorProcess({ pid: pid, command: rows.get(pid).command }, ownership);
 
-    for (const recorded of ownership.pids) {
-      const pid = Number(recorded);
-      const command = readProcessCommand(pid);
+    // Gone already (the group signal took it), not ours anymore, or unreadable: not signalled.
+    const targets = alive(ownership.pids.map(Number)).filter(isOurs);
 
-      // Gone already (the group signal took it) or not ours anymore.
-      if (!command || !isStoppableEmulatorProcess({ pid: pid, command: command }, ownership)) {
-        continue;
-      }
-
-      targets.push(pid);
-    }
-
-    // The grace window, then whatever is still standing is forced, and the
+    // The grace window, then whatever still stands as ours is forced, and the
     // second grace runs before the port wait below asks about its ports.
-    const { forced } = await endProcesses(targets, { alive: (pids) => pids.filter((pid) => !!readProcessCommand(pid)) });
+    const { forced, spared } = await endProcesses(targets, { alive: alive, mayForce: isOurs });
+    const stopped = targets.length - spared.length;
 
-    if (targets.length > 0) {
-      this.log(chalk.gray(`  Stopped ${targets.length} recorded emulator process${targets.length > 1 ? 'es' : ''}${forced.length > 0 ? ` (${forced.length} needed SIGKILL)` : ''}.`));
+    if (stopped > 0) {
+      this.log(chalk.gray(`  Stopped ${stopped} recorded emulator process${stopped > 1 ? 'es' : ''}${forced.length > 0 ? ` (${forced.length} needed SIGKILL)` : ''}.`));
     }
 
     // Anything of ours the record could not name is the sweep's to take, and
@@ -1474,6 +1278,7 @@ class EmulatorCommand extends BaseCommand {
     if (held.length > 0) {
       this.logWarning(`Emulator ports still in use after shutdown: ${held.join(', ')} (everything this run could prove it owns is stopped; whatever holds them did not prove to be ours)`);
     }
+    return held;
   }
 
   /**
@@ -1517,23 +1322,26 @@ class EmulatorCommand extends BaseCommand {
     // The probe is the only await, and it runs before a single signal is sent.
     // The kill loop itself stays synchronous, so Ctrl+C spam cannot land
     // between two signals of the same sweep.
-    const { execSync } = require('child_process');
+    const read = this.sweepReader();
     let terminated = 0;
     let spared = 0;
 
     for (const port of await heldPorts(ports, isFree)) {
       for (const pid of listPids(port)) {
+        const live = read(pid);
+
+        // Gone, or unreadable: the record alone would prove a recorded number ours.
+        if (live === null || live === emulatorOrphans.UNREADABLE) continue;
+
+        if (!isOwnedEmulatorProcess({ pid: pid, command: live.command }, ownership)) {
+          spared++;
+          continue;
+        }
+
         try {
-          const command = execSync(`ps -o command= -p ${pid} 2>/dev/null`, { encoding: 'utf8' }).trim();
-
-          if (!isOwnedEmulatorProcess({ pid: pid, command: command }, ownership)) {
-            spared++;
-            continue;
-          }
-
           process.kill(Number(pid), 'SIGKILL');
           terminated++;
-        } catch (e) { /* vanished mid-check, or already gone */ }
+        } catch (e) { /* vanished since the read */ }
       }
     }
 
@@ -1564,39 +1372,18 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Pre-boot reap of a STALE pid record: the leftovers of a previous run that
-   * died without teardown, taken BY PID, before this boot overwrites the file
-   * that names them ([#721](https://github.com/Omega-JS-Stack/omega/issues/721)).
-   *
-   * The sibling sweep above only ever considers an ORPHAN, so it cannot reach a
-   * dead run's member that still hangs off another member of that same dead run
-   * — the reload watcher's usual shape while its root is unwinding — and
-   * writeEmulatorPidRecord drops the previous record the moment a new root pid
-   * appears. Between the two, a dead boot's nodemon survived every stop path
-   * this framework has, forever.
-   *
-   * STALE is the first proof: the record's ROOT pid is gone, so the run that
-   * wrote it is not around to own its own processes. A live root means a LIVE
-   * record — this boot is a second stack beside a running one — and nothing in
-   * it is anyone's to reap. A record that names no usable root at all proves
-   * neither, and an unprovable root is not a kill order.
-   *
-   * IDENTITY is the second, and it is the whole safety story. A record is a
-   * list of NUMBERS, the OS recycles numbers, and the run that could vouch for
-   * them is by definition gone. So nothing is signalled on the number: the LIVE
-   * row must still read as emulator machinery of this project AND hang off the
-   * dead run itself (isReapableRecordedProcess). A pid whose row cannot be read
-   * has no identity to prove and is never signalled. The escalation re-proves
-   * it, because the grace window is long enough for a number to be freed and
-   * handed out again — and there is no apologising to a SIGKILL.
-   *
+   * Pre-boot reap of a STALE pid record, by pid, before this boot overwrites it: it reaches a
+   * dead run's member still hanging off another, the reload watcher say, which no orphan test does.
+   * Two proofs: the ROOT pid is gone (a live or unreadable one means nobody's to reap), and each
+   * LIVE row still reads as this project's machinery hanging off that dead run
+   * (isReapableRecordedProcess), asked again before the force, since the OS hands numbers out again.
    * @param {{pids: number[], projectId: string|null, rootPid: number|null, ports: object}} ownership - The PREVIOUS record.
    * @param {object} [seams]
-   * @param {Function} [seams.readProcess] - The `ps -o ppid=,command=` read (injectable).
+   * @param {Function} [seams.readProcess] - The one-process read (injectable).
    * @param {Function} [seams.kill] - The signal (injectable).
    * @param {Function} [seams.isFree] - Port probe for the settle wait (injectable).
    */
-  async reapStaleRecordedProcesses(ownership, { readProcess = readProcessInfo, kill = process.kill, isFree = isPortFree } = {}) {
+  async reapStaleRecordedProcesses(ownership, { readProcess = readProcessRow, kill = process.kill, isFree = isPortFree } = {}) {
     const rootPid = Number(ownership?.rootPid);
 
     // Staleness is proved BY the root, so a record that names no usable one
@@ -1610,10 +1397,10 @@ class EmulatorCommand extends BaseCommand {
 
     // A root still answering is a run still up. A root whose number was
     // recycled onto a stranger reads the same and is also left alone: erring
-    // toward "somebody is using this" is the only safe direction here.
-    if (readProcess(rootPid)) {
-      return;
-    }
+    // toward "somebody is using this" is the only safe direction here, for a
+    // root that could not be read too.
+    const read = this.sweepReader(readProcess);
+    if (read(rootPid) !== null) return;
 
     const targets = [];
     let spared = 0;
@@ -1628,14 +1415,12 @@ class EmulatorCommand extends BaseCommand {
         continue;
       }
 
-      const live = readProcess(pid);
+      const live = read(pid);
 
-      // Gone (nothing to do) or unreadable (no proof, so no kill order).
-      if (!live) {
-        continue;
-      }
+      // Gone: nothing to do. One that could not be read proves nothing, so it is spared below.
+      if (live === null) continue;
 
-      if (!isReapableRecordedProcess({ pid: pid, ppid: live.ppid, command: live.command }, ownership)) {
+      if (!isReapableRecordedProcess({ ...live, pid: pid }, ownership)) {
         spared++;
         continue;
       }
@@ -1647,11 +1432,8 @@ class EmulatorCommand extends BaseCommand {
     // and the escalation re-proves identity on the row as it reads NOW.
     const ended = await endProcesses(targets, {
       kill: kill,
-      alive: (pids) => pids.filter((pid) => !!readProcess(pid)?.command),
-      mayForce: (pid) => {
-        const live = readProcess(pid);
-        return !!live && isReapableRecordedProcess({ pid: pid, ppid: live.ppid, command: live.command }, ownership);
-      },
+      alive: (pids) => pids.filter((pid) => read(pid) !== null),
+      mayForce: (pid) => isReapableRecordedProcess({ ...read(pid), pid: pid }, ownership),
     });
     const killed = ended.forced;
 
@@ -1697,7 +1479,7 @@ class EmulatorCommand extends BaseCommand {
     }
 
     if (spared > 0) {
-      this.log(chalk.gray(`  Left ${spared} recorded pid${spared > 1 ? 's' : ''} alone — the number is no longer this project's emulator.`));
+      this.log(chalk.gray(`  Left ${spared} recorded pid${spared > 1 ? 's' : ''} alone: not proven to be this project's emulator.`));
     }
   }
 }
@@ -1710,11 +1492,9 @@ EmulatorCommand.listListeningPids = listListeningPids;
 EmulatorCommand.PORT_LOOKUP_TIMEOUT_MS = PORT_LOOKUP_TIMEOUT_MS;
 EmulatorCommand.plannedEmulatorPorts = plannedEmulatorPorts;
 EmulatorCommand.assertPlannedPortsFree = assertPlannedPortsFree;
-EmulatorCommand.addressInUsePort = addressInUsePort;
 EmulatorCommand.isOwnedEmulatorProcess = isOwnedEmulatorProcess;
 EmulatorCommand.isStoppableEmulatorProcess = isStoppableEmulatorProcess;
 EmulatorCommand.isReapableRecordedProcess = isReapableRecordedProcess;
-EmulatorCommand.readProcessInfo = readProcessInfo;
 EmulatorCommand.ownershipFromRecord = ownershipFromRecord;
 EmulatorCommand.collectDescendantPids = collectDescendantPids;
 

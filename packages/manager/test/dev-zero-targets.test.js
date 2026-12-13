@@ -109,7 +109,7 @@ async function runDev(t, root, options, settleMs) {
 }
 
 describe('dev-zero-targets', () => {
-  test('#1030 case 4: omega dev on a brand with zero targets prints the zero-target line and exits 0', async (t) => {
+  test('omega dev on a brand with zero targets prints the zero-target line and exits 0', async (t) => {
     spawned.length = 0;
     const from = calls.length;
     const run = await runDev(t, stageBrand(), {}, 5000);
@@ -123,7 +123,7 @@ describe('dev-zero-targets', () => {
     assert.deepStrictEqual(legsSince(from), [], 'no leg started');
   });
 
-  test('#1032 case 5: on a web and backend brand with Java missing, the backend is skipped with the line and the web leg still starts', async (t) => {
+  test('on a web and backend brand with Java missing, the backend is skipped with the line and the web leg still starts', async (t) => {
     const from = calls.length;
     const run = await runDev(t, stageBrand(['web', 'backend']), { execFn: toolProbe('java') }, 500);
 
@@ -133,7 +133,7 @@ describe('dev-zero-targets', () => {
     assert.notStrictEqual(run.code, 1, `the exit code is not 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`);
   });
 
-  test('#1032 case 6: when the only picked target misses a tool, dev prints the line and exits 1', async (t) => {
+  test('when the only picked target misses a tool, dev prints the line and exits 1', async (t) => {
     const from = calls.length;
     const run = await runDev(t, stageBrand(['backend']), { execFn: toolProbe('java') }, 5000);
 

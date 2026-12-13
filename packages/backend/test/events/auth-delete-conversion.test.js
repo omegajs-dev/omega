@@ -1,23 +1,14 @@
 /**
- * Test: auth:on-delete fires `user_delete` as a CANONICAL conversion
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * Test: auth:on-delete fires `user_delete` as a CANONICAL conversion.
  *
- * The handler used to reach `Analytics(...).event('user_delete')`
- * directly — the right NAME, but past the consent gate and past the catalog's
- * per-provider walk. It now goes through `deliverConversion`, which is what
- * makes it the same kind of event as every other server conversion.
+ * It goes through `deliverConversion`, so the consent gate and the catalog's
+ * per-provider walk apply to it. The dedupe id is `user_delete.<uid>`: a
+ * redelivered trigger reports the same event, not a second one. The consent
+ * snapshot is read BEFORE the delete, which is the moment it stops existing; an
+ * ABSENT one GRANTS, so an account predating the consent system still counts.
  *
- * THE DEDUPE ID IS `user_delete.<uid>`. An account is deleted once; a
- * redelivered trigger must report the same event, not a second one.
- *
- * The load-bearing ordering detail: the consent snapshot is read from the user
- * doc BEFORE the delete, because the delete is the moment it stops existing. An
- * ABSENT snapshot GRANTS (the standing rule) — a legacy account predating the
- * consent system is still counted.
- *
- * Real handler, real omega, real ctx, real Firestore delete. The doc is
- * seeded directly and the UserRecord is a plain object, so no Auth user exists
- * and the emulator's own trigger never races this one.
+ * Real handler, omega, ctx and Firestore delete. The doc is seeded directly and
+ * the UserRecord is a plain object, so the emulator's own trigger never races it.
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onDelete = loadHandler(require.resolve('../../dist/omega/events/auth/on-delete.js'));

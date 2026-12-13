@@ -1,5 +1,5 @@
 /**
- * Entry tests — the platform wrappers (#380).
+ * Entry tests — the platform wrappers.
  *
  * The load-bearing one: when the config says off, the SDK is never require()d
  * at all. That is the standard @omega.js/desktop set (a brand with no DSN must
@@ -85,7 +85,7 @@ describe('entries', () => {
 
   test('the electron entries tag the release brand.id@version, the one format every target uses', (t) => {
     const host = {
-      // The environment is the artifact's own baked fact (#817): it is what the
+      // The environment is the artifact's own baked fact: it is what the
       // gates read on a surface that passes no runtime production signal, and
       // reporting is live here because that fact says production.
       config:     { environment: 'production', brand: { id: 'paperloom' }, monitoring: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } } },

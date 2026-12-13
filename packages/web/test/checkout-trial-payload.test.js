@@ -1,20 +1,14 @@
 /**
- * What the intent route is ASKED for versus what the checkout page SHOWED
- * (Ian 2026-08-27, [#637](https://github.com/Omega-JS-Stack/omega/issues/637)).
+ * What the intent route is ASKED for versus what the checkout page SHOWED.
  *
- * A trial-eligibility check has three answers, not two. When it times out or
- * fails, the DISPLAY stays conservative — no trial quoted, the full amount due
- * today, because rule 3 never shows a price the server has not confirmed — but
- * the payload still asks for the trial. The intent route re-checks eligibility
- * against the buyer's own order history and silently downgrades anyone who does
- * not qualify, so asking costs a non-qualifying buyer nothing, while NOT asking
- * costs a qualifying one their offer over a slow network.
+ * When the trial-eligibility check times out or fails, the DISPLAY quotes no
+ * trial (a price the server has not confirmed is never shown), but the payload
+ * still asks for one. The intent route re-checks eligibility and downgrades a
+ * buyer who does not qualify, so asking costs nothing, while NOT asking costs a
+ * qualifying buyer their offer over a slow network.
  *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL api module and the REAL
- * state it reads through esbuild — the convention checkout-discount.test.js
- * sets — with the client stubbed. The assertion is the payload the intent route
- * would have received.
+ * The harness drives the REAL api module and the REAL state it reads, with the
+ * client stubbed, and asserts the payload the intent route would receive.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -64,25 +58,25 @@ async function intentFor({ trialEligibility, trialEligible, product = TRIAL_PROD
 }
 
 describe('checkout-trial-payload', () => {
-  test('#637: an UNKNOWN answer still asks the route for the trial the page did not quote', async () => {
+  test('an UNKNOWN answer still asks the route for the trial the page did not quote', async () => {
     const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false });
 
     assert.strictEqual(payload.trial, true, 'the buyer keeps the offer the server can still grant them');
   });
 
-  test('#637: an unknown answer on a product that sells no trial asks for nothing', async () => {
+  test('an unknown answer on a product that sells no trial asks for nothing', async () => {
     const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false, product: NO_TRIAL_PRODUCT });
 
     assert.strictEqual(payload.trial, false, 'there is no trial to ask for');
   });
 
-  test('#637: a confirmed NO is sent as a no', async () => {
+  test('a confirmed NO is sent as a no', async () => {
     const payload = await intentFor({ trialEligibility: false, trialEligible: false });
 
     assert.strictEqual(payload.trial, false, 'the server already said this buyer has had their trial');
   });
 
-  test('#637: a confirmed YES is sent as a yes, exactly as the page quoted it', async () => {
+  test('a confirmed YES is sent as a yes, exactly as the page quoted it', async () => {
     const payload = await intentFor({ trialEligibility: true, trialEligible: true });
 
     assert.strictEqual(payload.trial, true);

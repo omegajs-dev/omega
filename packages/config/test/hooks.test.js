@@ -1,7 +1,7 @@
 /**
  * Owner-hook loader tests for @omega.js/config: call-site-mirroring nested
  * paths (config/hooks/<hookPath>.js), brand-over-company precedence through
- * the ONE inheritance rule (`company: { id }`, #677), absent-hook null, and
+ * the ONE inheritance rule (`company: { id }`), absent-hook null, and
  * the loud failures (broken file, a `module.exports` hook, a default export
  * that is not a function, malformed hook path). A hook is an ES module whose
  * default export is the hook function, and an ES module loads once per

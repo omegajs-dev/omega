@@ -1,7 +1,7 @@
 /**
  * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a
  * backend target: check the target, then through devkit's one entry check the
- * paths against each chosen scope's suites before anything boots, stage the
+ * paths, read from the cwd, against each scope's suites before anything boots, stage the
  * target and boot or adopt the emulator, seed it and run each `test/_init.js`
  * setup once, then start the kit's runner over each scope one suite at a time
  * and exit with its code. The run's facts reach each suite through `emulator()`.
@@ -12,7 +12,7 @@
 const BaseCommand = require('./base-command');
 const jetpack = require('fs-jetpack');
 const { setEnvironment } = require('@omega.js/config/environment');
-const { runScopes, scopeRoots, scopePaths } = require('@omega.js/devkit/test/run-kit');
+const { runScopes, pathsInto } = require('@omega.js/devkit/test/run-kit');
 const { readTestArgs } = require('@omega.js/devkit/test/scope');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
 const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
@@ -40,7 +40,7 @@ class TestCommand extends BaseCommand {
     const argv = self.argv;
 
     const selfTestProject = this.selfTestProject();
-    const { scope, paths, filter, refused } = readTestArgs(argv, selfTestProject === null ? 'target' : 'package', declaredLanes());
+    const { scope, paths, filter, refused } = readTestArgs(argv, selfTestProject === null ? 'target' : 'package', declaredLanes(), { pool: POOL });
     if (refused !== null) {
       this.logError(refused);
       return 1;
@@ -88,8 +88,7 @@ class TestCommand extends BaseCommand {
 
     // The kit takes no path outside the folder it starts in, so a target suite cannot ride a lane run
     if (argv.lane && !isSelfTest) {
-      const [brand] = scopeRoots({ scope: 'brand', targetRoot: self.firebaseProjectPath, frameworkRoot: PACKAGE_ROOT });
-      const own = scopePaths(brand, paths).carries;
+      const own = pathsInto(self.firebaseProjectPath, paths);
       if (own.length > 0) {
         this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.join(' ')} in its own omega test`);
         return 1;

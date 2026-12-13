@@ -17,8 +17,8 @@ const sharp = require('sharp');
 const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');
@@ -161,7 +161,7 @@ describe('static', () => {
     place(['images', 'favicon', 'favicon-32x32.png'], 'consumer-32');
     place(['images', 'favicon', 'site.webmanifest'], '{"name":"Contract"}');
     place(['images', 'hero.png'], 'consumer-hero');
-    // Non-image media (#295): the live break was alarm mp3s 404ing
+    // Non-image media: the live break was alarm mp3s 404ing
     place(['audio', 'alarm.mp3'], 'consumer-alarm');
     place(['downloads', 'guide.pdf'], 'consumer-guide');
     // Hidden entries: Finder/editor noise sitting in src/assets is not content
@@ -182,7 +182,7 @@ describe('static', () => {
     assert.deepStrictEqual(dirs.map((entry) => entry.dest), [
       'assets/images/core', // framework-shipped pictures (exit-popup faces)
       'assets/images', // consumer layer after them, so it wins collisions
-      'assets/audio', // …and the rest of src/assets rides with it (#295)
+      'assets/audio', // …and the rest of src/assets rides with it
       'assets/downloads',
     ]);
 
@@ -191,7 +191,7 @@ describe('static', () => {
         .map((entry) => entry.dest), ['assets/images/core']);
   });
 
-  test('#295: the whole src/assets tree ships, but never the pipeline-owned lanes', () => {
+  test('the whole src/assets tree ships, but never the pipeline-owned lanes', () => {
     assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'audio', 'alarm.mp3'), 'utf8'), 'consumer-alarm', 'audio ships (was silently dropped: 404 on the live site)');
     assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'downloads', 'guide.pdf'), 'utf8'), 'consumer-guide');
     assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'images', 'hero.png'), 'utf8'), 'consumer-hero');
@@ -208,7 +208,7 @@ describe('static', () => {
     assert.ok(!fs.existsSync(path.join(OUT, 'assets', '.DS_Store')), 'dotfiles never ship');
   });
 
-  test('the shipped favicon.ico mirrors to the site root (#161: the browser probes /favicon.ico)', () => {
+  test('the shipped favicon.ico mirrors to the site root (the browser probes /favicon.ico)', () => {
     const root = path.join(OUT, 'favicon.ico');
     assert.ok(fs.existsSync(root), 'root favicon.ico shipped');
     assert.strictEqual(fs.readFileSync(root, 'utf8'), 'consumer-ico', 'the root copy is the shipped one');
@@ -230,7 +230,7 @@ describe('static', () => {
     assert.ok(html.includes('About us'), 'footer link groups render');
   });
 
-  test('admin sidebar renders its section data too (was silently empty under JSON.parse)', () => {
+  test('admin sidebar renders its section data too', () => {
     const html = fs.readFileSync(path.join(OUT, 'admin.html'), 'utf8');
     assert.ok(html.includes('Dashboard'), 'admin sidebar labels render');
     assert.ok(html.includes('href="/admin/verts"'), 'verts card is reachable from the sidebar');

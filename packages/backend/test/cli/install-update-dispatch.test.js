@@ -1,6 +1,5 @@
 /**
- * Test: `omega -u` dispatches update
- * ([#81](https://github.com/Omega-JS-Stack/omega/issues/81) parity sweep).
+ * Test: `omega -u` dispatches update.
  *
  * Every router framework spells this `update: ['-u', '--update']`. Backend's table is its own
  * design but the accepted argv tokens are a cross-framework contract — a verb

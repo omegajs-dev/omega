@@ -1,5 +1,5 @@
 /**
- * The built-output link check ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)):
+ * The built-output link check:
  * `omega test` reads every internal href/src a built page emits and asks
  * whether the thing on the other end exists.
  *
@@ -43,7 +43,7 @@ const CLEAN = {
 };
 
 describe('link-resolver', () => {
-  test('#430: a dead internal link in the built dist fails the check', () => {
+  test('a dead internal link in the built dist fails the check', () => {
     const { out } = tmpTarget({ ...CLEAN, 'index.html': page('/', '/about', '/spotify') });
 
     const result = checkDistLinks({ distDir: out });
@@ -52,7 +52,7 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(result.stale, []);
   });
 
-  test('#430: the same dist without the dead link passes clean, with ZERO exceptions', () => {
+  test('the same dist without the dead link passes clean, with ZERO exceptions', () => {
     const { out } = tmpTarget(CLEAN);
 
     const result = checkDistLinks({ distDir: out });
@@ -62,7 +62,7 @@ describe('link-resolver', () => {
     assert.strictEqual(result.pageCount, 4, 'every html page was read: an empty walk would pass vacuously');
   });
 
-  test('#430: the URL contract: foo.html, foo/index.html, assets as-is, relative values', () => {
+  test('the URL contract: foo.html, foo/index.html, assets as-is, relative values', () => {
     const { out } = tmpTarget({
       ...CLEAN,
       // `/blog` is served by blog/index.html; `/assets/...` is the file itself;
@@ -82,7 +82,7 @@ describe('link-resolver', () => {
     ]);
   });
 
-  test('#430: an exception excuses its own source page only', () => {
+  test('an exception excuses its own source page only', () => {
     const { out } = tmpTarget({
       ...CLEAN,
       'admin.html': page('/admin/notifications/new'),
@@ -106,11 +106,11 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(both.offenders, []);
   });
 
-  test('#430: a declared exception that has started resolving is reported, not ignored', () => {
+  test('a declared exception that has started resolving is reported, not ignored', () => {
     const { out } = tmpTarget(CLEAN);
 
-    // An exception left standing over a fixed link masks the next regression
-    // at that URL, so the list has to shrink when the break is fixed.
+    // An exception left standing over a fixed link masks the next break at
+    // that URL, so the list has to shrink when the break is fixed.
     const result = checkDistLinks({
       distDir: out,
       exceptions: { 'index.html': ['/about'], 'blog/index.html': ['/gone', '/about'] },
@@ -125,7 +125,7 @@ describe('link-resolver', () => {
     ]);
   });
 
-  test('#430: the exception list is a conventional file: absent is empty, malformed is loud', () => {
+  test('the exception list is a conventional file: absent is empty, malformed is loud', () => {
     const { root } = tmpTarget(CLEAN);
     assert.deepStrictEqual(loadLinkExceptions(root), {}, 'no file = no exceptions, the state a brand should be in');
 
@@ -138,7 +138,7 @@ describe('link-resolver', () => {
     assert.throws(() => loadLinkExceptions(root), { message: /must be an object of/ });
   });
 
-  test('#521: an href DISPLAYED as escaped code is not a link the page emits', () => {
+  test('an href DISPLAYED as escaped code is not a link the page emits', () => {
     // The section gallery prints a variant's args as a copyable `<pre><code>`
     // block: a demo variant carrying markup with a link must not have its escaped
     // `href=` read as a real anchor and reported unresolvable, or the variant has
@@ -157,7 +157,7 @@ describe('link-resolver', () => {
     ]);
   });
 
-  test('#601: an href inside a SINGLE-quoted attribute value is not a link the page emits', () => {
+  test('an href inside a SINGLE-quoted attribute value is not a link the page emits', () => {
     // A brand hands structured content to client JS in a data attribute, `escape`
     // writes the inner quotes as &quot;, and the minifier emits the attribute
     // single-quoted with those quotes decoded back. The raw text then holds
@@ -176,7 +176,7 @@ describe('link-resolver', () => {
     ]);
   });
 
-  test('#601: a single-quoted attribute never hides the links around it', () => {
+  test('a single-quoted attribute never hides the links around it', () => {
     // The quote-aware parse skips the whole value, so an anchor AFTER a
     // single-quoted attribute is read exactly as before.
     const { out } = tmpTarget({
@@ -194,14 +194,14 @@ describe('link-resolver', () => {
     ]);
   });
 
-  test('#490: the exception list is json5: the WHY lives beside the entry', () => {
+  test('the exception list is json5: the WHY lives beside the entry', () => {
     const { root } = tmpTarget(CLEAN);
 
     // An exception is a last resort, so the reason it exists has to travel with
     // it: strict JSON left every rationale in some worksheet the file never sees.
     jetpack.write(path.join(root, EXCEPTIONS_FILE), [
       '{',
-      '  // #488: the tag cloud links a slug the taxonomy page is not emitted at.',
+      '  // The tag cloud links a slug the taxonomy page is not emitted at.',
       '  "blog/tags.html": [\'/blog/tags/a-and-r\'],',
       '}',
     ].join('\n'));
@@ -209,14 +209,14 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(loadLinkExceptions(root), { 'blog/tags.html': ['/blog/tags/a-and-r'] });
   });
 
-  test('#490: a leftover strict-JSON exception list is named, never silently ignored', () => {
+  test('a leftover strict-JSON exception list is named, never silently ignored', () => {
     const { root } = tmpTarget(CLEAN);
     jetpack.write(path.join(root, path.join('config', 'link-exceptions.json')), { 'admin.html': ['/admin/legacy'] });
 
     assert.throws(() => loadLinkExceptions(root), { message: /link-exceptions\.json5/ });
   });
 
-  test('#430: `omega test` surfaces the check as smoke-check failures', () => {
+  test('`omega test` surfaces the check as smoke-check failures', () => {
     const { root, out } = tmpTarget({ ...CLEAN, 'index.html': page('/', '/spotify') });
 
     assert.deepStrictEqual(linkCheckFailures({ distDir: out, targetRoot: root }), [
@@ -233,7 +233,7 @@ describe('link-resolver', () => {
     assert.deepStrictEqual(linkCheckFailures({ distDir: out, targetRoot: root }), []);
   });
 
-  test('#430: the check is unaffected by where the OS puts a temp dir', () => {
+  test('the check is unaffected by where the OS puts a temp dir', () => {
     // A guard on the walk's path handling: dist-relative ids, never absolute ones
     // (macOS hands out /var → /private/var symlinks, Windows hands out `\`).
     const { out } = tmpTarget({ ...CLEAN, 'deep/nested/page.html': page('/spotify') });
@@ -242,7 +242,7 @@ describe('link-resolver', () => {
     assert.ok(!out.startsWith(path.join(os.tmpdir(), 'dist')), 'the fixture really is a temp target root');
   });
 
-  test('#755: a MOUNTED build resolves its own base path, not a site of dead links', () => {
+  test('a MOUNTED build resolves its own base path, not a site of dead links', () => {
     // A project site (brand.url carrying a path) ships every root-relative URL
     // under the mount point, while dist paths stay site-relative. Read raw, every
     // internal link on every page resolves against the wrong file and reads dead.

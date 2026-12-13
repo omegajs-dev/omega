@@ -1,5 +1,5 @@
 /**
- * #303 — the icon button and the search pill are CORE vocabulary.
+ * the icon button and the search pill are CORE vocabulary.
  *
  * The base app chrome (`themes/base/_includes/global/sections/app-topbar.html`,
  * `app-sidebar.html`) renders `.btn-icon` and the `.omega-search` ⌘K field on
@@ -7,7 +7,7 @@
  * partials — partials a full sibling theme (newsflash, neobrutalism) never
  * imports. The Daily Build rendered both raw: a native UA button box beside the
  * breadcrumb, a native search field, and reboot's inverted cream `kbd`. Same
- * promotion as the chip (#242): structure in the core component sheet, painted
+ * promotion as the chip: structure in the core component sheet, painted
  * only through tokens, emitted before the theme so a skin still overrides it.
  */
 const fs = require('node:fs');
@@ -35,13 +35,13 @@ function compileMain(themeRoot) {
 }
 
 describe('app-chrome-css', () => {
-  test('#303: the core component sheet carries the icon button and the search pill', () => {
+  test('the core component sheet carries the icon button and the search pill', () => {
     const warnings = [];
     const css = sass.compile(COMPONENTS_SHEET, {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     }).css;
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const button = css.match(/\.btn-icon \{[^}]*\}/);
     assert.ok(button, 'the icon button is structural, not a classy component');
@@ -69,7 +69,7 @@ describe('app-chrome-css', () => {
     assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(css), 'zero hardcoded hex: a skin re-values the tokens');
   });
 
-  test('#303: a theme that inherits NEITHER classy lane still gets both surfaces', () => {
+  test('a theme that inherits NEITHER classy lane still gets both surfaces', () => {
     // The floorless fixture is a full sibling theme with its own Bootstrap and
     // none of classy's floor partials: exactly the newsflash/neobrutalism shape.
     const css = compileMain(path.join(THEMING, 'floorless-theme'));
@@ -84,11 +84,11 @@ describe('app-chrome-css', () => {
     assert.ok(css.indexOf('--omega-surface-2') < css.indexOf('.omega-search'), 'tokens land ahead of the pill in the bundle');
   });
 
-  test('#303: classy no longer owns a second copy of either rule', () => {
+  test('classy owns no second copy of either rule', () => {
     const buttons = fs.readFileSync(path.join(THEMES_DIR, 'classy', 'css', 'components', '_buttons.scss'), 'utf8');
     const forms = fs.readFileSync(path.join(THEMES_DIR, 'classy', 'css', 'components', '_forms.scss'), 'utf8');
 
-    assert.ok(!/^\.btn-icon \{/m.test(buttons), 'the icon button moved to the core sheet');
-    assert.ok(!/^\.omega-search \{/m.test(forms), 'the search pill moved to the core sheet');
+    assert.ok(!/^\.btn-icon \{/m.test(buttons), 'the icon button is the core sheet\'s');
+    assert.ok(!/^\.omega-search \{/m.test(forms), 'the search pill is the core sheet\'s');
   });
 });

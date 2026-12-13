@@ -21,8 +21,8 @@ const EMAIL = 'leaky.person@omegajs-test.dev';
 const DISPLAY_NAME = 'Leaky Person';
 const IP = '203.0.113.9';
 
-// A UserRecord the way both trigger flavors receive it: the material that used
-// to ride the headline.
+// A UserRecord the way both trigger flavors receive it: the material that must
+// never ride the headline.
 const USER = {
   uid: UID,
   email: EMAIL,
@@ -73,7 +73,7 @@ async function runBeforeCreate() {
   const { calls, ctx } = createRecorder();
 
   // The rate limiter is the handler's real path: only the usage counter is a
-  // double (configure/forKey/consume, the #647 shape the gate calls).
+  // double (configure/forKey/consume, the calls the gate makes).
   const counter = {
     configure: () => counter,
     forKey: () => counter,

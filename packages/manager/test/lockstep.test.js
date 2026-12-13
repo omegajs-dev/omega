@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { assertFamilyVersions } = require('../src/lib/preflight.js');
 
-// ─── The lockstep boot check (#794) ─────────────────────────────────────────
+// ─── The lockstep boot check ─────────────────────────────────────────
 
 const MANAGER_VERSION = require('../package.json').version;
 
@@ -78,7 +78,7 @@ describe('lockstep', () => {
         assert.match(error.message, /@omega\.js\/backend 0\.0\.9/, 'names the installed version');
         assert.match(error.message, /@omega\.js\/client 0\.0\.9/, 'names every drifted package under that target');
         assert.match(error.message, new RegExp(escapeRegex(MANAGER_VERSION)), 'names the manager\'s version');
-        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone, no stack (#706)');
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone, no stack');
         assert.match(error.message, /fix: run `omega update` at the brand root/, 'names the verb that installs, bare');
         assert.ok(!error.message.includes('--apply'), 'no retired switch in the fix');
         assert.ok(!error.message.includes('web'), 'a target that matches is not listed');
@@ -122,7 +122,7 @@ describe('lockstep', () => {
     assert.deepStrictEqual(report.skipped, []);
   });
 
-  test('lockstep boot check: an installed manifest that cannot be read is a REFUSAL naming the file (#794)', () => {
+  test('lockstep boot check: an installed manifest that cannot be read is a REFUSAL naming the file', () => {
     for (const [label, contents] of [['unparseable', '{ not json'], ['versionless', JSON.stringify({ name: '@omega.js/web' })]]) {
       const { root, targets } = stageInstalledBrand({
         web: { target: 'web', framework: 'web', version: MANAGER_VERSION },

@@ -64,7 +64,7 @@ describe('e2e-harness', () => {
     assert.strictEqual(targets.web, path.join(root, 'targets', 'web'));
   });
 
-  test('discoverTargets finds the web leg by TYPE, whatever the brand named it (#886)', () => {
+  test('discoverTargets finds the web leg by TYPE, whatever the brand named it', () => {
     const root = makeTempBrand(['targets/storefront/package.json', 'targets/api/package.json']);
     jetpack.write(path.join(root, 'config', 'omega.json5'), "{ targets: { storefront: { type: 'web' }, api: { type: 'backend' } } }\n");
 
@@ -170,7 +170,7 @@ describe('e2e-harness', () => {
   });
 
   // ---- preparePage
-  test('preparePage wires console capture and injects the resolved emulator map as a FALLBACK (#300)', async () => {
+  test('preparePage wires console capture and injects the resolved emulator map as a FALLBACK', async () => {
     const root = makeTempBrand([]);
     const harness = new E2eHarness(root);
     harness.emulatorPorts = { auth: 9199, firestore: 8180, hosting: 5099 };

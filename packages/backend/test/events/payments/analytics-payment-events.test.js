@@ -1,29 +1,13 @@
 /**
- * Test: payment analytics event resolution
- * Unit tests for resolvePaymentEvent() — the pure resolver that decides what a
- * webhook is worth tracking as.
+ * Test: payment analytics event resolution, resolvePaymentEvent() naming the
+ * CANONICAL catalog event a webhook is worth tracking as.
  *
- * The renewal path is the one that only the event type can decide: a recurring
- * charge produces no transition (active → active, same product), so a provider
- * whose renewal event is missing from isPaymentEvent() silently reports zero
- * recurring revenue. Every provider's renewal string is pinned here against its
- * own webhook parser.
+ * A recurring charge produces no transition (active → active, same product), so a
+ * provider whose renewal event is missing from isPaymentEvent() silently reports
+ * zero recurring revenue: every provider's renewal string is pinned here.
  *
- * Since [#385](https://github.com/Omega-JS-Stack/omega/issues/385) the resolver
- * also names the CANONICAL catalog event each transition is — the name every
- * provider's dialect is derived from — and covers the two outcomes it never
- * mapped: a refund and a cancellation that took effect.
- *
- * [#407](https://github.com/Omega-JS-Stack/omega/issues/407) added the four
- * subscription lifecycle moments that were still dark or mislabeled: a plan
- * change, an uncancel, a trial that ended unpaid, and the first real charge after
- * a trial — which the generic renewal branch used to swallow. The last two turn on
- * the PRIOR state's term, so those cases pass a `before` the way the webhook does.
- *
- * [#414](https://github.com/Omega-JS-Stack/omega/issues/414) closed the two holes
- * that left: a cancellation INSIDE the trial term is the trial's outcome on every
- * provider, not paid churn, and a degraded payload carrying no term at all is not
- * a trial when the subscription is on record as already having had one.
+ * A trial's outcome turns on the PRIOR state's term, so those cases pass a `before`
+ * the way the webhook does.
  */
 const analytics = require('../../../dist/omega/events/firestore/payments-webhooks/analytics.js');
 const paypalProvider = require('../../../dist/omega/routes/payments/webhook/providers/paypal.js');
@@ -72,8 +56,8 @@ function subscriptionAfterTrial() {
 }
 
 // The STORED subscription once its conversion has been recorded — `trial.outcome`,
-// the one stored conversion signal, stamped by whichever path saw the trial end
-// ([#697](https://github.com/Omega-JS-Stack/omega/issues/697)). No provider payload
+// the one stored conversion signal, stamped by whichever path saw the trial end.
+// No provider payload
 // ever carries it: the unified transforms produce `claimed` + `expires` only, so this
 // shape is a `before`, never an `after`.
 function subscriptionConverted() {
@@ -89,17 +73,10 @@ function chargebeeSubscriptionInTrial() {
   return { ...subscriptionInTrial(), expires: { timestampUNIX: 0 } };
 }
 
-// The degraded shape [#414] guards against: the provider API was unreachable, so
-// the #222 stale fallback hands over the webhook's own body, and a Chargebee body
-// that named no `current_term_end` would fold `expires` to the epoch for a PAID
-// subscription exactly the way it does for a trialing one.
-//
-// DEFENSIVE, and deliberately so: no fixture in this repo produces an active paid
-// Chargebee body with no `current_term_end` (every cancelled and active fixture
-// carries one), so the premise is the issue's, not something reproduced here. What
-// the fixture DOES prove is the part that matters — the two payloads are
-// indistinguishable on their own (this one IS that one), so nothing but the state
-// the subscription arrived FROM can ever say which is which.
+// With the provider API unreachable, the stale fallback hands over the webhook's
+// own body, and a Chargebee body naming no `current_term_end` folds `expires` to
+// the epoch for a PAID subscription as for a trialing one. The two payloads are
+// identical, so only the state the subscription arrived FROM tells them apart.
 function degradedPaidSubscription() {
   return chargebeeSubscriptionInTrial();
 }
@@ -284,7 +261,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
   // second webhook must not book paid churn at full price on top of the
   // lapse, the very pollution the lapse rule exists to stop.
   test('the-dunning-that-exhausts-a-lapsed-trial-tells-no-second-story', async () => {
-    // A1: the trial's charge declines. This is the outcome, and it is reported.
+    // First, the trial's charge declines. This is the outcome, and it is reported.
     const suspended = { ...subscriptionInTrial(), status: 'suspended' };
     const lapse = analytics.resolvePaymentEvent(
       'subscription', 'payment-failed', 'invoice.payment_failed', suspended, {}, null, subscriptionInTrial()
@@ -292,7 +269,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
     assert.strictEqual(lapse.event, 'trial_lapse', 'the decline is where a lapsed trial is told');
 
-    // A2: dunning runs out and the provider cancels what it was holding.
+    // Then dunning runs out and the provider cancels what it was holding.
     const cancelled = { ...subscriptionInTrial(), status: 'cancelled' };
     const resolved = analytics.resolvePaymentEvent(
       'subscription', 'subscription-cancelled', 'customer.subscription.deleted', cancelled, {}, null, suspended

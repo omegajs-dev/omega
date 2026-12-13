@@ -1,6 +1,5 @@
 /**
- * Test: the deployed license verdict gates LIVE payment processing
- * ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)).
+ * Test: the deployed license verdict gates LIVE payment processing.
  *
  * A deploy asks omegajs.dev once and composes the answer into the artifact's
  * own .env as OMEGA_LICENSE_STATUS; nothing here phones home. Every real
@@ -32,7 +31,7 @@ async function throwsFrom(fn, why) {
   assert.fail(why);
 }
 
-describe('The deployed license verdict gates live payment processing (#320)', () => {
+describe('The deployed license verdict gates live payment processing', () => {
   test('a-keyless-deploy-refuses-every-real-provider', async () => {
     await withEnv({ OMEGA_LICENSE_STATUS: 'keyless' }, async () => {
       for (const [name, library] of REAL_PROVIDERS) {

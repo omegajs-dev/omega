@@ -1,6 +1,6 @@
 /**
- * env tests: the switches, and which one wins (#380). The production gate is
- * the ONE environment (#817), never a build-mode flag of its own.
+ * env tests: the switches, and which one wins. The production gate is
+ * the ONE environment, never a build-mode flag of its own.
  */
 const assert = require('node:assert/strict');
 const { describe, test, withEnv } = require('@omega.js/devkit/test');
@@ -32,7 +32,7 @@ describe('env', () => {
     assert.strictEqual(gates.killedReason, 'test run (OMEGA_ENVIRONMENT=testing)');
   });
 
-  test('the retired runner flag kills nothing: a production run with it still reports', () => {
+  test('OMEGA_TEST_RUNNER kills nothing: a production run with it still reports', () => {
     const gates = withEnv({ ...CLEARED, OMEGA_TEST_RUNNER: '1', OMEGA_ENVIRONMENT: 'production' }, () => readGates());
     assert.strictEqual(gates.killed, false);
     assert.strictEqual(gates.killedReason, null);
@@ -46,16 +46,16 @@ describe('env', () => {
     assert.strictEqual(gates.allowInDev, false);
   });
 
-  // #817: the ONE environment is the production signal for a host that passes
-  // none, and OMEGA_BUILD_MODE is no longer a signal of its own: a build-mode run
-  // of a development artifact used to report as production.
+  // The ONE environment is the production signal for a host that passes none.
+  // OMEGA_BUILD_MODE is no signal of its own: a build-mode run of a development
+  // artifact must not report as production.
   test('the one environment is the production signal for a host with no runtime one', () => {
     assert.strictEqual(withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => readGates()).isProduction, true);
     assert.strictEqual(withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => readGates()).isProduction, false);
     assert.strictEqual(withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => readGates()).isProduction, false);
   });
 
-  test('OMEGA_BUILD_MODE decides nothing on its own any more', () => {
+  test('OMEGA_BUILD_MODE decides nothing on its own', () => {
     assert.strictEqual(withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true', OMEGA_ENVIRONMENT: 'development' }, () => readGates()).isProduction, false);
     assert.strictEqual(withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'false', OMEGA_ENVIRONMENT: 'production' }, () => readGates()).isProduction, true);
   });

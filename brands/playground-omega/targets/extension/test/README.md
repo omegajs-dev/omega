@@ -16,7 +16,7 @@ The directory is a convention: what a file runs in is decided by the call it mak
 
 The boot layer loads your build from `packaged/`, so run `npm run build` first: on a target with no build every boot case reports skipped, naming the command. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 
-A path narrows the run, read against `test/`: `npx omega test build/manifest.test.js` runs that file alone, `npx omega test boot` that folder. `--filter=<text>` runs only the cases whose name holds the text. `--scope=framework` runs @omega.js/extension's own suites against this target, `--scope=all` yours, then the framework's.
+A path narrows the run, from the target root: `npx omega test test/build/manifest.test.js` runs that file alone, `npx omega test test/boot` that folder. `--filter=<text>` runs only the cases whose name holds the text. `--scope=framework` runs @omega.js/extension's own suites against this target, `--scope=all` yours, then the framework's.
 
 ## Cases that run inside Chrome
 

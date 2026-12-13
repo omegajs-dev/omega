@@ -14,7 +14,7 @@ const { describe, test, steps } = require('@omega.js/desktop/test');
 const FRAMEWORK_ROOT = path.join(__dirname, '..', '..');
 const { rendererEntryKey } = require(path.join(FRAMEWORK_ROOT, 'dist', 'gulp', 'tasks', 'bundle.js'));
 
-describe('renderer entry keys (#806): one bundle name per component, on every platform', () => {
+describe('renderer entry keys: one bundle name per component, on every platform', () => {
   const step = steps();
 
   test('a posix relative path names the component directory', step(() => {

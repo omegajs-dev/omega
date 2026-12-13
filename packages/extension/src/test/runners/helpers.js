@@ -4,6 +4,8 @@
  * close is devkit's `closeChrome` (`@omega.js/devkit/test/browser`).
  */
 
+const { PROTOCOL_TIMEOUT } = require('@omega.js/devkit/test/browser');
+
 /**
  * Puppeteer, or null when it is not installed (the layers that need it skip).
  * @returns {object|null} The puppeteer module.
@@ -28,6 +30,7 @@ function loadPuppeteer() {
 function launchChrome(puppeteer, extensionDir, args = []) {
   return puppeteer.launch({
     headless: 'new',
+    protocolTimeout: PROTOCOL_TIMEOUT,
     args: [
       `--disable-extensions-except=${extensionDir}`,
       `--load-extension=${extensionDir}`,

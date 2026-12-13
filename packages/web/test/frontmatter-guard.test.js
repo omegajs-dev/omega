@@ -1,13 +1,12 @@
 /**
- * The meta-only frontmatter guard (Ian's rule, 2026-07-19: "NOTHING EVEN
- * TRIES TO CONSUME FRONTMATTER"; softened same day: no build-fail): content
- * keys in a consumer page's frontmatter are STRIPPED from the cascade with a
- * warning — the build succeeds, but sections/components can never see the
- * values. The override lane doesn't silently work; it doesn't exist. Meta
- * keys (meta, schema), the `config:` override block (#607) and
- * plumbing (layout, permalink) stay legal, and collection docs (_posts/…) are
- * content entries the guard never touches. A config section restated BARE is
- * the one frontmatter mistake that FAILS the build — test/page-config-overrides.test.js.
+ * The meta-only frontmatter guard: content keys in a consumer page's frontmatter
+ * are STRIPPED from the cascade with a warning. The build succeeds, but
+ * sections/components can never see the values: the override lane doesn't
+ * silently work, it doesn't exist. Meta keys (meta, schema), the `config:`
+ * override block and plumbing (layout, permalink) stay legal, and collection docs
+ * (_posts/…) are content entries the guard never touches. A config section
+ * restated BARE is the one frontmatter mistake that FAILS the build
+ * (test/page-config-overrides.test.js).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,10 +53,9 @@ describe('frontmatter-guard', () => {
     assert.ok(/section/.test(warning), 'warning points at section calls as the home');
   });
 
-  // `client` (the @omega.js/client settings blob, renamed from the legacy
-  // `web_manager`) is a CONFIG section, so it lives under the page's `config:`
-  // parent: a page may still set it, and the value must survive to
-  // resolved.config.client with the layout chain still merging underneath it.
+  // `client` (the @omega.js/client settings blob) is a CONFIG section, so it
+  // lives under the page's `config:` parent: a page may set it, and the value must
+  // survive to resolved.config.client with the layout chain merging underneath it.
   test('a page may set `client` under `config:`: it reaches resolved.config.client, layout chain merged underneath', async (t) => {
     const consumerDir = makeConsumer([
       'config:',
@@ -86,7 +84,7 @@ describe('frontmatter-guard', () => {
   // `redirect.url` (documented in docs/web/index.md). Exempting only defaults/
   // and _layouts/ from the /pages/ guard would lose it on a consumer's own page,
   // silently: a redirect page bouncing to site.url instead of its target.
-  test('#247: a consumer page keeps redirect through the guard', async (t) => {
+  test('a consumer page keeps redirect through the guard', async (t) => {
     const consumerDir = makeConsumer([
       'redirect:',
       '  url: "https://example.com/target"',

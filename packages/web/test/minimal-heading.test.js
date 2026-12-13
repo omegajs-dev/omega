@@ -1,11 +1,9 @@
 /**
- * #491: frontend/core/minimal's masthead h1 is gated on its own arg.
+ * frontend/core/minimal's masthead h1 is gated on its own arg.
  *
- * The layout rendered `<h1>{{ resolved.meta.breadcrumb }}</h1>` unconditionally,
- * so every document page with no breadcrumb shipped a BLANK h1 above its body —
- * and a body carrying its own title then shipped two h1s, the first empty. That
- * is the accessibility checklist's one-h1 rule, broken by the layout itself.
- * Legacy UJM did the same; OMEGA owns the layout now.
+ * Rendered unconditionally, a document page with no breadcrumb would ship a BLANK
+ * h1 above its body, and a body carrying its own title two h1s, the first empty:
+ * the accessibility checklist's one-h1 rule, broken by the layout itself.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -35,7 +33,7 @@ async function buildMinimal(name, pages) {
 }
 
 describe('minimal-heading', () => {
-  test('#491: a minimal page with no breadcrumb ships no empty h1 above its body', async () => {
+  test('a minimal page with no breadcrumb ships no empty h1 above its body', async () => {
     const built = await buildMinimal('minimal-h1-absent', {
       'doc.md': [
         '---',
@@ -58,7 +56,7 @@ describe('minimal-heading', () => {
     assert.ok(html.includes('Authorize your account'), 'the body title is the one that survives');
   });
 
-  test('#491: an authored breadcrumb still renders the masthead h1', async () => {
+  test('an authored breadcrumb still renders the masthead h1', async () => {
     const built = await buildMinimal('minimal-h1-present', {
       'doc.md': [
         '---',

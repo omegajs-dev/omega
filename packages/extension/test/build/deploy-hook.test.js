@@ -101,7 +101,7 @@ async function runDriftedDeploy() {
   }
 }
 
-describe('deploy: the consumer\'s hooks/deploy/pre.js runs before the precheck (#900)', () => {
+describe('deploy: the consumer\'s hooks/deploy/pre.js runs before the precheck', () => {
   const step = steps();
 
   test('the hook runs after the scaffold and before the network precheck, with { build, projectRoot, mode: production }', step(async () => {
@@ -114,7 +114,7 @@ describe('deploy: the consumer\'s hooks/deploy/pre.js runs before the precheck (
     assert.deepStrictEqual(ran, ['ensure-target', 'precheck', 'STOP AT PRECHECK']);
   }));
 
-  test('a target whose version drifted from the brand root is refused before the hook and the precheck (#869)', step(async () => {
+  test('a target whose version drifted from the brand root is refused before the hook and the precheck', step(async () => {
     const ran = await runDriftedDeploy();
 
     assert.strictEqual(ran.length, 2);

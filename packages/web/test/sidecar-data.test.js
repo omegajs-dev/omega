@@ -1,5 +1,5 @@
 /**
- * The sidecar data lane (#269): consumer page frontmatter is meta-only, so a
+ * The sidecar data lane: consumer page frontmatter is meta-only, so a
  * page's `<page>.11tydata.json` sidecar is the page-level lane for a SHELL
  * layout's band data (its bands read `resolved.*`). Eleventy's cascade CONCATS
  * a sidecar array onto the layout's default array — a page could append to a
@@ -59,7 +59,7 @@ function makeConsumer(sidecar, extension = 'json') {
 }
 
 describe('sidecar-data', () => {
-  test('#269: a sidecar array REPLACES the shell layout default: no cascade concat', async () => {
+  test('a sidecar array REPLACES the shell layout default: no cascade concat', async () => {
     const consumerDir = makeConsumer({
       stats: { items: [{ label: 'Sidecar only' }] },
       contact_methods: [{ label: 'Sidecar channel' }],
@@ -79,7 +79,7 @@ describe('sidecar-data', () => {
     assert.strictEqual((html.match(/<li>/g) || []).length, 2, 'exactly the two sidecar items: no concat duplicates');
   });
 
-  test('#269: object and string sidecar keys keep today\'s merge', async () => {
+  test('object and string sidecar keys merge into the cascade', async () => {
     const consumerDir = makeConsumer({
       stats: { headline: 'Sidecar headline' },
       note: 'sidecar note',
@@ -95,7 +95,7 @@ describe('sidecar-data', () => {
   });
 
   for (const extension of ['js', 'cjs']) {
-    test(`#543: a .11tydata.${extension} sidecar array REPLACES the layout default too`, async () => {
+    test(`a .11tydata.${extension} sidecar array REPLACES the layout default too`, async () => {
       const consumerDir = makeConsumer({
         stats: { items: [{ label: 'Sidecar only' }] },
         contact_methods: [{ label: 'Sidecar channel' }],
@@ -112,7 +112,7 @@ describe('sidecar-data', () => {
     });
   }
 
-  test('#543: object and string keys of a module sidecar keep the cascade merge', async () => {
+  test('object and string keys of a module sidecar keep the cascade merge', async () => {
     const consumerDir = makeConsumer({
       stats: { headline: 'Sidecar headline' },
       note: 'sidecar note',
@@ -127,7 +127,7 @@ describe('sidecar-data', () => {
     assert.ok(html.includes('<li>Default one</li>') && html.includes('<li>Default two</li>'), 'arrays the sidecar never names keep the layout defaults');
   });
 
-  test('#269: a page with no sidecar keeps the layout defaults', async () => {
+  test('a page with no sidecar keeps the layout defaults', async () => {
     const consumerDir = makeConsumer(null);
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'sidecar-absent');
     const html = pages.get('/');

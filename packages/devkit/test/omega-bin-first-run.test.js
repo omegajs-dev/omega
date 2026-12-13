@@ -11,7 +11,7 @@
  * checkout needs its `npm run prepare` before this case is meaningful.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -60,7 +60,7 @@ function stageTemplateCopy() {
 }
 
 describe('omega-bin-first-run', () => {
-  test('first run: npm start -- --id=acme --targets=web --no-dev in a template copy ends on a generated brand (#1023 case 10)', () => {
+  test('first run: npm start -- --id=acme --targets=web --no-dev in a template copy ends on a generated brand', () => {
     assert.ok(fs.existsSync(NPM_CLI), `npm ships beside node at ${NPM_CLI}`);
     const { root, clone, fakeBin, npmLog } = stageTemplateCopy();
 
@@ -80,7 +80,7 @@ describe('omega-bin-first-run', () => {
     const out = run(process.execPath, [NPM_CLI, 'start', '--', '--id=acme', '--targets=web', '--no-dev'], {
       cwd: clone,
       env,
-      deadline: 3 * SPAWN_DEADLINE,
+      timeout: 3 * SPAWN_TIMEOUT,
     });
     const said = `${out.stdout}\n${out.stderr}`;
 

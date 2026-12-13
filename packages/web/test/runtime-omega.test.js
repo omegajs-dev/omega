@@ -1,5 +1,5 @@
 /**
- * The web runtime is ONE instance (#945): `runtime/omega.js` subclasses the
+ * The web runtime is ONE instance: `runtime/omega.js` subclasses the
  * @omega.js/client base class and exports the instance every layout, page and
  * section module receives as `{ omega, options }`, and `sw/omega.js` does the
  * same for the service worker.
@@ -35,7 +35,7 @@ function walkJs(dir) {
 const CLIENT_DEFAULT_IMPORT = /import\s+[\w$]+\s*(,\s*\{[^}]*\})?\s+from\s+['"]@omega\.js\/client['"]/;
 
 describe('runtime-omega', () => {
-  test('#945: no core, theme or default-page file imports the default of @omega.js/client', () => {
+  test('no core, theme or default-page file imports the default of @omega.js/client', () => {
     const offenders = ['core', 'themes', 'defaults']
       .flatMap((dir) => walkJs(path.join(WEB, dir)))
       .filter((file) => CLIENT_DEFAULT_IMPORT.test(fs.readFileSync(file, 'utf8')))
@@ -46,7 +46,7 @@ describe('runtime-omega', () => {
 
   // main.js hands every module in its list `{ omega, options }`, so a module whose
   // entry takes that argument reads the instance from it and never imports one
-  test('#945: a core module whose entry receives { omega } imports no runtime', () => {
+  test('a core module whose entry receives { omega } imports no runtime', () => {
     for (const name of ['analytics-loader', 'auth', 'lazy-loading', 'query-strings', 'consent', 'social-sharing']) {
       const source = fs.readFileSync(path.join(CORE_DIR, 'js', 'core', `${name}.js`), 'utf8');
 
@@ -55,7 +55,7 @@ describe('runtime-omega', () => {
     }
   });
 
-  test('#945: runtime/omega.js is the only runtime file that imports the client entry', () => {
+  test('runtime/omega.js is the only runtime file that imports the client entry', () => {
     const importers = walkJs(path.join(WEB, 'runtime'))
       .filter((file) => /from\s+['"]@omega\.js\/client['"]/.test(fs.readFileSync(file, 'utf8')))
       .map((file) => path.relative(WEB, file));
@@ -63,7 +63,7 @@ describe('runtime-omega', () => {
     assert.deepStrictEqual(importers, [path.join('runtime', 'omega.js')]);
   });
 
-  test('#945: the web runtime default export is an instance of its exported Omega, a client Omega', async () => {
+  test('the web runtime default export is an instance of its exported Omega, a client Omega', async () => {
     const runtime = await import(path.join(WEB, 'runtime', 'omega.js'));
     const client = await import('@omega.js/client');
 
@@ -73,7 +73,7 @@ describe('runtime-omega', () => {
     assert.strictEqual(runtime.default.exitPopup, null, 'the exit popup is null until main.js wires it');
   });
 
-  test('#945: main.js wires its modules through ONE list and calls nothing outside it', () => {
+  test('main.js wires its modules through ONE list and calls nothing outside it', () => {
     const source = fs.readFileSync(path.join(CORE_DIR, 'js', 'main.js'), 'utf8');
 
     const lists = source.match(/const MODULES = \[/g) || [];
@@ -95,7 +95,7 @@ describe('runtime-omega', () => {
     assert.ok(!/\b\w+Module\(\{/.test(source), 'no bare `xModule({` call anywhere');
   });
 
-  test('#945: sw/omega.js default export is an instance with initialize()', () => {
+  test('sw/omega.js default export is an instance with initialize()', () => {
     const { outputFiles } = esbuild.buildSync({
       entryPoints: [path.join(WEB, 'sw', 'omega.js')],
       bundle: true,

@@ -1,11 +1,11 @@
 /**
- * The verts/unit section (docs/web/ads-system.md phase 2) — the base-layer
+ * The verts/unit section (docs/web/ads-system.md): the base-layer
  * fallback-ladder vert band. Pins: context-free markup (host element + data
  * attrs from args, the standard @hide auth binding), neutral mechanical
- * defaults, §7 asset-lane registration (section.js in the main bundle,
+ * defaults, asset-lane registration (section.js in the main bundle,
  * section.scss on the omega:sections sheet), library resolution, and the
- * source guards that pin the legacy vert.js lane RETIRED (spec sequencing
- * step 5 — the section + shared client verts module are the one implementation).
+ * source guards that keep the section + shared client verts module the one
+ * implementation.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -57,8 +57,8 @@ describe('sections-verts', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  // ─── §7 asset lanes + library resolution ────────────────────────────────────
-  test('verts/unit: registers both §7 asset lanes from the base layer', () => {
+  // ─── Asset lanes + library resolution ────────────────────────────────────
+  test('verts/unit: registers both asset lanes (js and scss) from the base layer', () => {
     const assets = collectSectionAssets([BASE_THEME]);
     const entry = assets.find((item) => item.kind === 'section' && item.id === 'verts/unit');
 
@@ -114,14 +114,14 @@ describe('sections-verts', () => {
     assert.deepStrictEqual(offenders, [], 'no theme sheet dresses the vert host');
   });
 
-  // ─── the legacy is retired (step 5) ─────────────────────────────────────────
-  test('spec step 5 taken: legacy vert.js, popupads.js + adunits includes are GONE', () => {
+  // ─── No legacy vert files ─────────────────────────────────────────
+  test('web ships no vert.js, no popupads.js and no adunits include', () => {
     for (const relative of ['core/js/modules/vert.js', 'core/js/modules/popupads.js', 'core/_includes/modules/adunits']) {
-      assert.ok(!fs.existsSync(path.join(WEB, relative)), `${relative} deleted`);
+      assert.ok(!fs.existsSync(path.join(WEB, relative)), `${relative} ships`);
     }
   });
 
-  test('no packaged source references the retired legacy lane', () => {
+  test('no packaged source references the legacy vert files', () => {
     const roots = ['core', 'defaults', 'themes'].map((dir) => path.join(WEB, dir));
     const offenders = [];
 

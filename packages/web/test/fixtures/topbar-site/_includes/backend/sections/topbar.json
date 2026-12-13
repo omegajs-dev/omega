@@ -1,6 +1,6 @@
 {
-  // Consumer override of the packaged topbar data — every action shape the
-  // sizing branch has to survive (#43): a four-key action with NO size, a
+  // Consumer override of the packaged topbar data: every action shape the
+  // sizing branch has to survive, namely a four-key action with NO size, a
   // sized one, and the dropdown lane.
   actions: [
     {

@@ -1,5 +1,5 @@
 /**
- * The rebuild deadlines every watch suite reads (the 30s solo floor), and that
+ * The rebuild timeouts every watch suite reads (the 30s solo floor), and that
  * the suites in test/watch/ run alone, in the kit's serial tail.
  */
 const fs = require('node:fs');
@@ -7,29 +7,29 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { BASE_REBUILD_DEADLINE_MS, caseTimeoutMs, rebuildDeadlineMs } = require('./lib/deadlines.js');
+const { BASE_REBUILD_TIMEOUT_MS, caseTimeoutMs, rebuildTimeoutMs } = require('./lib/timeouts.js');
 
 // An idle machine: the floor's assertion is about the floor, so the load measurement is pinned.
 const IDLE = { load: 1, cpus: 10 };
 
 // The DIRECTORY is the list: a suite is a watcher by living there, so a new
-// watcher suite cannot join the folder and miss the deadline or the serial name.
+// watcher suite cannot join the folder and miss the timeout or the serial name.
 const WATCH_DIR = path.join(__dirname, 'watch');
 const WATCHERS = fs.readdirSync(WATCH_DIR).filter((file) => file.endsWith('.test.js'));
 
-describe('watch-deadlines', () => {
-  test('an idle machine keeps the tight solo deadline', () => {
-    assert.strictEqual(rebuildDeadlineMs(IDLE), BASE_REBUILD_DEADLINE_MS);
-    assert.strictEqual(BASE_REBUILD_DEADLINE_MS, 30000, 'the solo deadline is unchanged');
+describe('watch-timeouts', () => {
+  test('an idle machine keeps the tight solo timeout', () => {
+    assert.strictEqual(rebuildTimeoutMs(IDLE), BASE_REBUILD_TIMEOUT_MS);
+    assert.strictEqual(BASE_REBUILD_TIMEOUT_MS, 30000, 'the solo timeout is unchanged');
   });
 
-  test('every watch suite reads the shared deadline and its case timeout, and keeps no constant of its own', () => {
+  test('every watch suite reads the shared timeout and its case timeout, and keeps no constant of its own', () => {
     assert.ok(WATCHERS.length >= 3, 'the watcher folder still holds the rebuild-polling suites');
 
     for (const file of WATCHERS) {
       const source = fs.readFileSync(path.join(WATCH_DIR, file), 'utf8');
-      assert.ok(source.includes("require('../lib/deadlines.js')"), `${file} reads the shared deadline`);
-      assert.ok(!/REBUILD_DEADLINE_MS\s*=\s*\d/.test(source), `${file} declares no deadline of its own`);
+      assert.ok(source.includes("require('../lib/timeouts.js')"), `${file} reads the shared timeout`);
+      assert.ok(!/REBUILD_TIMEOUT_MS\s*=\s*\d/.test(source), `${file} declares no timeout of its own`);
       assert.ok(/timeout:\s*caseTimeoutMs\(\)/.test(source), `${file} times its cases out at caseTimeoutMs()`);
     }
   });

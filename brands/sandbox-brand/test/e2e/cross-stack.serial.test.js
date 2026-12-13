@@ -2,7 +2,7 @@
  * Cross-stack e2e for the sandbox brand: the brand's own suite, run by the
  * brand-root `omega test` walk.
  *
- * Infrastructure is the shared harness from @omega.js/devkit: the classic-port
+ * Infrastructure is the shared harness from @omega.js/manager/test: the classic-port
  * hold, the backend emulator with its seeded personas, the web target's real dev
  * server, and the browser (resolved from this brand root, which is why nothing
  * here installs puppeteer). This file is only the brand-specific cases.
@@ -10,8 +10,9 @@
  */
 const assert = require('node:assert/strict');
 const path = require('path');
-const { describe, test, before, after, steps } = require('@omega.js/devkit/test');
-const { E2eHarness, callPage, e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const {
+  describe, test, before, after, steps, E2eHarness, callPage, e2eSkipReason, E2E_CASE_TIMEOUT,
+} = require('@omega.js/manager/test');
 
 const BRAND_ROOT = path.join(__dirname, '..', '..');
 // The page whose module carries the `window.__omega` hooks these cases drive
@@ -53,7 +54,7 @@ describe('Sandbox brand cross-stack e2e', { skip: e2eSkipReason(process.env) }, 
   const state = {};
   const step = steps();
   // Each case is one step of the signed-in flow: a failed one skips the rest.
-  const flow = (name, fn) => test(name, { timeout: CASE_TIMEOUT }, step(fn));
+  const flow = (name, fn) => test(name, { timeout: E2E_CASE_TIMEOUT }, step(fn));
 
   before(async () => {
     console.log(`  user: ${EMAIL}`);

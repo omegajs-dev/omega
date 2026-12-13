@@ -62,7 +62,7 @@ function requiredPackages(dir) {
   return names;
 }
 
-describe('manifest deps: what the runtime source requires, the package declares (#872)', () => {
+describe('manifest deps: what the runtime source requires, the package declares', () => {
   const step = steps();
 
   test('every bare require under src/lib and src/gulp is declared by the manifest', step(() => {
@@ -94,7 +94,7 @@ describe('manifest deps: what the runtime source requires, the package declares 
     assert.deepStrictEqual(undeclared, []);
   }));
 
-  test('sharp, the icon pipeline it was missing, is a dependency and not a hoisted accident', step(() => {
+  test('sharp, which the icon pipeline requires, is a dependency and not a hoisted accident', step(() => {
     const pkg = require(path.join(PACKAGE_ROOT, 'package.json'));
 
     assert.strictEqual(Boolean(pkg.dependencies.sharp), true);

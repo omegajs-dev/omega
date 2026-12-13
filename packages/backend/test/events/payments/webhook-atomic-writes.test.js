@@ -5,7 +5,7 @@
  * payments-orders/{orderId}, then payments-intents/{orderId}. As three separate
  * awaits, a throw between them left the user PAID with no order behind it — the
  * order page, the cancel endpoint and the refund lane all read the order, so the
- * split state is invisible until a support ticket ([#219]).
+ * split state is invisible until a support ticket.
  *
  * Plain-node control-flow test (no emulator, no network): the real trigger module
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js) whose

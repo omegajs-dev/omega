@@ -1,13 +1,11 @@
 /**
- * client-config.test.js: clientConfig(), the ONE browser-safe subset
- * ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
+ * client-config.test.js: clientConfig(), the ONE browser-safe subset.
  *
  * Three surfaces bake a config into a public artifact (web's page chrome,
- * desktop's renderer bundle, every extension bundle), and each one used to
- * decide what a browser may see on its own: desktop shipped the WHOLE resolved
- * config, the extension kept a hand-written allow list, web wired a subset
- * together in its engine and its foot include. This function is that decision,
- * once, off the schema's own `client` flag.
+ * desktop's renderer bundle, every extension bundle), and none of them decides
+ * what a browser may see on its own: no whole resolved config, no hand-written
+ * allow list. This function is that decision, once, off the schema's own
+ * `client` flag.
  */
 
 const { describe, test } = require('@omega.js/devkit/test');
@@ -161,7 +159,7 @@ describe('client-config', () => {
     assert.strictEqual(client.target, 'extension');
     assert.strictEqual(client.url, 'https://acme.com');
     assert.deepStrictEqual(client.dev, resolved.dev);
-    // The resolved company (#677) is a config section, and the browser reads it
+    // The resolved company is a config section, and the browser reads it
     assert.deepStrictEqual(client.company, resolved.company);
   });
 

@@ -39,7 +39,7 @@ const CARRIES_AMOUNT = `// Fixture Brand
 const readConfig = (brand) => fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8');
 
 describe('migrate-prices', () => {
-  test('migrate --execute: a one-time `prices.amount` is CONVERTED to `prices.once` (#849)', async (t) => {
+  test('migrate --execute: a one-time `prices.amount` is CONVERTED to `prices.once`', async (t) => {
     const brand = stageBrand(CARRIES_AMOUNT);
     const { text } = await runMigrate(t, brand, { execute: true });
 
@@ -50,7 +50,7 @@ describe('migrate-prices', () => {
     assert.ok(line && line.includes('prices.once'), `the line names both halves of the move: ${text}`);
   });
 
-  test('migrate --execute: a stray `amount` on a plan moves to `once` and the load then refuses it (#849)', async (t) => {
+  test('migrate --execute: a stray `amount` on a plan moves to `once` and the load then refuses it', async (t) => {
     // The row is type-blind, so a subscription's `amount` becomes `once`; the
     // validator refuses `once` on a plan, so the brand hears about it loudly
     const brand = stageBrand(CARRIES_AMOUNT.replace(

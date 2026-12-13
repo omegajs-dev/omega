@@ -19,7 +19,7 @@ import { whenSettled } from './dom.js';
 
 const logger = createLogger('sentry');
 
-// How long an idle wait may take: the idle callback's deadline, and the timer
+// How long an idle wait may take: the idle callback's timeout, and the timer
 // a browser with no requestIdleCallback waits instead
 const IDLE_WAIT_MS = 3000;
 

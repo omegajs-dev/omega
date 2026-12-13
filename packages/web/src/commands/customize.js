@@ -1,18 +1,17 @@
 /**
- * `omega customize` — take ownership of framework content, one piece at a time.
+ * `omega customize`: take ownership of framework content, one piece at a time.
  *
- * - `<url>` materializes a default PAGE into src/pages/ so it can diverge (spec
- *   §8). Composition-wrapped pages prefill the theme's default composition as
- *   clean one-liners (no copy inlined — sections keep flowing); everything else
- *   copies the thin default page verbatim for frontmatter-args customization.
- * - `<path>` materializes ONE shadowable FILE (section, include, css) at the
- *   path that shadows it, with a provenance header naming the source layer (#94).
- * - `--list` prints the whole layered override map — every shadowable file, its
- *   owning layer, and whether this consumer already shadows it (#94).
+ * - `<url>` materializes a default PAGE into src/pages/ so it can diverge: the
+ *   theme's composition as one-liners, or the thin page verbatim (customize.js).
+ * - `<path>`, read from the folder the command runs in (`src/_includes/...`),
+ *   materializes ONE shadowable FILE (section, include, css) there, with a
+ *   provenance header naming the source layer.
+ * - `--list` prints the layered override map: every shadowable file, its owning
+ *   layer, and whether this consumer already shadows it.
  * - no argument lists the customizable default URLs and their lanes.
  */
-const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
+const { shownPath, shownFile } = require('@omega.js/devkit/typed-path');
 const { consumerPaths, loadSiteData } = require('../consumer.js');
 const { materialize, listCustomizable } = require('../customize.js');
 const { buildOverrideMap, materializeOverride } = require('../overrides.js');
@@ -29,10 +28,10 @@ const KIND_HEADINGS = [
 
 /**
  * Print the layered override map.
- * @param {object} options - { root, src, siteData }
+ * @param {object} options - { src, siteData }
  */
-function printMap({ root, src, siteData }) {
-  const entries = buildOverrideMap({ consumerDir: src, siteData });
+function printMap({ src, siteData }) {
+  const entries = buildOverrideMap({ consumerDir: src, siteData }).map((entry) => ({ ...entry, path: shownPath(entry.path) }));
   const width = entries.reduce((max, entry) => Math.max(max, entry.path.length), 0);
 
   logger.log('The layered override map — own a path to override it (omega customize <path>):');
@@ -43,9 +42,9 @@ function printMap({ root, src, siteData }) {
     logger.log('');
     logger.log(heading);
     for (const entry of group) {
-      const state = entry.shadowed
-        ? `shadowed by you${entry.target ? ` (${path.relative(root, entry.target)})` : ''}`
-        : `from ${entry.layer}`;
+      // A file's row is its own path already; a page's is a URL, so its file is named
+      const file = entry.kind === 'page' && entry.shadowed ? ` (${shownFile(entry.target)})` : '';
+      const state = entry.shadowed ? `shadowed by you${file}` : `from ${entry.layer}`;
       logger.log(`  ${entry.path.padEnd(width)}  ${state}`);
     }
   }
@@ -59,14 +58,14 @@ module.exports = async function (options) {
   const siteData = loadSiteData(paths.root);
   const target = (options._ || [])[1];
 
-  if (options.list) return printMap({ root: paths.root, src: paths.src, siteData });
+  if (options.list) return printMap({ src: paths.src, siteData });
 
   if (!target) {
     const entries = listCustomizable({ consumerDir: paths.src, siteData });
     logger.log('Customizable default pages (omega customize <url>):');
     for (const entry of entries) {
       const lane = entry.lane === 'composition' ? 'composition' : 'copy';
-      const owned = entry.owned ? `  — already customized (${path.relative(paths.root, entry.owned)})` : '';
+      const owned = entry.owned ? `  (already customized: ${shownFile(entry.owned)})` : '';
       logger.log(`  ${entry.url.padEnd(28)} ${lane}${owned}`);
     }
     logger.log('');
@@ -78,26 +77,27 @@ module.exports = async function (options) {
   }
 
   // A map path names a FILE to shadow; anything else is a page URL
-  const file = materializeOverride({ path: target, consumerDir: paths.src, siteData });
-  if (file.status !== 'unknown') {
-    const rel = path.relative(paths.root, file.target);
+  const asTyped = shownPath(target);
+  const found = materializeOverride({ path: target, asTyped, consumerDir: paths.src, siteData });
+  if (found.status !== 'unknown') {
+    const rel = shownFile(found.target);
 
-    if (file.status === 'exists') {
-      logger.log(`Nothing to do — you already shadow ${file.path} (${rel}).`);
+    if (found.status === 'exists') {
+      logger.log(`Nothing to do: you already shadow ${rel}.`);
       return;
     }
 
-    logger.log(`Materialized ${rel} — a copy of the ${file.layer} layer's file.`);
-    if (!file.headed) logger.log('No provenance header: this format carries no comments.');
-    if (file.kind === 'section' && !file.path.endsWith('.html')) {
+    logger.log(`Materialized ${rel}: a copy of the ${found.layer} layer's file.`);
+    if (!found.headed) logger.log('No provenance header: this format carries no comments.');
+    if (found.kind === 'section' && !rel.endsWith('.html')) {
       logger.log('Sections resolve per ENTRY — shadow the entry\'s section.html too, or declare `inherit` in its json5.');
     }
     logger.log('Delete the file to return to the framework\'s.');
     return;
   }
 
-  const result = materialize({ url: target, consumerDir: paths.src, siteData });
-  const rel = result.target ? path.relative(paths.root, result.target) : null;
+  const result = materialize({ url: asTyped, consumerDir: paths.src, siteData });
+  const rel = result.target ? shownFile(result.target) : null;
 
   switch (result.status) {
     case 'created':
@@ -114,12 +114,14 @@ module.exports = async function (options) {
       logger.log(`Nothing to do — ${rel} already exists.`);
       break;
     case 'owned':
-      logger.log(`Nothing to do — you already own ${result.url} (${path.relative(paths.root, result.ownedFile)}).`);
+      logger.log(`Nothing to do: you already own ${result.url} (${shownFile(result.ownedFile)}).`);
       break;
     default: {
-      const near = result.known.filter((known) => known.includes(result.url.replace(/^\//, ''))).slice(0, 5);
-      const hint = near.length ? ` Did you mean: ${near.join(', ')}?` : '';
-      throw new Error(`No default page or shadowable file at ${target}.${hint} Run \`omega customize --list\` to list everything you can own.`);
+      const near = found.hint ? [shownPath(found.hint)] : result.known.filter((known) => known.includes(result.url.replace(/^\//, ''))).slice(0, 5);
+      const hint = near.length ? ` Did you mean ${near.map((each) => `"${each}"`).join(', ')}?` : '';
+      const error = new Error(`No default page or shadowable file at "${asTyped}".${hint} Run \`omega customize --list\` to list everything you can own.`);
+      error.refusal = true;
+      throw error;
     }
   }
 };

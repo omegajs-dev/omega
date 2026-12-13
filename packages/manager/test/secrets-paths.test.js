@@ -1,6 +1,5 @@
 /**
- * The manager's readers of the brand secrets folder resolve the devkit paths
- * ([#897](https://github.com/Omega-JS-Stack/omega/issues/897)).
+ * The manager's readers of the brand secrets folder resolve the devkit paths.
  *
  * `SERVICE_ACCOUNT_REL` and `GOOGLE_OAUTH_REL` live in
  * @omega.js/devkit/service-account, and every manager module that touches

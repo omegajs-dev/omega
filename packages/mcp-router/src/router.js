@@ -24,7 +24,7 @@ const {
 
 const { log } = require('./lib/log.js');
 const { resolveSpawn } = require('./lib/env.js');
-const { connectWithDeadline, listToolsOnce } = require('./lib/oneshot.js');
+const { connectWithTimeout, listToolsOnce } = require('./lib/oneshot.js');
 const { captureTree, sameProcess } = require('./lib/kill-tree.js');
 const registry = require('./lib/registry.js');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
@@ -59,7 +59,7 @@ for (const [name, upstream] of Object.entries(upstreams)) {
  *
  * @param {string} name - Upstream name
  * @returns {Promise<void>} Resolves once the client is connected
- * @throws {Error} When the handshake does not finish within the spawn deadline
+ * @throws {Error} When the handshake does not finish within the spawn timeout
  */
 const spawnUpstream = async (name) => {
   const upstream = upstreams[name];
@@ -85,7 +85,7 @@ const spawnUpstream = async (name) => {
   };
 
   try {
-    await connectWithDeadline(client, transport);
+    await connectWithTimeout(client, transport);
   } catch (err) {
     // The helper terminated the child; record the failure for
     // router__list_upstreams. Rejecting is what clears `spawning` (the
@@ -100,6 +100,21 @@ const spawnUpstream = async (name) => {
   // A fresh child is busy by definition: the call that spawned it is next.
   session[name].lastActivity = Date.now();
   log('info', `Spawned upstream "${name}" (pid=${transport.pid})`);
+};
+
+/**
+ * The process table for a close, which goes on without one.
+ *
+ * @param {string} name - The upstream being closed, named by the warning
+ * @returns {Array<{pid: number, ppid: number, command: string}>} No rows when it could not be read
+ */
+const tableForClose = (name) => {
+  try {
+    return readProcessTable();
+  } catch (err) {
+    log('warn', `Closing upstream "${name}": ${err.message}`);
+    return [];
+  }
 };
 
 /**
@@ -120,7 +135,7 @@ const killUpstream = async (name, { wait = false } = {}) => {
   // reparented to init the moment it dies. For an `npx`-wrapped upstream this
   // capture is the last handle on the real server and the browser it started.
   const pid = state.transport.pid;
-  const captured = pid ? captureTree(pid) : [];
+  const captured = pid ? captureTree(pid, tableForClose(name)) : [];
   if (pid && captured.length === 0) {
     log('warn', `Upstream "${name}" (pid ${pid}): no process table could be read, or the child is already gone, so nothing will be forced after the grace`);
   }
@@ -145,7 +160,7 @@ const killUpstream = async (name, { wait = false } = {}) => {
   // process, deepest first, whose live row still shows the command it had.
   const reaped = new Promise((resolve) => {
     const timer = setTimeout(() => {
-      const rows = captured.length > 0 ? readProcessTable() : [];
+      const rows = captured.length > 0 ? tableForClose(name) : [];
       for (const member of captured) {
         if (!sameProcess(member, rows)) continue;
         if (member.pid === pid) log('warn', `Upstream "${name}" still alive after close(); SIGKILL`);
@@ -354,7 +369,7 @@ const callMetaTool = async (name, args) => {
     try {
       // Spawn a one-shot client to fetch tools (don't disturb running session
       // client). The helper is the same one `omega-mcp refresh` runs, so both
-      // surfaces carry the same deadline, read budget, and failure cleanup; the
+      // surfaces carry the same timeout, read budget, and failure cleanup; the
       // outer catch answers the caller.
       const spawn = resolveSpawn(upstream, session[target].envOverride || {});
       const tools = await listToolsOnce({

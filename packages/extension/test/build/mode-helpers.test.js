@@ -15,7 +15,7 @@ describe('utils/mode-helpers: cross-context isDevelopment/isTesting/getVersion',
   const step = steps();
 
   test('exports the plain functions { getEnvironment, isDevelopment, isProduction, isTesting, getVersion }, no mixin', step(() => {
-    // The mixin is retired: the context classes call these as methods
+    // The context classes call these as methods
     assert.strictEqual(helpers.attachTo, undefined);
     assert.strictEqual(typeof helpers.getEnvironment, 'function');
     assert.strictEqual(typeof helpers.isDevelopment, 'function');

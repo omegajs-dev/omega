@@ -1,7 +1,7 @@
 /**
  * WHICH dir a test lane boots for a target TYPE.
  *
- * A brand NAMES its targets ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)),
+ * A brand NAMES its targets,
  * so no lane may assume `targets/web` or `targets/backend`: the leg is
  * whichever declared name carries that `type`. This is the ONE resolution
  * both harnesses use, for the web leg and the backend leg alike, so a brand

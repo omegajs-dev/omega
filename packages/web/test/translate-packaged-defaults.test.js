@@ -1,8 +1,8 @@
 /**
- * The default-page translations PACKAGED with @omega.js/web (#621). The
+ * The default-page translations PACKAGED with @omega.js/web. The
  * framework's own auth/account/payment/portal chrome is the same copy on every
  * brand, so it is translated ONCE in the framework and read back here: those
- * routes stay out of provider calls (#605) and still get their /{lang}/ copies.
+ * routes stay out of provider calls and still get their /{lang}/ copies.
  *
  * The unit half proves the brand sentinel (one packaged entry serves every
  * brand) and the lookup; the integration half drives the REAL translateSite
@@ -150,7 +150,7 @@ describe('translate-packaged-defaults', () => {
     assert.deepStrictEqual(packagedLanguages(path.join(root, 'nothing-here')), []);
   });
 
-  test('#621: a framework default page gets its /{lang}/ copy from the packaged cache, with zero provider calls', async () => {
+  test('a framework default page gets its /{lang}/ copy from the packaged cache, with zero provider calls', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', {
       [`Sign in to ${SENTINEL}`]: `Inicia sesión en ${SENTINEL}`,
@@ -187,7 +187,7 @@ describe('translate-packaged-defaults', () => {
     assert.ok(copy.includes('hreflang="es"'));
   });
 
-  test('#621: strings the package does not carry stay in the source language and are counted', async () => {
+  test('strings the package does not carry stay in the source language and are counted', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });
 
@@ -209,7 +209,7 @@ describe('translate-packaged-defaults', () => {
     assert.match(line, /3 not packaged/, 'one log line per route names the miss count');
   });
 
-  test('#621: a route the package carries nothing for gets no copy: the legal pages stay one language', async () => {
+  test('a route the package carries nothing for gets no copy: the legal pages stay one language', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });
 
@@ -228,7 +228,7 @@ describe('translate-packaged-defaults', () => {
     assert.ok(!original.includes('hreflang="es"'), 'a page with no copy never advertises one');
   });
 
-  test('#621: a language the package does not ship is one log line, not an error', async () => {
+  test('a language the package does not ship is one log line, not an error', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });
 
@@ -247,7 +247,7 @@ describe('translate-packaged-defaults', () => {
     assert.strictEqual(notice.length, 1, 'said once for the whole run, not once per page');
   });
 
-  test('#621: a default-page copy joins the sitemap like any other produced page', async () => {
+  test('a default-page copy joins the sitemap like any other produced page', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });
     fs.writeFileSync(path.join(dist, 'sitemap.xml'), [
@@ -265,7 +265,7 @@ describe('translate-packaged-defaults', () => {
     assert.match(xml, /hreflang="es" href="https:\/\/mini\.co\/es\/signin"\/>/, 'with its alternate');
   });
 
-  test('#621: a brand\'s include list never touches the framework\'s own default pages', async () => {
+  test('a brand\'s include list never touches the framework\'s own default pages', async () => {
     const { root, dist, packaged } = stage();
     packageStrings(packaged, 'es', 'signin', { 'Email address': 'Correo electrónico' });
 

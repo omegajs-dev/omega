@@ -9,7 +9,7 @@ const { describe, test, after, applyEnv, captureConsole, escapeRegex } = require
 const { setTimeout: delay } = require('node:timers/promises');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { DEFAULTS } = require('../src/config.js');
@@ -28,7 +28,7 @@ after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
 /**
  * SendGrid's live answer for `GET /v3/whitelabel/domains`: the domain-auth
  * record set, whose `mail_cname` data is the `u<id>.<whitelabel>` host every
- * SendGrid record is built from (#692).
+ * SendGrid record is built from.
  */
 const SENDGRID_DOMAINS = [{
   id: 7,
@@ -53,7 +53,7 @@ function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [] } = {}) {
 const PAGES_URL = 'https://dreamr-design.github.io/dreamr-web';
 const PAGES_REASON = 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage';
 
-// The DashQR case (#466): printed QR codes point at /c/<id> forever, so the
+// The DashQR case: printed QR codes point at /c/<id> forever, so the
 // destination is COMPUTED from the request path. That is the whole reason
 // templated redirects live at the edge rather than in web config — a static
 // host has nothing that can answer a path it never built.
@@ -174,7 +174,7 @@ describe('edge', () => {
     assert.ok(api.call('POST', '/zones'));
   });
 
-  test('zone: the resolved id lands in edge.providers.cloudflare.zone (#434)', async () => {
+  test('zone: the resolved id lands in edge.providers.cloudflare.zone', async () => {
     const ensureZone = require('../src/services/edge/ensure/zone.js');
     const api = fakeApi({
       zones: [{ id: 'zone-1', name: DOMAIN, status: 'active' }],
@@ -199,7 +199,7 @@ describe('edge', () => {
     assert.deepStrictEqual(api.mutations(), []);
   });
 
-  test('zone: subdomain project with a missing parent zone CREATES the parent (cp113)', async () => {
+  test('zone: subdomain project with a missing parent zone CREATES the parent', async () => {
     const ensureZone = require('../src/services/edge/ensure/zone.js');
     const sub = `app.${DOMAIN}`;
     const api = fakeApi({
@@ -225,10 +225,10 @@ describe('edge', () => {
     assert.deepStrictEqual(result.output.zone.nameservers, ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
   });
 
-  test('edge: dry-run with NO existing zone plans every op — zero API writes, no zones/null calls (cp113)', async () => {
-    // The latent bug: ops after `zone` used to call /zones/null/… when the
-    // zone didn't exist yet. fakeApi throws on any un-stubbed call, so this
-    // passing means only /accounts was ever read.
+  test('edge: dry-run with NO existing zone plans every op: zero API writes, no zones/null calls', async () => {
+    // Ops after `zone` never call /zones/null/… while the zone doesn't exist yet.
+    // fakeApi throws on any un-stubbed call, so this passing means only /accounts
+    // was ever read.
     const api = fakeApi({ zones: [], responses: { 'GET /accounts': [{ id: 'acct-1' }] } });
 
     const result = await runService(brandConfig(), api, { dryRun: true });
@@ -288,7 +288,7 @@ describe('edge', () => {
       spfIncludes: ['_spf.google.com'],
       dmarcReports: { rua: ['dmarc@corp.test'], ruf: ['forensics@corp.test'] },
       bimiLogo: 'https://cdn.corp.test/logo.svg',
-      // NOT config (#692): diffRecords folds this block in from the live
+      // NOT config: diffRecords folds this block in from the live
       // `GET /v3/whitelabel/domains` read before calling the builder
       sendgrid: { id: '123', whitelabel: 'wl001' },
       records: [{ type: 'TXT', name: '@', content: '"ahrefs-x"', comment: 'Ahrefs domain verification' }],
@@ -302,7 +302,7 @@ describe('edge', () => {
     assert.strictEqual(byName(`s1._domainkey.${DOMAIN}`).content, 's1.domainkey.u123.wl001.sendgrid.net');
     assert.strictEqual(byName(`123.${DOMAIN}`).content, 'sendgrid.net');
 
-    // #646: the branded LINK host is the one SendGrid record that rides the proxy
+    // the branded LINK host is the one SendGrid record that rides the proxy
     // — and only once SendGrid says the branding is VALID (the flip's own test
     // below). Unvalidated, it stays grey-clouded like every other SendGrid record.
     assert.strictEqual(byName(`emailurl.${DOMAIN}`).proxied, false, 'no validity in the block, no proxy');
@@ -318,13 +318,13 @@ describe('edge', () => {
     assert.strictEqual(full.filter((r) => r.type === 'TXT' && r.name === DOMAIN).length, 2);
   });
 
-  // #646: SendGrid rewrites every transactional link through `emailurl.<domain>`
+  // SendGrid rewrites every transactional link through `emailurl.<domain>`
   // and serves NO certificate for it, so the record has to ride Cloudflare's
   // proxy for the click to land on HTTPS. But SendGrid VALIDATES the branding by
   // resolving that name as a CNAME to sendgrid.net, and a proxied record answers
   // with the edge's addresses instead — so flipping the proxy on first locks the
   // branding out of ever validating. The live answer decides, per run.
-  test('dns helpers: the branded link host is proxied only once SendGrid validates it (#646)', () => {
+  test('dns helpers: the branded link host is proxied only once SendGrid validates it', () => {
     const dnsConfig = (linkBrandingValid) => ({
       sendgrid: { id: '123', whitelabel: 'wl001', ...(linkBrandingValid === undefined ? {} : { linkBrandingValid }) },
     });
@@ -336,7 +336,7 @@ describe('edge', () => {
     assert.strictEqual(emailurl(dnsConfig()).proxied, false, 'and an unanswered read is a NO — a wrong proxy needs a hand edit to undo');
   });
 
-  test('dns-records: the emailurl record follows SendGrid\'s link-branding validity (#646)', async () => {
+  test('dns-records: the emailurl record follows SendGrid\'s link-branding validity', async () => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
 
     const run = async (links) => {
@@ -361,11 +361,10 @@ describe('edge', () => {
     assert.strictEqual(absent.body.proxied, false, 'another brand\'s branding says nothing about this one');
   });
 
-  // #692: the SendGrid record set is SendGrid's own observed fact about the
-  // domain — read live per run, never a config copy. omega-brand proved the copy
-  // wrong on 2026-08-30: domain auth passed, no `dns.sendgrid` existed, and the
-  // walk silently desired NO SendGrid records at all.
-  test('dns-records: the SendGrid records are built from the live domain-auth read (#692)', async () => {
+  // The SendGrid record set is SendGrid's own observed fact about the domain, read
+  // live per run, never a config copy: with domain auth passed and no
+  // `dns.sendgrid` written, a copy would silently desire NO SendGrid records.
+  test('dns-records: the SendGrid records are built from the live domain-auth read', async () => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
 
     const api = fakeApi({
@@ -387,9 +386,9 @@ describe('edge', () => {
     assert.strictEqual(created(`emailurl.${DOMAIN}`).body.proxied, true, 'links reported valid — the branded link rides the proxy');
   });
 
-  // #692: no answer is a LOUD skip. Silence was the bug — `emailurl.<domain>`
-  // never existed, so the #646 proxy-once-valid flip could never engage.
-  test('dns-records: an unanswered SendGrid read skips the SendGrid records and says why (#692)', async (t) => {
+  // No answer is a LOUD skip: without `emailurl.<domain>` the flip that proxies it
+  // once SendGrid validates the link can never engage.
+  test('dns-records: an unanswered SendGrid read skips the SendGrid records and says why', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const lines = captureConsole(t);
 
@@ -440,10 +439,10 @@ describe('edge', () => {
     assert.match(unreachable.logs, /503/);
   });
 
-  // #692: config is not a fallback for the live read. A brand that still carries
+  // config is not a fallback for the live read. A brand that still carries
   // the deleted `dns.sendgrid` block must build NOTHING from it — the stale copy
   // is exactly what pointed omega-brand's records at the wrong host.
-  test('dns-records: a leftover dns.sendgrid config block never builds records (#692)', async () => {
+  test('dns-records: a leftover dns.sendgrid config block never builds records', async () => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const config = brandConfig();
     config.edge.providers.cloudflare.dns.sendgrid = { id: '999', whitelabel: 'stale' };
@@ -463,10 +462,10 @@ describe('edge', () => {
     assert.ok(created.includes(DOMAIN), 'the platform records still land');
   });
 
-  // #662 + #692: the wait is for a branding that EXISTS and has not validated
+  // the wait is for a branding that EXISTS and has not validated
   // yet. A host with no branding at all gets one from the campaigns service
-  // later in the same walk (#693), so waiting on it HERE would never end.
-  test('dns-records: no link branding at all skips the wait and points at the campaigns service (#693)', async (t) => {
+  // later in the same walk, so waiting on it HERE would never end.
+  test('dns-records: no link branding at all skips the wait and points at the campaigns service', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
 
     const api = fakeApi({
@@ -476,7 +475,7 @@ describe('edge', () => {
       },
     });
 
-    // A TTY is available: an entry that EXISTS holds the walk here (#662), so a
+    // A TTY is available: an entry that EXISTS holds the walk here, so a
     // handler that finishes inside the beat is one that never started waiting.
     const tty = openTtyPrompt();
     let result;
@@ -558,9 +557,9 @@ describe('edge', () => {
     assert.strictEqual(result.output.dns.planned.create, 5);
   });
 
-  // #692: the domain-auth read is a READ, so a dry run does it too and plans the
-  // records it found — the old config-gated path planned nothing at all here.
-  test('dns-records: dry-run reads SendGrid live and names the host in the plan (#692)', async (t) => {
+  // The domain-auth read is a READ, so a dry run does it too and plans the
+  // records it found.
+  test('dns-records: dry-run reads SendGrid live and names the host in the plan', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const api = fakeApi({
       responses: { 'GET /zones/zone-1/dns_records': [] },
@@ -671,10 +670,10 @@ describe('edge', () => {
     assert.strictEqual(post.body.rules.length, DEFAULTS.edge.providers.cloudflare.cacheRules.length);
   });
 
-  // #751: the built site's every asset is content-hashed under /assets, so it is
+  // the built site's every asset is content-hashed under /assets, so it is
   // cacheable forever — HTML is the one thing that must not be, or a deploy stays
   // invisible to a returning visitor for as long as the browser holds it.
-  test('cache-rules: the framework defaults cache built assets for a year and keep HTML short (#751)', () => {
+  test('cache-rules: the framework defaults cache built assets for a year and keep HTML short', () => {
     const rules = DEFAULTS.edge.providers.cloudflare.cacheRules;
     const assets = rules.find((rule) => rule.name === 'Assets: Cache for 1 Year');
     const html = rules.find((rule) => rule.name === 'HTML: Short Browser Cache');
@@ -739,7 +738,7 @@ describe('edge', () => {
     assert.ok(written.expression.includes('(http.request.uri.path eq "/build.js")'));
   });
 
-  test('cache-rules: a brand declaring no rules still reconciles the framework defaults (#751)', async () => {
+  test('cache-rules: a brand declaring no rules still reconciles the framework defaults', async () => {
     const ensureCacheRules = require('../src/services/edge/ensure/cache-rules.js');
     const { config } = loadBrand(makeBrandRoot(`{
   brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
@@ -766,7 +765,7 @@ describe('edge', () => {
   // (api.<domain>, whose Firebase rewrites answer extensionless user-scoped GETs
   // like /authorize and /omega/user/connections). An unguarded HTML rule would make
   // those edge-cacheable, so the rule names the hosts it is FOR.
-  test('cache-rules: the HTML rule never matches the api or emailurl hosts (#751)', () => {
+  test('cache-rules: the HTML rule never matches the api or emailurl hosts', () => {
     const rules = DEFAULTS.edge.providers.cloudflare.cacheRules;
     const html = rules.find((rule) => rule.name === 'HTML: Short Browser Cache');
     const assets = rules.find((rule) => rule.name === 'Assets: Cache for 1 Year');
@@ -783,7 +782,7 @@ describe('edge', () => {
     assert.ok(!assets.expression.includes('http.host'));
   });
 
-  test("cache-rules: a brand's own cacheRules replace the defaults entirely (#751)", () => {
+  test("cache-rules: a brand's own cacheRules replace the defaults entirely", () => {
     const { config } = loadBrand(makeBrandRoot(`{
   brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
   edge: { providers: { cloudflare: { cacheRules: [{ name: 'Only Mine', expression: 'true', edgeTtl: 60, browserTtl: 60 }] } } },
@@ -793,12 +792,12 @@ describe('edge', () => {
     assert.deepStrictEqual(config.edge.providers.cloudflare.cacheRules.map((rule) => rule.name), ['Only Mine']);
   });
 
-  // #754: 0 is a real TTL, not "unset". `browserTtl: 0` is a brand saying "hold
+  // 0 is a real TTL, not "unset". `browserTtl: 0` is a brand saying "hold
   // nothing in the browser" (Cloudflare writes `max-age=0`), and a `||` default
   // silently turned that into 14400. The manager sends the TTLs the brand
   // declared and lets Cloudflare judge them — an edge bypass is its own MODE in
   // Cloudflare's grammar, never a value this module substitutes.
-  test('cache-rules: a declared TTL of 0 is honored, never replaced by the default (#754)', async () => {
+  test('cache-rules: a declared TTL of 0 is honored, never replaced by the default', async () => {
     const ensureCacheRules = require('../src/services/edge/ensure/cache-rules.js');
     const { config } = loadBrand(makeBrandRoot(`{
   brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
@@ -828,7 +827,7 @@ describe('edge', () => {
 
   // A rule already at 0 on the zone is converged: the diff must not see a
   // difference the `||` default invented and PUT a needless update every run.
-  test('cache-rules: a zone already at a 0 TTL needs no update (#754)', async () => {
+  test('cache-rules: a zone already at a 0 TTL needs no update', async () => {
     const ensureCacheRules = require('../src/services/edge/ensure/cache-rules.js');
     const { config } = loadBrand(makeBrandRoot(`{
   brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
@@ -860,7 +859,7 @@ describe('edge', () => {
     assert.deepStrictEqual(api.mutations(), []);
   });
 
-  test('rules-redirect: a templated redirect is created with its computed target intact (#466)', async () => {
+  test('rules-redirect: a templated redirect is created with its computed target intact', async () => {
     const ensureRedirect = require('../src/services/edge/ensure/rules-redirect.js');
     const config = brandConfig();
     const trailing = config.edge.providers.cloudflare.rules.redirect[0];
@@ -1151,10 +1150,10 @@ describe('edge', () => {
     }
   });
 
-  // #662: the flip belongs to THIS walk. SendGrid validates the branded link a
+  // the flip belongs to THIS walk. SendGrid validates the branded link a
   // few minutes after the CNAME lands, so an interactive run waits for that
   // answer and proxies the record in the same pass; skipping keeps it grey.
-  test('dns-records: the run waits for SendGrid\'s validation and proxies emailurl in the SAME walk (#662)', async () => {
+  test('dns-records: the run waits for SendGrid\'s validation and proxies emailurl in the SAME walk', async () => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const config = brandConfig();
 
@@ -1189,7 +1188,7 @@ describe('edge', () => {
     }
   });
 
-  test('dns-records: skipping the branded-link wait warns with the reason the summary prints (#662)', async () => {
+  test('dns-records: skipping the branded-link wait warns with the reason the summary prints', async () => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const config = brandConfig();
 
@@ -1219,11 +1218,10 @@ describe('edge', () => {
   });
 
   // ─── The api proxy worker ────────────────────────────────────────────────────
-  // The worker proxies /omega to the brand's functions and nothing else: the
-  // retired /backend-manager alias is no prefix, so it reaches the origin like
-  // any other path (#945). `fetch` is the one global the worker calls, so the
+  // The worker proxies /omega to the brand's functions and nothing else: a legacy
+  // client's /backend-manager path reaches the origin like any other. `fetch` is the one global the worker calls, so the
   // test records what it was handed instead of reaching the network.
-  test('api proxy worker: /omega proxies to the functions, the retired /backend-manager alias passes through', async (t) => {
+  test('api proxy worker: /omega proxies to the functions, a legacy client\'s /backend-manager path passes through', async (t) => {
     const { default: worker } = await import('../src/services/edge/workers/omega-api-proxy.js');
     const seen = [];
     t.mock.method(globalThis, 'fetch', async (target) => {

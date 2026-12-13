@@ -1,5 +1,5 @@
 /**
- * #330 — a PRODUCTION build ships no framework developer comments; dev keeps
+ * a PRODUCTION build ships no framework developer comments; dev keeps
  * every one of them for debuggability. Two lanes carry the guarantee and both
  * are pinned here, because both are byproducts of passes that exist for other
  * reasons and could be narrowed without anyone noticing:
@@ -28,12 +28,12 @@ const { buildAssets } = require('../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// Per-process out dir (#182): a second suite run must never wipe this one's
+// Per-process out dir: a second suite run must never wipe this one's
 // assets mid-flight.
 const JS_OUT = path.join(WEB, '.omega', `comments-js-${process.pid}`);
 
-// The head's own developer notes — the comments the em-dash sweep found on
-// built pages (#330). If head.html is reworded, pick another line from it.
+// The head's own developer notes: the comments no built page may carry. If
+// head.html is reworded, pick another line from it.
 const HEAD_COMMENTS = ['Meta Variables', 'Prefetch and Preconnect', 'Resolve Image'];
 
 /**
@@ -74,7 +74,7 @@ describe('production-comments', () => {
     // Every .html the production build wrote, not just the home page: one
     // template rendering outside the transform's reach is the whole leak.
     for (const [url, page] of prod) {
-      if (!url.endsWith('/') && !url.endsWith('.html')) continue; // meta files ship as rendered (cp139)
+      if (!url.endsWith('/') && !url.endsWith('.html')) continue; // meta files ship as rendered
       // IE conditionals are restored verbatim and are the ONE surviving class
       const comments = page.replace(/<!--\[if[\s\S]*?<!\[endif\]-->/g, '').match(/<!--[\s\S]*?-->/g) || [];
       assert.deepStrictEqual(comments, [], `${url} ships no HTML comments`);

@@ -1,7 +1,6 @@
 /**
  * Test: Coinbase Commerce toUnifiedOneTime()
- * Unit tests for the Coinbase library's charge → unified one-time transformation
- * ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
+ * Unit tests for the Coinbase library's charge → unified one-time transformation.
  *
  * Tests the pure function directly — no emulator, no Firestore, no HTTP.
  * Mirrors paypal/to-unified-one-time.js for consistent coverage.

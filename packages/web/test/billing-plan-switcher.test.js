@@ -1,33 +1,14 @@
 /**
  * The change-plan MODAL (`core/js/pages/dashboard/account/sections/
- * billing.js`) — what the switcher renders and what it refuses to offer
- * ([#236](https://github.com/Omega-JS-Stack/omega/issues/236)).
+ * billing.js`): what the switcher renders and what it refuses to offer. ONE
+ * cadence toggle at the top, ONE card per plan, the price following the toggle.
+ * The same product at ANOTHER cadence stays selectable, because a cadence
+ * switch is a real switch.
  *
- * Round 2 is the redesign: ONE cadence toggle at the top, ONE card per plan,
- * the card's price following the toggle. The promises, all of them things a
- * user can be misled by:
- *  - the toggle opens on the cadence the account is actually billed at, and
- *    tags the annual side with the saving the catalog really offers;
- *  - flipping it re-prices every card (the card is the plan, not the plan ×
- *    cadence row the first cut shipped);
- *  - each card carries its headline features in the PRICING PAGE's own
- *    presentation — green check, the value from the catalog, the definition on
- *    hover — read from the SAME `payment.products` catalog (no second source
- *    of plan copy, no second idiom for showing it);
- *  - the plan the account is on renders greyed out and locked rather than
- *    disappearing, including when the subscription records no frequency — the
- *    case that let a Studio → Studio no-op through to the backend — while the
- *    same product at ANOTHER cadence stays selectable, because a cadence
- *    switch is a real switch;
- *  - a brand with nothing else to offer SAYS so, instead of leaving one greyed
- *    card standing on its own;
- *  - every radio is named by its own label and described by its bullets — the
- *    locked current plan included, and marked with text rather than colour.
- *
- * Same harness as billing-actions.test.js: the REAL module through esbuild
- * behind its two bundler aliases, over a document that answers only the ids the
- * plan switcher wires. The modal's `show.bs.modal` handler is invoked exactly as
- * Bootstrap would, and the assertion is the HTML it wrote.
+ * Same harness as billing-actions.test.js: the REAL module through esbuild,
+ * over a document that answers only the ids the plan switcher wires. The
+ * modal's `show.bs.modal` handler is invoked exactly as Bootstrap would, and
+ * the assertion is the HTML it wrote.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,7 +22,7 @@ const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
 const ACCOUNT_STYLES = path.join(CORE_DIR, 'css', 'pages', 'dashboard', 'account', 'index.scss');
 
-// The FEATURES CATALOG (#647): every feature DEFINED once — name, icon,
+// The FEATURES CATALOG: every feature DEFINED once — name, icon,
 // definition, and a `usage` block on the counted ones — in the order every
 // surface renders it.
 const FEATURE_CATALOG = {
@@ -237,7 +218,7 @@ function makeClient() {
 
   return {
     motionScans,
-    // The features catalog rides the client config, beside payment (#647)
+    // The features catalog rides the client config, beside payment
     config: { features: FEATURE_CATALOG },
     // The web layer's programmatic hook into the shared motion engine
     // (`core/js/core/motion.js` registers it) — the modal hands it the freshly
@@ -322,8 +303,8 @@ function makeWindow(search) {
  * that flip the cadence toggle and click a card the way a user does.
  *
  * With `options.search`, the modal is NOT opened by hand: the page is loaded at
- * that URL and the section is shown, which is the pricing page's arrival path
- * ([#236] QA round 3) — whether a modal opened at all is then part of the
+ * that URL and the section is shown, which is the pricing page's arrival path:
+ * whether a modal opened at all is then part of the
  * answer.
  *
  * @param {object} account - the signed-in account

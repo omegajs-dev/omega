@@ -66,7 +66,7 @@ describe('Authentication methods (RESTful)', () => {
   // must NOT grant admin (only the omega-admin-key header does). Query and
   // body merge into the SAME request.data object, so the query variant
   // covers both lanes (the route is GET-only).
-  test('legacy-key-field-dead', async () => {
+  test('a-legacy-clients-key-field-authenticates-nothing', async () => {
     const { http, config } = await emulator();
     const viaQuery = await http.get('omega/test/authenticate', {
       backendManagerKey: config.adminKey,

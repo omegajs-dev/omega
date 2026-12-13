@@ -1,18 +1,12 @@
 /**
- * #767: small page and layout sheets ship INLINE instead of blocking.
+ * Small page and layout sheets ship INLINE instead of blocking: a blocking link
+ * costs a whole round trip however small the sheet is.
  *
- * #750 took the main sheet off the render path, but every per-page and
- * per-layout sheet stayed a plain blocking `<link>`. The #763 proof measured
- * what that costs even when the sheet is tiny: `/terms` (a 1 KB page sheet)
- * first-painted at 1,928 ms against the home page's 824 ms, because the
- * request queues behind the HTML and the font preloads and the round trip
- * costs about a second whatever the size.
- *
- * So a compiled sheet at or under `INLINE_MAX_BYTES` becomes a `<style>` block
- * in the exact document position its link held: same bytes, same order, no
+ * A compiled sheet at or under `INLINE_MAX_BYTES` becomes a `<style>` block in
+ * the exact document position its link would hold: same bytes, same order, no
  * request. Over the budget the sheet keeps its hashed file and its link, and
  * `omega dev` keeps every link (a stable blocking link is what keeps a watch
- * rebuild flash-free, the same reason #750 exempts dev).
+ * rebuild flash-free).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,7 +17,7 @@ const { buildAssets } = require('../dist/assets.js');
 const { buildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// Own the out dir per process (assets.test.js's #182 rule, same reason).
+// Own the out dir per process, so a second run never wipes it.
 const OUT = path.join(WEB, '.omega', `inline-sheets-test-out-${process.pid}`);
 
 /**
@@ -75,7 +69,7 @@ describe('inline-sheets', () => {
     fs.rmSync(OUT, { recursive: true, force: true });
   });
 
-  test('#767: a page sheet under the budget rides the manifest as css text, with no file behind it', async () => {
+  test('a page sheet under the budget rides the manifest as css text, with no file behind it', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const manifest = await buildCss();
 
@@ -93,7 +87,7 @@ describe('inline-sheets', () => {
     assert.ok(!sheet.inline.includes('\n'), 'minified exactly as the emitted file is');
   });
 
-  test('#767: a page sheet over the budget keeps its hashed file and its link', async () => {
+  test('a page sheet over the budget keeps its hashed file and its link', async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
     const manifest = await buildCss();
 
@@ -106,7 +100,7 @@ describe('inline-sheets', () => {
     assert.ok(Buffer.byteLength(css) > 8 * 1024, `the fixture is over the 8 KB budget (${Buffer.byteLength(css)} bytes)`);
   });
 
-  test('#767: a dev build inlines nothing, so every sheet stays a stable link', async () => {
+  test('a dev build inlines nothing, so every sheet stays a stable link', async () => {
     const manifest = await buildCss({ dev: true, outDir: path.join(OUT, 'dev') });
 
     for (const key of ['inline-probe/index', 'bulky-probe/index']) {
@@ -117,7 +111,7 @@ describe('inline-sheets', () => {
     }
   });
 
-  test('#767: the head inlines the sheet in the position its link held', async () => {
+  test('the head inlines the sheet in the position its link held', async () => {
     const pages = await buildWith(miniData, { assetManifest: manifestWith() }, 'inline-sheets-head-test');
     const page = pages.get('/');
 

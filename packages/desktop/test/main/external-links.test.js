@@ -51,7 +51,7 @@ async function withNamedWindow({ omega, waitFor }, label, fn) {
 }
 
 // Arm a watch for the window's next finished load; the function it returns
-// waits for that load under the shared deadline.
+// waits for that load under the shared timeout.
 function nextLoad(waitFor, win) {
   let loaded = false;
   win.webContents.once('did-finish-load', () => { loaded = true; });

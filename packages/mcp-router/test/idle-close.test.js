@@ -2,17 +2,12 @@
  * The idle close: a real router process, driven by the real MCP client,
  * against a fixture upstream that answers and is then left alone.
  *
- * A spawned child used to live until the router got a signal, so a session
- * left open for a day held a browser-shaped upstream open for the day — 2.5
- * cores for 20 hours, in the run that filed the issue. The proof is the child
- * going away on its own, the NEXT call answering from a new pid through the
- * unchanged lazy path, and a call IN FLIGHT surviving a sweep that runs under
- * it (the counter, not the clock, is what protects it), and a call landing
- * WHILE a close runs being served by a fresh child instead of failing against
- * the closing one.
- *
- * The limit is shrunk through its env seam (MCP_ROUTER_IDLE_MS), which drags
- * the sweep cadence down with it; the shipped 15 minutes is untouched.
+ * A spawned child left alone goes away on its own, so a session left open never
+ * holds a browser-shaped upstream with it, and the NEXT call answers from a new
+ * pid. A call IN FLIGHT survives a sweep that runs under it (the counter, not
+ * the clock, protects it), and a call landing WHILE a close runs is served by a
+ * fresh child. The limit is shrunk through its env seam (MCP_ROUTER_IDLE_MS),
+ * which drags the sweep cadence down with it; the shipped default is untouched.
  */
 
 const assert = require('node:assert/strict');
@@ -156,8 +151,8 @@ describe('idle-close', () => {
 
     const result = await callTool('fixture-stubborn__ping', {});
 
-    // Against a client that was still closing, this call used to fail outright:
-    // one error handed to the session for a close it never asked about.
+    // The call never fails against the client still closing: that would hand the
+    // session an error for a close it never asked about.
     assert.strictEqual(result.isError, false, result.text);
     assert.strictEqual(result.text, 'pong');
     assert.notStrictEqual((await idleRow('fixture-stubborn')).pid, closingPid, 'a NEW child served it');

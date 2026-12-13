@@ -1,14 +1,12 @@
 /**
- * Permalink collisions (#200 Lane B). Two files cannot own one URL — but the
- * framework SUPPRESSES a default page whose permalink a consumer page claims,
- * which is the intended override and must never read as a collision. What is
+ * Permalink collisions: two files cannot own one URL. A consumer page claiming a
+ * default page's permalink is the intended override, never a collision. What is
  * left is real: two consumer pages claiming one URL, and a consumer page that
  * lands on a default page's URL by a DIFFERENT spelling (`/about` vs
- * `/about.html`), where suppression never fires and both files ship the same
- * page.
+ * `/about.html`), where both files would ship the same page.
  *
- * Detection is pure (this file); the diagnostic itself — loud in dev, a build
- * failure in production — is decisions.test.js.
+ * Detection is pure (this file); the diagnostic (loud in dev, a build failure in
+ * production) is decisions.test.js.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,7 +64,7 @@ const stubConfig = () => {
     addWatchTarget: noop, setLiquidOptions: noop, setIncludesDirectory: noop, amendLibrary: noop,
     addGlobalData: noop, addPreprocessor: noop, addFilter: noop, addUrlTransform: noop,
     addTransform: noop, addTemplate: noop, addCollection: noop, on: noop, ignores: new Set(),
-    // Eleventy hands a function plugin the config itself (#488's slugifier).
+    // Eleventy hands a function plugin the config itself.
     addPlugin: (plugin, ...args) => plugin(config, ...args),
   };
   return config;

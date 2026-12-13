@@ -33,7 +33,7 @@ export default async ({ ctx, user }) => {
 
   // The seeder resolves persona emails against the brand's HOST — the same
   // derivation `omega emulator` seeds with, and the one the dev palette signs
-  // in on ([#708](https://github.com/Omega-JS-Stack/omega/issues/708)).
+  // in on.
   const domain = resolvedBrandHost(config);
   const definitions = getAccountDefinitions(domain, config);
   const entry = Object.entries(definitions).find(([, definition]) => definition.uid === uid);

@@ -1,5 +1,5 @@
 /**
- * company.js: the ONE company resolver (#677).
+ * company.js: the ONE company resolver.
  *
  * A brand names its company with one typed key (`company: { id }`), the
  * resolver fills the same object with the company's public facts, and the whole
@@ -481,7 +481,7 @@ describe('company', () => {
     assert.strictEqual(company.root, parentRoot);
   }));
 
-  // ─── The retirements (#677) ───
+  // ─── The retirements ───
   test('the retired company keys fail the load like any unknown key, naming migrate', () => {
     const base = { brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' } };
     const fails = (config, path) => validateConfig({ ...base, ...config }).errors

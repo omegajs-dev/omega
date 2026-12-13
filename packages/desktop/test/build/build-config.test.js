@@ -157,7 +157,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     }
   }));
 
-  test('baseConfig: files never pack the target\'s scratch and state dirs (#866)', step(() => {
+  test('baseConfig: files never pack the target\'s scratch and state dirs', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const files = baseConfig({}).files;
     // The boot runner stages .omega/test-app with symlinks into the target and the
@@ -170,7 +170,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.ok(!files.includes('!src/**'), `expected ${JSON.stringify(files)} not to include ${JSON.stringify('!src/**')}`);
   }));
 
-  test('baseConfig: the DMG is signed with the Developer ID identity (#891)', step(() => {
+  test('baseConfig: the DMG is signed with the Developer ID identity', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const out = baseConfig({ app: { productName: 'Deployment Playground' } });
 
@@ -181,7 +181,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(out.dmg.sign, true);
   }));
 
-  test('notarizeHooks: the DMG is proved per artifact, BEFORE its upload (#891)', step(() => {
+  test('notarizeHooks: the DMG is proved per artifact, BEFORE its upload', step(() => {
     const { notarizeHooks } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const hooks = notarizeHooks();
 
@@ -194,7 +194,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(hooks.afterAllArtifactBuild, undefined);
   }));
 
-  test('baseConfig: artifact names carry NO version, from @omega.js/config\'s ONE rule (#620)', step(() => {
+  test('baseConfig: artifact names carry NO version, from @omega.js/config\'s ONE rule', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const { desktopArtifactNames } = require('../../dist/vendor/config/index.js');
     const out = baseConfig({ app: { productName: 'Deployment Playground' } });
@@ -221,7 +221,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     }
   }));
 
-  test('baseConfig: an arch the versionless names cannot spell REFUSES the build (#620)', step(() => {
+  test('baseConfig: an arch the versionless names cannot spell REFUSES the build', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const quiet = { log() {}, warn() {}, error() {} };
     const build = { mode: { build: true }, logger: quiet };
@@ -336,7 +336,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(expandYear(null), null);
   }));
 
-  test('baseConfig: copyright derives from brand.name, never a hardcoded company (friction #18)', step(() => {
+  test('baseConfig: copyright derives from brand.name, never a hardcoded company', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const year = new Date().getFullYear();
     assert.strictEqual(baseConfig({ brand: { name: 'Somiibo' } }).copyright, `© ${year}, Somiibo`);
@@ -434,7 +434,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.strictEqual(out.nsis.allowToChangeInstallationDirectory, true);
   }));
 
-  test('baseConfig: a config that declares no platforms ships every format, snap included (#867)', step(() => {
+  test('baseConfig: a config that declares no platforms ships every format, snap included', step(() => {
     // Presence is the switch and every format defaults ON, so a caller that
     // declares nothing gets the framework's whole shipping set. The snap's
     // second gate is its credentials, which is what keeps a brand that has
@@ -591,7 +591,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     assert.deepStrictEqual(out.protocols, [{ name: 'CustomScheme', schemes: ['custom'] }]);
   }));
 
-  test('publishConfig: the auto-update feed is the config\'s releases repo, never the git remote (#799)', step(() => {
+  test('publishConfig: the auto-update feed is the config\'s releases repo, never the git remote', step(() => {
     const { publishConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
 
     // A brand nested in another repo (the playground inside this monorepo)
@@ -646,7 +646,7 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
   // homepage off the app package.json (`extraMetadata` is what it merges in) and
   // the maintainer off `linux.maintainer`; without them the deb build dies at
   // PACKAGE time, after the AppImage of the same run has already uploaded.
-  test('baseConfig: the brand url and support email become the deb metadata (#872)', step(() => {
+  test('baseConfig: the brand url and support email become the deb metadata', step(() => {
     const { baseConfig } = require(path.join(__dirname, '..', '..', 'dist', 'gulp', 'tasks', 'build-config.js'));
     const yaml = require('js-yaml');
 

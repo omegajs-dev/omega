@@ -1,7 +1,7 @@
 /**
- * Newsflash section-library lane (cp213+, reshaped by #177 phase 2): builds
+ * Newsflash section-library lane: builds
  * the mini fixture with the newsflash theme active and pins the skin+forks
- * model: the KEPT identity forks (rundown/desks sections, the rule-head +
+ * model: the identity forks (rundown/desks sections, the rule-head +
  * lede + story-card + byline components, the newsletter-cta fork with its
  * rail variant) wear newsflash-* BEM classes, while the commodity surfaces
  * (marketing/stats, marketing/cta, the taxonomy/about/team/pricing layouts)
@@ -61,7 +61,7 @@ function deadFragments(html) {
 }
 
 describe('sections-newsflash', () => {
-  test('cp213/#177: newsflash index bands: kept forks in nf vocabulary, stats falls through to base', async () => {
+  test('newsflash index bands: kept forks in nf vocabulary, stats falls through to base', async () => {
     const pages = await buildWith(nfData);
     const home = pages.get('/about'); // the fixture page that rides the index layout
 
@@ -84,7 +84,7 @@ describe('sections-newsflash', () => {
     assert.deepEqual(deadCategoryLinks(pages, home), [], 'no desk links a category page the build never made');
   });
 
-  test('cp215: news/story-card + news/byline: the posts-driven tile family (component-in-component)', async () => {
+  test('news/story-card + news/byline: the posts-driven tile family (component-in-component)', async () => {
     const pages = await buildWith(nfData);
 
     // Blog index grid: tiles render through the component (byline nested inside)
@@ -108,7 +108,7 @@ describe('sections-newsflash', () => {
     assert.ok(home.includes('Mini story 03'), 'more-to-chew-on tile (slot 17)');
   });
 
-  test('cp216/#177: rule-head/lede on the kept forks; about and team fall through to base', async () => {
+  test('rule-head/lede on the kept forks; about and team fall through to base', async () => {
     const pages = await buildWith(nfData);
 
     // The link slot renders live: index top-stories and blog/post related both
@@ -134,7 +134,7 @@ describe('sections-newsflash', () => {
     assert.ok(!member.includes('newsflash-rule-head'), 'no fork heads on the fallthrough page');
   });
 
-  test('cp217: the newsletter slab renders through the nf override: BOTH dead forms fixed', async () => {
+  test('the newsletter slab renders through the nf override on posts and the blog index, as a managed form on both', async () => {
     const pages = await buildWith(nfData);
 
     // Post pages: a plain action="/email-subscription" form would post to a page
@@ -144,19 +144,19 @@ describe('sections-newsflash', () => {
     assert.ok(!post.includes('email-subscription'), 'the dead action-form dialect died');
     assert.ok(post.includes('data-omega-section="marketing/newsletter-cta"'), 'presence-init root reaches nf posts');
     assert.ok(post.includes('data-form-state="initializing"'), 'posts speak the form-manager dialect');
-    assert.ok(!post.includes('newsletter-success-alert') && !post.includes('newsletter-error-alert'), 'the static alert slots are culled (cp227): FormManager presents success/error as toasts, the baked divs were never toggled');
+    assert.ok(!post.includes('newsletter-success-alert') && !post.includes('newsletter-error-alert'), 'the static alert slots are culled: FormManager presents success/error as toasts, the baked divs were never toggled');
     assert.ok(post.includes('<div class="row justify-content-center"><div class="col-xl-8 col-lg-8 col-md-12 col-12">'), 'narrow knob wraps the card in the centered column');
 
     // Blog index: the inline slab had the managed markup but NO presence-init
     // root, so nothing ever bound it (frozen at "initializing", no-op submit).
     // Composing the section is what turns the binding on.
     const blog = pages.get('/blog');
-    assert.ok(blog.includes('data-omega-section="marketing/newsletter-cta"'), 'index slab is now §7-bound');
+    assert.ok(blog.includes('data-omega-section="marketing/newsletter-cta"'), 'the index slab carries the root the section js binds to');
     assert.ok(blog.includes('Never miss a'), 'index copy rode the bridge');
     assert.ok(!blog.includes('<div class="row justify-content-center"><div class="col-xl-8'), 'index stays full-width (narrow off)');
   });
 
-  test('cp217: §7 inherit over the real tree: the nf override keeps the base FormManager js in the bundle', () => {
+  test('asset inherit over the real tree: the nf override keeps the base FormManager js in the bundle', () => {
     const entries = collectSectionAssets([path.join(THEMES_DIR, 'newsflash'), BASE_THEME]);
     const entry = entries.find((item) => item.kind === 'section' && item.id === 'marketing/newsletter-cta');
     assert.ok(entry, 'entry collected');
@@ -164,18 +164,17 @@ describe('sections-newsflash', () => {
     assert.strictEqual(entry.scss, null, 'no scss on either layer: nothing invented');
   });
 
-  test('#177: the cta fork is deleted; marketing/cta falls through to base everywhere', async () => {
+  test('newsflash has no cta fork: marketing/cta falls through to base everywhere', async () => {
     const pages = await buildWith(nfData);
 
-    // /download (always a fallthrough layout) now gets the BASE cta band too;
-    // scss restyles omega-cta as the dark big-read slab. The fork's icon
-    // rendering goes with it (base markup ignores icon keys, accepted).
+    // /download (a fallthrough layout) gets the BASE cta band too; scss restyles
+    // omega-cta as the dark big-read slab. Base markup ignores icon keys.
     const download = pages.get('/download');
     assert.ok(download.includes('omega-cta'), 'base cta markup serves the shared id');
     assert.ok(!download.includes('cta-panel'), 'no trace of the deleted fork vocabulary');
   });
 
-  test('cp218: the doctrine half that stays: body-called hero deliberately falls through to base', async () => {
+  test('a body-called hero deliberately falls through to base', async () => {
     const pages = await buildWith(nfData);
 
     // nf composes no hero in its own vocabulary (the lede/splash family serves
@@ -187,16 +186,16 @@ describe('sections-newsflash', () => {
     assert.ok(!demo.includes('newsflash-hero'), 'nf hero vocabulary absent: no nf hero section exists');
   });
 
-  test('cp218/#177: the rail signup card: the kept newsletter-cta fork\'s rail variant', async () => {
+  test('the rail signup card: the kept newsletter-cta fork\'s rail variant', async () => {
     const pages = await buildWith(nfData);
     const home = pages.get('/about'); // the fixture page that rides the index layout
 
     // An inline card posting to action="/email-subscription" would hit a page
     // that doesn't exist. The rail variant of the nf newsletter-cta override rides
-    // instead: managed dialect, §7-bound through its own root, no section/
+    // instead: managed dialect, js bound through its own root, no section/
     // container wrapper (it composes inside the aside rail).
     assert.ok(!home.includes('email-subscription'), 'the dead action-form dialect died on the index rail');
-    assert.ok(home.includes('data-omega-section="marketing/newsletter-cta"'), 'rail card is a §7-bound instance of the shared section');
+    assert.ok(home.includes('data-omega-section="marketing/newsletter-cta"'), 'the rail card is an instance of the shared section, with the root its js binds to');
     assert.ok(home.includes('data-form-state="initializing"'), 'rail speaks the form-manager dialect');
     assert.ok(home.includes('button-text'), 'button text swaps through the managed span');
     assert.equal(home.match(/id="signup"/g).length, 1, 'the rail alone carries the hero deep link: no second signup band');

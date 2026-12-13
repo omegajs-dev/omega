@@ -1,4 +1,4 @@
-// #360 — the service worker under a URL-path mount (#355). The worker has no
+// the service worker under a URL-path mount. The worker has no
 // document to read the `data-omega-path-prefix` stamp from, so @omega.js/client
 // hands the value over on the script URL's query string; every site URL the
 // worker builds is mounted under it. The unprefixed default must stay exactly
@@ -58,7 +58,7 @@ function loadWorker(scriptUrl, { cacheWarming = false } = {}) {
     importScripts: (...urls) => {
       importedScripts.push(...urls);
       // What the emitted /build.js does: assign the ONE snapshot every OMEGA
-      // browser surface loads (#743), wrapper and all.
+      // browser surface loads, wrapper and all.
       if (urls.some((url) => url.includes('/build.js?cb='))) {
         sw.OMEGA_BUILD_JSON = {
           config: {
@@ -98,7 +98,7 @@ function loadWorker(scriptUrl, { cacheWarming = false } = {}) {
 }
 
 describe('service-worker-mount', () => {
-  test('service worker at the domain root: today’s URLs, unchanged', () => {
+  test('service worker at the domain root: every URL root-relative', () => {
     const worker = loadWorker('https://example.com/service-worker.js');
 
     assert.strictEqual(worker.importedScripts[0], '/build.js?cb=1700000000000', 'the config transport is fetched root-relative');

@@ -23,8 +23,8 @@ const { loadConfig } = require('@omega.js/config');
 
 const { stageBrand: stageSource, runMigrate, block } = require('./lib/migrate-harness.js');
 
-// A converted brand still carrying both #610 page maps, the #466 redirect map
-// and a #23 rekey.
+// A converted brand still carrying both retired page maps, the retired redirect
+// map and the retired top-level slapform block.
 const CONVERTED = `// Fixture Brand — brand-level omega.json5
 {
   brand: {
@@ -123,7 +123,7 @@ function snapshot(brand) {
 
 const readConfig = (brand) => fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8');
 
-// ─── Conversion (#858) ───────────────────────────────────────────────────────
+// ─── Conversion ───────────────────────────────────────────────────────
 
 // A retired row may carry a `convert`: the setting MOVES instead of merely
 // vanishing. `translation.exclude` is the first one: the route list says what
@@ -150,7 +150,7 @@ const CARRIES_EXCLUDE = `// Fixture Brand
 `;
 
 // A brand that STARTED the migration by hand carries both keys: the converted
-// old list would silently replace the include list it wrote (B2).
+// old list would silently replace the include list it wrote.
 const CARRIES_BOTH = `// Fixture Brand
 {
   brand: {
@@ -186,8 +186,8 @@ OMEGA_TEST_USER_UID="${ENV_VALUES[3]}"
 
 // ─── The live brand's leftovers, over a fixture of the same KEYS ─────────────
 
-// The five keys the real brand still carried beside its three retired ones:
-// every one has a row, so the report is complete. Values are placeholders.
+// Keys a converted brand can still carry: every one has a row, so the report is
+// complete. Values are placeholders.
 const LIVE_LEFTOVERS = `{
   parent: 'self',
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test', company: 'Fixture Holdings' },

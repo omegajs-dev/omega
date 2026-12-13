@@ -30,7 +30,7 @@
       },
     },
   },
-  // The feature catalog (#647): every feature is defined ONCE here, and the
+  // The feature catalog: every feature is defined ONCE here, and the
   // products below name only their value.
   features: {
     requests: {

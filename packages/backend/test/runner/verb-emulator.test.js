@@ -9,11 +9,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, marked, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, before, marked, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, freePins, runVerb } = require('./_backend-target.js');
 
-// An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn deadlines.
-const EMULATOR_DEADLINE = SPAWN_DEADLINE * 9;
+// An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn timeouts.
+const EMULATOR_TIMEOUT = SPAWN_TIMEOUT * 9;
 
 // The persona the target's hook adds to the seed.
 const HOOK_PERSONA = { id: 'runner-probe', uid: '_test-runner-probe' };
@@ -110,8 +110,8 @@ test('${name} records what its file saw', async () => {
 
 const FILES = ['a', 'b'];
 
-// One framework suite the run takes beside the target's, as a path read against the package's test/, and one of its cases.
-const FRAMEWORK_SUITE = 'helpers/sanitize.test.js';
+// One framework suite the run takes beside the target's, as typed in the target, and one of its cases.
+const FRAMEWORK_SUITE = 'node_modules/@omega.js/backend/test/helpers/sanitize.test.js';
 const FRAMEWORK_CASE = 'strips-script-tags';
 
 // The line each emulator boot of the verb prints.
@@ -137,13 +137,13 @@ test('the adopting run records what its file saw', async () => {
 // `omega test` in the same target while the first one's emulator is up.
 const ADOPT_SUITE = `const fs = require('node:fs');
 const path = require('node:path');
-const { test, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { test, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { runVerb } = require(${JSON.stringify(path.join(__dirname, '_backend-target.js'))});
 
 const ROOT = path.join(__dirname, '..', '..');
 
-test('a second omega test runs in the target', { timeout: SPAWN_DEADLINE * 3 }, async () => {
-  const result = await runVerb(ROOT, ['adopt-probe'], { deadline: SPAWN_DEADLINE * 2 });
+test('a second omega test runs in the target', { timeout: SPAWN_TIMEOUT * 3 }, async () => {
+  const result = await runVerb(ROOT, ['test/adopt-probe'], { timeout: SPAWN_TIMEOUT * 2 });
   fs.writeFileSync(path.join(ROOT, 'adopt.json'), JSON.stringify(result));
 });
 `;
@@ -160,7 +160,7 @@ describe('omega test on a backend target, against a real emulator', () => {
       'test/runner-facts/z-adopt.test.js': ADOPT_SUITE,
       'test/adopt-probe/probe.test.js': PROBE_SUITE,
     }, { ports: pins });
-    const result = await runVerb(dir, ['--scope=all', 'runner-facts', FRAMEWORK_SUITE], { deadline: EMULATOR_DEADLINE });
+    const result = await runVerb(dir, ['--scope=all', 'test/runner-facts', FRAMEWORK_SUITE], { timeout: EMULATOR_TIMEOUT });
     // A record a suite never wrote reads null, and the case naming it fails with the run's output.
     const record = (file) => (fs.existsSync(path.join(dir, file)) ? JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) : null);
     const setupFile = path.join(dir, 'setup-runs.txt');
@@ -175,7 +175,7 @@ describe('omega test on a backend target, against a real emulator', () => {
       adoptFacts: record('adopt-facts.json'),
       setupPids: fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\n').filter(Boolean) : [],
     };
-  }, { timeout: EMULATOR_DEADLINE });
+  }, { timeout: EMULATOR_TIMEOUT });
 
   test('the emulator boots and is seeded once, each file runs in its own process, http.as signs in a persona, and a connect off the machine throws', () => {
     const { result, facts } = run;

@@ -1,8 +1,7 @@
 /**
- * Wave-4 source pins (F1/F3/F4/F5/F9) — the findings whose behavior needs a
- * booted Firebase/Sentry SDK to exercise. These pin the fixed source shapes
- * so the defects cannot silently revert; the behavioral coverage lives in
- * the cross-stack e2e once those SDK paths run for real.
+ * Client source pins: behavior that needs a booted Firebase/Sentry SDK to
+ * exercise, so these read the source shapes it depends on. The behavioral
+ * coverage lives in the cross-stack e2e.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
@@ -16,11 +15,11 @@ const beforeEachHook = clearStorage;
 const MODULES = path.join(__dirname, '..', 'src', 'modules');
 const read = (name) => fs.readFileSync(path.join(MODULES, name), 'utf8');
 
-describe('wave4-pins', () => {
+describe('client source pins', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  test('Wave-4 source pins > sentry beforeSend never derefs config.page and reads the auth storage paths auth actually writes (F1/F4)', async () => {
+  test('sentry beforeSend never derefs config.page and reads the auth storage paths auth actually writes', async () => {
     await beforeEachHook();
     const source = read('sentry.js');
     assert.ok(!source.includes('config.page.startTime'), 'the config.page.startTime deref is gone — nothing ever writes config.page');
@@ -31,13 +30,13 @@ describe('wave4-pins', () => {
     assert.ok(!source.includes("get('user.auth."), 'legacy user.auth.* paths are gone');
   });
 
-  test('Wave-4 source pins > auth.listen guards on the same condition initialize() boots Firebase with (F3)', async () => {
+  test('auth.listen guards on the same condition initialize() boots Firebase with', async () => {
     await beforeEachHook();
     const source = read('auth.js');
     assert.ok(source.includes('_resolveFirebaseConfig()?.apiKey'), 'listen() must not proceed when Firebase cannot boot');
   });
 
-  test('Wave-4 source pins > firestore onSnapshot closures are cancellation-safe in both implementations (F5)', async () => {
+  test('firestore onSnapshot closures are cancellation-safe in both implementations', async () => {
     await beforeEachHook();
     const source = read('firestore.js');
     const cancelledDecls = source.match(/let cancelled = false;/g) || [];
@@ -45,7 +44,7 @@ describe('wave4-pins', () => {
     assert.ok(!source.includes('let unsubscribe = function () {};'), 'the undetachable placeholder-noop pattern is gone');
   });
 
-  test('Wave-4 source pins > account-fetch failures reach Sentry from the catch that actually sees them (F9)', async () => {
+  test('account-fetch failures reach Sentry from the catch that actually sees them', async () => {
     await beforeEachHook();
     const source = read('auth.js');
     const catchBlock = source.slice(source.indexOf('Get account data error'));

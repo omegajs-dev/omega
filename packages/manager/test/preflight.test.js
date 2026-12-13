@@ -12,7 +12,7 @@ const jetpack = require('fs-jetpack');
 const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { resolveCompany } = require('@omega.js/config');
@@ -146,10 +146,10 @@ describe('preflight', () => {
     assert.strictEqual(gates.edge, undefined);
   });
 
-  // The advertising gate is the client id alone. The `enabled` key it
-  // used to read beside it is deleted, so a config still carrying it must not
-  // silence the preflight ask for the account the service still manages.
-  test('preflight: the advertising ask is client presence, not a second switch (#527)', (t) => {
+  // The advertising gate is the client id alone. A config still carrying the
+  // deleted `enabled` key must not silence the preflight ask for the account the
+  // service still manages.
+  test('preflight: the advertising ask is client presence, not a second switch', (t) => {
     const withClient = preflight(t, ['advertising'], { ...REAL_PROJECT, advertising: { providers: { adsense: { client: 'ca-pub-1', enabled: false } } } });
     assert.ok(withClient.gates.advertising, 'a configured client id asks for its credentials');
     assert.deepStrictEqual([...withClient.gates.advertising.missingEnv].sort(), ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
@@ -243,7 +243,7 @@ describe('preflight', () => {
     assert.strictEqual(preflight(t, ['edge'], {}, { isTTY: true, options: { strict: true } }).gates.edge.action, 'error');
   });
 
-  test('preflight verdicts: a consent/scope gap carries the ⚑ pending marker; a missing-secret gap does not (#228)', (t) => {
+  test('preflight verdicts: a consent/scope gap carries the ⚑ pending marker; a missing-secret gap does not', (t) => {
     withEnv(GOOGLE_CLIENT, () => {
       const { gates } = preflight(t, ['search', 'edge'], REAL_PROJECT);
 
@@ -266,7 +266,7 @@ describe('preflight', () => {
     });
   });
 
-  // ─── Walkthrough content (cp236 tone) ───────────────────────────────────────
+  // ─── Walkthrough content ───────────────────────────────────────
   test('preflight walkthrough: what/which/why/fix/rerun', (t) => {
     const { log } = preflight(t, ['edge'], {});
 
@@ -289,7 +289,7 @@ describe('preflight', () => {
     });
   });
 
-  test('preflight walkthrough: a company brand is sent to the COMPANY .env (#910)', (t) => {
+  test('preflight walkthrough: a company brand is sent to the COMPANY .env', (t) => {
     const { root, companyEnv } = stageCompanyBrand();
     const company = resolveCompany(root);
     assert.strictEqual(company.id, 'parent-brand', 'the fixture resolves a company');
@@ -305,7 +305,7 @@ describe('preflight', () => {
     assert.ok(gates.edge.reason.includes(companyEnv), `the skip reason says it too: ${gates.edge.reason}`);
   });
 
-  test('preflight walkthrough: the company .env is named even before it exists (#910)', (t) => {
+  test('preflight walkthrough: the company .env is named even before it exists', (t) => {
     // The file a first-time company brand has yet to create is still the file
     // the key belongs in, so the line names the path rather than falling back.
     const { root, companyEnv } = stageCompanyBrand({ envFile: false });
@@ -315,7 +315,7 @@ describe('preflight', () => {
     assert.ok(log.includes(companyEnv), `the fix line names the file to create: ${log}`);
   });
 
-  test('preflight walkthrough: a standalone brand keeps the brand .env line (#910)', (t) => {
+  test('preflight walkthrough: a standalone brand keeps the brand .env line', (t) => {
     const root = stageTokenStore(null);
 
     const { log } = preflight(t, ['edge'], {}, { brandRoot: root, company: resolveCompany(root) });
@@ -324,7 +324,7 @@ describe('preflight', () => {
     assert.ok(!log.includes('company'), `no company, no company line: ${log}`);
   });
 
-  test('preflight walkthrough: scope gap names the acting identity + both remedies (cp236 model)', (t) => {
+  test('preflight walkthrough: scope gap names the acting identity + both remedies', (t) => {
     withEnv(GOOGLE_CLIENT, () => {
       const root = stageTokenStore({ access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'], account_email: 'ops@example.test' });
 
@@ -371,7 +371,7 @@ describe('preflight', () => {
     assert.match(report.results.edge.error, /CLOUDFLARE_TOKEN/);
   });
 
-  test('runManage: a consent-gated preflight skip is NAMED in the ⚑ pending list, with its rerun hint (#228)', async (t) => {
+  test('runManage: a consent-gated preflight skip is NAMED in the ⚑ pending list, with its rerun hint', async (t) => {
     const root = stageBrand({ projectId: 'preflight-live' });
 
     const lines = captureConsole(t);

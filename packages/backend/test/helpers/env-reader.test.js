@@ -95,7 +95,7 @@ const HALF_KEYED_CAPTCHA = {
   targets: { backend: { type: 'backend' } },
 };
 
-describe('The one env reader (#581): declared keys only, and a boot that refuses without the required ones', () => {
+describe('The one env reader: declared keys only, and a boot that refuses without the required ones', () => {
   test('reading an undeclared key fails at the read, not at the symptom', () => {
     assert.throws(() => env.get('NOT_IN_THE_ENV_SCHEMA'), (error) => {
       assert.strictEqual(error.name, 'UnknownEnvKeyError');
@@ -142,7 +142,7 @@ describe('The one env reader (#581): declared keys only, and a boot that refuses
     });
   });
 
-  test('one key, every environment: the _DEV twin mechanism is gone (#586)', () => {
+  test('one key, every environment: no key has a _DEV twin', () => {
     // `.env.<environment>` files overlay the base `.env`, so the cascade has
     // already resolved the one name by the time anything reaches the reader,
     // and a read returns the same value in every environment.
@@ -168,7 +168,7 @@ describe('The one env reader (#581): declared keys only, and a boot that refuses
     });
   });
 
-  test('env.getEnvironment() IS the one vocabulary the overlay files are named with (#586)', () => {
+  test('env.getEnvironment() IS the one vocabulary the overlay files are named with', () => {
     // The reader re-exports the ONE environment module's function, under the
     // same name every other OMEGA surface calls it by, with no bare alias.
     assert.strictEqual(env.getEnvironment, getEnvironment, "the reader re-exports @omega.js/config's module, never a second copy");
@@ -189,7 +189,7 @@ describe('The one env reader (#581): declared keys only, and a boot that refuses
     assert.match(guardWarnings[0], /\[@omega\.js\/backend:index\]/);
   });
 
-  test("assertRules() names the key its own config made mandatory, and the path that did (#626)", () => {
+  test("assertRules() names the key its own config made mandatory, and the path that did", () => {
     withEnv({ RECAPTCHA_SECRET_KEY: undefined }, () => {
       assert.throws(() => env.assertRules(HALF_KEYED_CAPTCHA), (error) => {
         assert.strictEqual(error.name, 'MissingConditionalEnvKeysError');
@@ -214,7 +214,7 @@ describe('The one env reader (#581): declared keys only, and a boot that refuses
     });
   });
 
-  test('a production boot REFUSES on a conditional key, development warns and continues (#626)', (t) => {
+  test('a production boot REFUSES on a conditional key, development warns and continues', (t) => {
     assert.throws(() => bootWithConfig(t, { config: HALF_KEYED_CAPTCHA, environment: 'production' }), (error) => {
       assert.strictEqual(error.name, 'MissingConditionalEnvKeysError');
       assert.ok(error.message.includes('RECAPTCHA_SECRET_KEY'), 'the boot failure names the key');

@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/uncancel — guards and the per-provider capability gate
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/uncancel — guards and the per-provider capability gate.
  *
  * Uncancel is an OWNED route next to cancel, cross-provider and capability-gated:
  * a provider that can resume a subscription EXPORTS `uncancel`, one that cannot

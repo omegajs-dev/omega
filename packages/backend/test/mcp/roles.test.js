@@ -29,8 +29,7 @@ function parseSSE(text) {
 
 /**
  * The MCP endpoint on the lane THIS run booted — resolved from the same port
- * map the runner's http client uses, never a literal
- * ([#511](https://github.com/Omega-JS-Stack/omega/issues/511)).
+ * map the runner's http client uses, never a literal.
  * @param {object} config - The test context's resolved config.
  * @returns {string} The lane's /omega/mcp URL.
  */

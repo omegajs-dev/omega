@@ -1,8 +1,7 @@
 /**
  * `omega dev` and `omega build` write the SAME `dist/`, so a build run while
  * dev is serving that folder silently poisons the running session — the dev
- * server keeps serving production-stamped pages until someone restarts it
- * ([#617](https://github.com/Omega-JS-Stack/omega/issues/617)).
+ * server keeps serving production-stamped pages until someone restarts it.
  *
  * The build REFUSES while the target's dev run is live. The dev run is known by
  * the ports file it publishes (`.temp/ports.json`, pid-stamped, cleared on
@@ -41,7 +40,7 @@ function publishPorts(root, pid) {
 }
 
 describe('build-dev-lock', () => {
-  test('#617: a build refuses while this target\'s dev server is serving dist/', async (t) => {
+  test('a build refuses while this target\'s dev server is serving dist/', async (t) => {
     const root = consumer();
     publishPorts(root, process.pid); // live: this very process stands in for the dev run
 
@@ -55,7 +54,7 @@ describe('build-dev-lock', () => {
     assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'refusing costs the target nothing, not even a truncated log');
   });
 
-  test('#617: a crash-stale ports file never wedges a build: the dead pid is ignored', async (t) => {
+  test('a crash-stale ports file never wedges a build: the dead pid is ignored', async (t) => {
     const root = consumer();
     publishPorts(root, DEAD_PID); // the leftover of a dev server that crashed
 

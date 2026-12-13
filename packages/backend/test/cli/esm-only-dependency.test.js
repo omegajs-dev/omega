@@ -38,7 +38,7 @@ function stageFunctionsTree() {
   return path.join(root, 'index.js');
 }
 
-describe('An ESM-only dependency loads in the CommonJS functions runtime (#906)', () => {
+describe('An ESM-only dependency loads in the CommonJS functions runtime', () => {
   test('a-commonjs-function-requires-an-esm-only-package', async () => {
     const entry = stageFunctionsTree();
     try {

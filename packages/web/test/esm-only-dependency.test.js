@@ -1,18 +1,13 @@
 /**
- * An ESM-only dependency, through @omega.js/web's two bundle lanes
- * ([#906](https://github.com/Omega-JS-Stack/omega/issues/906)).
+ * An ESM-only dependency, through @omega.js/web's two bundle lanes.
  *
- * The bug that opened the issue is CommonJS-only (esbuild rewrites
- * `import.meta` to `{}` there, and @omega.js/devkit's `bundle()` composes the
- * answer for every cjs+node build); web emits browser output, esm for page
- * assets and iife for the service worker. What these cases pin is the other
- * half of the same promise, on this target: a package that ships ESM ONLY
- * resolves, bundles and RUNS.
+ * A package that ships ESM ONLY resolves, bundles and RUNS in web's browser output: esm
+ * for page assets, iife for the service worker. (The empty `import.meta` esbuild emits
+ * is CommonJS-only, answered by @omega.js/devkit's `bundle()` for cjs+node builds.)
  *
- * The dependency is the ONE fixture every target proves this with
- * (@omega.js/devkit's `test/esm-only-fixture`), installed into a temp site the
- * way npm installs a dependency. Its BROWSER entry is what a web bundle gets,
- * by export condition.
+ * The dependency is the ONE fixture every target proves this with (@omega.js/devkit's
+ * `test/esm-only-fixture`), installed into a temp site the way npm installs one. Its
+ * BROWSER entry is what a web bundle gets, by export condition.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,7 +20,7 @@ const { installEsmOnlyFixture, FIXTURE_NAME, BROWSER_MARKER } = require('../dist
 
 const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-// One temp site per process (#182's rule for this suite's out dirs), holding
+// One temp site per process, so a second run never shares it, holding
 // the installed dependency, the page module that imports it and the service
 // worker that imports it.
 const SITE = mkTmp('web-esm-only-');

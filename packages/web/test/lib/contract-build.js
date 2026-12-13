@@ -1,5 +1,5 @@
 /**
- * Contract-suite theme builds, one CHILD PROCESS per theme (#179).
+ * Contract-suite theme builds, one CHILD PROCESS per theme.
  *
  * Eleventy's layout cache (`@11ty/eleventy/src/LayoutCache.js`) is a MODULE
  * singleton keyed by input dir + layout key, and it outlives the Eleventy
@@ -19,7 +19,7 @@ const { WEB, CLIENT_ENTRY } = require('./web-target.js');
 const SITE = path.join(WEB, 'test', 'fixtures', 'contract-site');
 // The fixture target's own package version — what `omega build`/`omega dev` read
 // from the target root's package.json and hand to buildSite. It rides into the
-// Configuration block as `version` (the client's release-tag half, #380).
+// Configuration block as `version` (the client's release-tag half).
 const FIXTURE_VERSION = '7.7.7';
 
 /**
@@ -58,8 +58,8 @@ if (require.main === module) {
   const siteData = JSON.parse(fs.readFileSync(path.join(SITE, 'site-data.json'), 'utf8'));
   const theme = process.argv[2];
 
-  // This child IS the lane, so it names the environment
-  // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). The contract
+  // This child IS the lane, so it names the environment.
+  // The contract
   // fixture pins rendering, which is the dev shape.
   setEnvironment('development');
   buildSite({

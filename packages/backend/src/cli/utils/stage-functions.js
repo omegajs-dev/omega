@@ -46,6 +46,7 @@ const jetpack = require('fs-jetpack');
 const { composeTargetConfig, composeTargetEnv, artifactEnvValues, serializeEnv, resolveEnvChain, findBrandRoot, envLayerFiles, ENV_ENVIRONMENTS } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const { resolveServiceAccountPath, SECRETS_DIR } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
@@ -229,7 +230,7 @@ function stageFunctions(options) {
   // secrets)
   const delivered = Object.keys(composed.values).map((key) => `${key} (${composed.sources[key]})`);
   staged.push(`.env (composed from the cascade${options.environment ? ` for ${options.environment}` : ''})`);
-  log(`Composed dist/.env — ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
+  log(`Composed ${shownPath(`dist/${ENV_FILE}`)} with ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
 
   // ─── Target-root files that ride the artifact ────────────────────────────────
   const nvmrc = path.join(projectDir, '.nvmrc');
@@ -259,7 +260,7 @@ function stageFunctions(options) {
     staged.push('service-account.json');
   }
 
-  log(`Staged dist/ from src/ (${staged.length} steps)`);
+  log(`Staged ${shownPath('dist')}/ from ${shownPath('src')}/ (${staged.length} steps)`);
   return { distDir, staged };
 }
 
@@ -315,7 +316,7 @@ function watchAndStage(options) {
     timer = setTimeout(() => {
       try {
         stageFunctions({ projectDir, environment: options.environment });
-        log(`Re-staged dist/ (${reason} changed)`);
+        log(`Re-staged ${shownPath('dist')}/ (${reason} changed)`);
       } catch (error) {
         log(`Re-stage failed: ${error.message}`);
       }

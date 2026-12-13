@@ -1,8 +1,7 @@
 /**
  * skill-description length test — every skill's frontmatter `description` is
  * resident in EVERY session (the listing Claude reads before it chooses to load
- * anything), so the descriptions are a shared context budget, not free text
- * ([#140](https://github.com/Omega-JS-Stack/omega/issues/140)).
+ * anything), so the descriptions are a shared context budget, not free text.
  *
  * A description is one tight trigger sentence: when to invoke the skill. The
  * detail belongs in the skill body and the framework docs. This caps the

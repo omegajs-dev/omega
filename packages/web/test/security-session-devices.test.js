@@ -1,12 +1,10 @@
 /**
  * The account page's ACTIVE SESSIONS list (`core/js/pages/dashboard/account/
- * sections/security.js`) and the device mark it draws per session
- * ([#929](https://github.com/Omega-JS-Stack/omega/issues/929)).
+ * sections/security.js`) and the device mark it draws per session.
  *
  * The builder's device map carries the FULL Font Awesome class string and the
  * emit adds only the size, so a platform mark lands in the brands family: the
- * old `fa-solid fa-${name}` wrap asked the solid family for `apple`, which has
- * no such glyph, and the session row drew nothing at all.
+ * solid family has no `apple`, and a row asking it for one would draw nothing.
  *
  * Same harness as billing-usage-bars.test.js: the REAL module through esbuild
  * behind its bundler aliases, over a document that answers only the ids the
@@ -91,7 +89,7 @@ describe('security-session-devices', () => {
     assert.match(row, /<i class="fa-brands fa-apple fa-xl"><\/i>/, 'and the mark is the brands-family apple, emitted verbatim');
   });
 
-  test('#929: an unrecognized platform keeps the solid default, class string and all', async () => {
+  test('an unrecognized platform keeps the solid default, class string and all', async () => {
     const html = await renderSessions({ userAgent: 'Mozilla/5.0 (Unknown)', platform: 'FreeBSD' });
 
     assert.match(html, /<i class="fa-solid fa-desktop fa-xl"><\/i>/, 'the default is one class string too');

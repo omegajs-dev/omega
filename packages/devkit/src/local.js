@@ -783,7 +783,7 @@ function awaitRunningWatchReady(options) {
         finish('exit');
       }
     }, WATCH_LOG_POLL_MS);
-    const deadline = setTimeout(() => {
+    const timer = setTimeout(() => {
       const pendingNames = tracker.pending();
       watchLogger.warn(`Watch still preparing after ${WATCH_READY_TIMEOUT_MS / 1000}s${pendingNames.length > 0 ? ` (${pendingNames.join(', ')})` : ''} — continuing anyway`);
       finish('timeout');
@@ -793,7 +793,7 @@ function awaitRunningWatchReady(options) {
     // later tick, so the bindings are live by then.
     const finish = (outcome) => {
       clearInterval(poll);
-      clearTimeout(deadline);
+      clearTimeout(timer);
       fs.closeSync(fd);
       resolve(outcome);
     };

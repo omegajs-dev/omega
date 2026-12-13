@@ -106,6 +106,14 @@ function processTable(table, afterTerm) {
   };
 }
 
+/** The table's `readProcess` seam, failing for one pid as devkit's read does. */
+function failingFor(unreadable, table) {
+  return (pid) => {
+    if (Number(pid) === Number(unreadable)) throw new Error(`process ${pid} could not be read: spawn ps EAGAIN`);
+    return table.seams.readProcess(pid);
+  };
+}
+
 /**
  * A throwaway backend target root whose emulator ports are nowhere near the
  * classic map — the boot path resolves its ports from this file.
@@ -444,30 +452,50 @@ describe('emulator pre-boot reap of a stale pid record', () => {
     }
   });
 
-  // The read primitive: `ps` exiting 1 is the one provable "gone". Any OTHER
-  // failure proves nothing and comes back TRUTHY, since the root gate turns a
-  // falsy root read into a kill order. The sentinel matches no identity
-  // proof, so a member read spares the pid instead of signalling on a guess.
-  test('an-unreadable-ps-reads-as-alive-never-as-gone', async (t) => {
-    {
-      const gonePs = t.mock.method(childProcess, 'execSync', () => {
-        const gone = new Error('ps: no such process');
-        gone.status = 1;
-        throw gone;
-      });
-      assert.strictEqual(EmulatorCommand.readProcessInfo(4001), null, 'ps exiting 1 is the provable answer: the pid is gone');
-      gonePs.mock.restore();
+  // A failed read proves nothing: never a root gone, never a member's identity.
+  test('a-root-that-cannot-be-read-is-never-gone-so-nothing-is-signalled', async () => {
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
 
-      t.mock.method(childProcess, 'execSync', () => {
-        throw new Error('spawn ps EAGAIN');
-      });
-      const unreadable = EmulatorCommand.readProcessInfo(4001);
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), { ...table.seams, readProcess: failingFor(4001, table) });
 
-      assert.ok(unreadable, 'an exec failure is NOT proof of death: the root gate must read it as alive');
-      assert.ok(!EmulatorCommand.isReapableRecordedProcess(
-          { pid: 4001, ppid: unreadable.ppid, command: unreadable.command },
-          { pids: [4001, 4002], rootPid: 4001, projectId: OURS },
-        ), 'the sentinel proves no identity, so a member read spares the pid');
+      assert.deepStrictEqual(table.signals, []);
+      assert.match(lines.join('\n'), /process 4001 could not be read/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-member-that-cannot-be-read-is-said-and-spared-and-the-rest-are-reaped', async () => {
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER }, 4003: { ppid: ORPHANED, command: PUBSUB_JAR } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), { ...table.seams, readProcess: failingFor(4002, table) });
+
+      assert.deepStrictEqual(table.signalled(4002), []);
+      assert.deepStrictEqual(table.signalled(4003), ['SIGTERM']);
+      assert.strictEqual(lines.filter((line) => line.includes('process 4002 could not be read')).length, 1, lines.join('\n'));
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-member-unreadable-after-the-ask-is-never-forced', async () => {
+    // It ignores SIGTERM, and every read after the signal fails.
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } }, () => {});
+    const readProcess = (pid) => (table.signals.length > 0 ? failingFor(pid, table)(pid) : table.seams.readProcess(pid));
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), { ...table.seams, readProcess });
+
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM']);
+      assert.ok(!/Reaped/.test(lines.join('\n')), lines.join('\n'));
+      assert.strictEqual(lines.filter((line) => line.includes('process 4002 could not be read')).length, 1, lines.join('\n'));
+    } finally {
+      cleanup();
     }
   });
 });

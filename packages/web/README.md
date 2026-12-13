@@ -62,9 +62,10 @@ npx omega customize --list # the layered override map: every shadowable file
                     #   (framework / theme:<id> / consumer), and whether you
                     #   already shadow it
 npx omega customize <path> # materialize ONE shadowable file at the path that
-                    #   shadows it (`_includes/…`, `_sections/…`, `assets/css/…`
-                    #   — exactly what --list prints), with a provenance header
-                    #   comment naming the source layer; never overwrites
+                    #   shadows it, read from the folder you run it in
+                    #   (`src/_includes/core/head.html`, exactly what --list
+                    #   prints), with a provenance header comment naming the
+                    #   source layer; never overwrites
 npx omega clean     # remove dist/ + .omega/
 npx omega version   # framework version
 npx omega help      # command listing (also -h/--help; router built-in — never

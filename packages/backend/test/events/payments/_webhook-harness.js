@@ -29,25 +29,15 @@ const CONFIG = {
 };
 
 /**
- * Minimal in-memory Firestore stand-in: the doc reads/writes, the collection query
- * the test provider's fetchResource() makes, and the write batch. `failPath` is the
- * document path whose write rejects — mid-batch in the real world, before anything
- * lands once the writes are batched.
- *
- * `authUids` is the project's auth store: the pipeline asks it whether a uid is one
- * of ours before it will create a user doc ([#399]).
+ * Minimal in-memory Firestore stand-in: doc reads/writes, collection query, write batch.
  *
  * @param {object} options
  * @param {object} options.seed - Document path → data, the state the run starts from
  * @param {string|function|null} options.failPath - The document path whose write rejects, or a
- *   `(path, data) => boolean` predicate for a fault that depends on WHICH write it is
- *   (the refusal stamp and the failure stamp land on the same doc — [#535])
+ *   `(path, data) => boolean` predicate when several writes land on that doc
  * @param {string[]} options.authUids - The uids that have a Firebase auth user
- * @param {function|null} options.onRead - Called with (path, { store, write }) the moment
- *   ANY read of a document resolves, transactional or not — the seam a suite writes
- *   THROUGH, to put a contending write exactly in the window between a read and the
- *   write that acts on it. Deliberately not transaction-only: a suite proving a
- *   read-then-write race must be able to reproduce the race against the racy shape too
+ * @param {function|null} options.onRead - Called with (path, { store, write }) the moment ANY
+ *   read resolves, transactional or not, so a suite can put a contending write in that window
  * @returns {{ admin: object, store: Map }}
  */
 function buildAdmin({ seed = {}, failPath = null, authUids = [], onRead = null } = {}) {
@@ -241,7 +231,7 @@ function subscriptionPayload({ uid, orderId, resourceId }) {
  * @param {object|null} options.payload - The resource the webhook envelope carries (defaults to an active subscription)
  * @param {object|null} options.raw - The whole envelope, for a provider that nests its resource
  *   somewhere other than Stripe's `data.object` (PayPal `resource`, Chargebee `content.<type>`)
- * @param {string|null} options.refundId - The refund's own id, as the parser threads it ([#510])
+ * @param {string|null} options.refundId - The refund's own id, as the parser threads it
  * @param {object} options.seed - Extra documents the run starts from
  * @param {string|function|null} options.failPath - The document path whose write rejects, or a
  *   `(path, data) => boolean` predicate

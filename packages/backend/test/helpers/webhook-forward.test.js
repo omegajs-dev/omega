@@ -4,7 +4,7 @@
  * Why this exists as a unit test (not an emulator test):
  *
  * The forwarder is gated on omega.isParent(): the brand names no company, or
- * names itself as one (`company: { id: 'self' }`, #677). In real test runs
+ * names itself as one (`company: { id: 'self' }`). In real test runs
  * we run AGAINST a child brand's @omega.js/backend (Somiibo, etc.), so the route is invisible
  * (404). To verify the fan-out logic, we exercise the route handler directly
  * against a mocked admin SDK + mocked fetch, no HTTP needed.
@@ -95,7 +95,7 @@ function makeOmega(configOverrides) {
   };
   return {
     config,
-    // The real gate's rule (#677): no company, or this brand IS the company
+    // The real gate's rule: no company, or this brand IS the company
     isParent: () => !config.company?.id || config.company.id === 'self',
   };
 }

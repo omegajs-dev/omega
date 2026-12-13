@@ -7,7 +7,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, withEnv, writeTree, fileBlock, VERB_DEADLINE,
+  describe, test, before, withEnv, writeTree, fileBlock, VERB_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { bootFacts } = require('../../dist/test/runners/boot.js');
 const { extensionTarget, runVerb } = require('./_extension-target.js');
@@ -87,8 +87,8 @@ describe('boot files on an unbuilt target', () => {
       'test/boot/node.test.js': NODE_SUITE,
       'test/boot/only.test.js': ONLY_SUITE,
     });
-    run = await runVerb(dir, ['boot/view.test.js', 'boot/node.test.js', 'boot/only.test.js'], { deadline: VERB_DEADLINE });
-  }, { timeout: VERB_DEADLINE });
+    run = await runVerb(dir, ['test/boot/view.test.js', 'test/boot/node.test.js', 'test/boot/only.test.js'], { timeout: VERB_TIMEOUT });
+  }, { timeout: VERB_TIMEOUT });
 
   test('a boot file naming a view skips every case, naming npm run build', () => {
     const lines = fileBlock(run.output, 'test/boot/view.test.js').split('\n');

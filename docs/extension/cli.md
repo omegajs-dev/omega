@@ -10,7 +10,7 @@
 | `clean` | `-c`, `--clean` | Remove `dist/`, `packaged/`, `.cache/`, `.temp/` |
 | `install` | `-i`, `i`, `--install` | Install peer deps (gulp, etc.) |
 | `deploy` | `-d`, `--deploy` | Dispatch the extension's CI publish workflow — `publish.yml` standalone, the composed `<target>-publish.yml` inside a brand monorepo ([defaults.md](defaults.md#brand-monorepos); see docs/shared/deploys.md in the Omega repo) |
-| `test` | `-t`, `--test` | Run the target's own test suites; `--scope=framework` runs the framework's shipped suites against it, `--scope=all` both. A path after the flags, read against each scope's `test/`, then its root, picks files; `--filter` matches test names; `--extended` enables real-external-API tests. See [test-framework.md](test-framework.md). |
+| `test` | `-t`, `--test` | Run the target's own test suites; `--scope=framework` runs the framework's shipped suites against it, `--scope=all` both. A path or quoted glob, read from the folder the command runs in, picks files; `--filter` matches test names; `--extended` enables real-external-API tests. See [test-framework.md](test-framework.md). |
 | `update` | `-u`, `--update` | Dependency freshness (installed/wanted/latest + patch/minor/major, releases < 7 days old QUARANTINED, the `@omega.js/*` family exempt). A bare run installs the non-breaking non-quarantined set via `npu install` (plain npm + loud note without npu); `--major` opts into breaking; `--min-age N` / `--force-fresh` tune the quarantine. `file:` specs skipped. Shared devkit implementation: see docs/shared/updates.md in the Omega repo. |
 | `version` | `-v`, `--version` | Print @omega.js/extension, Node, peer-dep versions |
 | `help` | `-h`, `--help` | Command listing (router built-in, generated from this table's live aliases) |
@@ -43,7 +43,7 @@ The argv parse (devkit's `parseArgv`) reads `--foo bar` and `--foo=bar` into `op
 // src/commands/test.js
 module.exports = async function (options) {
   // `--scope`, `--filter`, `--lane` and the paths, by the one reader every verb uses; extension declares no lane
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', []);
+  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
   // ...
   exitFlushed(await runScopes({ scope, own: selfTest, targetRoot, frameworkRoot: PACKAGE_ROOT, paths, filter, pool: POOL, log, prepare }));
 };

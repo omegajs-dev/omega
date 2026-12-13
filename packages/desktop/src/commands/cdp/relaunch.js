@@ -14,10 +14,14 @@
 // macOS only (the quit step uses osascript).
 
 const { spawn } = require('child_process');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const client = require('./client');
 const { quitAndDrain } = require('./quit');
 
 const build = require('../../build.js');
+
+// Where the spawned `npm start` tees its run, from the target's root.
+const DEV_LOG = 'logs/dev.log';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,7 +42,7 @@ async function waitForBoot(matcher) {
       return;
     }
   }
-  throw new Error('boot timeout — check logs/dev.log');
+  throw new Error(`boot timeout: check ${shownPath(DEV_LOG)}`);
 }
 
 module.exports = async function (options) {
@@ -56,7 +60,7 @@ module.exports = async function (options) {
   child.unref();
 
   const matcher = client.readyMatcher(config);
-  console.log('building + booting (logs/dev.log)…');
+  console.log(`building + booting (${shownPath(DEV_LOG)})…`);
   await waitForBoot(matcher);
   console.log(`booted — CDP on ${client.port()}, ready ("${matcher}" target up)`);
 };

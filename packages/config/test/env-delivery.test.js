@@ -1,6 +1,6 @@
 /**
  * Unit tests for @omega.js/config's delivery renderer — the ONE place that
- * says HOW a declared env key reaches its consumer (#627).
+ * says HOW a declared env key reaches its consumer.
  *
  * Three deliveries: 'env' (the composed .env the backend artifact ships with),
  * 'ci' (the generated workflow injects it into the runner env for the build
@@ -37,7 +37,7 @@ const UNSAFE_BAKE = [
   { name: 'API_SECRET', owner: 't', targets: ['extension'], group: 'machine', secret: true, required: false, delivery: { extension: 'bake' }, description: 'A credential nobody declared public-at-rest.' },
 ];
 
-// ─── The composed half: match families and custom keys (#835, #876) ───
+// ─── The composed half: match families and custom keys ───
 
 // What a brand's production cascade actually holds: the OAuth family the schema
 // knows only as a PATTERN, a key of the consumer's own the schema does not know
@@ -57,7 +57,7 @@ describe('env-delivery', () => {
 
   test('workflowSecretKeys(): ci and bake, sorted, machine-local dropped', () => {
     // BACKEND_ONLY is 'env' (it never reaches a runner); MACHINE_PATH is a
-    // developer-machine value (#454); STREAM_SECRET_WEB rides its deliverAs name
+    // developer-machine value; STREAM_SECRET_WEB rides its deliverAs name
     assert.deepStrictEqual(workflowSecretKeys('web', { schema: FIXTURE }), [
       'GH_TOKEN',
       'STREAM_SECRET',
@@ -120,10 +120,10 @@ describe('env-delivery', () => {
 
     assert.deepStrictEqual(published, workflowSecretKeys('web', { schema: FIXTURE }));
     assert.ok(published.includes('GH_TOKEN'), 'the repo secret must EXIST even though the block never restates it');
-    assert.ok(!published.includes('MACHINE_PATH'), 'a machine-local value never leaves the machine (#454)');
+    assert.ok(!published.includes('MACHINE_PATH'), 'a machine-local value never leaves the machine');
   });
 
-  // ─── The real inventory (#627) ───
+  // ─── The real inventory ───
   test('web: the build-step keys, and nothing the backend alone reads', () => {
     assert.deepStrictEqual(workflowSecretKeys('web'), [
       'CLOUDFLARE_TOKEN',
@@ -133,14 +133,14 @@ describe('env-delivery', () => {
     ]);
 
     const block = renderSecretsBlock('web');
-    // The reCAPTCHA SITE key is config now (#893): a public key the page renders
+    // The reCAPTCHA SITE key is config now: a public key the page renders
     // is not a secret, so no CI line delivers it and the build reads it from
     // captcha.providers.recaptcha.siteKey
     assert.ok(!block.includes('RECAPTCHA_SITE_KEY'), 'a public site key rides the config, never the secrets block');
     assert.ok(block.includes('OMEGA_LICENSE_KEY: ${{ secrets.OMEGA_LICENSE_KEY }}'));
-    // #819: the AI key is `env` on every target it names now, which is the
+    // the AI key is `env` on every target it names now, which is the
     // laptop's composed .env. Translation runs locally and CI reads the
-    // committed cache (#905), so no runner is ever handed the key.
+    // committed cache, so no runner is ever handed the key.
     assert.ok(!block.includes('OPENAI_API_KEY'), 'an `env` delivery renders no workflow line');
     // The brand's GOOGLE_ANALYTICS_SECRET_WEB reaches CI under its delivered name
     assert.ok(block.includes('GOOGLE_ANALYTICS_SECRET: ${{ secrets.GOOGLE_ANALYTICS_SECRET }}'));
@@ -149,12 +149,12 @@ describe('env-delivery', () => {
     for (const backendOnly of ['STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'SENDGRID_API_KEY']) {
       assert.ok(!block.includes(backendOnly), `${backendOnly} is a backend runtime key — a static site build never sees it`);
     }
-    assert.ok(!block.includes('OMEGA_FONTAWESOME_ROOT'), 'the machine-local Pro path never publishes (#454)');
+    assert.ok(!block.includes('OMEGA_FONTAWESOME_ROOT'), 'the machine-local Pro path never publishes');
 
     assert.deepStrictEqual(bakeKeys('web'), [], 'the web build bakes nothing — the client blob reads the runner env');
   });
 
-  test('a workflow-owned key is PUBLISHED and never re-rendered — the #715 duplicate mapping (#728)', () => {
+  test('a workflow-owned key is PUBLISHED and never re-rendered, so the workflow holds no duplicate mapping key', () => {
     // CLOUDFLARE_TOKEN is both halves at once: the publish lane pushes the repo
     // secret so the purge step's `if: env.CLOUDFLARE_TOKEN != ''` can be true,
     // and the template's own env: block already declares it. A generated line
@@ -167,10 +167,10 @@ describe('env-delivery', () => {
     }
   });
 
-  // #872: the backend deploy runs on a RUNNER now, and a runner has no `.env`.
+  // the backend deploy runs on a RUNNER now, and a runner has no `.env`.
   // So the workflow carries every key delivered to backend and WRITES the target
   // .env from them, which makes the `env` deliveries part of its set.
-  test('backend: the runner carries the env deliveries too, because the workflow writes the .env (#872)', () => {
+  test('backend: the runner carries the env deliveries too, because the workflow writes the .env', () => {
     const keys = workflowSecretKeys('backend', { schema: FIXTURE });
 
     assert.deepStrictEqual(keys, ['BACKEND_ONLY', 'BACKEND_RUNNER'], 'an `env` key rides the runner so the workflow can write it, beside the runner-only `ci` keys');
@@ -182,7 +182,7 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(workflowSecretKeys('extension', { schema: FIXTURE }), ['BAKED']);
   });
 
-  test('renderEnvFileKeys(): the KEY LIST the backend workflow writes its .env from, as JSON (#872)', () => {
+  test('renderEnvFileKeys(): the KEY LIST the backend workflow writes its .env from, as JSON', () => {
     // The workflow's writer is a node one-liner that reads these names out of the
     // runner env and writes the file through serializeEnv, the same serializer
     // every other .env writeback rides: the shell never sees a value, so a value
@@ -201,7 +201,7 @@ describe('env-delivery', () => {
     assert.strictEqual(renderEnvFileKeys('desktop', { schema: FIXTURE }), '[]');
   });
 
-  test('artifactEnvValues(): the composed values minus every runner-only key (#872)', () => {
+  test('artifactEnvValues(): the composed values minus every runner-only key', () => {
     // The composer (env.js) resolves a value for everything the schema delivers
     // to a target, because the secrets publisher needs `ci` values to publish.
     // The ARTIFACT's own .env is the narrower set: what the deployed code reads.
@@ -216,7 +216,7 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(artifactEnvValues('web', composed, { schema: FIXTURE }), composed, 'a target with no `ci` claim on these keys keeps them all');
   });
 
-  test('backend: the real inventory the workflow injects and writes (#872)', () => {
+  test('backend: the real inventory the workflow injects and writes', () => {
     const keys = workflowSecretKeys('backend');
 
     assert.ok(keys.includes('OMEGA_ADMIN_KEY'), 'the runtime keys ride the runner so the .env can be written');
@@ -231,7 +231,7 @@ describe('env-delivery', () => {
     assert.ok(JSON.parse(renderEnvFileKeys('backend')).includes('OMEGA_ADMIN_KEY'));
   });
 
-  test('desktop: the signing + publishing set the build workflow injects today', () => {
+  test('desktop: the signing + publishing set the build workflow injects', () => {
     const keys = workflowSecretKeys('desktop');
 
     // The static `${{ secrets.* }}` list in packages/desktop's build.yml, plus
@@ -265,8 +265,8 @@ describe('env-delivery', () => {
   });
 
   test('extension: the three stores plus the baked Measurement Protocol secret', () => {
-    // The store CREDENTIALS ride the runner env; the three listing IDS do not
-    // (#893). An item id is public by design (it is in the listing URL), so it
+    // The store CREDENTIALS ride the runner env; the three listing IDS do not.
+    // An item id is public by design (it is in the listing URL), so it
     // lives in config at targets.<name>.listings.<browser>.id and reaches a
     // dispatched run the way every other config value does: on the snapshot.
     assert.deepStrictEqual(workflowSecretKeys('extension'), [
@@ -287,7 +287,7 @@ describe('env-delivery', () => {
       assert.ok(!block.includes(id), `${id} is a config value now, never a repo secret`);
     }
 
-    // The extension is a declared GH_TOKEN consumer (#883): its publish uploads
+    // The extension is a declared GH_TOKEN consumer: its publish uploads
     // the built zips to `<brand.id>-releases`, a repo the run does not own, so
     // the extension's OWN push-secrets step has to deliver the brand token
     // instead of the lane depending on a sibling target having pushed it first.
@@ -296,7 +296,7 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(bakeKeys('extension'), ['GOOGLE_ANALYTICS_SECRET'], 'build.json carries it into the packaged zip');
   });
 
-  test('the license key rides the runner env and NEVER an artifact (#320)', () => {
+  test('the license key rides the runner env and NEVER an artifact', () => {
     // The check runs where the build runs, so the three CI-built targets get it
     // injected — but a baked license key is a license key anyone who unpacks the
     // app can copy, so it appears in no bake list anywhere.
@@ -304,7 +304,7 @@ describe('env-delivery', () => {
       assert.ok(!bakeKeys(target).includes('OMEGA_LICENSE_KEY'), `${target} must never bake the license key`);
     }
 
-    // All FOUR now: the backend's deploy runs on a runner too (#872), and the
+    // All FOUR now: the backend's deploy runs on a runner too, and the
     // check runs inside `omega deploy --direct` there, so a keyless verdict would
     // be stamped into every CI-deployed backend without this delivery.
     for (const target of ['web', 'backend', 'desktop', 'extension']) {
@@ -319,13 +319,13 @@ describe('env-delivery', () => {
     assert.deepStrictEqual(artifactEnvValues('backend', { OMEGA_LICENSE_KEY: 'omg_live_key', OMEGA_ADMIN_KEY: 'admin' }), { OMEGA_ADMIN_KEY: 'admin' }, 'and the stage strips it out of the composed values');
   });
 
-  test('backend: the composed set adds the CONNECTIONS family and the consumer\'s own key (#835, #876)', () => {
+  test('backend: the composed set adds the CONNECTIONS family and the consumer\'s own key', () => {
     const keys = workflowSecretKeys('backend', { values: COMPOSED });
 
     assert.ok(keys.includes('CONNECTIONS_GITHUB_CLIENT_ID'), 'a match-family member travels under its own name');
     assert.ok(keys.includes('CONNECTIONS_GITHUB_CLIENT_SECRET'));
     assert.ok(keys.includes('ACME_WEBHOOK_KEY'), 'a key the schema does not know is the consumer\'s own and still reaches CI');
-    assert.ok(!keys.includes('OMEGA_FONTAWESOME_ROOT'), 'a machine-local value never leaves the machine (#454)');
+    assert.ok(!keys.includes('OMEGA_FONTAWESOME_ROOT'), 'a machine-local value never leaves the machine');
 
     const block = renderSecretsBlock('backend', { indent: '  ', values: COMPOSED });
     assert.ok(block.includes('CONNECTIONS_GITHUB_CLIENT_ID: ${{ secrets.CONNECTIONS_GITHUB_CLIENT_ID }}'));
@@ -347,7 +347,7 @@ describe('env-delivery', () => {
     const keys = workflowSecretKeys('web', { values: COMPOSED });
 
     assert.ok(keys.includes('ACME_WEBHOOK_KEY'), 'every target carries the consumer\'s own key');
-    assert.ok(!keys.includes('OPENAI_API_KEY'), 'an `env` delivery on web is the laptop\'s composed .env, never a runner (#819)');
+    assert.ok(!keys.includes('OPENAI_API_KEY'), 'an `env` delivery on web is the laptop\'s composed .env, never a runner');
     assert.ok(!keys.includes('CONNECTIONS_GITHUB_CLIENT_ID'), 'the OAuth family is delivered to backend only');
     assert.ok(!keys.includes('OMEGA_FONTAWESOME_ROOT'));
 
@@ -359,7 +359,7 @@ describe('env-delivery', () => {
 
     // A site build and a packaged app ship no .env, so a custom key there is a
     // runner value and no writer names it. (web's `env` deliveries are the
-    // LAPTOP's composed .env, #819: nothing renders them anywhere.)
+    // LAPTOP's composed .env: nothing renders them anywhere.)
     assert.ok(!envFileKeys('web', { values: COMPOSED }).includes('ACME_WEBHOOK_KEY'), 'no file mode on web, so no file line');
     assert.deepStrictEqual(envFileKeys('desktop', { values: COMPOSED }), []);
   });
@@ -377,7 +377,7 @@ describe('env-delivery', () => {
     assert.ok(owned.includes('ACME_WEBHOOK_KEY'));
   });
 
-  test('a composed custom key GitHub could never hold as a secret fails by name (C2)', () => {
+  test('a composed custom key GitHub could never hold as a secret fails by name', () => {
     // dotenv reads `[\w.-]+` as a key, so a `.env` can carry a name GitHub's
     // secret API refuses. Naming it here beats a gh call failing three layers on.
     for (const key of ['ACME.WEBHOOK', 'ACME-KEY']) {

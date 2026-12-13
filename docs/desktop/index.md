@@ -33,9 +33,9 @@ OMEGA Desktop (@omega.js/desktop) is a comprehensive framework for building mode
 6. `npx omega package --target=<name>`: full local production package, of whatever the `platforms` declaration says the brand ships (by default DMG/zip on mac, NSIS on windows, deb+AppImage+snap on linux). ~3min on mac.
 7. `npx omega release --target=<name>`: signed + published release (requires certs)
 8. `npx omega test --target=<name>`: runs the target's own suites in its `test/`, never the framework's
-   - `npx omega test --target=<name> build/config.test.js`: run the target's suites by path, read against its `test/`, then its root (`test/build/config.test.js` runs the same file)
+   - `npx omega test targets/<name>/test/build/config.test.js`: run suites by path (a file, a folder or a quoted glob), read from the folder the command runs in, so at the brand root a path picks its target
    - `npx omega test --target=<name> --scope=framework`: run @omega.js/desktop's shipped suites against the target; `--scope=all` runs the target's, then the framework's
-   - `npx omega test --target=<name> --scope=framework build`: run only the framework suites under that path, read against the framework's `test/`, then its root
+   - `npx omega test --target=<name> node_modules/@omega.js/desktop/test/build`: run only the framework suites under that folder, against the target
    - `--filter=<text>` runs only the cases whose name holds the text, in every chosen scope
    - `npx omega test --target=<name> --extended` (or `TEST_EXTENDED_MODE=true`) opts into tests that hit real external services (Firebase, analytics, update feeds), off by default. `TEST_EXTENDED_MODE` is the shared, unprefixed env var across @omega.js/backend, @omega.js/extension, UJM, and @omega.js/desktop; it propagates to every spawned test environment and prints a warning when on. See [docs/desktop/test-framework.md](test-framework.md#extended-vs-normal-mode).
 

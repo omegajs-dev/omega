@@ -1,14 +1,12 @@
 /**
- * Test: a crypto purchase cannot be refunded, and says so BEFORE the provider
- * ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
+ * Test: a crypto purchase cannot be refunded, and says so BEFORE the provider.
  *
  * Coinbase Commerce has no refund API: returning crypto is a manual transfer the
  * merchant makes from the dashboard, and nothing about it is ever attached to
  * the charge. The refusal therefore has to live where the account page reads it
  * too — `libraries/payment/refund-policy.js`, the ONE predicate the refund route
  * enforces and `GET /user/orders` answers `refundable` from — or the Orders list
- * offers a Refund button that can only ever fail
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * offers a Refund button that can only ever fail.
  *
  * The provider module still exists and still throws: a missing file would make
  * the route answer "Unknown provider", a different and wrong statement.
@@ -79,9 +77,9 @@ describe('Coinbase Commerce refunds: the explicit unsupported path', () => {
     assert.strictEqual(refusal.reason, 'provider-cannot-refund');
   });
 
-  test('the-earlier-refusals-still-win', async () => {
+  test('a-more-specific-refusal-wins', async () => {
     // Order matters: an already-refunded or never-completed crypto purchase
-    // must keep saying the more specific thing about itself
+    // must say the more specific thing about itself
     assert.strictEqual(oneTimeRefundRefusal(order('coinbase', { type: 'subscription' })).reason, 'not-one-time');
     assert.strictEqual(oneTimeRefundRefusal(order('coinbase', {
         unified: { product: { id: 'launch-kit' }, status: 'pending', payment: { provider: 'coinbase' } },

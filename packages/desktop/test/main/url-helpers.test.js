@@ -196,7 +196,7 @@ describe('url-helpers (cross-context)', () => {
         () => withClassicBakedPorts(omega, () => omega.getWebsiteUrl('development')));
     }), (value) => assert.strictEqual(value, 'https://localhost:4000'));
 
-    test('getWebsiteUrl: dev follows OMEGA_WEBSITE_PORT (N7 env channel)', step(() => {
+    test('getWebsiteUrl: dev follows the OMEGA_WEBSITE_PORT env variable', step(() => {
       return withEnv({ OMEGA_WEBSITE_PORT: '4001' }, () => omega.getWebsiteUrl('development'));
     }), (value) => assert.strictEqual(value, 'https://localhost:4001'));
 

@@ -1,5 +1,5 @@
 /**
- * Directory service tests (#246) — the entry operation against a method-level
+ * Directory service tests — the entry operation against a method-level
  * recording fake of the Firestore REST client. Proves the three gates (opt-in,
  * a parent to push into, demo-* no-op), the payload shape (identity + the
  * blocks the brand declares, repo slugs from @omega.js/config's ONE derivation),
@@ -118,7 +118,7 @@ describe('directory', () => {
     assert.match(result.reason, /directory\.enabled/);
   });
 
-  // ─── Gate 2: a company to push into (#677) ───────────────────────────────────
+  // ─── Gate 2: a company to push into ───────────────────────────────────
   test('directory: a brand naming no company has no directory to push into', async () => {
     const result = await runService(brandConfig({ company: null }), { db: fakeDb() });
     assert.strictEqual(result.status, 'skipped');
@@ -189,8 +189,7 @@ describe('directory', () => {
   });
 
   test('directory: hub-owned fields on the same document are not drift', async () => {
-    // The marketplace keeps its own state on the entry (#246 boundary: the hub
-    // is brand code). A converged brand must not rewrite the document because
+    // The marketplace keeps its own state on the entry (the hub is brand code). A converged brand must not rewrite the document because
     // of fields the framework does not own.
     const db = fakeDb({ getDoc: { ...desiredEntry(), orderCount: 12, moderation: { status: 'approved' } } });
 
@@ -267,7 +266,7 @@ describe('directory', () => {
   test('directory: the repo slug comes from the shared derivation, not a local one', async () => {
     const config = brandConfig();
     // The owner is the only half configured: the name is `<brand.id>-omega`, the
-    // SOURCE role's derivation (#883), never a value the entry re-invents.
+    // SOURCE role's derivation, never a value the entry re-invents.
     config.repo.owner = 'Renamed-Org';
     const db = fakeDb({ getDoc: null, patchDoc: {} });
 

@@ -1,5 +1,5 @@
 /**
- * External-image guard (#154): a theme never hotlinks a picture. Classy's
+ * External-image guard: a theme never hotlinks a picture. Classy's
  * default about/pricing pages (and the about sections behind them) shipped
  * `images.unsplash.com` URLs, so a consumer's live site pulled its own
  * default imagery off a third-party CDN — the same violation the exit
@@ -7,7 +7,7 @@
  * the framework (core/images/*, bridged to /assets/images/core) or the page
  * carries none at all.
  *
- * Scope is the theme layer plus the defaults layer (#158), where the default
+ * Scope is the theme layer plus the defaults layer, where the default
  * pages, section defaults, and the sample posts/team members live. Prose
  * elsewhere may still name the hosts (the admin editor's URL input
  * placeholder, cachebreak's external-URL unit fixture) — those load nothing.
@@ -20,7 +20,7 @@ const { describe, test } = require('@omega.js/web/test');
 const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 const SCAN_ROOTS = [THEMES_DIR, path.join(WEB, 'defaults')];
 
-// Hotlink hosts the framework has already retired once.
+// Hosts no shipped image may be hotlinked from.
 const BANNED = [/images\.unsplash\.com/, /i\.pravatar\.cc/];
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);
@@ -45,7 +45,7 @@ function walk(dir) {
 }
 
 describe('external-images', () => {
-  test('#154: no packaged theme or default hotlinks an image host', () => {
+  test('no packaged theme or default hotlinks an image host', () => {
     const sightings = [];
 
     for (const file of SCAN_ROOTS.flatMap(walk)) {
@@ -60,7 +60,7 @@ describe('external-images', () => {
     assert.deepStrictEqual(sightings, [], `packaged imagery is hotlinked again:\n${sightings.join('\n')}`);
   });
 
-  test('#154: the placeholder imagery the defaults point at ships with the package', () => {
+  test('the placeholder imagery the defaults point at ships with the package', () => {
     const referenced = [];
     for (const file of SCAN_ROOTS.flatMap(walk)) {
       const text = fs.readFileSync(file, 'utf8');

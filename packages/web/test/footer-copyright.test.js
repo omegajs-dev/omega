@@ -1,6 +1,6 @@
 /**
  * The footer copyright line: a sub-brand credits the parent company from the
- * RESOLVED `company` section (#677: the loader fills name/url from the parent's
+ * RESOLVED `company` section (the loader fills name/url from the parent's
  * own config, the brand types only `company: { id }`), never a typed literal.
  * The loader's `company.credit` decides: false gives the plain line, true
  * credits the parent as plain text with no url and as a link with one. The
@@ -68,7 +68,7 @@ describe('footer-copyright', () => {
     assert.ok(/data-omega-fa="solid\/bolt"><svg/.test(line), `bolt icon inlined: ${line}`);
   });
 
-  test('#320: a LICENSED build drops the attribution, and nothing else moves', async () => {
+  test('a LICENSED build drops the attribution, and nothing else moves', async () => {
     const pages = await buildWith(
       miniData,
       { license: { status: 'licensed', payments: 'live', attribution: 'removed' } },
@@ -81,7 +81,7 @@ describe('footer-copyright', () => {
     assert.ok(copyrightLine(html).includes('MiniCo. All rights reserved.'), "the brand's own copyright is untouched");
   });
 
-  test('#379: the bolt and attribution links take the brand primary in both themes', () => {
+  test('the bolt and attribution links take the brand primary in both themes', () => {
     const themes = THEMES_DIR;
     const classy = fs.readFileSync(path.join(themes, 'classy', 'css', 'layout', '_footer.scss'), 'utf8');
     const newsflash = fs.readFileSync(path.join(themes, 'newsflash', 'css', 'layout', '_general.scss'), 'utf8');

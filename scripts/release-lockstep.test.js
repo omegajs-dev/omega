@@ -59,7 +59,7 @@ describe('release-lockstep', () => {
     assert.strictEqual(checkLockstepVersions(root).ok, false);
   });
 
-  test('case 14: fails when the plugin manifest is off the family version, naming both', () => {
+  test('fails when the plugin manifest is off the family version, naming both', () => {
     const root = familyTree('1.2.3');
     writePlugin(root, '0.1.0');
 

@@ -1,10 +1,8 @@
 /**
- * Checkout client pricing — calculatePrices() is the order summary's money
+ * Checkout client pricing: calculatePrices() is the order summary's money
  * math (subtotal/discount/trial/total/recurring). Pure module, unit-tested
- * directly. Pins the one-time `prices.once` resolution (cp177 catch: the
- * schema's one-time key is `once` — launch-kit/credits shapes — but the
- * module only read the legacy `amount`/`monthly` keys, so every one-time
- * checkout rendered a $0.00 summary).
+ * directly. Pins the one-time `prices.once` resolution: the schema's one-time
+ * key is `once`, and a module that misses it renders a $0.00 summary.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -25,7 +23,7 @@ describe('checkout-pricing', () => {
     assert.strictEqual(prices.trialDiscountAmount, 0, 'one-time products never trial');
   });
 
-  test('#849: a one-time price is `once` alone, on the page and in the validator', () => {
+  test('a one-time price is `once` alone, on the page and in the validator', () => {
     // The page reads `once` only, the key every backend reader takes, and a config
     // spelling the price any other way fails validation instead of pricing a page
     // the purchase then refuses.

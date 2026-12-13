@@ -94,7 +94,7 @@ describe('facade', () => {
     const transport = recordingTransport();
     reset({ transport, environment: 'development' });
 
-    // The retired GA4 id: a restriction that matched nothing would silently drop the fire
+    // No provider's id: a restriction that matches nothing would silently drop the fire
     assert.throws(() => analytics.event('purchase', { value: 10 }, { providers: ['ga4'] }), { message: /ga4/ });
     assert.deepStrictEqual(transport.sent, [], 'nothing is sent');
   });
@@ -204,7 +204,7 @@ describe('facade', () => {
     reset({ transport });
 
     // A half naming the providers it owns. (The live purchase pixel names all
-    // three — GA4 dedupes on transaction_id, [#656] — so this is the mechanism
+    // three, since GA4 dedupes on transaction_id, so this is the mechanism
     // under test, not that page's policy.)
     const result = analytics.event(
       'purchase',

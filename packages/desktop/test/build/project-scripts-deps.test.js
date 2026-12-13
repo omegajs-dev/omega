@@ -64,7 +64,7 @@ describe('projectScripts: npx tools are declared peers', () => {
     assert.strictEqual(Boolean((pkg.peerDependencies || {})['cross-env']), false);
   }));
 
-  test('ensure-target no longer scaffolds cross-env into the consumer', step(() => {
+  test('ensure-target scaffolds no cross-env into the consumer', step(() => {
     const source = fs.readFileSync(path.join(__dirname, '..', '..', 'dist', 'commands', 'lib', 'ensure-target.js'), 'utf8');
     assert.ok(!source.includes('cross-env'), `expected ${JSON.stringify(source)} not to include ${JSON.stringify('cross-env')}`);
   }));

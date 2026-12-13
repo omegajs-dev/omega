@@ -1,5 +1,5 @@
 // Unit tests for src/strip-dev-blocks.js — the ONE home of the `@dev-only` marker
-// contract (#18). Every framework's bundle lane cuts through this via the esbuild
+// contract. Every framework's bundle lane cuts through this via the esbuild
 // plugin src/strip-dev-blocks-plugin.js, so the marker TEXT is part of the
 // contract: every source file in the ecosystem writes those exact comments.
 

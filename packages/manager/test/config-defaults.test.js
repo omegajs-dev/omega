@@ -1,5 +1,5 @@
-// Tests for the workspace `defaults` ensure op — the self-healing config
-// ([#478](https://github.com/Omega-JS-Stack/omega/issues/478)): every manage
+// Tests for the workspace `defaults` ensure op — the self-healing config:
+// every manage
 // run materializes the schema-defaulted blocks a brand's omega.json5 is
 // missing, with the schema's own description as the guiding comment, and never
 // rewrites a value the brand authored. Real files in a temp dir, no mocks.
@@ -71,7 +71,7 @@ describe('config-defaults', () => {
     assert.ok(result.output.defaults.materialized.includes('search'), 'the run output names what was healed');
   });
 
-  test('#793: a resolution-only default (connections) is never written into the brand file', async () => {
+  test('a resolution-only default (connections) is never written into the brand file', async () => {
     // `materialize: false` on the schema rule: the connection cards' presentation
     // resolves from the framework and is never copied into a brand's config,
     // where it would drift from the framework it came from.
@@ -88,7 +88,7 @@ describe('config-defaults', () => {
     assert.ok(result.output.defaults.materialized.includes('search'), 'while the ordinary blocks still materialize');
   });
 
-  test('#883: the repo block is never materialized, because its presence IS the switch', async () => {
+  test('the repo block is never materialized, because its presence IS the switch', async () => {
     // A defaulted `repo: { provider: 'github' }` would say every brand hosts its
     // source somewhere, and the repo service would run for a brand that declared
     // nothing.
@@ -100,7 +100,7 @@ describe('config-defaults', () => {
     assert.ok(!result.output.defaults.materialized.includes('repo'));
   });
 
-  test('#943: a target-only default (web meta.index) lands under targets.<name>, where loadConfig reads it', async () => {
+  test('a target-only default (web meta.index) lands under targets.<name>, where loadConfig reads it', async () => {
     const { missingDefaults, deepMerge, undeclaredAuthoredPaths } = require('@omega.js/config');
     const root = makeBrand();
 
@@ -117,7 +117,7 @@ describe('config-defaults', () => {
     assert.strictEqual(await defaultsOp({ brandRoot: root, options: {} }), null, 'and a second run is a no-op');
   });
 
-  test('#943: a target that already answers its own default is left alone', async () => {
+  test('a target that already answers its own default is left alone', async () => {
     const root = makeBrand(AUTHORED.replace("web: { type: 'web' },", "web: { type: 'web', meta: { index: false } },"));
 
     await defaultsOp({ brandRoot: root, options: {} });

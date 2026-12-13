@@ -1,5 +1,5 @@
 /**
- * TikTok pixel authorization (#448) — the setup mints the Events API token
+ * TikTok pixel authorization — the setup mints the Events API token
  * instead of demanding a standing .env key: the app secret is asked for ONCE
  * (never persisted), the portal authorization is walked with the Enter-gated
  * open, the pasted auth_code is exchanged inline, and ONLY the long-lived

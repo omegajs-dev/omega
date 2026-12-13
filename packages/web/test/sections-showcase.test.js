@@ -1,12 +1,12 @@
 /**
- * The auto-generated showcase + schema docs (cp219, spec §9) — builds the
+ * The auto-generated showcase + schema docs: builds the
  * mini fixture and pins the /test/sections surface: the index over
  * sectionLibrary.groups, per-entry pages (pagination + expression-named
  * tags), the docs display (raw tokens, escaped — never liquified), the
- * per-variant EMBEDDED FRAME pages the entry pages iframe in (#463: one page
+ * per-variant EMBEDDED FRAME pages the entry pages iframe in (one page
  * per demo variant, riding the data bridge), theme-honest resolution
  * (overrides and fallthroughs chip their owning layer), and the production
- * gate that keeps §7 PurgeCSS self-trimming meaningful.
+ * gate that keeps PurgeCSS trimming the sections a brand never uses.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -16,7 +16,7 @@ const { buildWith: sharedBuildWith, readPageConfig, miniData } = require('./lib/
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'showcase-test');
 const nfData = { ...miniData, theme: { id: 'newsflash' } };
 
-// BOTH gallery url spaces (#602): the showcase is two mirrored libraries now,
+// BOTH gallery url spaces: the showcase is two mirrored libraries now,
 // and every count below is the whole surface.
 const showcaseUrls = (pages) => [...pages.keys()]
   .filter((url) => url.startsWith('/test/sections') || url.startsWith('/test/components'))
@@ -27,26 +27,25 @@ const frameUrls = (pages) => showcaseUrls(pages).filter((url) => url.includes('/
 // The page-baked client config, as the browser reads it: both overlays gate on
 // it (`client.consent` → main.js's conditional walk, `inbound.chat…` → the
 // client's chatsy init), so this IS what decides whether either one mounts.
-// The client blob rides under its own key since #894: @omega.js/client is the
-// one place that flattens it onto its contract.
+// The client blob rides under its own key; only @omega.js/client flattens it.
 const configOf = (pages, html) => readPageConfig(pages, html);
 
 describe('sections-showcase', () => {
-  test('cp219: the classy showcase: index + one page per resolved entry, docs from the schemas', async () => {
+  test('the classy showcase: index + one page per resolved entry, docs from the schemas', async () => {
     const pages = await buildWith(miniData);
 
     // Classy entries + the index. A new section folder appears with zero authoring:
     // this count is the "new section → appears automatically" pin (+2 declared adds:
     // verts/unit, data/org-chart; +3 more: marketing/prose, marketing/pricing-cards,
     // pricing/features).
-    assert.strictEqual(entryUrls(pages).length, 24, 'two indexes (#602) + 22 entry pages');
+    assert.strictEqual(entryUrls(pages).length, 24, 'two indexes + 22 entry pages');
     // …and one embedded-frame page per demo variant, on the same lane.
     assert.strictEqual(frameUrls(pages).length, 47, 'one frame page per demo variant of the resolved library');
 
     const index = pages.get('/test/sections');
     assert.ok(index.includes('Section library'), 'index masthead');
     assert.ok(index.includes('/test/sections/marketing/hero'), 'entry cards link the per-entry pages');
-    assert.ok(!index.includes('/test/components/heading/masthead'), 'components have their own library now (#602): this one lists sections');
+    assert.ok(!index.includes('/test/components/heading/masthead'), 'components have their own library now: this one lists sections');
 
     const hero = pages.get('/test/sections/marketing/hero');
     assert.ok(hero.includes('<title>marketing/hero · Section library</title>'), 'pagination alias reaches the title through resolved.*');
@@ -90,7 +89,7 @@ describe('sections-showcase', () => {
    * gallery index. Layout only: the embedded-frame model, the autosizing and
    * the frame URLs are untouched.
    */
-  test('#540: an entry page is a navigation rail plus every variant, stacked', async () => {
+  test('an entry page is a navigation rail plus every variant, stacked', async () => {
     const pages = await buildWith(miniData);
     const hero = pages.get('/test/sections/marketing/hero');
 
@@ -120,7 +119,7 @@ describe('sections-showcase', () => {
     assert.ok(hero.includes('data-omega-showcase-frame'), 'the autosizing hook rides through');
   });
 
-  test('#540: the gallery chrome clears the site masthead, and the back link reaches the index', async () => {
+  test('the gallery chrome clears the site masthead, and the back link reaches the index', async () => {
     const pages = await buildWith(miniData);
     const hero = pages.get('/test/sections/marketing/hero');
     const index = pages.get('/test/sections');
@@ -153,7 +152,7 @@ describe('sections-showcase', () => {
    * covers both galleries: the frame page is the same generator for both kinds,
    * so a component frame bakes the same switches.
    */
-  test('#555: a variant frame boots without the consent banner or the chat widget', async () => {
+  test('a variant frame boots without the consent banner or the chat widget', async () => {
     // A brand with both overlays ON: the only state where the bug is visible.
     const overlayData = {
       ...miniData,
@@ -184,13 +183,13 @@ describe('sections-showcase', () => {
     assert.strictEqual(configOf(pages, pages.get('/test/sections/marketing/hero')).client.consent.enabled, true, 'the gallery page itself is not a frame');
   });
 
-  test('cp219: the newsflash showcase: overrides and fallthroughs chip their owning layer', async () => {
+  test('the newsflash showcase: overrides and fallthroughs chip their owning layer', async () => {
     const pages = await buildWith(nfData);
 
     // Shared ids + nf-only entries + the index (+2 declared adds: verts/unit,
     // data/org-chart; +3 more: marketing/prose, marketing/pricing-cards,
     // pricing/features)
-    assert.strictEqual(entryUrls(pages).length, 30, 'two indexes (#602) + 28 entry pages under newsflash');
+    assert.strictEqual(entryUrls(pages).length, 30, 'two indexes + 28 entry pages under newsflash');
     assert.strictEqual(frameUrls(pages).length, 53, 'one frame page per demo variant of the newsflash-resolved library');
 
     // marketing/cta has no newsflash fork: the entry chips the base
@@ -205,19 +204,19 @@ describe('sections-showcase', () => {
     assert.ok(pages.get('/test/sections/marketing/hero/frames/default').includes('omega-hero'), 'fallthrough demo renders the classy base');
 
     const newsletter = pages.get('/test/sections/marketing/newsletter-cta');
-    assert.ok(newsletter.includes('inherits js'), 'declared §7 inherit lane surfaces as a docs chip');
+    assert.ok(newsletter.includes('inherits js'), 'the declared inherit lane surfaces as a docs chip');
     const slab = pages.get('/test/sections/marketing/newsletter-cta/frames/slab-band');
     const rail = pages.get('/test/sections/marketing/newsletter-cta/frames/rail-card');
-    assert.strictEqual(((slab + rail).match(/data-omega-section="marketing\/newsletter-cta"/g) || []).length, 2, 'slab + rail variants both render §7 roots');
+    assert.strictEqual(((slab + rail).match(/data-omega-section="marketing\/newsletter-cta"/g) || []).length, 2, 'slab + rail variants both render the root the section js binds to');
     assert.ok(rail.includes('id="demo-signup"'), 'rail anchor knob rides the demo');
 
     const byline = pages.get('/test/components/news/byline');
     assert.ok(byline.includes('No demo data'), 'lookup-driven entries document args only');
   });
 
-  test('cp219: production builds omit the showcase entirely (the §7 self-trim guarantee)', async () => {
+  test('production builds omit the showcase entirely, so unused section css still purges', async () => {
     const pages = await buildWith(miniData, { environment: 'production' });
     assert.strictEqual(showcaseUrls(pages).length, 0, 'no gallery pages in production output, in either url space');
-    assert.strictEqual(frameUrls(pages).length, 0, 'the per-variant frame pages ride the same dev-only injection (#463)');
+    assert.strictEqual(frameUrls(pages).length, 0, 'the per-variant frame pages ride the same dev-only injection');
   });
 });

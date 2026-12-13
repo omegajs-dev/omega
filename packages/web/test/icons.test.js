@@ -1,10 +1,10 @@
 /**
- * #180: the icon sheet — a square box for the rendered <i>, and a spin
+ * the icon sheet — a square box for the rendered <i>, and a spin
  * utility that parks under reduced motion.
  *
  * The box keys on what the renderers actually stamp — data-omega-fa, written
  * by @omega.js/client's icon-renderer at runtime and by web's build-time
- * inlining pass alike (#619) — never on a class an author must remember to
+ * inlining pass alike — never on a class an author must remember to
  * type; without it the 1em svg rides the text baseline and a spin orbits a
  * point below the glyph. `.fa` stays for hand-authored wrappers around a
  * glyph (the account page's `div.fa fa-3xl` provider logos).
@@ -25,10 +25,10 @@ const compileIconSheet = () => {
 };
 
 describe('icons', () => {
-  test('#180: the rendered icon <i> gets a square, glyph-centered box on both renderer hooks', () => {
+  test('the rendered icon <i> gets a square, glyph-centered box on both renderer hooks', () => {
     const { css, warnings } = compileIconSheet();
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const box = css.match(/i\.fa,\ni\[data-omega-fa\] \{[^}]*\}/);
     assert.ok(box, 'the box keys on the renderer stamp and the hand-authored .fa wrapper');
@@ -45,7 +45,7 @@ describe('icons', () => {
     }
   });
 
-  test('#180: the glyph sizing stays UNQUALIFIED, so non-`i` markup keeps its 1em children', () => {
+  test('the glyph sizing stays UNQUALIFIED, so non-`i` markup keeps its 1em children', () => {
     const { css } = compileIconSheet();
 
     // The account page wraps provider logos in `div.fa fa-3xl`
@@ -59,7 +59,7 @@ describe('icons', () => {
     assert.match(sizing[0], /vertical-align: -0\.125em/, 'the pre-box offset for the non-`i` case (inert on a flex item)');
   });
 
-  test('#180: .fa-spin turns once per second, from center, and parks for reduced motion', () => {
+  test('.fa-spin turns once per second, from center, and parks for reduced motion', () => {
     const { css } = compileIconSheet();
 
     assert.match(css, /@keyframes fa-spin \{[^@]*rotate\(360deg\)/, 'FA\'s own keyframes name: the sheet stands alone');
@@ -71,7 +71,7 @@ describe('icons', () => {
     assert.match(reduced, /\.fa-spin,[^{]*\{\s*animation: none/, 'the icon parks instead of spinning');
   });
 
-  test('#183: fa-bounce and fa-beat are implemented, not silent no-ops, and park too', () => {
+  test('fa-bounce and fa-beat are implemented, not silent no-ops, and park too', () => {
     const { css } = compileIconSheet();
 
     // Both are already in core markup (core/_includes/core/body.html's
@@ -91,7 +91,7 @@ describe('icons', () => {
     assert.match(reduced, /animation: none/);
   });
 
-  test('#183: the sheet ships all 12 sizes the client renderer treats as modifiers', () => {
+  test('the sheet ships all 12 sizes the client renderer treats as modifiers', () => {
     // Derived from the sheet's OWN $fa-sizes map through Sass, so drift is caught
     // from either side: this literal is the same roster
     // packages/client/test/icon-core.test.js pins MODIFIER_REGEX against, and a

@@ -1,13 +1,11 @@
 /**
- * CLI dispatch pins — the tail of Main.process()'s dispatch loop. The old chain
- * had no terminal branch: bare `omega` and any unknown command returned
- * undefined and exited 0 in silence. Pins: help never falls through to a
- * command, the unknown path names the command and sets a failing exit code,
- * bare invocation prints the listing (since #675 retired `setup` no entry
- * claims the default slot), and `clean` is accepted bare alongside `clean:npm`.
+ * CLI dispatch pins, the tail of Main.process()'s dispatch loop: help never
+ * falls through to a command, the unknown path names the command and sets a
+ * failing exit code, a bare invocation prints the listing (no entry claims the
+ * default slot), and `clean` is accepted bare alongside `clean:npm`.
  *
- * Plus the issue #20 pin: help is GENERATED from the command table both halves
- * read, so a command can never dispatch without appearing in the listing.
+ * Help is GENERATED from the command table both halves read, so a command can
+ * never dispatch without appearing in the listing.
  */
 
 const Main = require('../../dist/cli/index.js');

@@ -93,7 +93,7 @@ const LOAD_CEILING_MS = 10000;
  * the Sentry SDK).
  * @param {Function} fn - the work that waits for the settle signal
  * @param {object} options
- * @param {number} options.timeout - the idle callback's deadline, in ms
+ * @param {number} options.timeout - the idle callback's timeout, in ms
  * @param {number} [options.fallbackDelay] - where requestIdleCallback is missing, the ms to wait; omitted, `fn` runs at once
  * @param {Document} [options.doc] - the document whose readyState counts; none means settled already
  */

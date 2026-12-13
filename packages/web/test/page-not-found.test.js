@@ -1,21 +1,12 @@
 /**
- * The 404 page counts the miss
- * ([#408](https://github.com/Omega-JS-Stack/omega/issues/408), inventory gap 6
- * of [#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * The 404 page counts the miss: `page_not_found` carries the path the visitor
+ * asked for, exactly once per load, the trailing-slash fixer's reload included.
+ * A census keeps the fire on the 404 page's own module, where a normal page
+ * never loads it.
  *
- * A dead link is the one page whose traffic is worth reading and the one page
- * that shipped zero tracking: `page_not_found` carries the path the visitor
- * actually asked for, which is what makes the miss fixable. Two things a
- * regression would break are pinned here — the load counts exactly one miss
- * with THAT path, and the trailing-slash fixer (which reloads the page) still
- * counts exactly one — plus the census that keeps the fire on the 404 page's
- * own module, where a normal page never loads it (the page-key mapping itself
- * is assets.test.js's).
- *
- * The REAL facade, the REAL catalog and adapters through @omega.js/client's
- * built analytics module, with `gtag` as the assertion — the convention
- * analytics-blocked.test.js sets: who hears an event is the catalog's call, so
- * stubbing it would prove nothing about a page that must reach GA4.
+ * The REAL facade, catalog and adapters run, with `gtag` as the assertion: who
+ * hears an event is the catalog's call, so stubbing it would prove nothing about
+ * a page that must reach GA4.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -90,7 +81,7 @@ async function land(href) {
 }
 
 describe('page-not-found', () => {
-  test('#408: a dead link counts one page_not_found, carrying the path asked for', async () => {
+  test('a dead link counts one page_not_found, carrying the path asked for', async () => {
     const { tracked, navigations, $pageUrl } = await land('https://brand.test/blog/moved-post?ref=newsletter');
 
     assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post' }]], 'the miss reaches GA4 once, under the canonical name, with the missed path');
@@ -98,7 +89,7 @@ describe('page-not-found', () => {
     assert.strictEqual($pageUrl.innerText, 'https://brand.test/blog/moved-post?ref=newsletter', 'and the visitor is shown what they asked for');
   });
 
-  test('#408: the trailing-slash fixer counts the path asked for, exactly once', async () => {
+  test('the trailing-slash fixer counts the path asked for, exactly once', async () => {
     // The fixer REWRITES the url it then reloads (`url.pathname` loses its slash),
     // so the payload's path says which side of the fixer the count happened on:
     // `/blog/moved-post/` is the visitor's own path, and `/blog/moved-post` would
@@ -115,7 +106,7 @@ describe('page-not-found', () => {
     assert.deepStrictEqual(navigations, ['https://brand.test/blog/moved-post?404Fixer=trailing-slash'], 'and the fixer still runs');
   });
 
-  test('#408: only the 404 page module counts a miss: a normal page cannot', async () => {
+  test('only the 404 page module counts a miss: a normal page cannot', async () => {
     // `page_not_found` belongs to the one page that IS the miss. A shared module
     // firing it (main.js, a core module, a lib, a THEME entry: themes ship
     // first-party js that every page of that skin loads) would count every page

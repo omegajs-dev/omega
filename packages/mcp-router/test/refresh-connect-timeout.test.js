@@ -1,14 +1,14 @@
 /**
- * The refresh deadline: a real router process, driven by the real MCP client,
+ * The refresh timeout: a real router process, driven by the real MCP client,
  * against an upstream whose child NEVER completes the handshake.
  *
- * router__refresh_upstream spawns its OWN one-shot child. Without the deadline
+ * router__refresh_upstream spawns its OWN one-shot child. Without the timeout
  * that call waits on the SDK's 60s request timeout, and without the failure
  * close the child it started keeps running until the router exits. The proof
- * is one refresh: it answers AT the deadline, and the child it started is gone
+ * is one refresh: it answers AT the timeout, and the child it started is gone
  * by the time it answers.
  *
- * The deadline is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS);
+ * The timeout is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS);
  * the shipped 30s default is untouched.
  */
 
@@ -25,12 +25,12 @@ const { writeOverlay, liveChildren } = require('./helpers.js');
 const HANG_SERVER = path.join(__dirname, 'fixtures', 'hang-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
 
-const DEADLINE_MS = 1200;
+const TIMEOUT_MS = 1200;
 
 // An ignored extra argv on the fixture child, unique to this run: it makes
 // `pgrep -f` name THIS test's children and nothing else, so the sibling
-// deadline test running concurrently cannot colour the liveness check.
-const TAG = `omega-refresh-deadline-${process.pid}-${Date.now()}`;
+// timeout test running concurrently cannot colour the liveness check.
+const TAG = `omega-refresh-connect-timeout-${process.pid}-${Date.now()}`;
 
 const schema = { type: 'object', properties: {} };
 
@@ -49,7 +49,7 @@ const callTool = async (name, args) => {
 
 const starts = () => fs.readFileSync(markerFile, 'utf8').trim().split('\n').filter(Boolean).length;
 
-describe('refresh-deadline', () => {
+describe('refresh-connect-timeout', () => {
   before(async () => {
     const root = mkTmp('mcp-router-refresh-');
     const overlayDir = path.join(root, 'servers');
@@ -72,7 +72,7 @@ describe('refresh-deadline', () => {
       env: {
         ...process.env,
         MCP_ROUTER_SERVERS_DIR: overlayDir,
-        MCP_ROUTER_SPAWN_TIMEOUT_MS: String(DEADLINE_MS),
+        MCP_ROUTER_SPAWN_TIMEOUT_MS: String(TIMEOUT_MS),
       },
       stderr: 'ignore',
     }));
@@ -81,15 +81,15 @@ describe('refresh-deadline', () => {
     await client.close();
   });
 
-  test('a refresh whose child never finishes the handshake fails at the deadline', async () => {
+  test('a refresh whose child never finishes the handshake fails at the timeout', async () => {
     const result = await callTool('router__refresh_upstream', { name: 'fixture-hang' });
 
     assert.strictEqual(result.isError, true);
     assert.match(result.text, /Refresh failed for "fixture-hang": handshake did not finish within 1200ms/);
-    assert.ok(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`);
+    assert.ok(result.elapsed >= TIMEOUT_MS, `waited ${result.elapsed}ms, expected at least the timeout`);
     // Generous, but far below the SDK's own 60s request timeout: what answered
-    // here was the router's deadline, not the client giving up.
-    assert.ok(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`);
+    // here was the router's timeout, not the client giving up.
+    assert.ok(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the timeout to answer`);
     assert.strictEqual(starts(), 1, 'the refresh started its own child');
   });
 

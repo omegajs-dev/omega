@@ -123,7 +123,7 @@ describe('agent-plugins-inject', () => {
   // The KEY is a NAME, so the entry's `type` is the only thing that can
   // say which framework runs there: a brand that calls its extension `addon`
   // asks for omega:extension exactly like one that calls it `extension`.
-  test('inject: a target the brand NAMED itself asks by its declared type (#886)', () => {
+  test('inject: a target the brand NAMED itself asks by its declared type', () => {
     const dir = brand({ config: "{\n  targets: {\n    addon: { type: 'extension' },\n    storefront: { type: 'web' },\n  },\n}\n" });
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
     assert.match(context, /omega:extension/);

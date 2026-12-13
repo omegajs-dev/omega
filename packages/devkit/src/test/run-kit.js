@@ -1,17 +1,19 @@
 /**
  * The one way a verb starts the kit's runner: `workkit test` from the installed
  * workkit-core, never the one on PATH, over each chosen scope (the target's own
- * `test/`, the framework's) with its paths and an optional `--filter`, through
- * `runScopes`, the one entry every verb calls. The runner's output goes through
- * this process's own writers, so the verb's `logs/test.log` tee holds the whole run.
+ * `test/`, the framework's) with its paths, read from the cwd, and an optional
+ * `--filter`, through `runScopes`, the one entry every verb calls. The runner's output goes through
+ * this process's own writers, painted for its stdout by the kit's painter, so the verb's
+ * `logs/test.log` tee holds the whole run and no suite inherits a color variable.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { STOP_SIGNALS } = require('../stop-signals.js');
+const { signalExitCode, hearStop, passStopTo } = require('../stop-signals.js');
 const { makeTempDir } = require('../temp-dir.js');
-const { FANOUT_ENV, noMatchExitCode, noMatchMessage, reportUnmatched } = require('./scope.js');
+const { resolveTyped, respell, isGlob, isInside } = require('../typed-path.js');
+const { noMatchExitCode, noMatchMessage } = require('./scope.js');
 const { withEnv } = require('./with-env.js');
 const { runInitSetups, InitHookError } = require('./init-hooks.js');
 const { RUN_FACTS_ENV, writeRunFacts } = require('./run-facts.js');
@@ -19,14 +21,14 @@ const { RUN_FACTS_ENV, writeRunFacts } = require('./run-facts.js');
 // The kit's no-match knob: a run whose filter matched no case writes the filter to this file.
 const NO_MATCH_ENV = 'WORKKIT_TEST_NO_MATCH';
 
+// The kit's summary knob: every run writes its counts to this file, one JSON line.
+const SUMMARY_ENV = 'WORKKIT_TEST_SUMMARY';
+
 // The env var naming the target's root to a framework-scope run, which starts in the framework's own folder.
 const TARGET_ROOT_ENV = 'OMEGA_TEST_TARGET_ROOT';
 
-// The folder every scope keeps its suites in, and its typed paths are read against first.
+// The folder every scope keeps its suites in: what a run with no path runs.
 const SUITE_DIR = 'test';
-
-// What a run a stop signal ended answers, as the backend verb's does.
-const STOPPED_EXIT_CODE = 130;
 
 // What the runner's node runs before the kit's bin: a verb gone, however it went,
 // closes the channel, which the runner hears as a SIGTERM; unref'd, so the channel
@@ -37,12 +39,43 @@ process.channel.unref();
 import(require('node:url').pathToFileURL(process.argv[1]).href);`;
 
 /**
- * The kit's bin file: workkit-core exports only `./test` and `./run`, and its
- * `bin/workkit.js` sits beside the `test/` folder.
+ * A file of the installed kit by its path in the package: workkit-core exports
+ * only `./test` and `./run`, and the rest sits beside the `test/` folder.
+ * @param {...string} parts - The path from the package's root.
+ * @returns {string} The absolute path.
+ */
+function kitFile(...parts) {
+  return path.join(path.dirname(require.resolve('workkit-core/test')), '..', ...parts);
+}
+
+/**
+ * The kit's bin file.
  * @returns {string} The absolute path of the bin.
  */
 function kitBin() {
-  return path.join(path.dirname(require.resolve('workkit-core/test')), '..', 'bin', 'workkit.js');
+  return kitFile('bin', 'workkit.js');
+}
+
+/**
+ * This process's stdout behind the kit's painter, which colors a line by how it
+ * starts, so each is written once its end arrives.
+ * @returns {{write: function(string): void, end: function(): void}} `end` writes a last line with no end of its own.
+ */
+function paintedStdout() {
+  const { paint } = require(kitFile('test', 'lib', 'paint.js'));
+  const show = (text) => process.stdout.write(paint(text, process.stdout));
+  let rest = '';
+  return {
+    write: (chunk) => {
+      const text = rest + chunk;
+      const end = text.lastIndexOf('\n') + 1;
+      rest = text.slice(end);
+      if (end > 0) show(text.slice(0, end));
+    },
+    end: () => {
+      if (rest !== '') show(rest);
+    },
+  };
 }
 
 /**
@@ -59,32 +92,60 @@ function kitGitEnv(root) {
 }
 
 /**
- * A typed path read against `dir`, its backslashes taken as separators.
- * @param {string} dir - The folder the path is read from.
- * @param {string} typed - The path as typed.
- * @returns {string} The absolute path.
+ * Every suite under `root`, by the kit's own walk (its door's `findSuites`).
+ * @param {string} root - The folder the runner starts in.
+ * @param {string[]} named - Absolute paths a run names; one git ignores under `root` adds its suites.
+ * @returns {string[]} Absolute paths.
  */
-function typedPath(dir, typed) {
-  return path.resolve(dir, typed.replaceAll('\\', '/'));
+function suitesIn(root, named) {
+  const { findSuites } = require('workkit-core/test');
+  // The door's walk reads git under this process's env and takes no env of its own.
+  return withEnv(kitGitEnv(root), () => findSuites(root, named.filter((at) => isInside(root, at))));
 }
 
 /**
- * The paths that name a suite under `root`, by the kit's own walk (its door's
- * `findSuites`) and its rule: a suite file, or a folder inside `root` holding one.
+ * The paths that name a suite under `root`, by the kit's rule: a suite file, or
+ * a folder inside `root` holding one.
  * @param {string} root - The folder the runner starts in.
  * @param {string[]} paths - Suite paths from `root`.
  * @returns {string[]} Those paths, as given, in their order.
  */
 function suitePaths(root, paths) {
-  const { findSuites } = require('workkit-core/test');
-  const inRoot = (at) => {
-    const rel = path.relative(root, at);
-    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-  };
-  const named = paths.map((each) => typedPath(root, each));
-  // The door's walk reads git under this process's env and takes no env of its own.
-  const suites = withEnv(kitGitEnv(root), () => findSuites(root, named.filter(inRoot)));
-  return paths.filter((each, at) => inRoot(named[at]) && suites.some((suite) => suite === named[at] || suite.startsWith(`${named[at]}${path.sep}`)));
+  const named = paths.map((each) => resolveTyped(each, root));
+  const suites = suitesIn(root, named);
+  return paths.filter((each, at) => isInside(root, named[at]) && suites.some((suite) => isInside(named[at], suite)));
+}
+
+/**
+ * Where a path really is, every folder link on the way followed. A file that is
+ * itself a link keeps its own name, the one the kit's walk lists and runs it by.
+ * @param {string} at - An absolute path.
+ * @returns {string|null} Null when nothing is there.
+ */
+function realPath(at) {
+  if (!fs.existsSync(at)) return null;
+  return fs.statSync(at).isFile() ? path.join(fs.realpathSync(path.dirname(at)), path.basename(at)) : fs.realpathSync(at);
+}
+
+/**
+ * The suites a typed glob matches, each by its path from the folder the glob's
+ * plain parts name, so a link spelled there is followed. A `node_modules`
+ * below that folder is skipped unless the glob spells it.
+ * @param {string} typed - The glob as typed.
+ * @param {string} from - The folder it is read from.
+ * @param {string[]} suites - The scope's suites, their real paths.
+ * @returns {string[]} Those it matches.
+ */
+function globbedSuites(typed, from, suites) {
+  const parts = typed.replaceAll('\\', '/').split('/');
+  const plain = parts.findIndex(isGlob);
+  const dir = realPath(resolveTyped([...parts.slice(0, plain), '.'].join('/'), from));
+  if (dir === null) return [];
+  const pattern = parts.slice(plain).join('/');
+  return suites.filter((suite) => {
+    const rel = respell(suite, dir, dir);
+    return path.posix.matchesGlob(rel, pattern) && (pattern.includes('node_modules') || !rel.split('/').includes('node_modules'));
+  });
 }
 
 /**
@@ -103,76 +164,108 @@ function scopeRoots({ scope, targetRoot, frameworkRoot }) {
 }
 
 /**
- * The typed paths that name a suite in one scope, each read against its `base`
- * (its root's `test/` unless given), then against its root when that names no suite.
- * @param {{root: string, base?: string}} scope - The scope's root, and the folder its paths are read against first.
+ * What each typed path or glob picks in the scope at `root`, read from `from` and
+ * matched by real path, since a linked framework sits behind a symlink. A path
+ * holding the whole scope picks its `test/`, as a run with no path does, unless a
+ * `node_modules` it does not spell lies between.
+ * @param {string} root - The scope's root.
  * @param {string[]} typed - The paths as typed.
- * @returns {{paths: string[], carries: string[]}} Those paths from the scope's root, and as typed.
+ * @param {string} [from] - The folder they are read from (the cwd unless given).
+ * @returns {string[][]} For each typed one, the paths from `root` the kit is handed; none when it picks no suite.
  */
-function scopePaths({ root, base }, typed) {
-  const readFrom = (dir) => typed.map((one) => path.relative(root, typedPath(dir, one)) || '.');
-  const inBase = readFrom(base || path.join(root, SUITE_DIR));
-  const inRoot = readFrom(root);
-  const found = suitePaths(root, inBase);
-  const fromRoot = inBase.map((one, at) => (found.includes(one) ? one : inRoot[at]));
-  const paths = suitePaths(root, fromRoot);
-  return { paths, carries: typed.filter((one, at) => paths.includes(fromRoot[at])) };
+function scopePaths(root, typed, from = process.cwd()) {
+  const base = fs.realpathSync(root);
+  const named = typed.map((one) => {
+    const at = realPath(resolveTyped(one, from));
+    const holdsScope = at !== null && isInside(at, base) && !path.relative(at, base).split(path.sep).includes('node_modules');
+    return holdsScope ? path.join(base, SUITE_DIR) : at;
+  });
+  const suites = suitesIn(base, named.filter((at) => at !== null));
+  return typed.map((one, index) => {
+    const at = named[index];
+    // What exists as typed is that path, though its name holds a glob character.
+    if (at === null) return isGlob(one) ? globbedSuites(one, from, suites).map((suite) => path.relative(base, suite)) : [];
+    return isInside(base, at) && suites.some((suite) => isInside(at, suite)) ? [path.relative(base, at)] : [];
+  });
 }
 
 /**
- * A verb's typed paths, checked against each scope's suites before it prepares or boots
- * anything, each read against the scope's `base` (its root's `test/` unless given), then its root. With
- * none typed, a scope runs its `test/`, or says it holds no suites and runs nothing. A path
- * naming a suite in no scope is logged by name and ends the run, or under a brand fan-out
- * is named to the walk while the rest run, or the run answers the no-match code.
- * @param {Array<{scope: string, root: string, env: object, base?: string}>} scopes - Where each scope's runner starts (scopeRoots), and the folder its paths are read against first.
+ * The typed paths that pick a suite in the scope at `root`.
+ * @param {string} root - The scope's root.
  * @param {string[]} typed - The paths as typed.
- * @param {function(string): void} log - Prints one line (the verb's logger).
- * @param {object} [signals] - The environment the fan-out signal is read from (default process.env).
+ * @param {string} [from] - The folder they are read from (the cwd unless given).
+ * @returns {string[]} Those paths, as typed.
+ */
+function pathsInto(root, typed, from = process.cwd()) {
+  if (typed.length === 0) return [];
+  const picked = scopePaths(root, typed, from);
+  return typed.filter((one, at) => picked[at].length > 0);
+}
+
+/**
+ * The path a typed one that picked nothing was likely meant as: the same text
+ * read from a scope's `test/` folder, then from the scope's root.
+ * @param {string} typed - The path or glob as typed.
+ * @param {string[]} roots - The roots of the scopes the command covers, in run order.
+ * @param {string} [from] - The folder to spell it from (the cwd unless given).
+ * @returns {string|null} Null when it matches from none of them.
+ */
+function hintPath(typed, roots, from = process.cwd()) {
+  const reads = roots.flatMap((root) => [{ root, dir: path.join(root, SUITE_DIR) }, { root, dir: root }]);
+  const hit = reads.find(({ root, dir }) => pathsInto(root, [typed], dir).length > 0);
+  return hit === undefined ? null : respell(typed, hit.dir, from);
+}
+
+/**
+ * What a run runs, read before the verb prepares or boots anything. With no path
+ * typed, each scope runs its `test/`, or says it holds no suites and runs nothing;
+ * else each scope runs what the typed paths pick in it. A path picking no suite in
+ * any scope is an error line naming it and ends the run.
+ * @param {Array<{scope: string, root: string, env: object}>} scopes - Where each scope's runner starts (scopeRoots).
+ * @param {string[]} typed - The paths as typed.
+ * @param {{log: function(string): void, error: function(string): void}} print - The verb's loggers, one line each.
  * @returns {{runs: Array<{scope: string, root: string, env: object, paths: string[]}>, exitCode: number|null}} Each scope with suites to run and its paths from its root, or the code to end the run with.
  */
-function carriedPaths(scopes, typed, log, signals = process.env) {
+function planRuns(scopes, typed, { log, error }) {
   if (typed.length === 0) {
     const held = scopes.filter((each) => {
       if (suitePaths(each.root, [SUITE_DIR]).length > 0) return true;
       log(`The ${each.scope} scope holds no suites under ${path.join(each.root, SUITE_DIR)}: nothing ran there.`);
       return false;
     });
-    return { runs: held.map(({ base, ...each }) => ({ ...each, paths: [SUITE_DIR] })), exitCode: null };
+    return { runs: held.map((each) => ({ ...each, paths: [SUITE_DIR] })), exitCode: null };
   }
 
-  const read = scopes.map(({ base, ...scope }) => {
-    const { paths, carries } = scopePaths({ ...scope, base }, typed);
-    return { run: { ...scope, paths }, carries };
-  });
-  const unmatched = typed.filter((one) => !read.some((each) => each.carries.includes(one)));
-  unmatched.forEach((one) => log(noMatchMessage(one)));
-  if (!signals[FANOUT_ENV] && unmatched.length > 0) return { runs: [], exitCode: 1 };
-  reportUnmatched(unmatched, signals);
-  const runs = read.map((each) => each.run).filter((run) => run.paths.length > 0);
-  return runs.length === 0 ? { runs: [], exitCode: noMatchExitCode(signals) } : { runs, exitCode: null };
+  const picked = scopes.map((scope) => scopePaths(scope.root, typed));
+  const unmatched = typed.filter((one, at) => picked.every((picks) => picks[at].length === 0));
+  if (unmatched.length > 0) {
+    unmatched.forEach((one) => error(noMatchMessage(one, hintPath(one, scopes.map((scope) => scope.root)))));
+    return { runs: [], exitCode: noMatchExitCode() };
+  }
+  const runs = scopes.map((scope, at) => ({ ...scope, paths: [...new Set(picked[at].flat())] }));
+  return { runs: runs.filter((run) => run.paths.length > 0), exitCode: null };
 }
 
 /**
- * Run the runs `carriedPaths` planned, one after another, each on the kit's
+ * Run the runs `planRuns` planned, one after another, each on the kit's
  * runner in its own root. The exit is the first failing run's code; a filter
- * that matched no case in every run answers `noMatchExitCode()`, and a stop
- * signal ends the walk at once with 130.
+ * that matched no case in every run answers `noMatchExitCode()`, and once the
+ * run is asked to stop no other starts.
  * @param {Array<{scope: string, root: string, env: object, paths: string[]}>} runs - The planned runs.
- * @param {{filter?: string|null, pool?: number|null, env?: object, log: function(string): void}} options - The case filter, the pool width, the env every run gets besides its own, and the verb's logger.
+ * @param {{filter?: string|null, pool?: number|null, env?: object, log: function(string): void, stop: object}} options - The case filter, the pool width, the env every run gets besides its own, the verb's logger, and the run's hearStop.
  * @returns {Promise<number>} The walk's exit code; 0 when there was nothing to run.
  */
-async function runPlanned(runs, { filter = null, pool = null, env = {}, log }) {
+async function runPlanned(runs, { filter = null, pool = null, env = {}, log, stop }) {
   let code = 0;
   let missed = 0;
   for (const run of runs) {
+    if (stop.ask() !== null) break;
     if (runs.length > 1) log(`The ${run.scope} scope: ${run.root}`);
-    const end = await startKit({ cwd: run.root, paths: run.paths, filter, pool, env: { ...env, ...run.env } });
-    if (end.stopped) return STOPPED_EXIT_CODE;
+    const end = await startKit({ cwd: run.root, paths: run.paths, filter, pool, env: { ...env, ...run.env }, stop });
     if (end.missed) missed++;
     else if (code === 0) code = end.code;
   }
-  return runs.length > 0 && missed === runs.length ? noMatchExitCode() : code;
+  return runs.length > 0 && missed === runs.length ? noMatchExitCode({ ...process.env, ...env }) : code;
 }
 
 /**
@@ -198,87 +291,116 @@ async function initSetups(roots, targetRoot, error) {
  * scopes, then the verb's `prepare` awaited once, then each chosen scope's `test/_init.js` setup,
  * then each scope run, brand first, the run's facts in `RUN_FACTS_ENV`. `prepare(runs)` answers
  * `{exitCode}` to end the run there, else any of `runs` (the planned runs it narrows), `env`,
- * `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`) and `done()`,
- * awaited once the run ends however it ends.
- * @param {{scope: string, own?: boolean, targetRoot: string, frameworkRoot: string, paths?: string[], filter?: string|null, pool?: number|null, env?: object, log: function(string): void, error?: function(string): void, prepare?: function(Array<object>): Promise<object>}} options - What `readTestArgs` read; `own` for a framework
- *   package's own run (the framework scope, its paths read from the cwd as the kit's are typed); the two roots, the pool width, the env every run gets, the verb's loggers, and its once-per-run work.
- * @returns {Promise<number>} The exit code.
+ * `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`) and `done(stopped)`,
+ * awaited once the run ends however it ends, told whether a stop ended it: one that fails says so and changes no code.
+ * A stop is heard from the prepare on: it ends the runner, then `done()`, then whatever is left.
+ * @param {{scope: string, own?: boolean, targetRoot: string, frameworkRoot: string, paths?: string[], filter?: string|null, pool?: number|null, env?: object, log: function(string): void, error?: function(string): void, prepare?: function(Array<object>): Promise<object>}} options - What `readTestArgs` read, the paths read from the cwd;
+ *   `own` for a framework package's own run, the framework scope alone; the two roots, the pool width, the env every run gets, the verb's loggers, and its once-per-run work.
+ * @returns {Promise<number>} The exit code, a stopped run's 128 plus the signal's number.
  */
 async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths = [], filter = null, pool = null, env = {}, log, error = log, prepare = async () => ({}) }) {
-  const scopes = scopeRoots({ scope: own ? 'framework' : scope, targetRoot, frameworkRoot }).map((each) => (own ? { ...each, base: process.cwd() } : each));
-  const planned = carriedPaths(scopes, paths, log);
+  const planned = planRuns(scopeRoots({ scope: own ? 'framework' : scope, targetRoot, frameworkRoot }), paths, { log, error });
   if (planned.exitCode !== null) return planned.exitCode;
 
-  const prepared = await prepare(planned.runs);
-  if (prepared.exitCode !== undefined) return prepared.exitCode;
-  try {
-    const runs = prepared.runs || planned.runs;
-    const roots = runs.map((run) => ({ dir: path.join(run.root, SUITE_DIR), label: run.scope }));
-    const set = prepared.setup ? await prepared.setup(roots) : await initSetups(roots, targetRoot, error);
-    if (set.exitCode !== undefined) return set.exitCode;
-    const scratch = makeTempDir('omega-test-run-');
+  const stop = hearStop();
+  let prepared = {};
+  const runsOf = () => prepared.runs || planned.runs;
+  const ready = (async () => {
+    prepared = await prepare(planned.runs);
+    if (prepared.exitCode !== undefined || stop.ask() !== null) return prepared;
+    const roots = runsOf().map((run) => ({ dir: path.join(run.root, SUITE_DIR), label: run.scope }));
+    return prepared.setup ? prepared.setup(roots) : initSetups(roots, targetRoot, error);
+  })();
+  // Once: a stopped prepare may answer its teardown only as it settles
+  const tearDown = async () => {
+    const { done } = prepared;
+    if (!done) return;
+    prepared = { ...prepared, done: undefined };
     try {
-      const facts = writeRunFacts(scratch.path(), { ...prepared.facts, ...set.facts });
-      return await runPlanned(runs, { filter, pool, env: { ...env, ...prepared.env, [RUN_FACTS_ENV]: facts }, log });
-    } finally {
-      scratch.remove();
+      await done(stop.ask() !== null);
+    } catch (thrown) {
+      error(`The run's teardown failed: ${thrown.message}`);
+    }
+  };
+
+  let code;
+  try {
+    const set = await Promise.race([ready, stop.asked]);
+    if (stop.ask() === null) {
+      code = set.exitCode === undefined
+        ? await runReady(runsOf(), { filter, pool, env: { ...env, ...prepared.env }, facts: { ...prepared.facts, ...set.facts }, log, stop })
+        : set.exitCode;
     }
   } finally {
-    if (prepared.done) await prepared.done();
+    await tearDown();
+    if (stop.ask() !== null) {
+      await stop.endStep(ready);
+      await tearDown();
+    }
+    stop.unhear();
+  }
+  return stop.ask() === null ? code : signalExitCode(stop.ask().signal);
+}
+
+/**
+ * Run the planned runs with the run's facts in a file of their own, gone once they end.
+ * @param {Array<object>} runs - The runs, ready to start.
+ * @param {object} options - runPlanned's options, and `facts`, what each suite reads through `RUN_FACTS_ENV`.
+ * @returns {Promise<number>} runPlanned's exit code.
+ */
+async function runReady(runs, { facts, env, ...options }) {
+  const scratch = makeTempDir('omega-test-run-');
+  try {
+    return await runPlanned(runs, { ...options, env: { ...env, [RUN_FACTS_ENV]: writeRunFacts(scratch.path(), facts) } });
+  } finally {
+    scratch.remove();
   }
 }
 
 /**
  * Start `workkit test` in `cwd` over `paths`, with `--filter=<filter>` and
  * `--pool=<pool>` when given, the runner's environment this process's with `env` over it.
- * A stop signal to this process ends the runner once its output has passed through.
- * @param {{cwd: string, paths?: string[], filter?: string|null, env?: object, pool?: number|null}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the env vars the runner and its suites get besides this process's, and how many suites run at once (the kit's own width when null).
- * @returns {Promise<{code: number, stopped: boolean, missed: boolean}>} Its exit code (1 when a signal ended it alone), whether a stop signal ended it, and whether its filter matched no case.
+ * The run's first stop ends the runner, its output passed through, and what its suites left.
+ * @param {{cwd: string, paths?: string[], filter?: string|null, env?: object, pool?: number|null, stop: object}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the env vars the runner and its suites get besides this process's, how many suites run at once (the kit's own width when null), and the run's hearStop.
+ * @returns {Promise<{code: number, missed: boolean}>} Its exit code (a signal's own when one ended it), and whether its filter matched no case.
  */
-function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null }) {
+function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null, stop }) {
   const args = ['-e', KEEPER, kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...(pool === null ? [] : [`--pool=${pool}`]), ...paths];
   const scratch = filter === null ? null : makeTempDir('omega-run-kit-');
   const noMatchFile = scratch === null ? null : scratch.path('no-match');
-  // The child writes to a pipe, so a person at a terminal keeps colour only when asked for it.
+  const stdout = paintedStdout();
   const env = {
     ...process.env,
     ...extra,
     ...kitGitEnv(cwd),
-    ...(process.stdout.isTTY ? { FORCE_COLOR: '1' } : {}),
     ...(noMatchFile === null ? {} : { [NO_MATCH_ENV]: noMatchFile }),
   };
   return new Promise((resolve, reject) => {
-    // Its own group off Windows, as the kit's workers are, so a terminal's Ctrl+C reaches it once, through onStop;
+    // Its own group off Windows, as the kit's workers are, so a terminal's Ctrl+C reaches it once, from here;
     // the channel ends it with this process when no signal does.
     const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: process.platform !== 'win32' });
-    let stopped = false;
-    const onStop = () => {
-      if (stopped) return;
-      stopped = true;
-      child.kill('SIGTERM');
-    };
-    const settle = () => {
-      STOP_SIGNALS.forEach((signal) => process.removeListener(signal, onStop));
+    const stopHeard = passStopTo(child, stop);
+    const settle = async () => {
+      await stopHeard();
       const missed = noMatchFile !== null && fs.existsSync(noMatchFile);
       // A root run that handed this process a no-match file of its own still hears the miss.
       if (missed && process.env[NO_MATCH_ENV]) fs.appendFileSync(process.env[NO_MATCH_ENV], fs.readFileSync(noMatchFile));
       if (scratch !== null) scratch.remove();
       return missed;
     };
-    STOP_SIGNALS.forEach((signal) => process.on(signal, onStop));
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => process.stdout.write(chunk));
+    child.stdout.on('data', stdout.write);
     child.stderr.on('data', (chunk) => process.stderr.write(chunk));
-    child.on('error', (error) => {
-      settle();
+    child.on('error', async (error) => {
+      await settle();
       reject(error);
     });
-    child.on('close', (code) => {
-      const missed = settle();
-      resolve({ code: code === null ? 1 : code, stopped, missed: !stopped && missed });
+    child.on('close', async (code, signal) => {
+      stdout.end();
+      resolve({ code: code === null ? signalExitCode(signal) : code, missed: await settle() });
     });
   });
 }
 
-module.exports = { runScopes, scopeRoots, scopePaths, suitePaths, kitBin, NO_MATCH_ENV, TARGET_ROOT_ENV };
+module.exports = { runScopes, scopePaths, pathsInto, hintPath, suitePaths, kitBin, NO_MATCH_ENV, SUMMARY_ENV, TARGET_ROOT_ENV };

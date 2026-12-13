@@ -2,19 +2,12 @@
  * Test: Payment Journey - Plan switch DURING a trial
  * Simulates: trialing on product A → POST /payments/plan → plan-changed → trialing on product B
  *
- * The ruling this proves (Ian 2026-08-14, [#237](https://github.com/Omega-JS-Stack/omega/issues/237)):
- * a plan switch NEVER grants, resets, or extends a trial. A mid-trial switch
- * CARRIES the trial over — same original end date, new plan — and `trial.claimed`
- * stays claimed.
- *
- * The QA repro this reproduces: Studio → Studio through the modal ENDED the
- * in-progress trial, because the switch's webhook carried no trial at all and the
- * unified transform reads `claimed` straight off it. The end date is therefore
- * asserted on the USER DOC after the real pipeline has written it, not on the
- * provider's payload.
+ * A plan switch NEVER grants, resets, or extends a trial. A mid-trial switch CARRIES
+ * it over (same original end date, new plan) and `trial.claimed` stays claimed. The
+ * unified transform reads `claimed` straight off the switch's webhook, so the end
+ * date is asserted on the USER DOC the real pipeline wrote, not on the payload.
  *
  * The twin without a trial is journey-payments-plan-switch.test.js.
- *
  * Requires at least two paid subscription products in config.
  */
 const { buildUser, callHandler } = require('../../routes/payments/_route-harness.js');
@@ -24,7 +17,7 @@ const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments
 const assert = require('node:assert/strict');
 const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 
-// The suite's own seeded persona ([#406](https://github.com/Omega-JS-Stack/omega/issues/406)):
+// The suite's own seeded persona:
 // exclusive to this suite and declared in the seed roster, so the account it
 // drives exists — auth user and doc in sync — before the run starts.
 const PERSONA = 'journey-payments-plan-switch-trial';
@@ -138,7 +131,7 @@ describe('Payment journey: mid-trial plan switch carries the trial over', () => 
     assert.strictEqual(subscription.product.id, state.productB.id, `Product should be ${state.productB.id}`);
     assert.strictEqual(subscription.status, 'active', 'Status should still be active');
 
-    // The ruling, in two assertions: still claimed, same end date.
+    // The rule, in two assertions: still claimed, same end date.
     assert.strictEqual(subscription.trial.claimed, true, 'A plan switch must never un-claim a trial');
     assert.strictEqual(subscription.trial.expires.timestampUNIX, state.trialEndUNIX, `Trial end should be the ORIGINAL ${state.trialEndUNIX}, got ${subscription.trial.expires.timestampUNIX}`);
 

@@ -7,13 +7,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, VERB_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, VERB_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb, MARK_SUITE } = require('./_backend-target.js');
 
 describe('omega test on a backend target', () => {
-  test('a path that names no suite in the target fails naming it, and boots no emulator', { timeout: VERB_DEADLINE }, async () => {
+  test('a path that names no suite in the target fails naming it, and boots no emulator', { timeout: VERB_TIMEOUT }, async () => {
     const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE });
-    const result = await runVerb(dir, ['test/nope.test.js'], { deadline: VERB_DEADLINE });
+    const result = await runVerb(dir, ['test/nope.test.js'], { timeout: VERB_TIMEOUT });
 
     assert.strictEqual(result.timedOut, false, result.output);
     assert.strictEqual(result.status, 1, result.output);

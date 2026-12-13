@@ -12,7 +12,6 @@ const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
 const { readPortsFile, CLASSIC_PORTS } = require('@omega.js/config');
 const { suitePaths } = require('@omega.js/devkit/test/run-kit');
-const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { declaredLanes, LANE_ENV } = require('../../utils/test-lanes.js');
 const { runEnv } = require('../utils/test-run.js');
@@ -116,9 +115,9 @@ const stackMethods = {
       runs: planned,
       env,
       setup: (roots) => this.seedStack(stack.config, roots),
-      done: async () => {
+      done: async (stopped) => {
         lane.stop();
-        await stack.done();
+        await stack.done(stopped);
       },
     };
   },
@@ -128,8 +127,8 @@ const stackMethods = {
    * emulator when it proves it is this project's, else this project's own.
    * @param {object} config - The run's config, its ports the expected ones.
    * @param {object|null} publishedPorts - The port map a running emulator published.
-   * @returns {Promise<{exitCode: number}|{config: object, done: function(): Promise<void>}>} The run's
-   *   config, its ports the ones the stack took, and the stack's teardown; or the code to end on.
+   * @returns {Promise<{exitCode: number}|{config: object, done: function(boolean=): Promise<void>}>} The run's
+   *   config, its ports the ones the stack took, and the stack's teardown, told whether a stop ended the run; or the code to end on.
    */
   async upStack(config, publishedPorts) {
     const { projectDir, emulatorPorts } = config;
@@ -396,8 +395,8 @@ const stackMethods = {
    * Boot this project's own emulator for the run; its teardown shuts it down.
    * The emulator's output lands in `emulator.log` (EmulatorCommand).
    * @param {object} config - The run's config.
-   * @returns {Promise<{exitCode: number}|{config: object, done: function(): Promise<void>}>} The run's
-   *   config on the ports the boot took, and the teardown; 1 when the stack never came up.
+   * @returns {Promise<{exitCode: number}|{config: object, done: function(boolean=): Promise<void>}>} The run's
+   *   config on the ports the boot took, and the teardown, told whether a stop ended the run; 1 when the stack never came up.
    */
   async bootEmulator(config) {
     if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'test', ['java', 'firebase'])) {
@@ -416,31 +415,13 @@ const stackMethods = {
 
     const { shutdown, exitPromise, emulatorPorts } = started;
 
-    // ONE handler, three signals: this run owns the stack it booted, so every way
-    // it is asked to stop takes the same teardown, once. The runner ends through
-    // runScopes, which hears the same signals; a second signal mid-teardown is ignored.
-    let stopping = false;
-    const onStopSignal = async () => {
-      if (stopping) return;
-      stopping = true;
-      this.log(chalk.gray('\n  Shutting down emulator...'));
-      await shutdown();
-      process.exit(130);
-    };
-    STOP_SIGNALS.forEach((signal) => process.on(signal, onStopSignal));
-
     this.log('');
     this.logPorts(emulatorPorts);
     return {
       config: { ...config, apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`, emulatorPorts },
-      done: async () => {
-        // A stop signal owns the teardown and the exit from the moment it arrives:
-        // tearing down here too would signal the stack out from under it.
-        if (stopping) {
-          await new Promise(() => {});
-        }
-
-        STOP_SIGNALS.forEach((signal) => process.removeListener(signal, onStopSignal));
+      // runScopes hears the run's stop signals, and awaits this however the run ends
+      done: async (stopped) => {
+        if (stopped) this.log(chalk.gray('\n  Shutting down emulator...'));
         await shutdown();
         await exitPromise;
       },

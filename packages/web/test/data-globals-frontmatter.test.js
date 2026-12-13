@@ -1,9 +1,8 @@
 /**
- * Frontmatter/sidecar Liquid sees the consumer's `_data` globals (#542, found
- * porting trusteroo). A `.11tydata.*` sidecar rendered against a scope carrying
- * `site` and nothing else: `{{ resolved.config.brand.name }}` worked, `{{ brands.size }}`
- * rendered EMPTY with no warning — a sidecar could not reference the data files
- * sitting beside it. The scope is now the same cascade a template render gets.
+ * Frontmatter/sidecar Liquid sees the consumer's `_data` globals. A `.11tydata.*`
+ * sidecar renders against the same cascade a template render gets, so
+ * `{{ brands.size }}` reads the data file sitting beside it, never EMPTY with no
+ * warning.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,7 +55,7 @@ function makeConsumer(sidecarExtension) {
 
 describe('data-globals-frontmatter', () => {
   for (const extension of ['json', 'js']) {
-    test(`#542: a .11tydata.${extension} sidecar renders the consumer's _data globals`, async () => {
+    test(`a .11tydata.${extension} sidecar renders the consumer's _data globals`, async () => {
       const { tmp, consumerDir } = makeConsumer(extension);
       try {
         const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, `data-globals-${extension}`);
@@ -71,7 +70,7 @@ describe('data-globals-frontmatter', () => {
     });
   }
 
-  test('#542: page frontmatter reads the same globals, the config included', async () => {
+  test('page frontmatter reads the same globals, the config included', async () => {
     const { tmp, consumerDir } = makeConsumer('json');
     try {
       const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'data-globals-meta');

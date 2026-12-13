@@ -1,19 +1,11 @@
 /**
- * Test: the SERVER half of `sign_up`, fired from the post-auth request
- * ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
+ * Test: the SERVER half of `sign_up`, fired from the post-auth request.
  *
- * It used to fire from the auth trigger, which has no HTTP request behind it:
- * no IP, no user agent, no `_fbc`/`_fbp`/`_ttp`, and an attribution the browser
- * had not posted yet. Meta scored the resulting CompleteRegistration around
- * 4/10 on match quality for exactly that reason.
- *
- * So the fire moved to the one request the browser ALREADY makes after auth
- * (`POST /user/signup`), which carries all four. The trigger fires nothing —
- * that is what keeps a registration from being counted twice — and this module
- * is the ONE home of the server half: its dedupe id, its provider selection and
- * its method vocabulary are the contract with the browser half.
- *
- *   THE DEDUPE ID IS `sign_up.<uid>`.
+ * It fires from `POST /user/signup`, the one request that carries the IP, the user
+ * agent, `_fbc`/`_fbp`/`_ttp` and the attribution. The auth trigger has none of
+ * them and fires nothing, so a registration is never counted twice. This module
+ * is the ONE home of the server half: its dedupe id (`sign_up.<uid>`), provider
+ * selection and method vocabulary are the contract with the browser half.
  *
  * Pure: `buildSignupFire()` is what `trackSignup()` hands to `deliverConversion`,
  * so the payload can be read without a route, a request or a platform.

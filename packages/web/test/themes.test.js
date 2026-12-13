@@ -1,5 +1,5 @@
 /**
- * C3 two-tier theming mechanics.
+ * Two-tier theming mechanics.
  *
  * Tier 1 — consumer main.scss over the stock theme: the consumer's entry
  * wins the layered lookup, `@use 'omega:main' with (…)` pulls and CONFIGURES
@@ -28,10 +28,10 @@ const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/w
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'themes-test');
 
 const THEMING = path.join(__dirname, 'fixtures', 'theming');
-// Own the css-lane out dir per process — assets.test.js's #182 rule.
+// Own the css-lane out dir per process, so a second run never wipes it.
 const FONTS_OUT = path.join(WEB, '.omega', `themes-test-fonts-out-${process.pid}`);
 
-// ─── The fall-through guard (#98): a theme that reached NEITHER lane warns ───
+// ─── The fall-through guard: a theme that reached NEITHER lane warns ───
 
 // The compiled main bundle for a theme root of any provenance (fixture dirs
 // included — the shipped chain always sits under it).
@@ -46,7 +46,7 @@ function compileMain(themeRoot) {
   }).css;
 }
 
-// ─── Font preloads (#765): read off the compiled sheet's @font-face rules ──
+// ─── Font preloads: read off the compiled sheet's @font-face rules ──
 
 /**
  * Build ONLY the css half over a real theme chain and hand back the manifest.
@@ -102,7 +102,7 @@ describe('themes', () => {
     assert.deepStrictEqual(resolveThemeLayers({ themesDir }), [path.join(themesDir, 'classy'), path.join(themesDir, 'base')]);
   });
 
-  test('the dev asset lane resolves the consumer-local theme the engine renders (#137)', () => {
+  test('the dev asset lane resolves the consumer-local theme the engine renders', () => {
     // A brand's own theme lives at src/themes/<id>: the engine, the production
     // build, and customize all probe the Eleventy INPUT dir. The dev asset lane
     // must probe the same place, or the theme's scss/js never enters the bundle
@@ -141,8 +141,8 @@ describe('themes', () => {
     assert.deepStrictEqual(warnings, [], 'tier-1 compile stays warning-free');
   });
 
-  // ─── The inheritance hatch (cp190): partial theme @forwards omega:theme ─────
-  test('inheritance hatch: a partial theme @forwards omega:theme and inherits the classy chain (cp190)', () => {
+  // ─── The inheritance hatch: partial theme @forwards omega:theme ─────
+  test('inheritance hatch: a partial theme @forwards omega:theme and inherits the classy chain', () => {
     const partialRoot = path.join(THEMING, 'partial-theme');
     const layers = [partialRoot, BASE_THEME, CORE_DIR];
 
@@ -165,7 +165,7 @@ describe('themes', () => {
   });
 
   // ─── Per-component knobs: the hatch's `with (…)` re-shapes classy ───────────
-  test('hatch knobs: a partial theme re-values classy\'s per-component type + shape through `with (…)` (#253)', () => {
+  test('hatch knobs: a partial theme re-values classy\'s per-component type + shape through `with (…)`', () => {
     // A brand with its own shape/type identity configures classy ONLY through the
     // hatch. Two surfaces below (the `_typography.scss` heading font, the `_forms.scss`
     // input-group radii) are classy's OWN !default slots its rules read; the other
@@ -212,7 +212,7 @@ describe('themes', () => {
     assert.ok(css.includes('--bs-border-radius: 0.625rem'), 'the global radius family is unmoved');
   });
 
-  test('stock classy: the two surfaces #253 re-slotted still emit classy\'s own look unconfigured', () => {
+  test('stock classy: headings and input groups emit classy\'s own look unconfigured', () => {
     // The knobs fixture can only prove an override ARRIVES. Nobody configures
     // stock classy, so the same two rules are where a re-slot silently changes
     // what every unconfigured brand ships: pin their stock output.
@@ -239,7 +239,7 @@ describe('themes', () => {
     assert.ok(css.includes('--bs-border-radius: 0.625rem'), 'and that ramp still computes to classy\'s 10px');
   });
 
-  test('fall-through guard: a hatchless partial theme warns and names the inheritance hatch (#98)', () => {
+  test('fall-through guard: a hatchless partial theme warns and names the inheritance hatch', () => {
     const themeRoot = path.join(THEMING, 'hatchless-theme');
     const warnings = [];
     const result = checkThemeVocabulary({
@@ -264,7 +264,7 @@ describe('themes', () => {
     assert.ok(block.includes('docs/shared/theming.md'), 'points at the contract');
   });
 
-  test('fall-through guard: a sibling theme with its own Bootstrap is sent to the floor imports (#98)', () => {
+  test('fall-through guard: a sibling theme with its own Bootstrap is sent to the floor imports', () => {
     const themeRoot = path.join(THEMING, 'floorless-theme');
     const warnings = [];
     const result = checkThemeVocabulary({
@@ -282,7 +282,7 @@ describe('themes', () => {
     assert.ok(!warnings[0].includes("@forward 'omega:theme'"), 'never suggests two Bootstraps');
   });
 
-  test('fall-through guard: every bundled theme is silent (#98)', () => {
+  test('fall-through guard: every bundled theme is silent', () => {
     const themesDir = THEMES_DIR;
     for (const id of fs.readdirSync(themesDir).filter((name) => !name.startsWith('_') && name !== 'bootstrap')) {
       const themeRoots = resolveThemeLayers({ activeTheme: id, themesDir });
@@ -297,7 +297,7 @@ describe('themes', () => {
     }
   });
 
-  test('fall-through guard: the asset lane fires it on the real css build (#98)', async () => {
+  test('fall-through guard: the asset lane fires it on the real css build', async () => {
     const themeRoot = path.join(THEMING, 'hatchless-theme');
     const themeRoots = [themeRoot, BASE_THEME];
     const warnings = [];
@@ -333,7 +333,7 @@ describe('themes', () => {
   // A tier-2 theme wins its id WHOLE, so every lane that reaches the packaged
   // theme by being the packaged theme has to keep working when a consumer dir
   // stands in its place.
-  test('tier 2: a consumer-local theme\'s own _includes rung wins, and is machinery not content (#773)', async () => {
+  test('tier 2: a consumer-local theme\'s own _includes rung wins, and is machinery not content', async () => {
     // Eleventy walks the input dir, and a tier-2 theme lives inside it, so its
     // _includes is ignored like its _layouts/_sections/_components: else a theme
     // shipping an include override fails the whole build on a duplicate
@@ -348,7 +348,7 @@ describe('themes', () => {
     assert.deepStrictEqual(machinery, [], 'the theme\'s own machinery was emitted as pages');
   });
 
-  test('tier 2: a theme with no _theme.js rides base\'s floor (#773)', async () => {
+  test('tier 2: a theme with no _theme.js rides base\'s floor', async () => {
     // core/js/main.js dynamically imports `__theme__/_theme.js`; the alias walks
     // the theme roots and falls back to the FIRST one when nobody ships it. Base
     // carries a js twin of its _theme.scss bridge, so an empty consumer theme's
@@ -365,7 +365,7 @@ describe('themes', () => {
     assert.ok(manifest.js && manifest.js.main, 'the js bundle never got written');
   });
 
-  test('tier 2: a shadowing theme with no _theme.js inherits the packaged skin\'s, not base\'s floor (#773)', async () => {
+  test('tier 2: a shadowing theme with no _theme.js inherits the packaged skin\'s, not base\'s floor', async () => {
     // The scss hatch and the js entry have to agree: a consumer theme standing
     // in for `classy` and shipping neither file inherits BOTH from the skin it
     // shadows. Resolving straight to base's floor instead would silently drop
@@ -401,7 +401,7 @@ describe('themes', () => {
     assert.ok(manifest.js && manifest.js.main, 'the js bundle never got written');
   });
 
-  test('every packaged theme is a module: _theme.js default-exports a function taking { omega }, and imports no host (#945)', () => {
+  test('every packaged theme is a module: _theme.js default-exports a function taking { omega }, and imports no host', () => {
     // The host (web's main.js, the extension's page contexts, the desktop renderer)
     // calls the theme with ITS instance, so theme JS is host-neutral: a theme that
     // imports a host's instance module breaks every other host (the extension's
@@ -432,7 +432,7 @@ describe('themes', () => {
     }
   });
 
-  test('tier 2: a shadowing theme inherits the packaged theme\'s font FILES, not just its faces (#773)', async () => {
+  test('tier 2: a shadowing theme inherits the packaged theme\'s font FILES, not just its faces', async () => {
     // `@forward 'omega:theme'` hands a consumer theme the packaged skin's
     // @font-face rules, whose urls point into the very dir the consumer theme
     // replaced. The files have to travel with the rules, or every one 404s and
@@ -453,7 +453,7 @@ describe('themes', () => {
     assert.ok(manifest.fontPreloads.length > 0, 'every inherited face was dropped as unfetchable, so the head preloads nothing');
   });
 
-  test('font preloads: classy\'s four latin faces, picked off its @font-face rules (#765)', async () => {
+  test('font preloads: classy\'s four latin faces, picked off its @font-face rules', async () => {
     const manifest = await buildThemeCss(packagedChain('classy'), 'classy');
 
     // Exactly the set proven from what the CSS declares: the latin subsets of
@@ -467,7 +467,7 @@ describe('themes', () => {
     ]);
   });
 
-  test('font preloads: newsflash gets its own four by the same rule (#765)', async () => {
+  test('font preloads: newsflash gets its own four by the same rule', async () => {
     const manifest = await buildThemeCss(packagedChain('newsflash'), 'newsflash');
 
     assert.deepStrictEqual(manifest.fontPreloads, [
@@ -478,7 +478,7 @@ describe('themes', () => {
     ]);
   });
 
-  test('font preloads: a theme that vendors no faces preloads none (#177)', async () => {
+  test('font preloads: a theme that vendors no faces preloads none', async () => {
     // The inheritance hatch hands a partial theme the default skin's @font-face
     // rules WITHOUT its font files (fonts are skin assets), so the rule
     // alone would name four files this build never wrote. The list is kept to
@@ -583,7 +583,7 @@ describe('themes', () => {
   });
 
   // ─── App panels: the statgrid reflows to its CONTAINER ──────────────────────
-  test('statgrid: columns come from the container, never the viewport (#69)', () => {
+  test('statgrid: columns come from the container, never the viewport', () => {
     const warnings = [];
     const css = sass.compile(path.join(THEMES_DIR, 'classy', 'css', 'app', '_panels.scss'), {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
@@ -600,14 +600,14 @@ describe('themes', () => {
     assert.ok(tracks[0].includes('auto-fit'), 'intrinsic sizing fits as many cells as the container holds');
     assert.ok(tracks[0].includes('var(--omega-statgrid-cols'), 'the --omega-statgrid-cols knob still caps the column count');
 
-    // Hairlines can't count columns anymore (the reflow decides how many land
+    // Hairlines can't count columns (the reflow decides how many land
     // per row), so cells draw their own rules and the card clips the outer ones.
     assert.ok(!css.includes('nth-child'), 'no column-count-dependent divider selectors');
     assert.ok(css.includes('overflow: hidden'), 'the card still clips to its rounded frame');
   });
 
   // ─── Section rhythm: nav clearance rides first-of-TYPE ──────────────────────
-  test('the first section takes nav clearance by TYPE, so a preceding div cannot steal it (#44)', () => {
+  test('the first section takes nav clearance by TYPE, so a preceding div cannot steal it', () => {
     const warnings = [];
     const css = sass.compile(path.join(THEMES_DIR, 'classy', 'css', 'layout', '_general.scss'), {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
@@ -627,7 +627,7 @@ describe('themes', () => {
     assert.strictEqual((css.match(/main > section:first-of-type/g) || []).length, 2, 'clearance set at both breakpoints');
   });
 
-  test("a blog post hands its nav clearance to the dot band, so the dots open the page like every other hero (#44)", () => {
+  test("a blog post hands its nav clearance to the dot band, so the dots open the page like every other hero", () => {
     const css = sass.compile(path.join(THEMES_DIR, 'classy', 'css', 'layout', '_general.scss'), {
       logger: { warn: () => {}, debug: () => {} },
     }).css;
@@ -645,7 +645,7 @@ describe('themes', () => {
     assert.strictEqual(openerClearanceLg.length, 2, 'and by the same 12rem at ≥992px');
   });
 
-  test('a blog post wears the dotfield behind its masthead only, never behind the prose (#44)', () => {
+  test('a blog post wears the dotfield behind its masthead only, never behind the prose', () => {
     const post = fs.readFileSync(path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'blog', 'post.html'), 'utf8');
 
     // The read surface stays still: the <article> itself carries no dot grid

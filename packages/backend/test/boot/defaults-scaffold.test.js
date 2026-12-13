@@ -170,7 +170,7 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
     // The firewall step is the pinned action, rendered from devkit's ONE
     // declaration, and the install it wraps runs through it.
     assert.ok(/uses: SocketDev\/action@v\d+\.\d+\.\d+/.test(workflow), 'the pinned firewall action is rendered');
-    assert.ok(workflow.includes('sfw npm ci'), 'the install runs behind the firewall, as `npm ci` (#938)');
+    assert.ok(workflow.includes('sfw npm ci'), 'the install runs behind the firewall, as `npm ci`');
 
     // A STANDALONE target is its own repo root and declares no workspaces,
     // so the workspace flag a composed brand job carries renders to nothing
@@ -336,7 +336,7 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
 
     // …and installs only this target's workspace, so the runner's node
     // never installs another target's engines pin.
-    assert.ok(composed.includes('sfw npm ci --workspace .'), 'the composed job installs only this target, as `npm ci` (#938)');
+    assert.ok(composed.includes('sfw npm ci --workspace .'), 'the composed job installs only this target, as `npm ci`');
   });
 
   test('brand-context-sweeps-framework-owned-docs-preserves-consumer-content', async () => {

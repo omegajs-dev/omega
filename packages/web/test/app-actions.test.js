@@ -1,12 +1,12 @@
 /**
  * App-chrome action sizing + the topbar's own icon.
  *
- * #43: Liquid's `.size` on a hash is its KEY COUNT, not a missing property —
+ * Liquid's `.size` on a hash is its KEY COUNT, not a missing property —
  * `{% if action.size %}` therefore fired for EVERY action and stamped a
  * `btn-<keycount>` class. The templates test the value explicitly now, so an
  * action with no size renders no size class at all.
  *
- * #3: the rail-collapse control asked for a `sidebar` icon the chain cannot
+ * the rail-collapse control asked for a `sidebar` icon the chain cannot
  * resolve; stock chrome must render a real SVG, never the tagged fallback.
  */
 const fs = require('node:fs');
@@ -27,7 +27,7 @@ const buildApp = async () => {
 };
 
 describe('app-actions', () => {
-  test('#43: an action with no size renders NO size class: the btn-<keycount> trap is gone', async () => {
+  test('an action with no size renders NO size class, never a btn-<keycount>', async () => {
     const app = await buildApp();
 
     assert.ok(!/\bbtn-\d/.test(app), 'no numeric btn-<N> class anywhere in the chrome');
@@ -37,7 +37,7 @@ describe('app-actions', () => {
     assert.ok(app.includes('Unsized header dropdown'), 'the page-header dropdown action rendered');
   });
 
-  test('#43: size: lg still renders btn-lg, and no longer collides with the btn-sm default', async () => {
+  test('size: lg renders btn-lg, and never collides with the btn-sm default', async () => {
     const app = await buildApp();
 
     const large = app.match(/<a class="([^"]*)" href="\/large"/g) || [];
@@ -54,7 +54,7 @@ describe('app-actions', () => {
     }
   });
 
-  test('#3: the stock app chrome resolves every icon: no fallback triangle, no missing tag', async () => {
+  test('the stock app chrome resolves every icon: no fallback triangle, no missing tag', async () => {
     const app = await buildApp();
 
     assert.ok(!app.includes('data-omega-icon-missing'), 'no icon fell through to the empty marker');

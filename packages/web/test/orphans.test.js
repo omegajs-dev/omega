@@ -1,18 +1,12 @@
 /**
- * #188: no compiled sheet consumes a custom property nothing defines.
+ * No compiled sheet consumes a custom property nothing defines: an undefined
+ * `var(--x)` computes to transparent, so the surface disappears. Collect every
+ * bare `var(--x)` use, subtract every `--x:` definition, and whatever remains is
+ * an orphan. A use WITH a fallback is exempt by design.
  *
- * A declaration like `background: var(--x)` where `--x` is never defined is
- * invalid at computed-value time and computes to transparent, so the surface
- * disappears instead of falling back. The updates page shipped that bug as a
- * misnamed `--bs-tertiary-bg` (#187), and this sweep is the mechanical form
- * of the check that found it: collect every bare `var(--x)` use, subtract
- * every `--x:` definition, and whatever remains is an orphan. A use WITH a
- * fallback is exempt by design.
- *
- * Scope note: the check is name-level, not scope-level, and `defined` is the
- * union across all compile units. A property defined only inside `.card`, or
- * only by another theme, still counts as defined, so the #27 dropdown class
- * of bug (a name that exists but not on the consuming element) is out of
+ * The check is name-level, and `defined` is the union across all compile units:
+ * a property defined only inside `.card`, or only by another theme, counts as
+ * defined, so a name that exists but not on the consuming element is out of
  * reach here.
  */
 const fs = require('node:fs');
@@ -101,7 +95,7 @@ const declarations = (css) => [...css.matchAll(/[^{}]+\{([^{}]*)\}/g)]
 const BARE_USE = /var\(\s*(--[\w-]+)\s*\)/g;
 
 describe('orphans', () => {
-  test('#188: the sweep reaches core css, every theme, and vendored bootstrap', () => {
+  test('the sweep reaches core css, every theme, and vendored bootstrap', () => {
     const units = compileUnits();
 
     assert.ok(units.includes(path.join(CSS_DIR, 'tokens', '_index.scss')), 'the core token sheet is in the surface');
@@ -111,7 +105,7 @@ describe('orphans', () => {
     }
   });
 
-  test('#188: every custom property a compiled sheet consumes is defined somewhere', () => {
+  test('every custom property a compiled sheet consumes is defined somewhere', () => {
     const defined = new Set();
     const uses = [];
 

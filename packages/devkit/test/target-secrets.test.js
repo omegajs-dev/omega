@@ -1,11 +1,11 @@
 /**
- * The shared `.env` → Actions secrets publisher (#627 review) — web's and the
- * extension's ONE copy of derive → collect → guard → publish.
+ * The shared `.env` → Actions secrets publisher, web's and the extension's ONE
+ * copy of derive → collect → guard → publish.
  *
  * Offline by construction: the brand and target are temp dirs, the `gh`
  * boundary is injected in every test, and a checkout is a real `git init` with
  * a real `origin` in that temp dir (the origin gate reads it the way a deploy
- * does, #934), so no test touches a remote or the network. What it pins is the orchestration each framework binds: the SCHEMA
+ * does), so no test touches a remote or the network. What it pins is the orchestration each framework binds: the SCHEMA
  * decides the key set, the COMPOSED env supplies the values, the brand's
  * DECLARED repo gates the send, and every skip is loud.
  */
@@ -25,7 +25,7 @@ const noExec = () => { throw new Error('the boundary must not run'); };
 /**
  * A brand root with one target under targets/<target>, the brand .env holding
  * `brandEnv`, and the brand's repo OWNER declared when `owner` is given (the SOURCE
- * repo derives from it as `my-brand-omega`, #883). `parent` places it inside
+ * repo derives from it as `my-brand-omega`). `parent` places it inside
  * another directory (a nested brand's enclosing checkout); default the tmpdir.
  */
 function tmpBrand({ target, brandEnv, owner, parent }) {
@@ -43,7 +43,7 @@ function tmpBrand({ target, brandEnv, owner, parent }) {
   const targetDir = path.join(brand, 'targets', target);
   fs.mkdirSync(targetDir, { recursive: true });
   // The manifests a brand really has: what makes the walk find this root as the
-  // brand root, which is what the lane reasons from (#872).
+  // brand root, which is what the lane reasons from.
   fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'my-brand', private: true, workspaces: ['targets/*'] }));
   fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({ name: `my-brand-${target}`, private: true }));
 
@@ -51,7 +51,7 @@ function tmpBrand({ target, brandEnv, owner, parent }) {
 }
 
 describe('target-secrets', () => {
-  // #586 — the `.env.<environment>` overlay reaches this lane too. What a runner
+  // the `.env.<environment>` overlay reaches this lane too. What a runner
   // builds is a RELEASE, so the publish composes PRODUCTION: a developer machine's
   // `.env.development` values must never become the repo's Actions secrets, and
   // the composed set must not depend on which shell ran the publish.
@@ -97,7 +97,7 @@ describe('target-secrets', () => {
     });
   });
 
-  // #876 + #835: the backend's whole delivered set in one read, the OAuth family
+  // the backend's whole delivered set in one read, the OAuth family
   // the schema knows only as a PATTERN (so only the composed env can name the
   // providers this brand configured), a key of the consumer's own, and the two
   // that must stay home.
@@ -152,7 +152,7 @@ describe('target-secrets', () => {
     assert.ok(gh.every((call) => !call.args.join(' ').includes('omg_live_fixture')));
   });
 
-  // #682 — desktop's signing secrets are named by PATH in the cascade
+  // desktop's signing secrets are named by PATH in the cascade
   // (CSC_LINK=config/certs/dev-id.p12) and CI needs the FILE, so the one shape
   // difference between the three binds is a resolver applied before the send.
   test('publish: a resolveValue seam transforms each value, and a falsy return drops the key', () => {
@@ -190,7 +190,7 @@ describe('target-secrets', () => {
     const loud = { log: (m) => said.push(m), warn: (m) => said.push(m), error: (m) => said.push(m) };
 
     // A key the schema DECLARES for another target: nothing composes for web.
-    // (A key the schema does not know at all would compose here now, #835.)
+    // (A key the schema does not know at all would compose here.)
     const empty = tmpBrand({ target: 'web', brandEnv: 'CHROME_CLIENT_ID=chrome-id\n', owner: 'acme' });
     const keyed = tmpBrand({ target: 'web', brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n', owner: 'acme' });
     const undeclared = tmpBrand({ target: 'web', brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n' });
@@ -220,11 +220,11 @@ describe('target-secrets', () => {
     assert.ok(heard.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.'));
   });
 
-  // #934: the checkout's origin is not the source repo the config derives. The
+  // the checkout's origin is not the source repo the config derives. The
   // brand root IS that checkout's toplevel, so this is a brand that could have
-  // been its own and is not (#872): publishing would arm a repo that is not the
+  // been its own and is not: publishing would arm a repo that is not the
   // derived one, which is the harm, so it REFUSES on the one drift line.
-  test('publish: an origin that is not the derived source repo REFUSES with the one drift line, and publishes nothing (#934)', () => {
+  test('publish: an origin that is not the derived source repo REFUSES with the one drift line, and publishes nothing', () => {
     const keyed = tmpBrand({ target: 'web', brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n', owner: 'acme' });
     const gh = [];
     withOrigin(keyed.brand, 'git@github.com:Omega-JS-Stack/omega.git');
@@ -239,10 +239,10 @@ describe('target-secrets', () => {
     assert.deepStrictEqual(gh, [], 'not one gh call: no auth check, no secret set');
   });
 
-  // #872: a NESTED brand (a brand that is a folder of a bigger repo, the way
+  // a NESTED brand (a brand that is a folder of a bigger repo, the way
   // this monorepo's playground is) has a remote that answers the ENCLOSING repo
   // by construction, and its deploy snapshots the folder to the DECLARED repo.
-  // The origin gate reads only a `.git` AT the brand root (#934), never walking
+  // The origin gate reads only a `.git` AT the brand root, never walking
   // up, so it has nothing to compare there; the run's secrets have to be on the
   // repo the workflow runs from.
   test('publish: a NESTED brand publishes to its DECLARED repo, remote mismatch and all', () => {
@@ -273,7 +273,7 @@ describe('target-secrets', () => {
     ]);
   });
 
-  // #872: a key with no `.env` home rides the publish too, since backend's deploy
+  // a key with no `.env` home rides the publish too, since backend's deploy
   // credential is a FILE the firebase service mints (never an env value), and the
   // runner needs it as a repo secret like everything else. The seam is separate
   // from `resolveValue` on purpose: an extra arrives already valued.
@@ -317,8 +317,8 @@ describe('target-secrets', () => {
   });
 
   test('publish: an extra secret ALONE is a publish, never the empty-set skip', () => {
-    // Another target's DECLARED key, so the composed set for web is empty (#835:
-    // a key the schema does not know would compose for every target).
+    // Another target's DECLARED key, so the composed set for web is empty (a key
+    // the schema does not know would compose for every target).
     const { brand, targetDir } = tmpBrand({ target: 'web', brandEnv: 'CHROME_CLIENT_ID=chrome-id\n', owner: 'acme' });
     const gh = [];
 
@@ -339,7 +339,7 @@ describe('target-secrets', () => {
     ]);
   });
 
-  // ─── The seams, in ONE table (#891) ─────────────────────────────────────────
+  // ─── The seams, in ONE table ─────────────────────────────────────────
   // The four framework bind files are gone: a caller passes a target string and
   // devkit brings that type's own shape differences. These prove each entry.
   test('seams: desktop base64s a file-path secret, and an ABSOLUTE tree path resolves as given', () => {
@@ -428,7 +428,7 @@ describe('target-secrets', () => {
     }
   });
 
-  // ─── --dry-run (#895) ───────────────────────────────────────────────────────
+  // ─── --dry-run ───────────────────────────────────────────────────────
   test('dry run: the key NAMES print and nothing reaches gh', () => {
     const { brand, targetDir } = tmpBrand({
       target: 'extension',
@@ -477,7 +477,7 @@ describe('target-secrets', () => {
       });
   });
 
-  // #895: the values compose for PRODUCTION(the run that reads them is a
+  // the values compose for PRODUCTION(the run that reads them is a
   // release build), so the RULES have to be read for production too. Judged
   // against the ambient overlay instead, a developer machine's
   // `config/omega.development.json5` decided whether the publish refused.
@@ -511,7 +511,7 @@ describe('target-secrets', () => {
     });
   });
 
-  // #895: a dry run is the REAL preview, refusals included: the guards above the
+  // a dry run is the REAL preview, refusals included: the guards above the
   // send are reads, so a plan that names keys the real run would never publish is
   // a promise the deploy cannot keep.
   test('dry run: a guard that would SKIP or REFUSE the publish does the same to the plan', () => {

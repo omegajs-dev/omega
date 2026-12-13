@@ -1,20 +1,13 @@
 /**
  * The conditional-module gate in `core/js/main.js`, and which way each switch
- * reads when the config never mentions it
- * ([#551](https://github.com/Omega-JS-Stack/omega/issues/551)).
+ * reads when the config never mentions it.
  *
- * `client.consent.enabled` is a schema DEFAULT-TRUE key: the banner and the
- * provider gate ship unless a brand says otherwise. The loop read it
- * strict-truthy, so any config assembled outside loadConfig()'s materialization
- * silently shipped a site with no consent gate at all — the exact hole #383
- * closed, reopened by the read. The other two modules are opt-in: an absent
- * section means not configured, and the flip must not switch them on.
+ * `client.consent.enabled` is a schema DEFAULT-TRUE key: a config that never
+ * mentions it still loads the consent gate, or a tracker would load without
+ * consent. The other two modules are opt-in: an absent section is off.
  *
- * Browser code behind two bundler aliases, so the harness drives the REAL
- * main.js through esbuild (the idiom consent-gating.test.js uses) with every
- * module it pulls in replaced by a recorder, and the web runtime instance a
- * stub handed in as `{ omega, options }`: what this pins is WHICH modules a
- * config loads, not what any of them then does.
+ * The harness drives the REAL main.js through esbuild with every module it pulls
+ * in replaced by a recorder: what this pins is WHICH modules a config loads.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -60,7 +53,7 @@ async function boot(config, page = {}) {
     isDevelopment: () => page.development === true,
   };
   // Only what main.js reads off the document: the iframe mark `body.html`
-  // stamps before first paint (#555).
+  // stamps before first paint.
   globalThis.document = {
     documentElement: {
       getAttribute: (name) => (name === 'data-iframed' ? String(page.iframed === true) : null),
@@ -117,20 +110,20 @@ describe('main-conditional-modules', () => {
    * what imports it, and `core/_includes/core/body.html` stamps
    * `html[data-iframed]` before first paint.
    */
-  test('#555: a page inside a frame loads no dev palette', async () => {
+  test('a page inside a frame loads no dev palette', async () => {
     const loaded = await boot({}, { development: true, iframed: true });
 
     assert.ok(!loaded.includes('dev-palette.js'), `an embedded frame gets no pull-tab: loaded ${JSON.stringify(loaded)}`);
     assert.ok(loaded.includes('dev-icon-audit.js'), `the rest of the dev lane is untouched: loaded ${JSON.stringify(loaded)}`);
   });
 
-  test('#555: a normal dev page still gets the palette', async () => {
+  test('a normal dev page still gets the palette', async () => {
     const loaded = await boot({}, { development: true });
 
     assert.ok(loaded.includes('dev-palette.js'), `top-level dev pages are unchanged: loaded ${JSON.stringify(loaded)}`);
   });
 
-  test('#555: production loads neither, framed or not', async () => {
+  test('production loads neither, framed or not', async () => {
     for (const iframed of [false, true]) {
       const loaded = await boot({}, { iframed });
       assert.ok(!loaded.includes('dev-palette.js'), `iframed=${iframed}: the whole dev lane is development-only`);

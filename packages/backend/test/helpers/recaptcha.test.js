@@ -1,12 +1,11 @@
 /**
- * Test: recaptcha.verify() owns the whole subscribe-verification decision
- * (cp265) — no RECAPTCHA_SECRET_KEY configured means PASS, even for a
- * missing/empty token. Unkeyed brands are a sanctioned population (cp257:
- * keys are optional and per-brand); the marketing/contact route no longer
- * pre-rejects empty tokens, so this leniency is what keeps their public
- * newsletter forms working.
+ * Test: recaptcha.verify() owns the whole subscribe-verification decision:
+ * no RECAPTCHA_SECRET_KEY configured means PASS, even for a missing/empty
+ * token. Keys are optional and per-brand, and the marketing/contact route
+ * does not pre-reject empty tokens, so this leniency is what keeps an unkeyed
+ * brand's public newsletter forms working.
  *
- * Also covers the rejection trail (#557): a failed verify prints Google's
+ * Also covers the rejection trail: a failed verify prints Google's
  * verdict once, so a 403 in Cloud Logging names its own reason.
  */
 const path = require('path');

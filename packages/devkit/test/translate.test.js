@@ -83,7 +83,7 @@ describe('translate', () => {
     }
   });
 
-  test('#604: batches fly CONCURRENCY-wide at once and land back in order', async () => {
+  test('batches fly CONCURRENCY-wide at once and land back in order', async () => {
     // Sequential batching made one language a long serial wait: every 25-string
     // batch paid the model's full latency before the next one was asked.
     const strings = Array.from({ length: BATCH_SIZE * (CONCURRENCY * 2) }, (_, i) => `s${i}`);
@@ -122,7 +122,7 @@ describe('translate', () => {
     assert.strictEqual(attempts, 2);
   });
 
-  test('#523: a batch the provider keeps collapsing is re-asked in halves, not lost', async () => {
+  test('a batch the provider keeps collapsing is re-asked in halves, not lost', async () => {
     // The playground's /blog/ship-the-docs-with-the-diff: 26 out, 25 back, on
     // every attempt, in BOTH languages, across two runs — a model that merges a
     // pair of adjacent twins is deterministic, so retrying the same batch can
@@ -133,8 +133,8 @@ describe('translate', () => {
       const payload = JSON.parse(user.slice(user.indexOf('\n\n') + 2));
       payloadSizes.push(payload.length);
       // The collapse, reproduced: adjacent NEAR-identical strings come back as
-      // one. Exact twins no longer reach a batch (#529 dedupes them), but the
-      // near-twins a headline and its meta description are still adjacent.
+      // one. Exact twins are deduped before a batch, but the near-twins a
+      // headline and its meta description are still adjacent.
       const out = payload.filter((text, i) => i === 0 || text.slice(0, 20) !== payload[i - 1].slice(0, 20));
       return { text: JSON.stringify(out), usage: { input: 1, output: 2 } };
     };
@@ -149,7 +149,7 @@ describe('translate', () => {
     assert.ok(usage.input > 0 && usage.output > 0, 'every call the split made is counted');
   });
 
-  test('#523: a single string the provider will not return whole still fails loudly', async () => {
+  test('a single string the provider will not return whole still fails loudly', async () => {
     // Splitting bottoms out: one string plus the sentinel is unambiguous, so a
     // provider that still collapses it is broken — the page-language pair is
     // skipped whole, never shipped half-translated.
@@ -161,11 +161,10 @@ describe('translate', () => {
     await assert.rejects(translateStrings({ strings: ['a', 'b'], language: 'es', languageName: 'Spanish', send }), { message: /length mismatch/ });
   });
 
-  test('#529: a repeated string is translated once and fanned back to every occurrence', async () => {
-    // A page sends its title and description once per meta tag — <title>,
-    // og:title, twitter:title — so the failing #523 page shipped each of them
-    // three times, adjacently, in one batch. Every duplicate was AI spend, and
-    // adjacent twins are what the model merges.
+  test('a repeated string is translated once and fanned back to every occurrence', async () => {
+    // A page sends its title and description once per meta tag (<title>, og:title,
+    // twitter:title), so each would ship three times, adjacently, in one batch.
+    // Every duplicate is AI spend, and adjacent twins are what the model merges.
     const calls = [];
     const strings = [
       'Ship the docs with the diff',
@@ -186,7 +185,7 @@ describe('translate', () => {
     assert.deepStrictEqual(payload, ['Ship the docs with the diff', 'A post about shipping docs', 'Read more', CONTROL], 'each unique string is sent exactly once');
   });
 
-  test('#529: dedupe is what fills a batch, so uniques past the batch size still split', async () => {
+  test('dedupe is what fills a batch, so uniques past the batch size still split', async () => {
     // The dedupe happens BEFORE batching: 60 strings that are 30 unique ride two
     // batches, not three.
     const calls = [];
@@ -407,7 +406,7 @@ describe('translate', () => {
     assert.strictEqual(off.provider, 'claude');
     assert.strictEqual(off.default, 'en');
 
-    // The engine is a KEY under translation.providers (#425) — presence picks it
+    // The engine is a KEY under translation.providers — presence picks it
     const on = resolveTranslationSettings({ translation: { languages: ['es'], providers: { chatgpt: {} }, model: 'm' } });
     assert.strictEqual(on.enabled, true);
     assert.deepStrictEqual(on.languages, ['es']);

@@ -1,5 +1,5 @@
 /**
- * Test: Security primitives (wave-2 B6/B10) — pure functions, called directly.
+ * Test: Security primitives: pure functions, called directly.
  *
  * - safeCompare: constant-time secret comparison (admin key, webhook keys)
  * - loadProvider: provider-name confinement for dynamic require()

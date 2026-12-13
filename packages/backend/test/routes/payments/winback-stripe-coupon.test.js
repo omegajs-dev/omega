@@ -1,6 +1,5 @@
 /**
- * Test: what the Stripe winback provider asks Stripe to do with the save offer
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * Test: what the Stripe winback provider asks Stripe to do with the save offer.
  *
  * The route suite proves the guards and the claim; this proves the one call that
  * actually discounts somebody's next invoice. Stripe is the only real provider

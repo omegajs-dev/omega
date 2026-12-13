@@ -2,7 +2,7 @@
  * Blog search without a third-party widget: the build emits /blog/index.json
  * (title, description, date, taxonomy — no post bodies) and the blog index
  * page carries a plain labeled input plus the region the page module renders
- * results into. The Google CSE form both themes used to submit to is gone.
+ * results into. No theme submits to a Google CSE form.
  */
 const fs = require('node:fs');
 const path = require('node:path');

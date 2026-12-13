@@ -1,21 +1,14 @@
 /**
  * Test: a Chargebee refund with no credit note still records what came back
  *
- * The refund's numbers come from Chargebee's own record now, and the envelope's
- * `content.transaction` — whatever the caller posted — is no longer read for them
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)). But a gateway
- * refund issued without a credit note has no credit note to read either, and the
- * untrusted fallback was replaced with nothing: the order record and the
- * customer's refund email were written with `amount: null`
- * ([#534](https://github.com/Omega-JS-Stack/omega/issues/534)).
+ * The refund's numbers come from Chargebee's own record, never from the envelope's
+ * `content.transaction`. A gateway refund with no credit note has one trusted record
+ * left, the transaction: the envelope's id is only the lookup KEY, and
+ * `GET /transactions/{id}` answers with the amount, so neither the order record nor
+ * the customer's refund email is written with `amount: null`.
  *
- * There IS a trusted record for it — the transaction. The envelope's transaction
- * id is the lookup KEY, exactly the trust level the credit-note id already has,
- * and `GET /transactions/{id}` answers with the amount.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js), with
- * Chargebee's credentials + HTTP call — the transport boundary — stubbed.
+ * Plain-node: the real trigger module over the in-memory Firestore stand-in
+ * (_webhook-harness.js), with Chargebee's credentials and HTTP call stubbed.
  */
 const { runTrigger } = require('./_webhook-harness.js');
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');

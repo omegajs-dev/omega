@@ -26,7 +26,7 @@ const logger = createLogger('checkout');
 // ([#637](https://github.com/Omega-JS-Stack/omega/issues/637)).
 const ELIGIBILITY_TIMEOUT_MS = 8000;
 
-// What the race hands back when the deadline beat the server
+// What the race hands back when the timeout beat the server
 const TIMED_OUT = Symbol('trial-eligibility-timeout');
 
 let formManager = null;
@@ -232,17 +232,17 @@ function authSettled() {
   return new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
 }
 
-// Ask the server whether this visitor may trial, bounded by ELIGIBILITY_TIMEOUT_MS
-// (#637, rule 4). A deadline that wins leaves the answer UNKNOWN, which is not
-// the same as "not eligible": the display below quotes no trial, and api.js's
-// trialForPayload() still asks the intent route for one.
+// Ask the server whether this visitor may trial, bounded by ELIGIBILITY_TIMEOUT_MS.
+// A timeout that wins leaves the answer UNKNOWN, which is not the same as "not
+// eligible": the display below quotes no trial, and api.js's trialForPayload()
+// still asks the intent route for one.
 async function resolveTrialEligibility(urlParams, product) {
-  let deadline;
+  let timer;
   const answer = await Promise.race([
     askTrialEligibility(urlParams),
-    new Promise((resolve) => { deadline = setTimeout(() => resolve(TIMED_OUT), ELIGIBILITY_TIMEOUT_MS); }),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), ELIGIBILITY_TIMEOUT_MS); }),
   ]);
-  clearTimeout(deadline);
+  clearTimeout(timer);
 
   let trialEligibility = answer;
 

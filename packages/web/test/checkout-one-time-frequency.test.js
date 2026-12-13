@@ -1,26 +1,20 @@
 /**
- * /payment/checkout — a one-time buy runs on `once`, never on a cadence
- * ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)).
+ * /payment/checkout — a one-time buy runs on `once`, never on a cadence.
  *
- * The bug this pins, off a LIVE purchase (order 5434-3892-3088, the playground's
- * $49.99 Starter Library): the page resolved `state.frequency` out of the price
- * list for every product, cadence or not — a one-time product has no cadence
- * price, so the fallback picked the default `annually`. That word rode the
- * intent payload into the intent doc and out again on the confirmation URL,
- * where the page polled the account for a plan a one-time purchase never
- * writes and sat on "still processing" until it timed out. The payment itself
- * had completed cleanly: webhook, receipt email and revenue events were all in.
+ * A one-time product has no cadence price, so resolving `state.frequency` out of the
+ * price list falls back to `annually`. That word rides the intent payload to the
+ * confirmation URL, where the page polls for a plan a one-time purchase never writes
+ * and sits on "still processing" although the payment went through.
  *
- * Everything below drives the REAL page through the shared harness
- * (test/lib/checkout-boot.js), so the assertion is the payload the intent route
- * would have received.
+ * Everything below drives the REAL page through test/lib/checkout-boot.js, so the
+ * assertion is the payload the intent route would receive.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
 const { bootCheckout, SUBSCRIPTION } = require('./lib/checkout-boot.js');
 
-// The playground's real one-time product — the buy this was found on.
+// The playground's real one-time product.
 const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
 
 /**
@@ -35,7 +29,7 @@ function intentPayload(requests) {
 }
 
 describe('checkout-one-time-frequency', () => {
-  test('#668: a one-time checkout asks the intent route for `once`', async () => {
+  test('a one-time checkout asks the intent route for `once`', async () => {
     const { requests, form, pay } = await bootCheckout({
       search: '?product=launch-kit',
       product: ONE_TIME,
@@ -47,10 +41,10 @@ describe('checkout-one-time-frequency', () => {
     assert.strictEqual(form.data.frequency, 'once', 'and the form the page armed agrees with it');
   });
 
-  test('#668: a cadence in the URL cannot make a one-time product recurring', async () => {
+  test('a cadence in the URL cannot make a one-time product recurring', async () => {
     // The abandoned-cart reminder rebuilds the checkout URL from the cart doc, so
-    // a cart written before this fix links back with `frequency=annually` on a
-    // one-time product. The product decides, never the param.
+    // a stored cart can link back with `frequency=annually` on a one-time product.
+    // The product decides, never the param.
     const { requests, pay } = await bootCheckout({
       search: '?product=launch-kit&frequency=annually',
       product: ONE_TIME,
@@ -61,7 +55,7 @@ describe('checkout-one-time-frequency', () => {
     assert.strictEqual(intentPayload(requests).frequency, 'once', 'a stale cadence param is ignored on a one-time product');
   });
 
-  test('#668: a subscription still runs on the cadence it was sent', async () => {
+  test('a subscription still runs on the cadence it was sent', async () => {
     const { requests, form, pay, answerEligibility } = await bootCheckout({
       search: '?product=premium&frequency=monthly',
     });
@@ -73,7 +67,7 @@ describe('checkout-one-time-frequency', () => {
     assert.strictEqual(form.data.frequency, 'monthly', 'and seeds the cadence radios');
   });
 
-  test('#668: a subscription with no usable cadence param still falls back to the longest term', async () => {
+  test('a subscription with no usable cadence param still falls back to the longest term', async () => {
     // `weekly` is a real frequency the harness product does not sell, and `once`
     // is not a cadence at all: both fall through to the longest term on offer.
     for (const param of ['weekly', 'once', '']) {
@@ -89,7 +83,7 @@ describe('checkout-one-time-frequency', () => {
     assert.deepStrictEqual(Object.keys(SUBSCRIPTION.prices), ['monthly', 'annually'], 'the fallback above means annually only while the harness product sells it');
   });
 
-  test('#668: the funnel reports what a one-time buy actually costs', async () => {
+  test('the funnel reports what a one-time buy actually costs', async () => {
     // `getBasePrice()` read `prices.amount || prices.monthly.amount` and never
     // `prices.once`, so the playground's $49.99 product sent begin_checkout and
     // add_payment_info a value of 0: two funnel steps priced at nothing under a
@@ -114,7 +108,7 @@ describe('checkout-one-time-frequency', () => {
     }
   });
 
-  test('#668: a subscription\'s funnel value still follows its cadence', async () => {
+  test('a subscription\'s funnel value still follows its cadence', async () => {
     const { tracked, settle, answerEligibility } = await bootCheckout({
       search: '?product=premium&frequency=monthly',
     });

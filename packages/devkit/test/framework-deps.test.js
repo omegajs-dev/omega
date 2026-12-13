@@ -1,5 +1,5 @@
 /**
- * framework-deps (#87): the ONE reader of a framework's declared dependency set
+ * framework-deps: the ONE reader of a framework's declared dependency set
  * and the matcher every bundler hook is built from. The bundler half is pinned
  * against a real build in the framework lane that has one today —
  * packages/web/test/framework-deps.test.js.

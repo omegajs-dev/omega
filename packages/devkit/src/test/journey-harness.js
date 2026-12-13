@@ -364,12 +364,12 @@ class JourneyRun {
     const deadline = Date.now() + 5000;
     let leaked = [];
     for (;;) {
-      leaked = (emulatorOrphans() || []).filter((proc) => !before.has(proc.pid));
+      leaked = emulatorOrphans().filter((proc) => !before.has(proc.pid));
       if (leaked.length === 0 || Date.now() > deadline) break;
       await sleep(250);
     }
     if (leaked.length > 0) {
-      throw new Error(`emulator leaked onto pid 1 (#690): ${leaked.map((proc) => `${proc.pid} ${proc.command}`).join('; ')}`);
+      throw new Error(`emulator leaked onto pid 1: ${leaked.map((proc) => `${proc.pid} ${proc.command}`).join('; ')}`);
     }
   }
 
@@ -572,7 +572,7 @@ function killGroup(child, signal = 'SIGKILL') {
 
 /**
  * Graceful group shutdown: SIGINT first (firebase-tools reaps its java
- * emulators on SIGINT; an immediate SIGKILL orphans them — cp195 leak),
+ * emulators on SIGINT; an immediate SIGKILL orphans them),
  * escalate to SIGKILL only if the group is still alive after the grace
  * window.
  */
@@ -591,13 +591,12 @@ async function stopGroup(child, graceMs = 20000) {
 }
 
 /**
- * Emulator processes already orphaned onto pid 1 — the #690 leak signature.
+ * Emulator processes already orphaned onto pid 1, the sign of a leaked emulator.
  * Read before boot and again after shutdown: only NEW pids indict this run
- * (another session's leftovers are not this journey's verdict). Returns null
- * where `ps` is unavailable, and the caller skips the check.
+ * (another session's leftovers are not this journey's verdict). Returns null on
+ * Windows, which has no `ps`, and the caller skips the check; a read that fails throws.
  */
 function emulatorOrphans() {
-  // A machine always has processes, so an empty read is one that failed.
   const text = processTree.readProcessTableText();
   if (!text) return null;
   return processTree.parseProcessTable(text)

@@ -1,4 +1,4 @@
-// Tests for the service-docs parity (#645): every folder under src/services/
+// Tests for the service-docs parity: every folder under src/services/
 // carries a docs/manager/<service>.md, and every service doc names a service
 // that exists. Both directions, because either half alone rots — a new service
 // with no doc is undocumented, and a doc for a service that was renamed or
@@ -16,7 +16,7 @@ const SERVICES_DIR = path.resolve(__dirname, '..', 'src', 'services');
 const DOCS_DIR = path.resolve(__dirname, '..', '..', '..', 'docs', 'manager');
 
 // Docs in docs/manager/ that are not a service's: the map itself, and the two
-// guides for the rungs around a brand, and the migration playbook (#149).
+// guides for the rungs around a brand, and the migration playbook.
 // Everything else must name a service.
 const NON_SERVICE_DOCS = new Set(['index', 'brand', 'company', 'migration']);
 

@@ -1,28 +1,13 @@
 /**
- * The component gallery (#549, reshaped by #602) — and the /test page split
- * that made room for it.
+ * The component gallery at `/test/components`, and the styleguide at
+ * `/test/styleguide`.
  *
- * #549 moved the living styleguide off `/test/components` (it had taken the
- * name before components existed as a concept) and put the component library
- * there. #602 is Ian's correction to the SHAPE that landed: one page embedding
- * frames that lived under the SECTION url space read like a second view of
- * `/test/sections`, not a library of its own. So the component gallery MIRRORS
- * the section gallery — an index, one page per entry, frames beside it — in
- * its OWN url space, and `/test/sections/component/…` is gone.
+ * The component gallery MIRRORS the section gallery in its OWN url space: an
+ * index, one page per entry at `/test/components/<id>`, its frames beside it,
+ * no kind segment. ONE generator pair serves both libraries:
+ * `defaults/showcase/entry.html` and `defaults/showcase/frame.html`.
  *
- * Ian's spec addendum (2026-08-26) finished the mirror by HARMONIZING the two
- * spellings: a section entry is `/test/sections/<id>` exactly as a component
- * entry is `/test/components/<id>`, so neither library carries a kind segment
- * the other lacks. The `/test/sections/section/…` spelling goes with it — a
- * dev-only surface, so no redirects.
- *
- * ONE generator serves both kinds: `defaults/showcase/entry.html` and
- * `defaults/showcase/frame.html` paginate the whole library and take their
- * permalink from the entry's own kind-aware url.
- *
- * The gallery rides `defaults/showcase/`, so production emits none of it; the
- * styleguide rides `defaults/pages/` and keeps the dev-page rules it always
- * had (noindex, sitemap-excluded, consumer-suppressible).
+ * Production emits neither surface.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -33,7 +18,7 @@ const { buildResults, buildWith: sharedBuildWith, miniData, MINI } = require('./
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'components-gallery-test');
 
 describe('components-gallery', () => {
-  test('#602: /test/components is the component INDEX: one row per entry, linking its own page', async () => {
+  test('/test/components is the component INDEX: one row per entry, linking its own page', async () => {
     const pages = await buildWith(miniData);
     const index = pages.get('/test/components');
 
@@ -57,7 +42,7 @@ describe('components-gallery', () => {
     assert.ok(!(pages.get('/pages.json') || '').includes('/test/components'), 'pages.json clean');
   });
 
-  test('#602: /test/components/<id> is the entry page, with its frames beside it', async () => {
+  test('/test/components/<id> is the entry page, with its frames beside it', async () => {
     const pages = await buildWith(miniData);
     const entry = pages.get('/test/components/heading/masthead');
 
@@ -82,7 +67,7 @@ describe('components-gallery', () => {
     assert.ok(features.includes('&quot;definition&quot;: &quot;API requests per month.&quot;'), 'and its variant options show as a copyable block');
   });
 
-  test('#602: the two galleries are the SAME url shape: <index>/<id>, frames beside it, no kind segment anywhere', async () => {
+  test('the two galleries are the SAME url shape: <index>/<id>, frames beside it, no kind segment anywhere', async () => {
     const pages = await buildWith(miniData);
 
     // THE route table. Every showcase url a build writes, by which library owns
@@ -108,10 +93,9 @@ describe('components-gallery', () => {
     }
     assert.strictEqual(sections.entries.length + components.entries.length, routes.length - sections.frames.length - components.frames.length - 2, 'every showcase url belongs to one of the two libraries');
 
-    // The retired spellings: no kind segment on EITHER side, since sections
-    // share the component shape.
-    for (const retired of ['/test/sections/component/', '/test/sections/section/']) {
-      assert.deepStrictEqual(routes.filter((url) => url.startsWith(retired)), [], `no page is generated under the retired ${retired} url space`);
+    // No kind segment on EITHER side, since sections share the component shape.
+    for (const kind of ['/test/sections/component/', '/test/sections/section/']) {
+      assert.deepStrictEqual(routes.filter((url) => url.startsWith(kind)), [], `no page is generated under the ${kind} url space`);
     }
 
     const index = pages.get('/test/sections');
@@ -140,15 +124,15 @@ describe('components-gallery', () => {
     assert.strictEqual(templates.length, 1, `one index template serves every gallery: ${templates.join(', ')}`);
   });
 
-  test('#549: the styleguide moved to /test/styleguide, whole', async () => {
+  test('the styleguide lives at /test/styleguide, whole', async () => {
     const pages = await buildWith(miniData);
     const styleguide = pages.get('/test/styleguide');
     const gallery = pages.get('/test/components');
 
     assert.ok(styleguide, 'the styleguide builds at its own url');
     assert.ok(styleguide.includes('<title>Styleguide</title>'), 'and says what it is');
-    assert.ok(styleguide.includes('--omega-ground'), 'the token sheet came with it');
-    assert.ok(styleguide.includes('id="typography"') && styleguide.includes('id="motion"'), 'so did every section of it');
+    assert.ok(styleguide.includes('--omega-ground'), 'the token sheet is on it');
+    assert.ok(styleguide.includes('id="typography"') && styleguide.includes('id="motion"'), 'so is every section of it');
     assert.ok(styleguide.includes('<meta name="robots" content="noindex"/>'), 'still noindex, like every /test page');
     assert.ok(!(pages.get('/sitemap.xml') || '').includes('/test/styleguide'), 'still sitemap-excluded');
 
@@ -156,7 +140,7 @@ describe('components-gallery', () => {
     assert.ok(!gallery.includes('id="typography"'), '/test/components is no longer the styleguide');
   });
 
-  test('#549: production ships neither the component gallery nor the styleguide (#554)', async () => {
+  test('production ships neither the component gallery nor the styleguide', async () => {
     const pages = await buildWith(miniData, { environment: 'production' });
 
     assert.ok(!pages.get('/test/components'), 'the gallery rides the dev-only showcase lane');

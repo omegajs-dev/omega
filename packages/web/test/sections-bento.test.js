@@ -1,21 +1,13 @@
 /**
- * marketing/bento — the closing CTA and the two superheadline shapes (#439),
- * the neutral subheadline default (#512), linked tiles (#514) and the band's
- * auto-numbering (#519).
+ * marketing/bento — the closing CTA and the two superheadline shapes,
+ * the neutral subheadline default, linked tiles and the band's
+ * auto-numbering.
  *
- * Migrating a legacy "features" band onto the bento found two contract gaps:
- * the band's closing CTA had no home (it warned as unknown), and the eyebrow
- * took a plain string only, so a legacy `{ icon, text }` flattened to nothing.
- * Pins: cta_button renders in the sibling button idiom and honors the same
- * `enabled` gate hero's secondary button uses, the string eyebrow is
- * untouched, and the object shape renders its text — the micro label is words
- * only, so an authored icon is ignored (Ian's 2026-08-22 ruling).
- *
- * The operst port then found three more: the subheadline default was live
- * demo copy that leaked onto 40 brand pages (#512 — it now lives in the
- * gallery variant, where demo copy belongs), a grid of LINKED cards had no
- * band at all (#514 — a tile with href IS the anchor), and a numbered process
- * band lost its numbers (#519 — band-level `numbered` counts the tiles).
+ * cta_button renders in the sibling button idiom and honors the `enabled` gate hero's
+ * secondary button uses. The eyebrow takes a string or `{ icon, text }`, and renders
+ * words only: an authored icon is ignored. Demo copy lives in the gallery variant,
+ * never in a default. A tile with href IS the anchor, and band-level `numbered`
+ * counts the tiles.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -50,7 +42,7 @@ function makeEngine() {
 const ITEMS = 'items:\n  - type: default\n    icon: fa-solid fa-bolt\n    title: "Fast by default"\n    description: "Static output, tuned assets."\n';
 
 describe('sections-bento', () => {
-  test('#439: cta_button renders the closing CTA in the sibling button idiom, warn-free', async () => {
+  test('cta_button renders the closing CTA in the sibling button idiom, warn-free', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "marketing/bento" %}\n${ITEMS}cta_button:\n  text: "See every feature"\n  href: "/features"\n{% endsection %}`,
@@ -63,7 +55,7 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, [], 'the ported CTA no longer warns as unknown');
   });
 
-  test('#439: cta_button honors the enabled gate, and absence renders no button at all', async () => {
+  test('cta_button honors the enabled gate, and absence renders no button at all', async () => {
     const { engine, warnings } = makeEngine();
 
     const disabled = await engine.parseAndRender(
@@ -78,7 +70,7 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#439: superheadline takes BOTH shapes: the string unchanged, the object rendering its text alone', async () => {
+  test('superheadline takes BOTH shapes: the string unchanged, the object rendering its text alone', async () => {
     const { engine, warnings } = makeEngine();
 
     const plain = await engine.parseAndRender(
@@ -91,7 +83,7 @@ describe('sections-bento', () => {
       `{% section "marketing/bento" %}\nsuperheadline:\n  icon: "rocket"\n  text: "Why ACME"\n${ITEMS}{% endsection %}`,
       {},
     );
-    // The superheadline is TEXT, always (Ian's ruling): an authored
+    // The superheadline is TEXT, always: an authored
     // icon is ignored on the way in, never an error. TILE icons are untouched.
     assert.ok(object.includes('<span class="omega-micro">Why ACME</span>'), 'the object form renders its label alone');
     assert.ok(!object.includes('fa-rocket'), 'the authored eyebrow icon is dropped, not rendered');
@@ -100,7 +92,7 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, [], 'the object shape carries no type warning');
   });
 
-  test('#512: an absent subheadline renders NOTHING: no demo line inherited', async () => {
+  test('an absent subheadline renders NOTHING: no demo line inherited', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(`{% section "marketing/bento" %}\n${ITEMS}{% endsection %}`, {});
 
@@ -111,7 +103,7 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#512: an authored subheadline still renders its own line', async () => {
+  test('an authored subheadline still renders its own line', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "marketing/bento" %}\nsubheadline: "Eight services, one team."\n${ITEMS}{% endsection %}`,
@@ -121,7 +113,7 @@ describe('sections-bento', () => {
     assert.ok(html.includes('<p>Eight services, one team.</p>'), 'the brand\'s own line lands in the head');
   });
 
-  test('#512: the demo line lives in the gallery variant now', async () => {
+  test('the demo line lives in the gallery variant', async () => {
     const pages = await buildWith(miniData, {}, 'bento-args-test');
     const frame = pages.get('/test/sections/marketing/bento/frames/default-grid');
     assert.ok(frame, 'the default-grid variant frame built');
@@ -129,7 +121,7 @@ describe('sections-bento', () => {
     assert.ok(frame.includes('A complete foundation that stays out of your way'), 'sample content, where sample content belongs');
   });
 
-  test('#514: a tile with href IS the anchor: one wrapping link, interactive states, no nested anchor', async () => {
+  test('a tile with href IS the anchor: one wrapping link, interactive states, no nested anchor', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/bento" %}\nitems:\n'
@@ -146,17 +138,17 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, [], 'href is a declared item key: no warning');
   });
 
-  test('#514: no href: today\'s markup, no anchor, no interactive class', async () => {
+  test('no href: a plain div, no anchor, no interactive class', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(`{% section "marketing/bento" %}\n${ITEMS}{% endsection %}`, {});
 
-    assert.ok(html.includes('<div class="omega-tile '), 'the plain tile is the div it has always been');
+    assert.ok(html.includes('<div class="omega-tile '), 'the plain tile is a div');
     assert.ok(!html.includes('<a '), 'no anchor anywhere: no cta_button, no linked tile');
     assert.ok(!html.includes('omega-interactive'), 'and no click affordance on a tile that does not click');
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#519: numbered: true counts the tiles 1..N by position', async () => {
+  test('numbered: true counts the tiles 1..N by position', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/bento" %}\nnumbered: true\nitems:\n'
@@ -176,7 +168,7 @@ describe('sections-bento', () => {
     assert.deepStrictEqual(warnings, [], 'numbered is a declared band arg');
   });
 
-  test('#519: an unnumbered band renders no ordinals at all', async () => {
+  test('an unnumbered band renders no ordinals at all', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(`{% section "marketing/bento" %}\n${ITEMS}{% endsection %}`, {});
 

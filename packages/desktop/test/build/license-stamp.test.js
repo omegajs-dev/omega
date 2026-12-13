@@ -10,7 +10,7 @@ const { describe, test, steps } = require('@omega.js/desktop/test');
 const FRAMEWORK_ROOT = path.join(__dirname, '..', '..');
 const { resolveLicenseStamp } = require('../../dist/vendor/devkit/license.js');
 
-describe('license stamp: the verdict OMEGA_BUILD_JSON records (#320)', () => {
+describe('license stamp: the verdict OMEGA_BUILD_JSON records', () => {
   const step = steps();
 
   test('the stamp rides the build blob, never the client config', step(() => {

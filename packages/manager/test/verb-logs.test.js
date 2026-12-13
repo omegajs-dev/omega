@@ -1,20 +1,13 @@
 /**
- * Verb log targets (#231, #623) — EVERY brand-root verb tees its own run to its
- * OWN file, `<brandRoot>/logs/<verb>.log`: `omega manage` → logs/manage.log,
- * `omega dev` → logs/dev.log, and (#623) build, clean, deploy, update, test and
- * pipeline to theirs. One verb never truncates another's record, and the
- * fan-out's own verdict — its header, its loud skips, its summary — is on disk
- * without stitching the per-target logs together.
+ * Verb log targets: EVERY brand-root verb tees its own run to its OWN file,
+ * `<brandRoot>/logs/<verb>.log`. `omega dev` is pinned in dev.test.js, which owns
+ * the spawn/runManage stubs the boot needs.
  *
- * A fanned-out target's own output is NOT here by design: `runCommand` spawns
- * with stdio inherit, so a child writes past this process' writers into its own
- * `targets/<target>/logs/<verb>.log`.
+ * A fanned-out target's own output is NOT here by design: `runCommand` spawns with
+ * stdio inherit, so a child writes its own `targets/<target>/logs/<verb>.log`.
  *
- * This file pins the manage half and the six #623 verbs; the dev half lives in
- * dev.test.js, which owns the spawn/runManage stubs the boot needs.
- *
- * The walk and the per-target runner are stubbed before the commands resolve
- * them — the behavior here is WHERE the tee opens, not what the fan-out does.
+ * The walk and the per-target runner are stubbed before the commands resolve them:
+ * the behavior here is WHERE the tee opens, not what the fan-out does.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, stubModule } = require('@omega.js/devkit/test');
@@ -38,7 +31,7 @@ stubModule(require.resolve('../src/manage.js'), {
 stubModule(require.resolve('../src/lib/run-command.js'), { runCommand: async () => ({ success: true }) });
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const manageCommand = require('../src/commands/manage.js');
@@ -66,7 +59,7 @@ function stageBrand() {
 /**
  * A brand the FAN-OUT verbs can walk: one framework target (a fake
  * @omega.js/web whose bin the climb finds, and whose `./ensure-target` the
- * deploy's in-process scaffold calls, #901) and one custom target with its own
+ * deploy's in-process scaffold calls) and one custom target with its own
  * scripts, so both lanes are represented in every summary.
  */
 function stageFanoutBrand() {
@@ -126,7 +119,7 @@ describe('verb-logs', () => {
     assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'dev.log')), false, 'dev.log belongs to `omega dev` — a walk never truncates it');
   });
 
-  // ─── The #623 fan-outs — one file per verb, the fan-out's own verdict in it ───
+  // ─── The fan-outs: one file per verb, the fan-out's own verdict in it ────────
   test('omega build tees the fan-out to <brandRoot>/logs/build.log', async () => {
     const root = stageFanoutBrand();
 

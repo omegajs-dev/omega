@@ -51,8 +51,9 @@ const path = require('path');
 
 // Stdlib-only at load: this file runs in a checkout that has installed NOTHING
 // yet (a runner's fresh clone, the playground snapshot), so it requires only
-// src/monorepo-root.js, the stdlib home src/local.js re-exports from.
+// the devkit sources that need nothing but the stdlib and each other.
 const { isMonorepoRoot } = require('../src/monorepo-root');
+const { isInside } = require('../src/typed-path');
 
 // npm's own commands that (re)build a dependency tree, and so reach into a
 // file:-linked package and re-run its prepare. Anything else (pack, publish,
@@ -103,17 +104,6 @@ function findMonorepoRoot(dir) {
 }
 
 /**
- * Whether a directory is the given root or lives under it.
- * @param {string} root - Containing directory.
- * @param {string} dir - Directory to test.
- * @returns {boolean}
- */
-function isInside(root, dir) {
-  const relative = path.relative(realPath(root), realPath(dir));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-/**
  * Decide whether a prepare running in a package directory belongs to the
  * monorepo (build) or to a consumer install that reached into it (skip).
  * @param {object} options
@@ -152,16 +142,17 @@ function prepareDecision(options) {
   // (local_prefix) and the directory the command was typed in (INIT_CWD). The
   // root is the truth — `npm install` in a brand's subdirectory still installs
   // the brand — and INIT_CWD is the fallback for an npm too old to set it.
-  const installRoot = env.npm_config_local_prefix || env.INIT_CWD;
-  if (!installRoot) {
+  const named = env.npm_config_local_prefix || env.INIT_CWD;
+  if (!named) {
     return { skip: false, reason: 'no-install-root', monorepoRoot };
   }
 
+  const installRoot = realPath(named);
   if (isInside(monorepoRoot, installRoot)) {
-    return { skip: false, reason: 'monorepo-install', monorepoRoot, installRoot: realPath(installRoot) };
+    return { skip: false, reason: 'monorepo-install', monorepoRoot, installRoot };
   }
 
-  return { skip: true, reason: 'consumer-install', monorepoRoot, installRoot: realPath(installRoot) };
+  return { skip: true, reason: 'consumer-install', monorepoRoot, installRoot };
 }
 
 /**

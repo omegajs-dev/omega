@@ -1,7 +1,7 @@
 /**
- * The repo derivations ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)):
+ * The repo derivations:
  * ONE `repo: { provider, owner }` block, every repo name derived from
- * `<brand.id>-<role>` (#809), and visibility read off the brand root's
+ * `<brand.id>-<role>`, and visibility read off the brand root's
  * package.json rather than any config key.
  */
 const assert = require('node:assert/strict');
@@ -82,12 +82,12 @@ describe('repo', () => {
     assert.strictEqual(releasesRepo({ repo: { owner: 'Acme-Org' } }), null);
   });
 
-  test('repoDrift: an origin that IS the derived source repo is no drift, compared case-insensitively (#934)', () => {
+  test('repoDrift: an origin that IS the derived source repo is no drift, compared case-insensitively', () => {
     assert.strictEqual(repoDrift('Acme-Org/acme-omega', BRAND), null);
     assert.strictEqual(repoDrift('acme-org/ACME-Omega', BRAND), null, 'GitHub\'s own comparison ignores case, and so does this one');
   });
 
-  test('repoDrift: another owner OR another name is the one drift line, naming both slugs (#934)', () => {
+  test('repoDrift: another owner OR another name is the one drift line, naming both slugs', () => {
     // A transfer: the name agrees, the owner does not.
     assert.strictEqual(repoDrift('Other-Org/acme-omega', BRAND), 'origin is Other-Org/acme-omega but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
     // A rename: the owner agrees, the name does not. The owner-only compare this
@@ -95,7 +95,7 @@ describe('repo', () => {
     assert.strictEqual(repoDrift('Acme-Org/acme-site', BRAND), 'origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
   });
 
-  test('repoDrift: a config that derives no source repo has nothing to disagree with (#934)', () => {
+  test('repoDrift: a config that derives no source repo has nothing to disagree with', () => {
     assert.strictEqual(repoDrift('Acme-Org/acme-omega', { brand: { id: 'acme' } }), null, 'no owner');
     assert.strictEqual(repoDrift('Acme-Org/acme-omega', { repo: { owner: 'Acme-Org' } }), null, 'no brand id');
   });
@@ -150,20 +150,20 @@ describe('repo', () => {
     assert.strictEqual(websiteRepo(vercel, 'web'), null);
   });
 
-  // C5/#883: the manage walk sets the Pages domain on the repo and the web
+  // the manage walk sets the Pages domain on the repo and the web
   // deploy writes the CNAME file the push publishes. Two derivations of one
   // domain drift, and a drifted CNAME takes the site off its address.
   test('pagesHost: the target url\'s bare host, per target', () => {
     assert.strictEqual(pagesHost(BRAND, 'web'), 'acme.com', 'the target named for its type IS the brand host');
-    assert.strictEqual(pagesHost(BRAND, 'community'), 'community.acme.com', 'a named target is its own subdomain (#588)');
+    assert.strictEqual(pagesHost(BRAND, 'community'), 'community.acme.com', 'a named target is its own subdomain');
     assert.strictEqual(pagesHost({ ...BRAND, targets: { ...BRAND.targets, web: { type: 'web', url: 'https://www.acme.com/landing' } } }, 'web'), 'www.acme.com', 'a declared url wins, and its path is not part of the host');
     assert.strictEqual(pagesHost({ brand: {}, targets: { web: { type: 'web' } } }, 'web'), '', 'no url, no domain');
   });
 
-  // #366: a project site's url names its PAGES ADDRESS, so reading it as a custom
+  // a project site's url names its PAGES ADDRESS, so reading it as a custom
   // domain would have the deploy claim `<owner>.github.io` in a CNAME and mount
   // the build at `/`, where every asset 404s.
-  test('pagesHost: a *.github.io address is NEVER a custom domain (#366)', () => {
+  test('pagesHost: a *.github.io address is NEVER a custom domain', () => {
     const pages = (url) => pagesHost({ brand: { id: 'acme', url }, targets: { web: { type: 'web' } } }, 'web');
 
     assert.strictEqual(pages('https://omega-js-stack.github.io/omega-brand/'), '');
@@ -194,7 +194,7 @@ describe('repo', () => {
     assert.strictEqual(brandVisibility(root), 'private', 'no manifest at all never reads public');
   });
 
-  // C6: a MISSING manifest is the one expected absence. Anything else (a
+  // A MISSING manifest is the one expected absence. Anything else (a
   // manifest that does not parse, a permission error) is this machine being
   // broken, and 'private' is a plausible-looking answer that hides the break.
   test('brandVisibility: a manifest that does not parse fails LOUDLY, never as private', () => {

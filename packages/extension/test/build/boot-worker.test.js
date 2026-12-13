@@ -6,7 +6,7 @@
  */
 const assert = require('node:assert/strict');
 const {
-  describe, test, steps, extension, evaluateInWorker, SPAWN_DEADLINE,
+  describe, test, steps, extension, evaluateInWorker, SPAWN_TIMEOUT,
 } = require('@omega.js/extension/test');
 const { stopWorker, wakeWorker } = require('../../dist/test/utils/worker-cycle.js');
 
@@ -57,7 +57,7 @@ describe('a worker gone for good', () => {
 
     // The extension is gone once its own popup fails to load.
     const tab = await page();
-    await t.waitFor(() => assert.rejects(tab.goto(popupUrl, { waitUntil: 'domcontentloaded' })), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.rejects(tab.goto(popupUrl, { waitUntil: 'domcontentloaded' })), { timeout: SPAWN_TIMEOUT });
     await assert.rejects(worker(), { message: `service worker for ${id} is not active` });
   });
 });

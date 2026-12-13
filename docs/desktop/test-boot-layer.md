@@ -55,7 +55,7 @@ describe('consumer boot smoke', () => {
 
 1. **Once per run, before the runner starts**, `omega test` builds the app when the run selects a `test/boot/` suite, a run with no path when a chosen scope holds one ([src/test/runners/boot-app.js](../../packages/desktop/src/test/runners/boot-app.js)).
    - It stages `<projectRoot>/.omega/test-app`, fingerprints the project's `dist/`, and builds into the staged `dist/`.
-   - It writes the answer to the run's facts as their `boot` entry (`const { boot, done } = bootFacts(root)`, `done` removing the build's links after the run): the roots, the fingerprint and the Electron binary, or `{ skip }`, or `{ error }`.
+   - It writes the answer to the run's facts as their `boot` entry (`const { boot, done } = await bootFacts(root)`, `done` removing the build's links after the run): the roots, the fingerprint and the Electron binary, or `{ skip }`, or `{ error }`.
    - With no Electron, or no `test/boot/` suite selected, the entry is `{ skip }` and every boot case and `secondLaunch()` case reports skipped with the reason. A failed build is `{ error }` and fails every boot case with it.
 2. **Per `inApp('boot', ...)` call**, the drive ([src/test/runners/boot.js](../../packages/desktop/src/test/runners/boot.js)) writes a spec file (the payload, the helpers, the `view`, the roots) and spawns a real Electron on the staged app: `electron <projectRoot>/.omega/test-app`, an app dir whose `package.json` `main` is the built bundle.
 3. It sets three env vars on the launch:
@@ -90,11 +90,11 @@ describe('consumer boot smoke', () => {
 npx omega test
 
 # The boot folder only
-npx omega test boot
+npx omega test test/boot
 ```
 
 - The booted app's own stdout lines pass through to the run's output as they come.
-- After 60s with no case event (`OMEGA_TEST_BOOT_TIMEOUT_MS` overrides, never below the longest case limit) the app is ended. A case still waiting fails naming the last `logs/runtime.log` line; with every case reported, one gray line says the app went idle, and nothing fails.
+- After 60s with no case event (`OMEGA_TEST_BOOT_TIMEOUT_MS` overrides), plus the longest case limit (30s when no case states one), the app is ended. A case still waiting fails naming the last `logs/runtime.log` line; with every case reported, one gray line says the app went idle, and nothing fails.
 
 ## Isolated build output
 
@@ -115,7 +115,7 @@ npx omega test boot
 ## Prerequisites
 
 - **The verb always rebuilds the bundle first**, through the same gulp pipeline `npm run build` uses, so tests never see stale code.
-- `OMEGA_TEST_SKIP_BUILD=1 npx omega test boot` opts out where a build already ran in a separate step: boot then runs against whatever is in `<project>/.omega/test-app/dist/`.
+- `OMEGA_TEST_SKIP_BUILD=1 npx omega test test/boot` opts out where a build already ran in a separate step: boot then runs against whatever is in `<project>/.omega/test-app/dist/`.
   - With no bundle there the run **fails loudly** rather than falling back to the project's `dist/`: an absent test build means the promised build never ran.
 
 ## The package's own run (the bundled fixture)

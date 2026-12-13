@@ -24,7 +24,7 @@ function tmpConsumer() {
 }
 
 describe('cli', () => {
-  test('the value-LESS flags are declared, so none of them eats the next token (#920)', () => {
+  test('the value-LESS flags are declared, so none of them eats the next token', () => {
     const { BOOLEAN_FLAGS } = require('../dist/cli-run.js');
     const { parseArgv } = require('../dist/vendor/devkit/argv.js');
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
@@ -44,8 +44,8 @@ describe('cli', () => {
     // A value flag needs no declaration at all: the audit gates keep their numbers.
     assert.strictEqual(parse(['audit', '--max-lcp', '1300']).maxLcp, '1300');
 
-    // A gone switch keeps the path after it, so the run refuses the flag rather than eat the path.
-    assert.deepStrictEqual(parse(['test', '--offline', 'test/x.test.js'])._, ['test', 'test/x.test.js']);
+    // A test verb's own switch comes off its verb row, so it keeps the path after it with no word here.
+    assert.deepStrictEqual(parse(['test', '--cached-only', 'test/x.test.js'])._, ['test', 'test/x.test.js']);
   });
 
   test('update: --dry-run reaches devkit runUpdate as dryRun, and a bare run installs', async () => {
@@ -76,18 +76,18 @@ describe('cli', () => {
 
   test('dispatch table: every aliased command has a command file', () => {
     const { commandsDir, aliases, defaultCommand } = Main.config;
-    assert.strictEqual(defaultCommand, 'help', 'OMEGA convention: bare `omega` prints help (#675)');
+    assert.strictEqual(defaultCommand, 'help', 'OMEGA convention: bare `omega` prints help');
 
     for (const name of Object.keys(aliases)) {
       assert.ok(fs.existsSync(path.join(commandsDir, `${name}.js`)), `commands/${name}.js exists`);
     }
 
-    // The full B3 surface is present; the link flip (`omega i`) is the brand root's, never a target's
+    // The full verb surface is present; the link flip (`omega i`) is the brand root's, never a target's
     for (const name of ['dev', 'build', 'deploy', 'update', 'translate', 'audit', 'test', 'clean', 'version']) {
       assert.ok(aliases[name], `${name} is routed`);
     }
 
-    // -t = test on EVERY framework (mirrored-implementation rule, wave-6 D6):
+    // -t = test on EVERY framework (mirrored-implementation rule):
     // translate deliberately carries no single-letter alias.
     assert.ok(aliases.test.includes('-t'), '-t routes to test');
     assert.ok(!aliases.translate.includes('-t'), 'translate has no -t');
@@ -128,8 +128,8 @@ describe('cli', () => {
     assert.ok(!/setup-ruby|bundle install|gem install|RUBY_VERSION|BUNDLER_VERSION/.test(workflow), 'CI workflow has no Ruby steps');
     assert.ok(workflow.includes(`NODE_VERSION: '${NODE_VERSION}'`), 'CI workflow node version templated');
     assert.ok(workflow.includes('${{ secrets.GH_TOKEN }}'), 'GitHub secret syntax survived templating');
-    assert.ok(workflow.includes('@omega.js/web/bin/omega" deploy --direct'), 'CI builds AND publishes through the framework verb (#883), run by its own bin file (#877): one implementation for both lanes');
-    assert.ok(!workflow.includes('--workspace'), 'a standalone target declares no workspaces, so its install names none (#898)');
+    assert.ok(workflow.includes('@omega.js/web/bin/omega" deploy --direct'), 'CI builds AND publishes through the framework verb, run by its own bin file: one implementation for both lanes');
+    assert.ok(!workflow.includes('--workspace'), 'a standalone target declares no workspaces, so its install names none');
     assert.ok(!workflow.includes('omega setup'), 'the retired setup command is gone from CI');
 
     assert.ok(result.written.length >= 6, `first run writes the tree (${result.written.length})`);
@@ -246,7 +246,7 @@ describe('cli', () => {
     assert.strictEqual(FILE_MAP['.github/workflows/build.yml'].overwrite, true, 'CI workflow re-syncs every setup');
   });
 
-  test('scaffold: a brand target gets NO local-level config, a standalone project keeps its seed (#298)', () => {
+  test('scaffold: a brand target gets NO local-level config, a standalone project keeps its seed', () => {
     const root = tmpConsumer();
     const targetDir = path.join(root, 'brand', 'targets', 'web');
     const targetConfig = path.join(targetDir, 'config', 'omega.json5');
@@ -254,8 +254,8 @@ describe('cli', () => {
     fs.writeFileSync(path.join(root, 'brand', 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, targets: { web: { type: 'web' } } }\n");
     fs.mkdirSync(targetDir, { recursive: true });
 
-    // Fresh scaffold AND the reruns setup does: the local config never appears
-    // (the old targets-only seed kept resurrecting a file the target omits).
+    // Fresh scaffold AND every rerun: the local config never appears, so a file
+    // the target omits stays omitted.
     scaffoldDefaults({ outputDir: targetDir, logger: quiet });
     assert.ok(!fs.existsSync(targetConfig), 'the brand root config is the config');
 
@@ -281,7 +281,7 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('scaffold: setup names the seed mode it detected (#95)', () => {
+  test('scaffold: setup names the seed mode it detected', () => {
     const root = tmpConsumer();
 
     // Standalone: the full template lane
@@ -355,7 +355,7 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('scaffold: a brand target scaffolds NO per-target .github/: its CI composes into the brand root (#265)', () => {
+  test('scaffold: a brand target scaffolds NO per-target .github/: its CI composes into the brand root', () => {
     const root = tmpConsumer();
     const brandRoot = path.join(root, 'brand');
     const targetDir = path.join(brandRoot, 'targets', 'web');
@@ -392,7 +392,7 @@ describe('cli', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('bin: a bare `omega` prints help and scaffolds nothing (real process, real bin, #675)', () => {
+  test('bin: a bare `omega` prints help and scaffolds nothing (real process, real bin)', () => {
     const root = tmpConsumer();
     const out = execFileSync(process.execPath, [path.join(WEB, 'bin', 'omega')], { cwd: root, encoding: 'utf8' });
 

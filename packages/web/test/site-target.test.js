@@ -43,13 +43,13 @@ async function configurationOf(siteData, name) {
 }
 
 describe('site-target', () => {
-  test('#887: the site data carries the RESOLVED target name, not a guess', () => {
+  test('the site data carries the RESOLVED target name, not a guess', () => {
     const siteData = loadSiteData(brandWithCommunityTarget());
 
     assert.deepStrictEqual(siteData.target, { name: 'community', type: 'web' }, 'the target folder names the target, so a second website is addressable');
   });
 
-  test('#887: site.target is a build fact, beside the targets map', async () => {
+  test('site.target is a build fact, beside the targets map', async () => {
     assert.ok(SITE_FACT_KEYS.includes('target'), 'the read census has to know the key, or a template read of it is refused');
 
     const config = await configurationOf({ ...miniData, target: { name: 'community', type: 'web' } }, 'site-target-bake');
@@ -57,7 +57,7 @@ describe('site-target', () => {
     assert.strictEqual(config.target, 'community', 'the page hands the client its own target name, which is what the admin editor sends to the CMS routes');
   });
 
-  test('#887: a build with no resolved target bakes null, never a guessed name', async () => {
+  test('a build with no resolved target bakes null, never a guessed name', async () => {
     const config = await configurationOf({ ...miniData }, 'site-target-absent');
 
     assert.strictEqual(config.target, null, 'an unknown target is stated as unknown; the backend default rule then applies');

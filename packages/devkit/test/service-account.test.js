@@ -1,11 +1,9 @@
 /**
- * The brand secrets folder's ONE spelling
- * ([#897](https://github.com/Omega-JS-Stack/omega/issues/897)).
+ * The brand secrets folder's ONE spelling.
  *
- * `.omega/secrets/` is a FOLDER the cloud manage service mints into, and its
- * two files are read from six modules across the manager and the backend. Each
- * one used to type the path itself, so a rename of the folder would have moved
- * the writer and left every reader looking at the old place.
+ * `.omega/secrets/` is a FOLDER the cloud manage service mints into, and
+ * modules across the manager and the backend read its two files. A path typed by
+ * hand would let a rename move the writer and leave a reader behind.
  *
  * Two tests hold that shut: the constants themselves, and a drift guard that
  * reads every package's authored source and fails on a hand-typed folder path

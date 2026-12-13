@@ -1,7 +1,7 @@
 /**
  * Firestore and messaging are reached through their loaders alone
- * (`omega.loadFirebaseFirestore()`, `omega.loadFirebaseMessaging()`), so the two
- * sync getters are gone and nothing may read them. Static by design: the
+ * (`omega.loadFirebaseFirestore()`, `omega.loadFirebaseMessaging()`): there is no
+ * sync getter, and nothing may read one. Static by design: the
  * guard greps every surface that boots the client, so a reader added anywhere
  * fails here without needing a scenario that reaches it.
  */
@@ -52,7 +52,7 @@ describe('firebase-readers-guard', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  test('the removed Firebase getters > should leave no reader of firebaseFirestore or firebaseMessaging in client, web, desktop or extension source (case 7)', async () => {
+  test('no sync Firebase getter > should find no reader of firebaseFirestore or firebaseMessaging in client, web, desktop or extension source', async () => {
     await beforeEachHook();
     const offenders = [];
 
@@ -71,7 +71,7 @@ describe('firebase-readers-guard', () => {
     assert.deepStrictEqual(offenders, [], 'read through omega.loadFirebaseFirestore() / omega.loadFirebaseMessaging() instead');
   });
 
-  test('the removed Firebase getters > should carry neither getter on the instance, only the two loaders', async () => {
+  test('no sync Firebase getter > should carry neither on the instance, only the two loaders', async () => {
     await beforeEachHook();
     const { Omega } = await import('../src/index.js');
     const omega = new Omega();

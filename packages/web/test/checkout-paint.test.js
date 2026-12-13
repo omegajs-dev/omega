@@ -1,6 +1,6 @@
 /**
  * The checkout page's paint order (`core/js/pages/payment/checkout/index.js`)
- * under the page paint contract (docs/web/page-contract.md, #637).
+ * under the page paint contract (docs/web/page-contract.md).
  *
  * The bug this pins: the page awaited auth AND `Promise.allSettled([trial
  * eligibility, reCAPTCHA])` before it painted anything, so every price, plan
@@ -18,7 +18,7 @@ const { bootCheckout } = require('./lib/checkout-boot.js');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 
 describe('checkout-paint', () => {
-  test('#637: prices, plans and pay buttons paint before eligibility answers', async () => {
+  test('prices, plans and pay buttons paint before eligibility answers', async () => {
     const { updates, answerEligibility } = await bootCheckout();
 
     assert.strictEqual(updates.length, 1, 'exactly one paint lands while the server is still thinking');
@@ -34,7 +34,7 @@ describe('checkout-paint', () => {
     await answerEligibility(false);
   });
 
-  test('#637: the money line and the trial spot are NOT in that first paint', async () => {
+  test('the money line and the trial spot are NOT in that first paint', async () => {
     const { updates, answerEligibility } = await bootCheckout();
 
     const [paint] = updates;
@@ -45,7 +45,7 @@ describe('checkout-paint', () => {
     await answerEligibility(false);
   });
 
-  test('#637: a frequency change before the answer redraws the prices, never the money line', async () => {
+  test('a frequency change before the answer redraws the prices, never the money line', async () => {
     // A user action before the eligibility answer redraws the build-config half
     // alone: publishing every root would write "$10.00 due today" into the total,
     // then "$0.00" plus a trial note when the answer lands.
@@ -65,7 +65,7 @@ describe('checkout-paint', () => {
     assert.strictEqual(orderPaints[0].order.total, '$0.00', 'and it is the trial price, never a value it flipped from');
   });
 
-  test('#637: the trial answer resolves the money line ONCE, with no flip before it', async () => {
+  test('the trial answer resolves the money line ONCE, with no flip before it', async () => {
     const { updates, answerEligibility } = await bootCheckout();
 
     await answerEligibility(true);
@@ -76,8 +76,8 @@ describe('checkout-paint', () => {
     assert.strictEqual(orderPaints[0].order.total, '$0.00', 'and nothing is due today');
   });
 
-  test('#637: a server that never answers is UNKNOWN, not "not eligible"', async () => {
-    // The deadline answers when the backend does not (rule 4): the page quotes no
+  test('a server that never answers is UNKNOWN, not "not eligible"', async () => {
+    // The deadline answers when the backend does not: the page quotes no
     // trial (never a price the server has not confirmed), and the pay buttons arm
     // anyway. What the intent route is then ASKED for is the payload's own rule
     // (checkout-trial-payload.test.js): an unknown answer still asks for the trial.
@@ -98,7 +98,7 @@ describe('checkout-paint', () => {
     assert.strictEqual(updates.filter((update) => update.order).length, 1, 'and a late answer never repaints the money line the visitor already read');
   });
 
-  test('#637: the pay buttons stay gated until eligibility and reCAPTCHA are both in', async () => {
+  test('the pay buttons stay gated until eligibility and reCAPTCHA are both in', async () => {
     const { form, answerEligibility } = await bootCheckout();
 
     assert.deepStrictEqual([...form.gates].sort(), ['eligibility', 'recaptcha'], 'both answers gate the form');
@@ -110,7 +110,7 @@ describe('checkout-paint', () => {
     assert.deepStrictEqual([...form.resolved].sort(), ['eligibility', 'recaptcha'], 'the trial answer releases the last gate');
   });
 
-  test('#637: the warmup ping goes out as a wakeup, before auth settles', async () => {
+  test('the warmup ping goes out as a wakeup, before auth settles', async () => {
     const { requests, answerEligibility } = await bootCheckout();
 
     const wakeup = requests.find((request) => request.options.wakeup);
@@ -120,7 +120,7 @@ describe('checkout-paint', () => {
     await answerEligibility(false);
   });
 
-  test('#666: a subscription that sells no trial asks nothing and prices itself at once', async () => {
+  test('a subscription that sells no trial asks nothing and prices itself at once', async () => {
     // A plan with no `trial.days` never asks the eligibility route: that would be
     // an authed round trip, plus the skeleton wait, for a question already
     // decided. A trial-less plan is a one-time buy's twin here, so

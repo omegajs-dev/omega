@@ -19,9 +19,9 @@ const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test')
 const { configureOmega } = require('../../dist/index.js');
 const { registerTemplateWatchTargets, watchRescanTargets } = require('../../dist/commands/dev.js');
 
-// The rebuild deadline scales with the lane's load knob (#211) and with this
-// machine's measured contention (#615).
-const { POLL_MS, buildRecorder, caseTimeoutMs, rebuildDeadlineMs, waitForRebuild, waitForWatched } = require('../lib/deadlines.js');
+// The rebuild timeout scales with the lane's load knob and with this
+// machine's measured contention.
+const { POLL_MS, buildRecorder, caseTimeoutMs, rebuildTimeoutMs, waitForRebuild, waitForWatched } = require('../lib/timeouts.js');
 const DRAIN_QUIET_POLLS = 20;
 
 const ACTIVE_THEME = 'toy-theme';
@@ -95,7 +95,7 @@ function target() {
 async function startWatch(t, fixture) {
   const Eleventy = require('@11ty/eleventy').default;
   const configRuns = { count: 0 };
-  // What the watcher actually did, for a timeout's failure message (#615).
+  // What the watcher actually did, for a timeout's failure message.
   const builds = buildRecorder();
   const watchers = [];
   const elev = new Eleventy(fixture.src, fixture.out, {
@@ -166,7 +166,7 @@ describe('live-decisions', () => {
 
     fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
 
-    const deadline = Date.now() + rebuildDeadlineMs();
+    const deadline = Date.now() + rebuildTimeoutMs();
     while (runs.pages === baseline.pages && Date.now() < deadline) {
       await delay(POLL_MS);
     }
@@ -196,7 +196,7 @@ describe('live-decisions', () => {
     const seen = events;
 
     fs.writeFileSync(path.join(root, 'pages', 'about.md'), '---\npermalink: /about\n---\nabout');
-    const deadline = Date.now() + rebuildDeadlineMs();
+    const deadline = Date.now() + rebuildTimeoutMs();
     while (events === seen && Date.now() < deadline) {
       await delay(1);
     }

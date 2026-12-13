@@ -1,4 +1,4 @@
-// Tests for the ai service (#639) — the ONE key per AI provider, asked once.
+// Tests for the ai service — the ONE key per AI provider, asked once.
 // The service provisions nothing: its whole job is the setup contract's gate
 // for OPENAI_API_KEY / ANTHROPIC_API_KEY, so a brand that wants AI pastes
 // them mid-walk and a brand that does not answers Disable once. Both keys are
@@ -56,7 +56,7 @@ describe('ai', () => {
     }
 
     // What each key IS and where it is minted comes from the env SCHEMA, its one
-    // home (#867); the spec is where the schema's half meets the registry's
+    // home; the spec is where the schema's half meets the registry's
     for (const input of serviceInputSpec('ai').inputs) {
       assert.match(input.url, /^https:\/\//, `${input.name} names the page that mints it`);
       assert.ok(input.hint, `${input.name} says what to make there`);

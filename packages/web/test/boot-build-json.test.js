@@ -1,11 +1,10 @@
 /**
  * The boot runtime initializes the web runtime instance from the page's ONE
- * build snapshot ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)).
+ * build snapshot.
  *
- * `runtime/boot.js` used to read `window.Configuration`, the legacy UJM name
- * web alone carried. It reads `window.OMEGA_BUILD_JSON.config` now, the same
- * name and the same `.config` a desktop renderer and every extension context
- * read, and the page bakes it in `core/_includes/core/foot.html` (pinned by
+ * `runtime/boot.js` reads `window.OMEGA_BUILD_JSON.config`, never a name of web's
+ * own: the same name and the same `.config` a desktop renderer and every extension
+ * context read. The page bakes it in `core/_includes/core/foot.html` (pinned by
  * config-rekey.test.js).
  *
  * Same convention as the wakeup-ping suite: the REAL module through esbuild
@@ -59,7 +58,7 @@ async function boot(buildJson) {
 }
 
 describe('boot-build-json', () => {
-  test('#894: bootMain hands the web runtime the page\'s OMEGA_BUILD_JSON.config', async () => {
+  test('bootMain hands the web runtime the page\'s OMEGA_BUILD_JSON.config', async () => {
     const config = {
       runtime: 'web',
       environment: 'production',
@@ -74,7 +73,7 @@ describe('boot-build-json', () => {
     assert.deepStrictEqual(initialized[0], config);
   });
 
-  test('#894: a page with no bake initializes with undefined, never a crash', async () => {
+  test('a page with no bake initializes with undefined, never a crash', async () => {
     // A minimal fixture page (no foot include) still boots: the client fills its
     // own defaults, and a TypeError here would take every page module with it.
     const { initialized } = await boot(undefined);

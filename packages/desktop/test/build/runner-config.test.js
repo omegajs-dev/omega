@@ -212,7 +212,7 @@ describe('runner command: the box config walk and private HOME', () => {
         password: async ({ message }) => { asked.push([message.split(' ')[0], undefined, message]); return ''; },
         checkbox: async (opts) => { asked.push(['OMEGA_RUNNER_ORGS', null, opts.message]); return ['acme']; },
       };
-      // The shell of Ian's window: an exported org list and a brand's token.
+      // A developer's shell: an exported org list and a brand's token.
       const env = { OMEGA_RUNNER_ORGS: 'org1,org2,org3', GH_TOKEN: 'ghp_from_the_brand' };
       const result = await runnerEnv.reconfigureRunnerEnv({
         home, env, interactive: true, prompt,

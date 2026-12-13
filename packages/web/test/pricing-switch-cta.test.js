@@ -1,7 +1,6 @@
 /**
  * The PRICING page's plan buttons for a signed-in subscriber
- * (`core/js/pages/pricing/index.js`) — where a click actually goes
- * ([#236](https://github.com/Omega-JS-Stack/omega/issues/236) QA round 3).
+ * (`core/js/pages/pricing/index.js`) — where a click actually goes.
  *
  * The page already relabelled those buttons "Switch to This Plan" and left
  * them wired to CHECKOUT: a second purchase flow for a move that is a
@@ -128,7 +127,7 @@ async function loadPricingPage(account) {
     },
     sentry: { captureException: () => {} },
     // A visitor who consented: what this suite is about is WHICH clicks count,
-    // not whether the visitor allowed counting (#383's gate is its own suite).
+    // not whether the visitor allowed counting (the consent gate is its own suite).
     storage: {
       get: (key, fallback) => (key === 'trackingConsent'
         ? { analytics: true, marketing: true, region: 'opt-out', version: 1 }
@@ -141,7 +140,7 @@ async function loadPricingPage(account) {
   // not a purchase and must reach none of them with a cart event.
   const tracked = [];
   // The GA4 payloads beside the names, because an event can fire to all three
-  // and still describe the wrong thing (#668).
+  // and still describe the wrong thing.
   const payloads = [];
   globalThis.gtag = (kind, event, params) => { tracked.push(`gtag:${event}`); payloads.push({ event, params }); };
   globalThis.fbq = (kind, event) => tracked.push(`fbq:${event}`);
@@ -209,7 +208,7 @@ describe('pricing-switch-cta', () => {
     assert.deepStrictEqual(page.tracked, ['gtag:add_to_cart', 'fbq:AddToCart', 'ttq:AddToCart'], 'a genuine checkout still fires add-to-cart everywhere it did');
   });
 
-  test('#668: a one-time product is added to the cart as `once`, not as a cadence', async () => {
+  test('a one-time product is added to the cart as `once`, not as a cadence', async () => {
     // An `item_variant` taken from the billing toggle for EVERY product would
     // call a one-time buy monthly in the funnel's first event while
     // begin_checkout, add_payment_info and purchase all say `once`: the same
@@ -261,7 +260,7 @@ describe('pricing-switch-cta', () => {
     assert.strictEqual(visitor.navigate('pro'), 'https://brand.test/payment/checkout?product=pro&frequency=monthly', 'and the checkout path is exactly what it was');
   });
 
-  test('#637: the pricing page warms the backend on load', async () => {
+  test('the pricing page warms the backend on load', async () => {
     // Every plan button on this page leads to checkout, whose first call is a
     // backend POST, so the wakeup goes out now rather than at the click.
     const { requests } = await loadPricingPage(VISITOR);

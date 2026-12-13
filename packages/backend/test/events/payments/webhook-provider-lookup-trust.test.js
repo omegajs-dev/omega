@@ -4,7 +4,7 @@
  * A webhook body is whatever the caller posted. When the provider lookup failed,
  * `fetchResource()` handed that body back as the resource and the pipeline wrote
  * real subscription state and real conversions from it — unverified data driving
- * the books ([#506](https://github.com/Omega-JS-Stack/omega/issues/506)).
+ * the books.
  *
  * The provider's own answer is now the only trusted source, and a lookup that
  * cannot be answered splits two ways:

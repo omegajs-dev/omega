@@ -1,15 +1,11 @@
 /**
- * Test: Stripe getRefundDetails()
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+ * Test: Stripe getRefundDetails().
  *
- * The refund's amount, currency and reason used to be read out of the webhook
- * envelope — whatever the caller posted — and written onto the order record and
- * into the customer's refund email. They come off Stripe's own record of the
- * charge now: the one-time refund path already fetched it, and the subscription
- * path (whose fetched resource is the SUBSCRIPTION the refunded charge belongs
- * to) reads it back by the charge id the payload names. The id is an identifier,
- * the same trust level as the resourceId every lookup starts from; the numbers
- * are Stripe's.
+ * The refund's amount, currency and reason come off Stripe's own record of the
+ * charge, never out of the webhook envelope: the one-time refund path already
+ * fetched it, and the subscription path (whose fetched resource is the SUBSCRIPTION)
+ * reads it back by the charge id the payload names. The id is an identifier, the
+ * trust level every lookup starts from; the numbers are Stripe's.
  *
  * The SDK is the one thing stubbed here: retrieving a charge needs a live Stripe
  * account. Everything under test runs for real.

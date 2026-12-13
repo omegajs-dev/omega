@@ -1,10 +1,10 @@
 /**
- * cp140 — production HTML minification (the UJM minifyHtml successor).
+ * Production HTML minification.
  * Unit: the extraction dance (JSON-LD minified as JSON, inline scripts
  * esbuild-minified, IE conditionals survive keep_comments:false, broken
  * blocks ship verbatim). Integration: the transform mounts for
- * environment 'production' ONLY, and only touches .html outputs — the
- * cp139 meta-files ship exactly as rendered.
+ * environment 'production' ONLY, and only touches .html outputs: the
+ * meta-files (sitemap, feeds, robots.txt) ship exactly as rendered.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -35,7 +35,7 @@ const PAGE = `<!DOCTYPE html>
   </body>
 </html>`;
 
-// #762: the inline-script regex matched the prose `<script src>` inside an
+// the inline-script regex matched the prose `<script src>` inside an
 // ordinary head comment and ran to the NEXT `</script>`, so the comment's own
 // `-->` landed inside the extracted span and the minifier ate everything up to
 // the following comment's close, placeholder included. Every tag between the
@@ -84,7 +84,7 @@ describe('minify-html', () => {
     assert.ok(out.includes('const = broken('), 'unparseable script verbatim');
   });
 
-  test('#762: a head comment that mentions <script keeps every tag that follows it', () => {
+  test('a head comment that mentions <script keeps every tag that follows it', () => {
     const out = minifyHtml(COMMENTED_HEAD);
 
     assert.ok(out.includes('<meta charset=utf-8>'), 'the charset meta ships');

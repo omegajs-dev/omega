@@ -173,7 +173,7 @@ describe('sentry-idle', () => {
       standInIdle();
     };
 
-    test('Sentry: started when the page is idle, early errors replayed once > should install no buffer and import no SDK on a production page with no DSN (case 10)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should install no buffer and import no SDK on a production page with no DSN', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -242,7 +242,7 @@ describe('sentry-idle', () => {
       });
     }
 
-    test('Sentry: started when the page is idle, early errors replayed once > should resolve initialize() without the SDK, and start Sentry once the page is idle (case 8)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should resolve initialize() without the SDK, and start Sentry once the page is idle', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -258,7 +258,7 @@ describe('sentry-idle', () => {
       assert.strictEqual(globalThis.__omegaSentry.inits[0].dsn, 'https://key@o1.ingest.sentry.io/1');
     });
 
-    test('Sentry: started when the page is idle, early errors replayed once > should capture an error and a rejection from before the SDK loaded exactly once each (case 9)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should capture an error and a rejection from before the SDK loaded exactly once each', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -282,7 +282,7 @@ describe('sentry-idle', () => {
       assert.deepStrictEqual(hintOf(rejected)?.mechanism, { handled: false, type: 'auto.browser.global_handlers.onunhandledrejection' });
     });
 
-    test('Sentry: started when the page is idle, early errors replayed once > should replay the page\'s inline buffer once and add no second one (case 9)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should replay the page\'s inline buffer once and add no second one', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -307,7 +307,7 @@ describe('sentry-idle', () => {
       assert.strictEqual(capturesOf(rejected), 1, 'the early rejection is captured once');
     });
 
-    test('Sentry: started when the page is idle, early errors replayed once > should stop buffering once the SDK has loaded, so a later error never rides the buffer (case 9)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should stop buffering once the SDK has loaded, so a later error never rides the buffer', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();

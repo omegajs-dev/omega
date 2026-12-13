@@ -1,14 +1,11 @@
 /**
- * The dev loop's config-reset watch targets are DERIVED, never listed (#200
- * Lane A): `configureOmega` reads through the captured-read helper, and
+ * The dev loop's config-reset watch targets are DERIVED, never listed:
+ * `configureOmega` reads through the captured-read helper, and
  * `registerTemplateWatchTargets` registers the union those reads recorded.
  *
- * This suite is the parity pin — the union must cover every target the hand
- * list used to register (the defaults tree, each layer's _layouts/_includes,
- * each layer's _sections/_components, the theme fonts dirs), so the derivation
- * can only ever ADD coverage. watch/dev-watch.serial.test.js proves the resets
- * end to end through a real watcher; this one is the static contract, over a
- * stub Eleventy config.
+ * This suite is the static contract over a stub Eleventy config: the union
+ * covers at least every directory in the hand list below.
+ * watch/dev-watch.serial.test.js proves the resets through a real watcher.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,12 +25,9 @@ const SITE_DATA = {
   theme: { id: ACTIVE_THEME },
 };
 
-/**
- * The hand list this derivation REPLACED (dev.js before #200), verbatim in its
- * rules: the defaults tree whole, consumer + layer _layouts/_includes,
- * consumer + theme _sections/_components, the theme fonts dirs. Pinned here so
- * a lost target is a failing assertion, not a quiet regression.
- */
+// The least a dev loop must watch, by hand so a lost target fails loudly: the
+// defaults tree whole, consumer + layer _layouts/_includes, consumer + theme
+// _sections/_components, the theme fonts dirs.
 function legacyWatchTargets(options) {
   const themeLayers = resolveThemeLayers({
     activeTheme: options.activeTheme,
@@ -72,7 +66,7 @@ function legacyWatchTargets(options) {
  * A consumer app carrying every layer of the chain, packaged tree included —
  * reached the way a linked brand reaches it (a node_modules symlink over a
  * tree OUTSIDE cwd), because the path FORM of an out-of-cwd target is part of
- * the contract (#134).
+ * the contract.
  */
 function app(t) {
   const packaged = mkTmp('omega-watch-pkg-');
@@ -136,7 +130,7 @@ function stubConfig() {
     addTransform: noop,
     addTemplate: noop,
     addCollection: noop,
-    // Eleventy hands a function plugin the config itself (#488's slugifier).
+    // Eleventy hands a function plugin the config itself.
     addPlugin: (plugin, ...args) => plugin(config, ...args),
     on: noop,
     ignores: new Set(),
@@ -200,7 +194,7 @@ describe('dev-watch-targets', () => {
     const fixture = app(t);
     const registered = new Set(registeredForms(fixture).map((entry) => entry.target));
 
-    // The Lane B pin: pages/ and the collection dirs are where a brand's
+    // pages/ and the collection dirs are where a brand's
     // content lives. A reset target on either would rebuild the whole Eleventy
     // config on every page edit: the incremental contract (dev-watch.serial.test.js)
     // dies the moment one appears here.
@@ -248,7 +242,7 @@ describe('dev-watch-targets', () => {
     const outOfCwd = path.join(fs.realpathSync(fixture.coreDir), '_layouts');
     assert.ok(registered.has(outOfCwd), 'a packaged layer registers its resolved absolute path');
     for (const form of registered) {
-      assert.ok(!form.startsWith('..'), `${form} escapes cwd: an escaping relative target re-roots Eleventy's watcher and kills every reset (#134)`);
+      assert.ok(!form.startsWith('..'), `${form} escapes cwd: an escaping relative target re-roots Eleventy's watcher and kills every reset`);
     }
   });
 });

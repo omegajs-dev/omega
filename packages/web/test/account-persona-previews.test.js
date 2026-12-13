@@ -1,21 +1,14 @@
 /**
  * The account page's REFERRALS and SESSIONS panels, rendered from the data a
- * seeded persona actually carries
- * ([#343](https://github.com/Omega-JS-Stack/omega/issues/343)).
+ * seeded persona actually carries.
  *
- * Both lists used to be filled by client-side fixtures behind `?_dev_prefill`,
- * and that is precisely how they stayed wrong: the fixtures invented shapes the
- * backend never writes (a referral timestamp as EPOCH MILLIS, when a signup
- * appends an ISO string — routes/user/signup/post.js processAffiliate), so the
- * panel looked right in dev and printed `NaN years ago` for every real
- * referral. The fixtures are gone; the personas carry the data
- * (packages/backend src/test/test-accounts.js), and these are the shapes they
- * carry — asserted here, so the panels are pinned against the writer rather
- * than against a fixture that agreed with them.
+ * The shapes are the ones the personas carry (packages/backend
+ * src/test/test-accounts.js), never invented here: a fixture that only agrees with
+ * the panel hides a real fault. A referral's timestamp is the ISO string a signup
+ * appends, and reading it as epoch millis prints `NaN years ago`.
  *
- * The harness is billing-winback-offer.test.js's: the REAL modules through
- * esbuild with @omega.js/client stubbed, over a hand-rolled document that is
- * only what the panels touch (node has no DOM and web pulls in no jsdom).
+ * The REAL modules run through esbuild with @omega.js/client stubbed, over a
+ * hand-rolled document that is only what the panels touch.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -176,7 +169,7 @@ async function settle() {
 }
 
 describe('account-persona-previews', () => {
-  test('#343: the referrals panel renders the referrals a persona carries', async () => {
+  test('the referrals panel renders the referrals a persona carries', async () => {
     // The REFERRER persona's list, the only account seeded with referrals: every
     // persona demonstrates its own scenario, so the affiliate story is told by
     // the account built for it, and this is the list it carries.
@@ -208,7 +201,7 @@ describe('account-persona-previews', () => {
     assert.match(list, /1 month ago/, 'and so is the oldest');
   });
 
-  test('#343: the referrals panel counts this month from the same timestamps', async () => {
+  test('the referrals panel counts this month from the same timestamps', async () => {
     // "This month" is a calendar month, so the recent referral is dated to keep
     // this assertion about the timestamp READ rather than about today's date.
     const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
@@ -227,7 +220,7 @@ describe('account-persona-previews', () => {
     assert.strictEqual(elements.get('recent-referrals').textContent, '1', 'only the recent one counts towards this month');
   });
 
-  test('#343: an account that referred nobody still renders its empty state', async () => {
+  test('an account that referred nobody still renders its empty state', async () => {
     const elements = await renderPanels(async (bundle) => {
       bundle.referrals.loadData(persona({ affiliate: { code: 'FRESH', referrals: [] } }));
     });
@@ -236,7 +229,7 @@ describe('account-persona-previews', () => {
     assert.match(elements.get('referrals-list').innerHTML, /No referrals yet/, 'and the panel says so');
   });
 
-  test('#401: an account that arrived through a referral is told who referred it', async () => {
+  test('an account that arrived through a referral is told who referred it', async () => {
     // The REFERRED persona: its own affiliate code is unused (nobody signed up
     // through it), and the one state it carries is the inbound linkage.
     const elements = await renderPanels(async (bundle) => {
@@ -251,7 +244,7 @@ describe('account-persona-previews', () => {
     assert.ok(!elements.get('referred-by').classList.contains('d-none'), 'and the line is shown');
   });
 
-  test('#401: the inbound line goes away again when the next account carries none', async () => {
+  test('the inbound line goes away again when the next account carries none', async () => {
     // `omega.auth.listen` fires per auth state, so ONE page can render a second
     // account: Referred, then anyone else. Hiding is therefore an ACTIVE branch,
     // not the markup's default: without it the second account keeps reading
@@ -280,7 +273,7 @@ describe('account-persona-previews', () => {
     assert.ok(elements.get('referred-by').classList.contains('d-none'), 'and it is hidden again for one nobody referred');
   });
 
-  test('#401: the inbound line ships hidden in the markup', async () => {
+  test('the inbound line ships hidden in the markup', async () => {
     // The premise the panel is built on: it UNHIDES. A layout that dropped the
     // class would show an empty "Referred by" to every account, and no assertion
     // over the panel alone could see it.
@@ -291,7 +284,7 @@ describe('account-persona-previews', () => {
     assert.match(tag[0], /class="[^"]*\bd-none\b/, 'and it ships hidden');
   });
 
-  test('#343: the sessions panel renders the devices a persona is signed in on', async () => {
+  test('the sessions panel renders the devices a persona is signed in on', async () => {
     const sessions = {
       '_test-session-premium-active-1': session('_test-premium-active', 'ios', '198.51.100.229', 1 * HOUR),
       '_test-session-premium-active-2': session('_test-premium-active', 'linux', '198.51.100.230', 20 * HOUR),
@@ -320,7 +313,7 @@ describe('account-persona-previews', () => {
     assert.ok(!/NaN|Unknown Device/.test(list), 'every device reads as a real device at a real time');
   });
 
-  test('#343: a persona signed in nowhere else still shows its current session', async () => {
+  test('a persona signed in nowhere else still shows its current session', async () => {
     const elements = await renderPanels(async (bundle) => {
       bundle.security.loadData(persona({
         activity: {

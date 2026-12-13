@@ -18,11 +18,11 @@ const TABLES = {
   '@omega.js/extension': require(path.join(PACKAGES, 'extension', 'src', 'cli-run.js')).BOOLEAN_FLAGS,
 };
 
-// The retired spellings of the two switches
+// Words that are no spelling of the two switches
 const RETIRED = ['apply', 'write', 'check'];
 
 describe('flags', () => {
-  test('flags: no CLI declares a retired switch spelling', () => {
+  test('flags: no CLI declares another spelling of --dry-run or --execute', () => {
     for (const [cli, flags] of Object.entries(TABLES)) {
       assert.ok(Array.isArray(flags) && flags.length > 0, `${cli} exports its BOOLEAN_FLAGS`);
       for (const flag of RETIRED) {

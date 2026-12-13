@@ -1,6 +1,5 @@
 /**
- * The ONE ESM-only dependency every OMEGA target proves its bundle lane against
- * ([#906](https://github.com/Omega-JS-Stack/omega/issues/906)).
+ * The ONE ESM-only dependency every OMEGA target proves its bundle lane against.
  *
  * `fixtures/esm-only-package/` is a real package (`"type": "module"`, no
  * CommonJS build) with one entry per environment, chosen by export condition:

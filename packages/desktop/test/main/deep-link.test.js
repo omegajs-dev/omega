@@ -237,7 +237,7 @@ describe('deep-link (main)', () => {
 
     // MODERN shape only: ?authToken= (what the website's token page sends).
     // Older formats (?token=, ?payload=) are ignored.
-    test('built-in auth/token reads ONLY ?authToken= (legacy ?token=/?payload= ignored)', step(() => {
+    test('built-in auth/token reads ONLY ?authToken= (?token= and ?payload= ignored)', step(() => {
       let called = false;
       const origHandler = omega.auth.handleToken;
       omega.auth.handleToken = () => { called = true; };

@@ -63,7 +63,7 @@ Sealed Resources version=2 rules=13 files=40`;
 // An app with no signature at all: codesign exits NON-ZERO and says so.
 const UNSIGNED_ERROR = 'OMEGA Playground.app: code object is not signed at all';
 
-describe('notarize: only a Developer ID signed app is submitted (#872), and the staple is PROVED (#891)', () => {
+describe('notarize: only a Developer ID signed app is submitted, and the staple is PROVED', () => {
   const step = steps();
 
   test('an ad-hoc signature is not a Developer ID signature', step(() => {

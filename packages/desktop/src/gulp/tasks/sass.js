@@ -17,6 +17,7 @@ const jetpack = require('fs-jetpack');
 const sass = require('sass');
 const { formatBytes } = require('@omega.js/devkit/bundle');
 const { composeBrandTokens, renderBrandScss } = require('@omega.js/devkit/brand-tokens');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 
 const projectRoot = build.getRootPath('project');
 const packageRoot = build.getRootPath('main');
@@ -63,7 +64,7 @@ module.exports = function sassTask(done) {
       const result = sass.compile(mainEntry, compileOpts);
       jetpack.write(mainOut, result.css);
       if (result.sourceMap) jetpack.write(`${mainOut}.map`, JSON.stringify(result.sourceMap));
-      logger.log(`built dist/assets/css/main.bundle.css (${formatBytes(result.css.length)})`);
+      logger.log(`built ${shownFile(mainOut)} (${formatBytes(result.css.length)})`);
     } else {
       logger.warn(`No main scss entry at ${mainEntry} — skipping main bundle.`);
     }
@@ -81,7 +82,7 @@ module.exports = function sassTask(done) {
         const result = sass.compile(src, compileOpts);
         jetpack.write(out, result.css);
         if (result.sourceMap) jetpack.write(`${out}.map`, JSON.stringify(result.sourceMap));
-        logger.log(`built dist/assets/css/components/${name}.bundle.css (${formatBytes(result.css.length)})`);
+        logger.log(`built ${shownFile(out)} (${formatBytes(result.css.length)})`);
       }
     }
 

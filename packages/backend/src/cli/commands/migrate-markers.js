@@ -1,6 +1,7 @@
 const chalk = require('chalk').default;
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const BaseCommand = require('./base-command');
 const { omegaAllRulesRegex } = require('./setup-tests/helpers');
 const {
@@ -81,7 +82,7 @@ class MigrateMarkersCommand extends BaseCommand {
    * outside is the consumer's and stays byte-untouched: the two-zone merge that
    * re-writes the framework lines is `ensureTarget()`'s, on the next verb.
    * @param {string} projectDir - The target root.
-   * @returns {string|null} The file name when it was rewritten.
+   * @returns {string|null} The file as printed when it was rewritten.
    */
   migrateGitignore(projectDir) {
     const filePath = path.join(projectDir, '.gitignore');
@@ -92,9 +93,10 @@ class MigrateMarkersCommand extends BaseCommand {
     }
 
     jetpack.write(filePath, contents.replace(bemGitignoreBlockRegex(), ''));
-    this.ui.status('change', `Removed the legacy ${chalk.bold('# BEM>>>')} block from ${chalk.bold('.gitignore')} — its lines were framework-owned, and the Default zone carries them now. Everything you wrote is untouched.`);
+    const shown = shownPath('.gitignore');
+    this.ui.status('change', `Removed the legacy ${chalk.bold('# BEM>>>')} block from ${chalk.bold(shown)}: its lines were framework-owned, and the Default zone carries them now. Everything you wrote is untouched.`);
 
-    return '.gitignore';
+    return shown;
   }
 
   /**
@@ -102,7 +104,7 @@ class MigrateMarkersCommand extends BaseCommand {
    * managed block (or the bare placeholder) goes, the brand's own rules land in
    * the current seed.
    * @param {string} projectDir - The target root.
-   * @returns {string|null} The file name when it was rewritten.
+   * @returns {string|null} The file as printed when it was rewritten.
    */
   migrateFirestoreRules(projectDir) {
     const filePath = path.join(projectDir, BRAND_RULES_FILE);
@@ -113,9 +115,10 @@ class MigrateMarkersCommand extends BaseCommand {
     }
 
     jetpack.write(filePath, migratePreFamilyMarkerFile(contents));
-    this.ui.status('change', `Migrated ${chalk.bold(BRAND_RULES_FILE)} onto the compiled-rules source shape — your own rules were kept, and the framework's managed block is gone (it ships inside @omega.js/backend and compiles in).`);
+    const shown = shownPath(BRAND_RULES_FILE);
+    this.ui.status('change', `Migrated ${chalk.bold(shown)} onto the compiled-rules source shape: your own rules were kept, and the framework's managed block is gone (it ships inside @omega.js/backend and compiles in).`);
 
-    return BRAND_RULES_FILE;
+    return shown;
   }
 
   /**
@@ -128,7 +131,7 @@ class MigrateMarkersCommand extends BaseCommand {
    * template's whole managed block at v0.0.0 — which the setup checks then
    * converge to the live rules version.
    * @param {string} projectDir - The target root.
-   * @returns {string|null} The file name when it was rewritten.
+   * @returns {string|null} The file as printed when it was rewritten.
    */
   migrateRealtimeRules(projectDir) {
     const filePath = path.join(projectDir, REALTIME_RULES_FILE);
@@ -145,9 +148,10 @@ class MigrateMarkersCommand extends BaseCommand {
       .replace(/^[^\S\n]*\/\/\/-+(?:tests|resources)-+\/\/\/[^\S\n]*\n/gm, '')
       .replace(/^([^\S\n]*)\/\/\/---------end---------\/\/\/[^\S\n]*$/m, '$1// ========== End OMEGA Rules ==========')
       .replace(preFamilyPlaceholderRegex(), () => managedRealtimeBlock()));
-    this.ui.status('change', `Re-cut the managed block in ${chalk.bold(REALTIME_RULES_FILE)} to the family grammar (${chalk.bold(`// ========== OMEGA Rules (v${stamp}) ==========`)}) — the rules inside it are unchanged.`);
+    const shown = shownPath(REALTIME_RULES_FILE);
+    this.ui.status('change', `Re-cut the managed block in ${chalk.bold(shown)} to the family grammar (${chalk.bold(`// ========== OMEGA Rules (v${stamp}) ==========`)}): the rules inside it are unchanged.`);
 
-    return REALTIME_RULES_FILE;
+    return shown;
   }
 }
 

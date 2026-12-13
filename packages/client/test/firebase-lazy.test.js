@@ -218,7 +218,7 @@ describe('firebase-lazy', () => {
       delete global.window.PushManager;
     };
 
-    test('Omega: Firestore and messaging load on first use > should import neither Firestore nor messaging while booting a signed-out visitor (case 1)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should import neither Firestore nor messaging while booting a signed-out visitor', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -234,7 +234,7 @@ describe('firebase-lazy', () => {
       assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'nor a messaging instance');
     });
 
-    test('Omega: Firestore and messaging load on first use > should attempt no Firestore load on the account path of a brand with no Firebase config (case 5)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should attempt no Firestore load on the account path of a brand with no Firebase config', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -250,7 +250,7 @@ describe('firebase-lazy', () => {
       assert.strictEqual(state.user.uid, 'user-1', 'the identity still lands');
     });
 
-    test('Omega: Firestore and messaging load on first use > should answer isSupported() true with no messaging import, then load messaging once on subscribe (case 6)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should answer isSupported() true with no messaging import, then load messaging once on subscribe', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -285,7 +285,7 @@ describe('firebase-lazy', () => {
       assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'and no messaging instance was made');
     });
 
-    test('Omega: Firestore and messaging load on first use > should read a signed-in account through the Firestore loader, resolving as before (case 2)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should read a signed-in account through the Firestore loader', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -306,7 +306,7 @@ describe('firebase-lazy', () => {
       assert.strictEqual(read.ref.db, await omega.loadFirebaseFirestore(), 'on the instance the loader holds');
     });
 
-    test('Omega: Firestore and messaging load on first use > should create one Firestore instance for two callers asking at once (case 3)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should create one Firestore instance for two callers asking at once', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -321,7 +321,7 @@ describe('firebase-lazy', () => {
       assert.strictEqual(globalThis.__omegaFirebase.firestoreCreated, 1);
     });
 
-    test('Omega: Firestore and messaging load on first use > should connect the Firestore emulator once, before any read, on the local stack (case 4)', async (t) => {
+    test('Omega: Firestore and messaging load on first use > should connect the Firestore emulator once, before any read, on the local stack', async (t) => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();

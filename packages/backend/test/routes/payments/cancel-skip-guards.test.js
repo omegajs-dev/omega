@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/cancel — `skipGuards` is a privileged request
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/cancel — `skipGuards` is a privileged request.
  *
  * `skipGuards` arrives in the request BODY, so any client can send it. It waives
  * the 24-hour subscription-age guard, which exists to stop a cancellation racing

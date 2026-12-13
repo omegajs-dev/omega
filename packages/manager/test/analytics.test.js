@@ -26,7 +26,7 @@ const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
-/** The brand .env the analytics service writes each stream secret into (#434). */
+/** The brand .env the analytics service writes each stream secret into. */
 const readEnv = (brandRoot) => jetpack.read(join(brandRoot, '.env')) || '';
 
 // Tests must never see real credentials from the shell environment
@@ -68,7 +68,7 @@ const CLEAN_SECRET = {
 const OUR_LINK = { name: `properties/${PROPERTY}/firebaseLinks/fl1`, project: `projects/${PROJECT_NUMBER}` };
 
 // What the cloud service leaves in config (messagingSenderId IS the project
-// number) — the google ops read both from there since #434
+// number): the google ops read both from there
 const FIREBASE_SDK_CONFIG = { measurementId: 'G-FIREBASE1', messagingSenderId: PROJECT_NUMBER };
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ function brandConfig({
   config.analytics.providers.meta.accountId = metaAccount;
   config.analytics.providers.tiktok.id = tiktokId;
   config.analytics.providers.tiktok.accountId = tiktokAccount;
-  // The tri-state opt-out (#33): an unconfigured Meta half ASKS in a TTY, so
+  // The tri-state opt-out: an unconfigured Meta half ASKS in a TTY, so
   // every interactive test that isn't about Meta turns it off the same way a
   // brand would
   if (metaDisabled) {
@@ -180,7 +180,7 @@ function convergedResponses() {
 function runService(t, config, { analytics, meta, tiktok, options = {}, metaToken, tiktokToken, brandRoot } = {}) {
   t.after(applyEnv({ META_ACCESS_TOKEN: metaToken || undefined, TIKTOK_ACCESS_TOKEN: tiktokToken || undefined }));
   // Each run starts from a brand .env with no stream secrets in it: the
-  // handler seeds its fallback from process.env (#434)
+  // handler seeds its fallback from process.env
   t.after(applyEnv(['web', 'backend', 'desktop', 'extension', 'mobile'].map((target) => `GOOGLE_ANALYTICS_SECRET_${target.toUpperCase()}`)));
 
   return service.run({
@@ -197,7 +197,7 @@ function runService(t, config, { analytics, meta, tiktok, options = {}, metaToke
   });
 }
 
-// ─── Pixel provisioning (#417) ───────────────────────────────────────────────
+// ─── Pixel provisioning ───────────────────────────────────────────────
 // Meta is LIVE; TikTok rides the SAME flow but no brand carries its token
 // yet, so every real run of the TikTok half ends at the warned guidance.
 
@@ -226,24 +226,22 @@ function fakePixelApi(responses = {}) {
   return api;
 }
 
-// ─── Near-zero-input Meta pass (#417, Ian 2026-08-21) ────────────────────────
-// The GA4 half's standard applied to the pixel: the run acquires what it
-// needs instead of demanding it in config first — the token via the
-// Enter-gated walk to the page that mints it, the ad account from the token
-// itself. `providers.meta: false` is the off switch for all of it.
+// ─── Near-zero-input Meta pass ─────────────────────────────────────────
+// The run acquires what it needs instead of demanding it in config first: the
+// token via the Enter-gated walk to the page that mints it, the ad account from
+// the token itself. `providers.meta: false` is the off switch for all of it.
 
 const AD_ACCOUNT = { id: '1234567890', name: 'Fixture Brand Ads' };
 const SYSTEM_USERS_URL = 'https://business.facebook.com/settings/system-users';
 
-// ─── Company-default GA account (cp257) ──────────────────────────────────────
-// A company-managed brand inherits `analytics.providers.google.accountId`
-// through the merge chain (company layer under the brand file). The flow says
-// so with a dim note instead of prompting; an explicit brand value wins in
-// the merge and gets no note; the picker stays the fallback.
+// ─── Company-default GA account ──────────────────────────────────────
+// A company-managed brand inherits `analytics.providers.google.accountId`, and
+// the flow says so with a dim note instead of prompting. An explicit brand
+// value wins and gets no note; the picker stays the fallback.
 
 const COMPANY_NOTE = 'defaulting to company account';
 
-// ─── Pixel API clients (#417) ────────────────────────────────────────────────
+// ─── Pixel API clients ────────────────────────────────────────────────
 // The clients are the ONLY place the platform request shapes live. Meta's is
 // proven against the live Marketing API; TikTok's is the SCAFFOLD half —
 // pinning it here is what makes the flip a token, not a rewrite.
@@ -347,7 +345,7 @@ describe('analytics', () => {
     assert.strictEqual(api.callsTo('updateDataStream').length, 0);
   });
 
-  test('analytics: streams follow the NAMES a brand declares, typed by their own type (#886)', async (t) => {
+  test('analytics: streams follow the NAMES a brand declares, typed by their own type', async (t) => {
     let nextId = 300;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -411,11 +409,10 @@ describe('analytics', () => {
     assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'backend'], 'a desktop has no address on a Pages host');
   });
 
-  // ─── Measurement id → config (#417) ──────────────────────────────────────────
-  // Before this, stream ids only ever reached .omega/state.json, so a brand's
-  // configured `analytics.providers.google.id` stayed null (the playground's
-  // still was, months after its property was created) and each target's
-  // Measurement Protocol secret had no stream id of its own to pair with.
+  // ─── Measurement id → config ──────────────────────────────────────────
+  // A stream id lands in the config, not in .omega/state.json alone: each target's
+  // `analytics.providers.google.id` is what its Measurement Protocol secret pairs
+  // with.
   test('analytics: each target measurement id lands in targets.<name>.analytics.providers.google.id', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const api = fakeAnalytics(convergedResponses());
@@ -512,7 +509,7 @@ describe('analytics', () => {
     // Original unclean + first regeneration deleted; two creates until clean
     assert.strictEqual(api.callsTo('deleteMeasurementProtocolSecret').length, 2);
     assert.strictEqual(api.callsTo('createMeasurementProtocolSecret').length, 2);
-    // The clean secret's home is the brand .env, never omega.json5 (#434)
+    // The clean secret's home is the brand .env, never omega.json5
     assert.match(readEnv(brandRoot), /GOOGLE_ANALYTICS_SECRET_WEB="finallyclean"/);
     assert.ok(!readConfigSource(brandRoot).includes('finallyclean'));
   });
@@ -571,10 +568,10 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: firebase-link derives the project from cloud.config — its ONE home (#23)', async (t) => {
+  test('analytics: firebase-link derives the project from cloud.config — its ONE home', async (t) => {
     const config = brandConfig({ targets: { web: { type: 'web' } } });
-    // BOTH halves come from cloud.config now: the id, and the project NUMBER
-    // the link may reference instead (#434 moved it off state)
+    // BOTH halves come from cloud.config: the id, and the project NUMBER the
+    // link may reference instead
     config.cloud = { provider: 'firebase', config: { projectId: PROJECT, ...FIREBASE_SDK_CONFIG } };
 
     const api = fakeAnalytics(convergedResponses());
@@ -642,10 +639,10 @@ describe('analytics', () => {
     assert.strictEqual(result.output.firebaseLink.linked, true);
   });
 
-  // #662: the delete and the create are ONE walk's work. GA holds a
+  // the delete and the create are ONE walk's work. GA holds a
   // just-deleted link for a moment and answers the create with a precondition
   // failure — the run waits that out (skip allowed) instead of owing a rerun.
-  test('analytics: the create waits out GA\'s hold on the just-deleted link and links in the SAME walk (#662)', async (t) => {
+  test('analytics: the create waits out GA\'s hold on the just-deleted link and links in the SAME walk', async (t) => {
     let attempts = 0;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -680,7 +677,7 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: skipping the link wait warns with the reason the summary prints (#662)', async (t) => {
+  test('analytics: skipping the link wait warns with the reason the summary prints', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
@@ -773,7 +770,7 @@ describe('analytics', () => {
 
     try {
       const run = runService(t, brandConfig({ google: false, metaId: 'PIXEL123' }), { brandRoot });
-      // The check path opens the same three-outcome gate as everything else (#608)
+      // The check path opens the same three-outcome gate as everything else
       await tty.answer('Set up now?', '\r');
       await tty.answer('Press Enter to open the Meta Pixel access token page', '\r');
       await tty.answer('Paste META_ACCESS_TOKEN:', 'pasted-meta-token\r');

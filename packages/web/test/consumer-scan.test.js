@@ -32,11 +32,11 @@ describe('consumer-scan', () => {
     assert.strictEqual(permalinkOf("---\npermalink: '/about/'\n---"), '/about');
   });
 
-  test('permalinkOf: spaced path inside quotes (cp198)', () => {
+  test('permalinkOf: spaced path inside quotes', () => {
     assert.strictEqual(permalinkOf('---\npermalink: "/my page/"\n---'), '/my page');
   });
 
-  test('permalinkOf: Liquid-templated permalink (cp198)', () => {
+  test('permalinkOf: Liquid-templated permalink', () => {
     assert.strictEqual(permalinkOf('---\npermalink: /{{ page.lang }}/about/\n---'), '/{{ page.lang }}/about');
   });
 
@@ -52,23 +52,23 @@ describe('consumer-scan', () => {
     assert.strictEqual(permalinkOf(''), null);
   });
 
-  test('permalinkOf: body-text permalink mention never claims a URL (cp199)', () => {
+  test('permalinkOf: body-text permalink mention never claims a URL', () => {
     assert.strictEqual(permalinkOf('---\ntitle: Docs\n---\nSet this in frontmatter:\n\npermalink: /terms/\n'), null);
   });
 
-  test('permalinkOf: file without frontmatter returns null (cp199)', () => {
+  test('permalinkOf: file without frontmatter returns null', () => {
     assert.strictEqual(permalinkOf('# Readme\npermalink: /terms/\n'), null);
   });
 
-  test('permalinkOf: trailing YAML comment stripped from unquoted value (cp199)', () => {
+  test('permalinkOf: trailing YAML comment stripped from unquoted value', () => {
     assert.strictEqual(permalinkOf('---\npermalink: /about/ # legal page\n---'), '/about');
   });
 
-  test('permalinkOf: quoted value keeps its content when a comment follows (cp199)', () => {
+  test('permalinkOf: quoted value keeps its content when a comment follows', () => {
     assert.strictEqual(permalinkOf('---\npermalink: "/my page/" # note\n---'), '/my page');
   });
 
-  test('permalinkOf: BOM before frontmatter tolerated (cp199)', () => {
+  test('permalinkOf: BOM before frontmatter tolerated', () => {
     assert.strictEqual(permalinkOf('\uFEFF---\npermalink: /about\n---'), '/about');
   });
 
@@ -95,7 +95,7 @@ describe('consumer-scan', () => {
     assert.deepStrictEqual(scanConsumerPages(root), []);
   });
 
-  test('#954: a permalink-less page claims its file path and suppresses the default at it', (t) => {
+  test('a permalink-less page claims its file path and suppresses the default at it', (t) => {
     const root = writeTree({ 'pages/pricing.md': '---\nmeta:\n  title: Plans\n---\nour pricing' }, 'omega-scan-');
     const restoreEnvironment = applyEnv(['OMEGA_ENVIRONMENT']);
     setEnvironment('development');
@@ -117,7 +117,7 @@ describe('consumer-scan', () => {
     assert.deepStrictEqual(logged, [], 'an override, never a collision');
   });
 
-  test('#954: a paginated page with no permalink claims its file path', () => {
+  test('a paginated page with no permalink claims its file path', () => {
     const root = writeTree({ 'pages/chapters.md': '---\npagination:\n  data: chapters\n  size: 1\nmeta:\n  title: Chapters\n---\nchapter' }, 'omega-scan-');
 
     assert.deepStrictEqual(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })), [

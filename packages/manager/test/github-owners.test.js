@@ -30,7 +30,7 @@ function labels(ordered, owners) {
 }
 
 describe('github-owners', () => {
-  test('#889 listOwners: the signed-in user and every org it can see, each with its kind', () => {
+  test('listOwners: the signed-in user and every org it can see, each with its kind', () => {
     const owners = listOwners({ execFn: createGh({ user: 'jane', orgs: ['zeta', 'acme'] }) });
 
     const byLogin = [...owners].sort((a, b) => a.login.localeCompare(b.login));
@@ -41,7 +41,7 @@ describe('github-owners', () => {
     ]);
   });
 
-  test('#889 case 1: owners zeta, acme, beta and brand id acme read: create a new org, acme, beta, zeta', () => {
+  test('owners zeta, acme, beta and brand id acme read: create a new org, acme, beta, zeta', () => {
     const owners = [owner('zeta'), owner('acme'), owner('beta')];
 
     const ordered = orderOwners(owners, { brandId: 'acme' });
@@ -49,7 +49,7 @@ describe('github-owners', () => {
     assert.deepStrictEqual(labels(ordered, owners), ['create', 'acme', 'beta', 'zeta']);
   });
 
-  test('#889 case 2: the org that already holds <brand id>-omega is the best match, ahead of the alphabetical rest', () => {
+  test('the org that already holds <brand id>-omega is the best match, ahead of the alphabetical rest', () => {
     const owners = [owner('beta'), owner('zz-holder'), owner('alpha')];
 
     const ordered = orderOwners(owners, { brandId: 'acme', repoHolder: 'zz-holder' });
@@ -58,7 +58,7 @@ describe('github-owners', () => {
   });
 
   // ─── One runner seam: execFn(file, args) ─────────────────────────────────────
-  test('#1044 askOwner runs every gh call through the injected execFn, the program named first', async (t) => {
+  test('askOwner runs every gh call through the injected execFn, the program named first', async (t) => {
     const gh = createGh({ user: 'jane', orgs: ['acme', 'beta'] });
     const files = [];
     const execFn = (file, args, options) => {
@@ -76,7 +76,7 @@ describe('github-owners', () => {
     assert.ok(files.every((file) => file === 'gh'), JSON.stringify(files));
   });
 
-  test('#1044 the fake gh takes (file, args) only: called with the words alone, it throws', () => {
+  test('the fake gh takes (file, args) only: called with the words alone, it throws', () => {
     const gh = createGh({ user: 'jane' });
 
     assert.throws(() => gh(['api', 'user']), { message: /call as \('gh', args\)/ });
@@ -84,7 +84,7 @@ describe('github-owners', () => {
     assert.strictEqual(JSON.parse(gh('gh', ['api', 'user'])).login, 'jane');
   });
 
-  test('#1044 no file under packages/manager/src names ghExec, claudeExec or runGh', () => {
+  test('no file under packages/manager/src names ghExec, claudeExec or runGh', () => {
     const src = jetpack.cwd(path.join(MANAGER, 'src'));
 
     const naming = src.find({ matching: '**/*' }).filter((file) => /\b(ghExec|claudeExec|runGh)\b/.test(src.read(file)));
@@ -92,7 +92,7 @@ describe('github-owners', () => {
     assert.deepStrictEqual(naming, []);
   });
 
-  test('#1044 repo.test.js uses the one fake gh and defines none of its own', () => {
+  test('repo.test.js uses the one fake gh and defines none of its own', () => {
     const text = jetpack.read(path.join(MANAGER, 'test', 'repo.test.js'));
 
     assert.match(text, /require\('\.\/lib\/fake-gh\.js'\)/);

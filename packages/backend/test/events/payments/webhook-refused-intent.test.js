@@ -5,8 +5,7 @@
  * else. But if that write itself throws, the outer failure path took over and ran
  * `resolveOrderIdAfterFailure()`, which reads the orderId out of the PAYLOAD and
  * marks `payments-intents/{orderId}` failed. So the one doc a refused forgery
- * could still reach was a doc named entirely by the caller
- * ([#535](https://github.com/Omega-JS-Stack/omega/issues/535)).
+ * could still reach was a doc named entirely by the caller.
  *
  * The refusal is already the terminal state, so the failure path writes nothing
  * for it: the event doc is marked failed (the retry sweep re-lands the stamp on
@@ -49,8 +48,8 @@ async function withStripeAnswering(subscription, fn) {
 }
 
 /**
- * The forged event — a real subscription id under someone else's uid, which the
- * #509 check refuses — run with the refusal STAMP as the write that rejects
+ * The forged event (a real subscription id under someone else's uid, which the
+ * uid check refuses), run with the refusal STAMP as the write that rejects
  */
 function runRefusalWhoseStampFails() {
   const record = subscriptionPayload({ uid: OWNER_UID, orderId: OWNER_ORDER_ID, resourceId: RESOURCE_ID });

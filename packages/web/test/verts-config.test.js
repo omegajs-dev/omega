@@ -1,6 +1,5 @@
 /**
- * C4 cp105 (reshaped at ads step 5) — advertising is role-keyed config,
- * zero ITW hardcodes.
+ * Advertising is role-keyed config, with zero ITW hardcodes.
  *
  * Two halves: the packaged sources speak `advertising.providers.*` with no
  * baked-in ITW ad-server values (blog [slug].js gates on config presence and

@@ -1,28 +1,12 @@
 /**
- * A backend target in CUSTOM-SERVER mode, from the manager's side
- * ([#584](https://github.com/Omega-JS-Stack/omega/issues/584)).
+ * A backend target in CUSTOM-SERVER mode, from the manager's side.
  *
- * `targets.backend.projectType: 'custom'` is the same @omega.js/backend
- * running as an Express app on `PORT` for a container host (Render & co)
- * instead of exporting Cloud Functions. The framework's Firebase-only verbs
- * refuse in that mode, so the brand owns the scripts that would run them: its
- * `deploy` is the host's publish command, which the fan-out's one lane
- * (`npm run <verb>`, every target alike) runs, and its dev leg is
- * `npm run start`, not the emulator.
+ * `targets.backend.projectType: 'custom'` is the same @omega.js/backend running as
+ * an Express app on `PORT` for a container host. The Firebase-only verbs refuse in
+ * that mode, so the brand owns the `deploy` and `start` scripts that replace them.
  *
- * Not to be confused with #603's `type: 'custom'`: that is a target no
- * framework owns. This one IS a framework target, with a different artifact.
- *
- * What these tests hold it to:
- *   - discovery reads the mode off the brand config and marks the entry;
- *   - `resolveTargetRun` runs deploy and test through the target's scripts,
- *     skips loudly when the script is absent, and stops at the plan on a dry
- *     run, since the brand's own script cannot honor the flag;
- *   - a firebase-mode backend runs the same lane, its `omega deploy` script
- *     taking the flag;
- *   - the dev fan-out boots the server, not the emulator;
- *   - the testing service stops failing a custom backend for the
- *     `firebase.json` it correctly does not have, and says why.
+ * Not to be confused with `type: 'custom'`: that is a target no framework owns.
+ * This one IS a framework target, with a different artifact.
  *
  * Real brand monorepos on disk; no script is ever spawned.
  */
@@ -69,7 +53,7 @@ describe('backend-custom-mode', () => {
   test('discovery reads the project type off the brand config and marks the backend entry', () => {
     const custom = backendEntry(makeBrand({ projectType: 'custom' }));
     assert.strictEqual(custom.target, 'backend', 'a custom-MODE backend is still a framework target');
-    assert.strictEqual(custom.custom, undefined, "and never a custom TARGET (#603's flag)");
+    assert.strictEqual(custom.custom, undefined, 'and never a custom TARGET');
     assert.strictEqual(custom.projectType, 'custom');
 
     assert.strictEqual(backendEntry(makeBrand({ projectType: 'firebase' })).projectType, 'firebase');

@@ -1,13 +1,9 @@
-// Unit tests for src/local.js — local-development linking (master plan §8).
+// Unit tests for src/local.js, local-development linking.
 //
-// Real-execution only (no mocks): monorepo resolution runs against THIS repo
-// (the tests live inside it, so self-location must find it), brand/target
-// detection runs against committed fixtures, and linking is exercised in
-// dryRun mode plus a real-symlink skip case in a temp dir. Real `npm install`
-// runs where npm's own resolution IS the behavior (cp194's tree-wide link, and
-// #938's brand lockfile inside an outer workspace): offline by construction,
-// file: specs, and a registry stub on an ephemeral 127.0.0.1 port for the
-// registry side.
+// Real-execution only (no mocks): monorepo resolution runs against THIS repo, and
+// real `npm install` runs where npm's own resolution IS the behavior (the
+// tree-wide link, and the brand lockfile inside an outer workspace). Offline by
+// construction: file: specs, and a registry stub on an ephemeral 127.0.0.1 port.
 
 const { describe, test, mkTmp, writeLinkedTree, runOk, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
@@ -64,8 +60,8 @@ function stageLinkedBrand(link) {
 
 // ---- Vendor propagation
 
-// The deadline a propagation pass has to start or finish.
-const PASS_DEADLINE = 5000;
+// The timeout a propagation pass has to start or finish.
+const PASS_TIMEOUT = 5000;
 
 /** Scratch packages/ tree with a devkit-like src dir. */
 function vendorScratch({ withSrc = true } = {}) {
@@ -79,7 +75,7 @@ function vendorScratch({ withSrc = true } = {}) {
   return { packagesDir };
 }
 
-// ---- #938: both flips regenerate the brand's OWN lockfile
+// ---- Both flips regenerate the brand's OWN lockfile
 
 /**
  * A brand nested inside an OUTER workspace root (the in-monorepo shape: the
@@ -170,7 +166,7 @@ function writeStaleLinkLock(brand, linkTarget) {
  * A nested brand still on its local-era link: target-a's `file:` spec points at
  * a linked copy that sits at the SAME version the flip writes, under a stale
  * link lock. npm alone would accept the old link as satisfying `0.1.0` and keep
- * it (the 0.51.0 failure).
+ * it.
  *
  * @returns {{ scratch: string, outer: string, brand: string, targetA: string, linked: string }}
  */
@@ -297,7 +293,7 @@ describe('local', () => {
   });
 
   // ---- linkLocalPackages (dryRun + real-symlink skip detection)
-  test('linkLocalPackages plans the WHOLE brand tree: sibling targets included (cp194)', async () => {
+  test('linkLocalPackages plans the WHOLE brand tree: sibling targets included', async () => {
     const site = path.join(FIXTURES, 'brand', 'targets', 'site');
     const actions = await local.linkLocalPackages({ dir: site, monorepoRoot: FAKE_MONOREPO, dryRun: true });
     assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
@@ -348,10 +344,10 @@ describe('local', () => {
     ]);
   });
 
-  test('linkLocalPackages links a fresh outside brand with ONE real install — unpublished sibling specs cannot 404 (cp194)', async () => {
-    // Two targets whose @omega.js deps exist ONLY in the fake monorepo: with the
-    // old per-dep `npm install <path>` mechanics, linking target-a died on target-b's
-    // registry-unresolvable spec. The tree-wide flip must link both offline.
+  test('linkLocalPackages links a fresh outside brand with ONE real install, so unpublished sibling specs cannot 404', async () => {
+    // Two targets whose @omega.js deps exist ONLY in the fake monorepo: a per-dep
+    // `npm install <path>` of target-a would die on target-b's registry-unresolvable
+    // spec. The tree-wide flip must link both offline.
     const scratch = mkTmp('omega-local-brand-');
     fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
       name: 'scratch-brand', private: true, workspaces: ['targets/*'],
@@ -418,12 +414,12 @@ describe('local', () => {
     local.releaseWatchLock(scratch);
   });
 
-  test('#587: resolveLinkedMonorepo names the checkout a brand resolves INTO', () => {
+  test('resolveLinkedMonorepo names the checkout a brand resolves INTO', () => {
     const { brandRoot, monorepoRoot } = stageLinkedBrand('monorepo');
     assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), monorepoRoot);
   });
 
-  test('#587: a registry-installed brand resolves into no monorepo at all', () => {
+  test('a registry-installed brand resolves into no monorepo at all', () => {
     const { brandRoot } = stageLinkedBrand('registry');
     assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), null);
   });
@@ -433,7 +429,7 @@ describe('local', () => {
     local.acquireWatchLock(scratch); // held by us, a live process
     const { ready, ...result } = local.startMonorepoWatch({ monorepoRoot: scratch });
     assert.deepStrictEqual(result, { alreadyRunning: true, pid: process.pid, child: null });
-    await ready; // no initial prepare of our own to wait for (#670)
+    await ready; // no initial prepare of our own to wait for
     local.releaseWatchLock(scratch);
   });
 
@@ -467,7 +463,7 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to cover both dependents'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to cover both dependents'), { timeout: PASS_TIMEOUT });
       await delay(150); // settle: a single change must not schedule another pass
       assert.deepStrictEqual(calls, ['backend', 'client']);
     } finally {
@@ -489,7 +485,7 @@ describe('local', () => {
       propagation.poke('devkit');
       propagation.poke('devkit');
       propagation.poke('devkit');
-      await t.waitFor(() => assert.ok(calls.length >= 1, 'the coalesced pass'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length >= 1, 'the coalesced pass'), { timeout: PASS_TIMEOUT });
       await delay(200); // settle: the burst must not schedule further passes
       assert.deepStrictEqual(calls, ['backend']);
     } finally {
@@ -513,7 +509,7 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await t.waitFor(() => assert.ok(calls.length === 1, 'the first pass to start'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length === 1, 'the first pass to start'), { timeout: PASS_TIMEOUT });
 
       // Two more changes while the first pass is still blocked in runPrepare —
       // they must fold into ONE follow-up, not one pass per change
@@ -522,7 +518,7 @@ describe('local', () => {
       await delay(100); // let their debounce fire and mark the run pending
       resolvers.shift()();
 
-      await t.waitFor(() => assert.ok(calls.length === 2, 'the follow-up pass'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length === 2, 'the follow-up pass'), { timeout: PASS_TIMEOUT });
       resolvers.shift()();
       await delay(200); // settle: no third pass
       assert.strictEqual(calls.length, 2);
@@ -550,7 +546,7 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to reach the second dependent'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to reach the second dependent'), { timeout: PASS_TIMEOUT });
       assert.deepStrictEqual(calls, ['backend', 'client']);
       assert.ok(logs.some((line) => line.includes('backend') && line.includes('boom')), 'failure surfaced in the log');
     } finally {
@@ -603,7 +599,7 @@ describe('local', () => {
 
       // Late events may run extra passes, so assert structure, not pass count:
       // every completed pass covers both dependents in order.
-      await t.waitFor(() => assert.ok(calls.length >= 2, 'the first pass to complete'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the first pass to complete'), { timeout: PASS_TIMEOUT });
       await delay(300);
       assert.ok(calls.length >= 2, 'at least one full pass ran');
       for (let i = 0; i + 1 < calls.length; i += 2) {
@@ -649,7 +645,7 @@ describe('local', () => {
     assert.ok(manifest.dependencies['@omega.js/client'].startsWith('file:'));
   });
 
-  test('restoreRegistrySpecs writes the EXACT version, never a caret (#794 lockstep)', async () => {
+  test('restoreRegistrySpecs writes the EXACT version, never a caret', async () => {
     const scratch = mkTmp('omega-restore-exact-');
     const pkgDir = path.join(scratch, 'monorepo', 'packages', 'client');
     fs.mkdirSync(pkgDir, { recursive: true });
@@ -683,7 +679,7 @@ describe('local', () => {
     assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^9.9.9');
   });
 
-  test('#938: linkLocalPackages writes the BRAND\'s own lockfile when the brand sits inside an outer workspace', async () => {
+  test('linkLocalPackages writes the BRAND\'s own lockfile when the brand sits inside an outer workspace', async () => {
     const { outer, brand, targetA } = makeNestedBrand({ '@omega.js/client': '*' });
     await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
 
@@ -697,7 +693,7 @@ describe('local', () => {
     assert.ok(fs.existsSync(path.join(outer, 'package-lock.json')), 'npm still wrote the outer lock (the climb the helper answers)');
   });
 
-  test('#938: restoreRegistrySpecs regenerates the BRAND\'s lockfile, dropping the stale link npm would otherwise keep', async () => {
+  test('restoreRegistrySpecs regenerates the BRAND\'s lockfile, dropping the stale link npm would otherwise keep', async () => {
     const { scratch, brand, targetA } = makeLinkedBrand();
 
     await withRegistry(scratch, async ({ url }) => {
@@ -716,7 +712,7 @@ describe('local', () => {
     });
   });
 
-  test('#862: restoreRegistrySpecs prunes the lock BEFORE the install, so no @omega.js package stays linked', async () => {
+  test('restoreRegistrySpecs prunes the lock BEFORE the install, so no @omega.js package stays linked', async () => {
     // A STANDALONE brand (the real consumer topology): nested, npm's tree install
     // climbs to the outer root and never writes the brand's node_modules at all.
     const { scratch, outer, brand, targetA } = makeLinkedBrand();
@@ -731,7 +727,7 @@ describe('local', () => {
     });
   });
 
-  test('#862: restoreRegistrySpecs with nothing to flip fails loudly on a tree that is still linked', async () => {
+  test('restoreRegistrySpecs with nothing to flip fails loudly on a tree that is still linked', async () => {
     // The playground's real failure shape: registry specs, a registry lock, and
     // a node_modules copy that is still a symlink into the checkout.
     const { scratch, outer, brand, targetA, linked } = makeLinkedBrand();
@@ -750,7 +746,7 @@ describe('local', () => {
     });
   });
 
-  test('#938: restoreRegistrySpecs with nothing to flip still heals a lock that disagrees, and leaves an agreeing one alone', async () => {
+  test('restoreRegistrySpecs with nothing to flip still heals a lock that disagrees, and leaves an agreeing one alone', async () => {
     // The playground's state after the first 0.51.0 flip: registry specs, and a
     // brand lock that still says link. `omega i live` is the fix the gate names,
     // so it has to work here too.
@@ -776,10 +772,9 @@ describe('local', () => {
     });
   });
 
-  test('#938: regenerateLockfile prunes a STALE workspace entry (a renamed target) so npm cannot re-create the link it declares', async () => {
-    // The playground's real shape: `targets/website` was renamed to `targets/web`,
-    // and the lock still carries the old folder's entry declaring the local-era
-    // `file:` spec. npm's lock-only run honors that entry and links it again.
+  test('regenerateLockfile prunes a STALE workspace entry (a renamed target) so npm cannot re-create the link it declares', async () => {
+    // A brand whose `targets/website` is `targets/web` on disk, its lock still
+    // carrying the first folder's entry, which declares a `file:` spec. npm's lock-only run honors that entry and links it again.
     const { scratch, brand } = makeNestedBrand({ '@omega.js/client': '0.1.0' });
     const linked = path.join(scratch, 'linked-client');
     fs.mkdirSync(linked, { recursive: true });

@@ -1,7 +1,5 @@
 /**
- * Test: the universal CLI flags are DECLARED to the parse
- * ([#51](https://github.com/Omega-JS-Stack/omega/issues/51),
- * [#920](https://github.com/Omega-JS-Stack/omega/issues/920)).
+ * Test: the universal CLI flags are DECLARED to the parse.
  *
  * The parse's rule is that every flag NOT declared value-less takes the next
  * token as its value, so a value flag needs no declaration at all and an
@@ -39,10 +37,10 @@ describe('CLI flag declarations: flags never swallow positionals, values never f
     });
   });
 
-  test('a-gone-value-less-test-flag-keeps-the-path-after-it', async () => {
-    for (const flag of ['offline', 'seed-campaigns']) {
-      const argv = parse(['test', `--${flag}`, 'test/x.test.js']);
-      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `--${flag} must not swallow the path`);
+  test('a-value-less-test-flag-keeps-the-path-after-it', async () => {
+    for (const flag of ['-t', '--test', '--extended', '--continue', '--cached-only']) {
+      const argv = parse(['test', flag, 'test/x.test.js']);
+      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `${flag} must not swallow the path`);
     }
   });
 

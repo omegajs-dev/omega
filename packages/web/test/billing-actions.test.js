@@ -1,26 +1,13 @@
 /**
- * The billing card's ACTION GATING (`core/js/pages/dashboard/account/sections/
- * billing.js`) — which buttons a given subscription is offered, i.e. the
- * `billing.buttons.*` flags `buildBillingState()` hands the bindings. #226 adds
- * the uncancel button, and the only state that may ever offer it is a live paid
- * subscription that is scheduled to end.
+ * The billing card's ACTION GATING (the account page's `sections/billing.js`):
+ * the `billing.buttons.*` flags `buildBillingState()` hands the bindings. Only a
+ * live paid subscription scheduled to end may offer the uncancel button. Beside
+ * them, the DETAILS row (`billing.details.*`): all three slots (price, cadence,
+ * date) render in every paid state, and a value the subscription never recorded
+ * shows the muted placeholder.
  *
- * Plus the DETAILS row beside them (`billing.details.*`): every paid state owes
- * the user its price, its cadence, and an honest date line. It used to gate on
- * `resolved.active && hasValidBilling`, so a cancelled or cancelling account —
- * the two states where "when does this end?" is the whole question — showed
- * nothing at all ([#236]). QA round 3 pins the next layer: all three slots
- * RENDER in every paid state, and a value the subscription never recorded says
- * so with the muted placeholder instead of dropping out of the row.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention auth-policy.test.js and dev-palette.test.js set — over a
- * document that answers nothing (the section wires its controls by id at
- * init(); this suite only calls loadData). Subscription resolution is NOT
- * stubbed: every account is a real `User` from @omega.js/account, the same
- * class the real client builds, so "cancelling" here means what it means in
- * production. The assertion is the buttons object.
+ * The harness drives the REAL file through esbuild, and every account is a real
+ * `User` from @omega.js/account, so "cancelling" means what it means live.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -84,7 +71,7 @@ async function billingStateFor(account) {
     addEventListener: () => {},
   };
   // A billing page with no plan-switch request in its URL — the section reads
-  // `?product=` on load ([#236]), and a browser always has a location to read.
+  // `?product=` on load, and a browser always has a location to read.
   globalThis.window = {
     location: { pathname: '/dashboard/account', search: '', hash: '#billing' },
     history: { replaceState: () => {} },
@@ -247,7 +234,7 @@ describe('billing-actions', () => {
     }
   });
 
-  test('#325: an applied discount is announced on the card, in words', async () => {
+  test('an applied discount is announced on the card, in words', async () => {
     // Accepting the save offer applies a real discount at the provider, and the
     // card must say so: a customer sees what they have just been given. Both
     // halves are TEXT: what comes off, and which bills it comes off, in the

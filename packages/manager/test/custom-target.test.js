@@ -1,11 +1,11 @@
 /**
- * Custom targets (#603) — a brand target the framework does not own (a Render
+ * Custom targets — a brand target the framework does not own (a Render
  * API, a worker, a script), declared `targets.<name>: { type: 'custom' }` and
  * driven ENTIRELY by its own package.json scripts.
  *
  * What the contract promises, and what these tests hold it to:
  *   - config accepts any key whose entry declares `type: 'custom'`, and an
- *     entry with no type at all is an error (#886);
+ *     entry with no type at all is an error;
  *   - the manager runs a verb through the target's script and skips loudly when
  *     the script is absent (the one lane, `resolveTargetRun`);
  *   - every framework service op skips custom targets — except the workspace
@@ -58,7 +58,7 @@ describe('custom-target', () => {
     assert.deepStrictEqual(errors, []);
   });
 
-  test('config: a second custom target is a sibling KEY, never an array (#886)', () => {
+  test('config: a second custom target is a sibling KEY, never an array', () => {
     const { errors } = validateConfig({
       ...BASE,
       targets: { api: { type: 'custom' }, worker: { type: 'custom' } },
@@ -194,7 +194,7 @@ describe('custom-target', () => {
     assert.match(dry.detail, /npm run deploy/);
   });
 
-  // ─── the in-process scaffold the deploy fan-out calls (#901) ─────────────────
+  // ─── the in-process scaffold the deploy fan-out calls ─────────────────
   test('resolveTargetScaffold: a framework target resolves its own ensure-target function', () => {
     const root = makeBrand();
     // The entry every framework exposes at ONE subpath, staged here as the

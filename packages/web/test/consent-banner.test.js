@@ -1,21 +1,13 @@
 /**
- * The consent banner (`core/js/core/consent.js`, #383/#391) — the rebuilt UI
- * and, more to the point, what pressing each control actually WRITES.
- *
- * The old banner is what this replaces: it auto-accepted on the first scroll or
- * stray click, and its one "I Understand" button stored a bare `accepted: true`
- * that nothing read. What is pinned here is Ian's UX — one big Accept granting
- * both categories, a small Customize opening the panel, every switch in that
- * panel saving the moment it is flipped, and an Accept all / Accept none pair
- * that answers the whole thing either direction in one click (#391 retired the
- * Save button that used to sit there) — plus the absence of the auto-accept
- * listeners, and the #391 rule that an opt-out region is never interrupted at
- * all.
+ * The consent banner (`core/js/core/consent.js`): what pressing each control
+ * actually WRITES. One big Accept grants both categories; a small Customize
+ * opens a panel whose switches save the moment they flip, with an Accept all /
+ * Accept none pair. Nothing auto-accepts, and an opt-out region is never
+ * interrupted.
  *
  * Browser code behind two bundler aliases, so the harness drives the REAL file
- * through esbuild over a hand-rolled document that is only what the banner
- * touches (node has no DOM and web pulls in no jsdom) — the convention
- * dev-palette.test.js set.
+ * through esbuild over a hand-rolled document that holds only what the banner
+ * touches (node has no DOM and web pulls in no jsdom).
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, loadModule, applyEnv } = require('@omega.js/web/test');
@@ -80,7 +72,7 @@ function makeElement(tagName) {
       if (element.disabled) return;
 
       // A checkbox click flips it and fires `change` — the browser's own order,
-      // and the one the instant-save switches ride (#391).
+      // and the one the instant-save switches ride.
       if (element.type === 'checkbox') element.checked = !element.checked;
 
       (element.listeners.click || []).forEach((handler) => handler());
@@ -134,8 +126,8 @@ async function boot({ timeZone = 'Europe/Berlin', storage = {} } = {}) {
   };
 
   // The providers ARE loaded here, so the banner's own events are visible. In an
-  // opt-in region none of them would exist yet — which is what makes a
-  // banner_show safe there (#306's guards read an absent global as a no-op).
+  // opt-in region none of them would exist yet, and a banner_show is safe there
+  // because the transport's guards read an absent global as a no-op.
   globalThis.gtag = (...args) => tracked.push(['gtag', ...args]);
   globalThis.fbq = (...args) => tracked.push(['fbq', ...args]);
   globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
@@ -187,12 +179,12 @@ describe('consent-banner', () => {
     assert.ok(banner.classList.contains('omega-consent--bottom-left'), 'placement comes off the config');
 
     const buttons = page.all().filter((element) => element.tagName === 'button');
-    assert.deepStrictEqual(buttons.map((element) => element.textContent), ['Accept all', 'Accept none', 'Accept', 'Customize'], 'the two controls, plus the pair that lives inside the hidden options panel, and no Save (#391)');
+    assert.deepStrictEqual(buttons.map((element) => element.textContent), ['Accept all', 'Accept none', 'Accept', 'Customize'], 'the two controls, plus the pair that lives inside the hidden options panel, and no Save');
     // Real <button type="button">s, never a div with a click handler.
     buttons.forEach((element) => assert.strictEqual(element.type, 'button', `${element.textContent} is a real button`));
 
     assert.strictEqual(page.find('omega-consent__options').hidden, true, 'the per-category switches start closed');
-    assert.deepStrictEqual(page.events(), [], 'nothing is counted in an opt-in region before the answer, not even the banner itself (#328: the gate is asked for every fire, and the providers are not loaded there anyway)');
+    assert.deepStrictEqual(page.events(), [], 'nothing is counted in an opt-in region before the answer, not even the banner itself (the gate is asked for every fire, and the providers are not loaded there anyway)');
   });
 
   test('the cookie icon lives on the tab, not the open banner', async () => {
@@ -236,11 +228,11 @@ describe('consent-banner', () => {
     assert.ok(page.events().includes('cookie_policy_reopen'));
   });
 
-  test('the auto-accept-on-scroll behavior is GONE', async () => {
+  test('nothing is accepted on scroll', async () => {
     const page = await boot();
 
-    // The old banner listened for scroll and for any click outside itself, then
-    // stored consent on the visitor's behalf. No consent regime survives that.
+    // A scroll, or a click outside the banner, is no consent under any regime, so
+    // nothing listens for one.
     assert.deepStrictEqual(Object.keys(page.windowListeners), [], 'the banner registers no window listeners at all');
     assert.strictEqual(page.storage.trackingConsent, undefined, 'and nothing is stored until a control is pressed');
   });

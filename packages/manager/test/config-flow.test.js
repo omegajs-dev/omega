@@ -275,7 +275,7 @@ describe('config-flow', () => {
     }
   });
 
-  // ─── Tri-state standard (#33): false = opted out ─────────────────────────────
+  // ─── Tri-state standard: false = opted out ─────────────────────────────
   test('config-flow: `false` at the path = opted out — null with no prompting, even on a TTY', async (t) => {
     t.after(afterEachHook);
     const tty = openTtyPrompt();

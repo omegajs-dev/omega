@@ -206,7 +206,7 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
 
     assert.strictEqual(response.options.code, undefined, `a trusted server may refresh on a user's behalf: ${response.message}`);
     assert.strictEqual(response.message.success, true, 'and the refresh reports success');
-    assert.strictEqual(response.message.token.access_token, 'refreshed-782', 'carrying the token it stored ([#783](https://github.com/Omega-JS-Stack/omega/issues/783))');
+    assert.strictEqual(response.message.token.access_token, 'refreshed-782', 'carrying the token it stored');
 
     const write = writes.find((entry) => entry.path === `users/${OTHER_UID}` && entry.verb === 'set');
 
@@ -393,8 +393,8 @@ describe('Connections: which actions honor an admin uid, and which refuse it', (
     assert.strictEqual(post({}).action, 'tokenize', "and POST's");
   });
 
-  // The bug this issue opened on: the doc sent a trusted service to a
-  // parameter `GET /user` never had.
+  // `GET /user` has no `uid` parameter, so the doc never sends a trusted service
+  // to one.
   test('the-doc-sends-a-trusted-read-to-the-admin-firestore-route', async () => {
     const doc = jetpack.read(DOC_PATH);
 

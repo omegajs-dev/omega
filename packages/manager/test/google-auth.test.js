@@ -30,7 +30,7 @@ function client(storePath) {
   });
 }
 
-// ═══ One consent session per run + the stable-line reprint (#56: the live
+// ═══ One consent session per run + the stable-line reprint (the live
 // run burned three loopback urls in six minutes, and the human was still
 // reading the first one, dead by the time it was clicked) ═══
 
@@ -44,8 +44,8 @@ function flowClient(storePath, flow) {
   return new TestClient({ clientId: 'x', clientSecret: 'y', scopes: GOOGLE_SCOPES, tokenStorePath: storePath });
 }
 
-// ═══ Permission-seam diagnostics (2026-07-19 live find: the manage identity
-// had no role on a hand-minted project and the raw 403 diagnosed nothing) ═══
+// ═══ Permission-seam diagnostics: a manage identity with no role on the project
+// gets an error that names the cause, never the raw 403 ═══
 
 function stubFetch(t, response) {
   t.mock.method(global, 'fetch', async () => ({
@@ -122,7 +122,7 @@ describe('google-auth', () => {
     await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ }));
   });
 
-  test('google-auth: the headless consent throw is CODED — a pending human gate, not a failure (#228)', async () => {
+  test('google-auth: the headless consent throw is CODED — a pending human gate, not a failure', async () => {
     assert.strictEqual(typeof CONSENT_REQUIRED, 'string', 'the code is exported so the runner can match on it');
 
     const storePath = tmpStore({
@@ -149,7 +149,7 @@ describe('google-auth', () => {
     assert.strictEqual(written.access_token, 'a');
   });
 
-  test('google-auth: concurrent callers join ONE consent session per run (#56)', async () => {
+  test('google-auth: concurrent callers join ONE consent session per run', async () => {
     const storePath = tmpStore(null);
     let flows = 0;
     const releases = [];
@@ -163,7 +163,7 @@ describe('google-auth', () => {
       flowClient(storePath, flow).getAccessToken(),
     ]);
     await new Promise(setImmediate);
-    // Assert BEFORE releasing: a regression to two flows must fail here, not
+    // Assert BEFORE releasing: two flows must fail here, not
     // strand the first promise and time the whole file out.
     assert.strictEqual(flows, 1, 'the second service joined the open session instead of minting another url');
     releases.forEach((release) => release('fresh-token'));
@@ -171,7 +171,7 @@ describe('google-auth', () => {
     assert.deepStrictEqual(await pending, ['fresh-token', 'fresh-token']);
   });
 
-  test('google-auth: a failed consent session is not replaced by a new url later in the run (#56)', async () => {
+  test('google-auth: a failed consent session is not replaced by a new url later in the run', async () => {
     const storePath = tmpStore(null);
     let flows = 0;
     const flow = () => {
@@ -197,7 +197,7 @@ describe('google-auth', () => {
     assert.strictEqual(await flowClient(storePath, flow).getAccessToken(), 'token-2');
   });
 
-  test('google-auth: the consent url reprints on a stable line while the flow is open (#56)', async () => {
+  test('google-auth: the consent url reprints on a stable line while the flow is open', async () => {
     const lines = [];
     const stop = startAuthUrlReprint('https://accounts.google.com/o/oauth2/v2/auth?client_id=x', {
       intervalMs: 10,

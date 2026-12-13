@@ -141,7 +141,7 @@ async function renderSections(drive, { orders = [] } = {}) {
 const FREE_ACCOUNT = new User({ subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } }, { uid: 'u1' });
 
 describe('account-orders', () => {
-  test('#672: the orders list renders the purchases the route hands back', async () => {
+  test('the orders list renders the purchases the route hands back', async () => {
     const orders = [
       orderSummary('1111-2222-3333', { name: '100 Credits', amount: 9.99 }),
       orderSummary('4444-5555-6666', { name: 'Launch Kit', amount: 49.99, ago: 40 * DAY, status: 'refunded', refundable: false }),
@@ -162,7 +162,7 @@ describe('account-orders', () => {
     assert.ok(!/NaN|undefined|Invalid Date/.test(list), `every row reads as a real purchase: ${list}`);
   });
 
-  test('#672: an account with no purchases is told so, not left on the loading copy', async () => {
+  test('an account with no purchases is told so, not left on the loading copy', async () => {
     const elements = await renderSections(async (bundle) => {
       await bundle.orders.loadData();
     }, { orders: [] });
@@ -171,7 +171,7 @@ describe('account-orders', () => {
     assert.strictEqual(elements.get('orders-badge').textContent, '0', 'and the badge agrees');
   });
 
-  test('#672: only an order the BACKEND calls refundable is offered the button', async () => {
+  test('only an order the BACKEND calls refundable is offered the button', async () => {
     const orders = [
       orderSummary('1111-1111-1111', { refundable: true }),
       orderSummary('2222-2222-2222', { refundable: false, status: 'refunded' }),
@@ -187,7 +187,7 @@ describe('account-orders', () => {
     assert.deepStrictEqual(offered, ['1111-1111-1111'], 'the refunded purchase is never offered a second refund');
   });
 
-  test('#672: a purchase that never completed reads as unpaid, not as Unknown', async () => {
+  test('a purchase that never completed reads as unpaid, not as Unknown', async () => {
     // The status is the provider's own word passed straight through
     // (libraries/payment/providers/stripe.js:485), so a checkout that was opened
     // and abandoned lands as `open`: a pill with no entry read "Unknown", which
@@ -202,7 +202,7 @@ describe('account-orders', () => {
     assert.ok(!list.includes('Unknown'), 'and never falls through to the unknown pill');
   });
 
-  test('#672: a one-time purchase alone makes the refund section eligible', async () => {
+  test('a one-time purchase alone makes the refund section eligible', async () => {
     // A Basic account with a refundable purchase is eligible: eligibility must
     // not read only the subscription, which a one-time purchase never touches.
     const elements = await renderSections(async (bundle) => {
@@ -213,7 +213,7 @@ describe('account-orders', () => {
     assert.ok(elements.get('refund-ineligible').classList.contains('d-none'), 'and the "not eligible" notice is gone');
   });
 
-  test('#672: with nothing refundable at all, the section still says no', async () => {
+  test('with nothing refundable at all, the section still says no', async () => {
     const elements = await renderSections(async (bundle) => {
       await bundle.refund.loadData(FREE_ACCOUNT);
     }, { orders: [orderSummary('4444-4444-4444', { refundable: false })] });
@@ -222,7 +222,7 @@ describe('account-orders', () => {
     assert.ok(!elements.get('refund-ineligible').classList.contains('d-none'), 'the notice explains why');
   });
 
-  test('#672: the subject picker names each refundable purchase, and the pick from the orders list is honoured', async () => {
+  test('the subject picker names each refundable purchase, and the pick from the orders list is honoured', async () => {
     const orders = [
       orderSummary('5555-5555-5555', { name: '100 Credits' }),
       orderSummary('6666-6666-6666', { name: 'Launch Kit', amount: 49.99 }),
@@ -253,7 +253,7 @@ describe('account-orders', () => {
     assert.strictEqual(elements.get('refund-subject').value, '6666-6666-6666', 'the order the customer pressed the button on is the one selected');
   });
 
-  test('#672: a refund on a picked purchase posts that order id', async () => {
+  test('a refund on a picked purchase posts that order id', async () => {
     // One endpoint, two subjects: the orderId is the ONLY thing that tells the
     // route which one it is being asked for (payments/refund/post.js), and it is
     // read off the picker at submit time, so nothing but running the handler sees it.
@@ -283,7 +283,7 @@ describe('account-orders', () => {
     }, 'the body names the purchase, the reason and the confirmation, and nothing else');
   });
 
-  test('#672: a subscription refund posts no order id at all', async () => {
+  test('a subscription refund posts no order id at all', async () => {
     // An ABSENT orderId is what the route reads as "the subscription": an empty
     // string would be a named order it could not find, so the key must not ride
     const SUBSCRIBER = new User({ subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' } }, { uid: 'u1' });
@@ -306,7 +306,7 @@ describe('account-orders', () => {
     assert.ok(!('orderId' in refundRequest.options.body), 'the key is not there at all');
   });
 
-  test('#672: one fetch serves both sections', async () => {
+  test('one fetch serves both sections', async () => {
     await renderSections(async (bundle) => {
       await bundle.orders.loadData();
       await bundle.refund.loadData(FREE_ACCOUNT);
@@ -318,7 +318,7 @@ describe('account-orders', () => {
     assert.strictEqual(orderRequests[0].options.method, 'GET', 'through the read route');
   });
 
-  test('#672: the account layout carries the orders section and the refund subject picker', async () => {
+  test('the account layout carries the orders section and the refund subject picker', async () => {
     // The premise both modules are built on: a section that is not in the markup
     // renders into nothing, and no assertion over the modules alone would see it.
     const layout = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8');

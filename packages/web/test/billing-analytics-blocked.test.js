@@ -1,26 +1,14 @@
 /**
- * The billing card's ACTIONS survive blocked analytics
- * ([#283](https://github.com/Omega-JS-Stack/omega/issues/283)).
+ * The billing card's ACTIONS survive blocked analytics.
  *
- * `trackBilling()` (`core/js/pages/dashboard/account/sections/billing.js`) used
- * to reach for `gtag`, `fbq` and `ttq` as bare globals. An ad blocker does not
- * stub them, it keeps the snippets from ever defining them, so the first call
- * threw a ReferenceError — and because the counting runs BEFORE the work on
- * every one of these paths, the button the customer pressed did nothing at
- * all. Undoing a cancellation was the worst of them: the route was never
- * called. The guard is now the framework's own analytics helper
- * ([#306](https://github.com/Omega-JS-Stack/omega/issues/306)), which this
- * suite still holds to the behavior #283 pinned.
+ * An ad blocker keeps `gtag`, `fbq` and `ttq` from ever being defined, and
+ * `trackBilling()` counts BEFORE the work, so an unguarded call would leave the
+ * button the customer pressed doing nothing. Pinned both directions: with all
+ * three absent every billing action still runs, and with them present all three
+ * are still called.
  *
- * What this suite pins, both directions:
- *  - with all three globals undefined, every billing action still runs;
- *  - with them present, all three are still called — a guard that silently
- *    stopped counting would be the same bug pointed the other way.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention billing-actions.test.js sets — over a document built from the
- * ids `init()` wires its controls by.
+ * The harness drives the REAL file through esbuild over a document built from
+ * the ids `init()` wires its controls by.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -144,7 +132,7 @@ async function wireBilling({ analyticsBlocked }) {
 }
 
 describe('billing-analytics-blocked', () => {
-  test('#283: a blocked analytics global never stops a billing action', async () => {
+  test('a blocked analytics global never stops a billing action', async () => {
     // The repro: `gtag` is not a function that fails, it is a name that does not
     // exist. The first line of trackBilling() throws a ReferenceError and takes
     // the whole click handler with it.
@@ -169,7 +157,7 @@ describe('billing-analytics-blocked', () => {
     await clickById('change-plan-btn');
   });
 
-  test('#328: with the scripts present, every provider the CATALOG maps is counted', async () => {
+  test('with the scripts present, every provider the CATALOG maps is counted', async () => {
     // The guard must not become a silent opt-out: an unblocked page still counts
     // the billing action. WHO hears it is the catalog's call, and `user_billing_action`
     // is a GA4-only action bucket by ruling: undoing a cancellation is account
@@ -186,7 +174,7 @@ describe('billing-analytics-blocked', () => {
     assert.strictEqual(gtagCall[3].action, 'uncancel_submit', 'and the action that happened');
   });
 
-  test('#283: a half-blocked page counts what it can and still acts', async () => {
+  test('a half-blocked page counts what it can and still acts', async () => {
     // Blockers are per-provider: one list blocks Meta and leaves Google alone.
     // Each call has to stand on its own, which a single try/catch around all
     // three would not do.

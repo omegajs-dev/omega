@@ -1,9 +1,9 @@
 /**
- * ONE rainbow palette (Ian 2026-07-31) — the classy ring paints the hand-mixed
- * pastel stops as a conic gradient, and the omega dotfield sweeps the SAME
- * stops in canvas (`@omega.js/client` motion.js), blending between adjacent
- * ones. The palette lives in both languages, so nothing but a test can keep
- * them equal: change the stops in both places or in neither.
+ * ONE rainbow palette: the classy ring paints the hand-mixed pastel stops as a
+ * conic gradient, and the omega dotfield sweeps the SAME stops in canvas
+ * (`@omega.js/client` motion.js), blending between adjacent ones. The palette
+ * lives in both languages, so nothing but a test can keep them equal: change the
+ * stops in both places or in neither.
  */
 const fs = require('node:fs');
 const path = require('node:path');

@@ -11,7 +11,7 @@ const { validateConfig, SUBSCRIPTION_CADENCES } = require('../src/index.js');
 const VALID = { brand: { id: 'sandbox-brand', name: 'Sandbox Brand' } };
 
 describe('validate-prices', () => {
-  test('a one-time price spelled `amount` is refused, naming `once` (#849)', () => {
+  test('a one-time price spelled `amount` is refused, naming `once`', () => {
     const { errors } = validateConfig({
       ...VALID,
       payment: { products: [{ id: 'credits', type: 'one-time', prices: { amount: 9.99 } }] },
@@ -23,7 +23,7 @@ describe('validate-prices', () => {
     assert.ok(errors[0].includes('once: 9.99'), errors[0]);
   });
 
-  test('a one-time price spelled `monthly` is refused too, naming `once` (#849)', () => {
+  test('a one-time price spelled `monthly` is refused too, naming `once`', () => {
     const { errors } = validateConfig({
       ...VALID,
       payment: { products: [{ id: 'credits', type: 'one-time', prices: { monthly: 9.99 } }] },
@@ -34,7 +34,7 @@ describe('validate-prices', () => {
     assert.ok(errors[0].includes('once: 9.99'), errors[0]);
   });
 
-  test('every cadence key on a one-time product is refused, naming `once` (#849)', () => {
+  test('every cadence key on a one-time product is refused, naming `once`', () => {
     for (const cadence of SUBSCRIPTION_CADENCES) {
       const { errors } = validateConfig({
         ...VALID,
@@ -50,7 +50,7 @@ describe('validate-prices', () => {
     assert.deepStrictEqual(SUBSCRIPTION_CADENCES, ['daily', 'weekly', 'monthly', 'annually']);
   });
 
-  test('`amount` is no cadence either, so a subscription carrying it is refused (#849)', () => {
+  test('`amount` is no cadence either, so a subscription carrying it is refused', () => {
     const { errors } = validateConfig({
       ...VALID,
       payment: { products: [{ id: 'premium', type: 'subscription', prices: { monthly: 9.99, amount: 9.99 } }] },
@@ -60,7 +60,7 @@ describe('validate-prices', () => {
     assert.ok(errors[0].includes('"amount"'), errors[0]);
   });
 
-  test('`once` on a subscription is refused, naming the cadence keys (#849)', () => {
+  test('`once` on a subscription is refused, naming the cadence keys', () => {
     // A plan bills on a cadence; a stray `once` beside it is a price nothing reads
     for (const product of [
       { id: 'premium', type: 'subscription', prices: { monthly: 9.99, once: 9.99 } },

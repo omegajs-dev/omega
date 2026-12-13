@@ -12,7 +12,7 @@ const path = require('node:path');
 const { recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../src/lib/brand.js');
@@ -81,9 +81,9 @@ function stageBrand({ config = BRAND_CONFIG, targets = true } = {}) {
   return root;
 }
 
-// ─── One vocabulary (#443) ───────────────────────────────────────────────────
+// ─── One vocabulary ───────────────────────────────────────────────────
 
-/** A pre-#443 brand: its surfaces still under apps/, the glob still apps/*. */
+/** A legacy brand: its surfaces still under apps/, the glob still apps/*. */
 function stageLegacyBrand() {
   const root = stageBrand();
 
@@ -103,7 +103,7 @@ function stageLegacyBrand() {
 // canned 200 keeps the full loop network-free (the fixture URL never resolves)
 const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({}) }), retryDelayMs: 0 };
 
-// ─── Lanes (#228) ────────────────────────────────────────────────────────────
+// ─── Lanes ────────────────────────────────────────────────────────────
 
 describe('manage', () => {
   before(() => {
@@ -157,7 +157,7 @@ describe('manage', () => {
   });
 
   // ─── Target dir → target mapping ─────────────────────────────────────────────
-  test('discoverTargets: the brand\'s own declaration types the dir, whatever the dir is named (#886)', () => {
+  test('discoverTargets: the brand\'s own declaration types the dir, whatever the dir is named', () => {
     const root = stageBrand({
       config: `{
       brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://fixture-brand.test' },
@@ -236,7 +236,7 @@ describe('manage', () => {
     assert.deepStrictEqual(loadBrand(root).targets.map((entry) => entry.name), ['web']);
   });
 
-  // #586 — the manage walk judges every key on the RESOLVED cascade (it mints a
+  // the manage walk judges every key on the RESOLVED cascade (it mints a
   // missing one into the brand .env), so a value that lives only in an
   // environment overlay has to be visible to it. Without the overlay in the
   // chain, `.env.production` would read as absent and the mint lane would write
@@ -266,7 +266,7 @@ describe('manage', () => {
 
     assert.strictEqual(report.hasErrors, false);
     assert.strictEqual(report.results.workspace.status, 'success');
-    // No repo block configured (its presence is the switch, #883) → clean skip
+    // No repo block configured (its presence is the switch) → clean skip
     assert.strictEqual(report.results.repo.status, 'skipped');
     assert.match(report.results.repo.reason, /repo\.owner/);
     // No CLOUDFLARE_TOKEN in the environment → clean skip
@@ -280,7 +280,7 @@ describe('manage', () => {
     assert.strictEqual(report.results.cloud.status, 'skipped');
     assert.match(report.results.cloud.reason, /GOOGLE_CLIENT_ID/);
     // No reCAPTCHA secret in the environment → clean skip (the site key is
-    // config now, #893, so the env skip names the secret half alone)
+    // config, so the env skip names the secret half alone)
     assert.strictEqual(report.results.captcha.status, 'skipped');
     assert.match(report.results.captcha.reason, /RECAPTCHA_SECRET_KEY/);
     // No analytics providers configured → clean skip
@@ -289,12 +289,12 @@ describe('manage', () => {
     // No Google credentials in the environment → clean skip
     assert.strictEqual(report.results.search.status, 'skipped');
     assert.match(report.results.search.reason, /GOOGLE_CLIENT_ID/);
-    // No advertising provider authored → clean skip (wave-5 F10: through the
-    // REAL pipeline — proves the DEFAULTS merge doesn't resurrect the entry)
+    // No advertising provider authored → clean skip. Through the REAL
+    // pipeline, so this proves the DEFAULTS merge doesn't resurrect the entry
     assert.strictEqual(report.results.advertising.status, 'skipped');
     assert.match(report.results.advertising.reason, /no advertising\.providers\.adsense/);
     // No monitor CHOSEN → clean skip. The role-level switch is a schema default
-    // (#478) so `monitoring.enabled` is always present; the pick still is not —
+    // so `monitoring.enabled` is always present; the pick still is not —
     // a default under `providers.sentry` would opt every brand in.
     assert.strictEqual(report.results.monitoring.status, 'skipped');
     assert.match(report.results.monitoring.reason, /no monitoring\.providers entry/);
@@ -392,7 +392,7 @@ describe('manage', () => {
     assert.strictEqual(typeof run.services[0].durationMs, 'number');
   });
 
-  test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean (#228)', async () => {
+  test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean', async () => {
     const root = stageBrand();
 
     // A dead Google grant surfaces as the coded throw from inside the service,
@@ -425,7 +425,7 @@ describe('manage', () => {
     }
   });
 
-  test('runManage: lane boot walks exactly the boot services, in SERVICE_ORDER order (#228)', async () => {
+  test('runManage: lane boot walks exactly the boot services, in SERVICE_ORDER order', async () => {
     const root = stageBrand();
 
     const report = await runManage(root, { lane: 'boot' });
@@ -448,7 +448,7 @@ describe('manage', () => {
     assert.deepStrictEqual(Object.keys(report.results), ['workspace']);
   });
 
-  test('runManage: on a boot lane, preflight still names what MANAGE owes, without walking or failing it (#228)', async (t) => {
+  test('runManage: on a boot lane, preflight still names what MANAGE owes, without walking or failing it', async (t) => {
     const root = stageBrand();
 
     const lines = captureConsole(t);
@@ -503,7 +503,7 @@ describe('manage', () => {
     assert.match(report.results.workspace.error, /create targets\/backend\//);
   });
 
-  test('#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on', async (t) => {
+  test('a backend missing the Firebase CLI gets the line once, and the walk goes on', async (t) => {
     const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
     // The probe seam (options.execFn): only the Firebase CLI's probe fails
     const execFn = toolProbe('firebase');
@@ -525,7 +525,7 @@ describe('manage', () => {
     assert.strictEqual(Object.keys(report.results).pop(), SERVICE_ORDER.at(-1), 'the walk ran on to the last service');
   });
 
-  // #677: membership is a fact of the brand, so the header states it on EVERY
+  // membership is a fact of the brand, so the header states it on EVERY
   // run: the id and where the company is, or that there is none.
   test('runManage: the header always states the company: none, here, or not on this machine', async (t) => {
     const lines = captureConsole(t);

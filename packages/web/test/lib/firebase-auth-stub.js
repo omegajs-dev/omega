@@ -9,7 +9,7 @@
  * are bare classes because the modules only ever `new` them.
  *
  * The member list is the union of what the suites stub: a member nobody imports
- * is inert, and one list beats two that drift apart (#705).
+ * is inert, and one list beats two that drift apart.
  */
 
 /** The SDK functions, each forwarded to the global at call time. */

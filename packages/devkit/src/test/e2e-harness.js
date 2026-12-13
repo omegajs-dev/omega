@@ -25,7 +25,7 @@ const { callPage } = require('./page-call.js');
 const EMULATOR_READY_TIMEOUT = 300000;
 const DEV_READY_TIMEOUT = 300000;
 // One end-to-end case's ceiling: a case may wait out a whole stack boot.
-const CASE_TIMEOUT = 300000;
+const E2E_CASE_TIMEOUT = 300000;
 
 // The emulator marker is the CLI's post-seed line, NOT firebase-tools' "All
 // emulators ready": persona seeding runs BETWEEN the two and STARTS with a
@@ -69,7 +69,7 @@ async function bootLeg(name, fn) {
 
 /**
  * Discover the two target dirs this lane boots, by TYPE: a brand NAMES its
- * targets ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)), so the
+ * targets, so the
  * web leg is whichever name carries `type: 'web'`, never the literal folder a
  * template happened to scaffold.
  *
@@ -159,7 +159,7 @@ class E2eHarness {
   /**
    * Boot the full stack: hold the classic ports, start the emulator (with
    * persona seeding), then the website's real dev server. Ports self-allocate
-   * (N7) past the held classics, and the emulator CLI publishes its resolved
+   * past the held classics, and the emulator CLI publishes its resolved
    * map through the ports file. Rejects naming the leg that failed.
    */
   async boot() {
@@ -249,7 +249,7 @@ class E2eHarness {
    * Wire a puppeteer page into the harness: console capture + the resolved
    * emulator port map as `window.__OMEGA_DEV_PORTS__`.
    *
-   * That global is a FALLBACK, never an override (#300). A page served by a
+   * That global is a FALLBACK, never an override. A page served by a
    * real dev server carries the live map in its own chrome, and
    * @omega.js/client lets that baked chrome win — otherwise this side channel
    * (which no real browser has) would hide a broken real one, which is exactly
@@ -298,4 +298,4 @@ class E2eHarness {
   }
 }
 
-module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, e2eSkipReason, CASE_TIMEOUT, EMULATOR_READY_MARKER, DEV_READY_MARKER };
+module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, e2eSkipReason, E2E_CASE_TIMEOUT, EMULATOR_READY_MARKER, DEV_READY_MARKER };

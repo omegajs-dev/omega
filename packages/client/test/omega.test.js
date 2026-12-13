@@ -23,7 +23,7 @@ describe('omega', () => {
     assert.strictEqual(omega.isDevelopment(), false);
   });
 
-  test('Omega methods > #817: the full environment surface, derived from the ONE baked input', async () => {
+  test('Omega methods > the full environment surface, derived from the ONE baked input', async () => {
     await beforeEachHook();
     const omega = getOmega();
 
@@ -48,7 +48,7 @@ describe('omega', () => {
     assert.strictEqual(omega.isValidRedirectUrl('http://localhost:3000/page'), true);
   });
 
-  test('Omega methods > should validate path-relative redirect URLs against the page origin (#160)', async () => {
+  test('Omega methods > should validate path-relative redirect URLs against the page origin', async () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize(TEST_CONFIG);
@@ -116,7 +116,7 @@ describe('omega', () => {
       ...TEST_CONFIG,
       environment: 'development',
       firebase: { app: { enabled: false, config: { projectId: 'my-project' } } },
-      // The resolved map is the only source of a dev port (#834): a real dev
+      // The resolved map is the only source of a dev port: a real dev
       // build always bakes one, so a test that wants a number states one.
       dev: { ports: { functions: 5001 } },
     });
@@ -134,7 +134,7 @@ describe('omega', () => {
     assert.strictEqual(omega.getFunctionsUrl('development'), 'http://127.0.0.1:5001/my-project/us-central1');
   });
 
-  test('Omega methods > #925: a testing run talks to the local stack only when it was handed a dev port map', async () => {
+  test('Omega methods > a testing run talks to the local stack only when it was handed a dev port map', async () => {
     await beforeEachHook();
     const omega = getOmega();
     const firebase = { app: { enabled: false, config: { projectId: 'my-project' } } };
@@ -175,7 +175,7 @@ describe('omega', () => {
     assert.strictEqual(omega.getApiUrl(), 'https://localhost:5002');
   });
 
-  test('Omega methods > should derive the production API URL from brand.url, never authDomain (wave-5 F9)', async () => {
+  test('Omega methods > should derive the production API URL from brand.url, never authDomain', async () => {
     await beforeEachHook();
     const omega = getOmega();
     await omega.initialize({
@@ -309,7 +309,7 @@ describe('omega', () => {
       delete global.window.__OMEGA_DEV_PORTS__;
     };
 
-    test('Dev ports (N7) > should read dev.ports from the baked chrome for functions + api URLs', async (t) => {
+    test('Dev ports > should read dev.ports from the baked chrome for functions + api URLs', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -323,7 +323,7 @@ describe('omega', () => {
       assert.strictEqual(omega.getApiUrl(), 'http://127.0.0.1:5004');
     });
 
-    test('Dev ports (N7) > should let the BAKED CHROME win over the runtime channel, which only fills what the chrome omits (#300)', async (t) => {
+    test('Dev ports > should let the BAKED CHROME win over the runtime channel, which only fills what the chrome omits', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -342,14 +342,13 @@ describe('omega', () => {
       assert.strictEqual(omega._devPort('auth'), 9199, 'a key the chrome omits still comes from the runtime channel');
     });
 
-    test('Dev ports (N7) > should throw, naming the build step, for a dev port nobody resolved (#834)', async (t) => {
+    test('Dev ports > should throw, naming the build step, for a dev port nobody resolved', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
 
-      // Only this server's own port resolved: every emulator number used to be
-      // an assumed classic with a warning beside it. The classics are gone: a
-      // number nobody resolved is a guess about somebody else's stack, so the
+      // Only this server's own port resolved. A number nobody resolved is a guess
+      // about somebody else's stack, never a classic with a warning beside it: the
       // read fails at the call that needed it and names where the map comes from.
       await omega.initialize({
         ...TEST_CONFIG,
@@ -378,7 +377,7 @@ describe('omega', () => {
       assert.strictEqual(omega._devPort('hosting'), 5003);
     });
 
-    test('Dev ports (N7) > should answer the dev website origin from the resolved map, and say so when it has to assume (#262)', async (t) => {
+    test('Dev ports > should answer the dev website origin from the resolved map, and say so when it has to assume', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -409,7 +408,7 @@ describe('omega', () => {
       assert.strictEqual(originLines().length, 0, 'nothing is assumed, so nothing is warned about');
     });
 
-    test('Dev ports (N7) > should prefer an https (mkcert proxy) entry over plain-http hosting', async (t) => {
+    test('Dev ports > should prefer an https (mkcert proxy) entry over plain-http hosting', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -421,7 +420,7 @@ describe('omega', () => {
       assert.strictEqual(omega.getApiUrl(), 'https://localhost:5443');
     });
 
-    test('Dev ports (N7) > should point the auth emulator at the SITE origin when the dev server proxies it (#156)', async (t) => {
+    test('Dev ports > should point the auth emulator at the SITE origin when the dev server proxies it', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -435,7 +434,7 @@ describe('omega', () => {
       assert.strictEqual(omega._authEmulatorUrl(), 'http://localhost:3000');
     });
 
-    test('Dev ports (N7) > should point the auth emulator at its own port when no proxy is declared', async (t) => {
+    test('Dev ports > should point the auth emulator at its own port when no proxy is declared', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -447,7 +446,7 @@ describe('omega', () => {
       assert.strictEqual(omega._authEmulatorUrl(), 'http://127.0.0.1:9199');
     });
 
-    test('Dev ports (N7) > should throw, naming the build step, when no dev map was baked at all (#834)', async (t) => {
+    test('Dev ports > should throw, naming the build step, when no dev map was baked at all', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
@@ -457,7 +456,7 @@ describe('omega', () => {
         firebase: { app: { enabled: false, config: { projectId: 'my-project' } } },
       });
 
-      // The two URL getters that used to answer with a classic number.
+      // The two URL getters throw too, never answering with a classic number.
       assert.throws(() => omega.getApiUrl(), { message: /dev port for `hosting`/ });
       assert.throws(() => omega.getApiUrl(), { message: /OMEGA_BUILD_JSON\.config\.dev/ });
       assert.throws(() => omega.getFunctionsUrl(), { message: /dev port for `functions`/ });
@@ -466,7 +465,7 @@ describe('omega', () => {
       assert.match(omega.getApiUrl('production'), /^https:\/\/api\./);
     });
 
-    test('Dev ports (N7) > should version-check /build.json only — the retired npm-build shape carries no timestamp (#148)', async (t) => {
+    test('Dev ports > should version-check /build.json only: the retired npm-build shape carries no timestamp', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();

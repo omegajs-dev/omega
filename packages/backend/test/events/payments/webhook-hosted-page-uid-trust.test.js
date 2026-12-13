@@ -3,12 +3,11 @@
  *
  * A Chargebee hosted-page checkout does not forward `meta_data` to the
  * subscription, so the provider's record carries no uid and the payload's claim
- * steers with a loud warn ([#509](https://github.com/Omega-JS-Stack/omega/issues/509)).
+ * steers with a loud warn.
  * But Chargebee DOES hold a second authoritative source for exactly those
  * subscriptions — the hosted page's `pass_thru_content` — and the lookup that
  * reads it was gated on `!uid`, so it was consulted only when the payload claimed
- * nothing: never in the one case where a claim needed checking
- * ([#533](https://github.com/Omega-JS-Stack/omega/issues/533)).
+ * nothing: never in the one case where a claim needed checking.
  *
  * The lookup runs first now. A hit STEERS — and a payload that disagrees with it
  * is refused, the same refusal a mismatched record earns. A miss still falls back

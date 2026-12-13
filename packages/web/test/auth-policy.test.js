@@ -26,10 +26,11 @@ const { CORE_DIR } = require('./lib/web-target.js');
 
 const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
 // The ?authSignout handler runs beside the policy listener on a real page boot,
-// and #196's wedge only shows when both drive the same window.
+// and a signout that blocks the next sign-in only shows when both drive the same
+// window.
 const SESSION_PARAMS_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'session-params.js');
 // The auth PAGES orchestrator — the other half of a /signin or /signup boot: it
-// disables the form, runs the OAuth return leg, and re-enables (#701).
+// disables the form, runs the OAuth return leg, and re-enables.
 const AUTH_PAGES_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js');
 
 // The custom-token and private-key lanes import the firebase SDK lazily: every
@@ -49,9 +50,9 @@ function makeClient({ policy, roles = null, redirects = {} }) {
   const notificationsShown = [];
   const sentryCaptures = [];
   // A request that never answers, so a test can watch what the listener does
-  // WHILE the signup post is still in flight (#700).
+  // WHILE the signup post is still in flight.
   let requestsBlocked = false;
-  // What the backend answers, for the lanes that read the response body (#661).
+  // What the backend answers, for the lanes that read the response body.
   let requestAnswer = null;
 
   const client = {
@@ -77,7 +78,7 @@ function makeClient({ policy, roles = null, redirects = {} }) {
     notifications: { subscribe: async () => {} },
     // The url rides with the capture: Sentry's httpContext integration reads
     // window.location.href AT CAPTURE TIME, so a key still in the address bar
-    // when captureException runs is a key inside the event (#661).
+    // when captureException runs is a key inside the event.
     sentry: { captureException: (error) => sentryCaptures.push({ error, url: window.location.href }) },
     utilities: {
       showNotification: (message, options) => notificationsShown.push({ message, options }),
@@ -139,7 +140,7 @@ async function boot({ href, policy, roles, redirects, pagePath, firebaseAuth }) 
   const client = makeClient({ policy, roles, redirects });
   const navigations = makeBrowser({ href, pagePath });
 
-  // Only the session-params sign-in lanes reach for it (#661).
+  // Only the session-params sign-in lanes reach for it.
   globalThis.__firebaseAuth = firebaseAuth;
   (await loadModule(AUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS })).default({ omega: client });
 
@@ -162,7 +163,7 @@ const SETTLED_ACCOUNT = {
 
 // The seconds after a signup: the account doc exists (or resolves empty) but the
 // route has not written flags.signupProcessed yet. The NORMAL state, not a
-// failure — it is what makes the listener post the signup metadata (#700).
+// failure — it is what makes the listener post the signup metadata.
 const PENDING_ACCOUNT = { flags: { signupProcessed: false } };
 
 const REDIRECTS = { authenticated: '/dashboard/account', unauthenticated: '/signin' };
@@ -291,7 +292,7 @@ describe('auth-policy', () => {
     ]);
   });
 
-  test('auth policy: a stale signed-in state after the authSignout param is stripped keeps the page (#196)', async () => {
+  test('auth policy: a stale signed-in state after the authSignout param is stripped keeps the page', async () => {
     const { navigations, fire } = await boot({
       href: 'https://brand.test/signin',
       policy: 'unauthenticated',
@@ -332,7 +333,7 @@ describe('auth-policy', () => {
     ], 'no returnUrl to stay for: the authenticated page still kicks the user out');
   });
 
-  test('auth policy: a signed-OUT visit to ?authSignout=true never wedges the next sign-in (#196)', async () => {
+  test('auth policy: a signed-OUT visit to ?authSignout=true never wedges the next sign-in', async () => {
     const { navigations, fire, client, sessionParams } = await boot({
       href: 'https://brand.test/signin?authSignout=true',
       policy: 'unauthenticated',
@@ -379,7 +380,7 @@ describe('auth-policy', () => {
   // An ?authCustomToken expires in an hour, so a DURABLE url (an OBS dock, a
   // kiosk, a bookmark) carries an `api.privateKey` instead, and trades it for a
   // fresh custom token at POST /omega/user/token on every load.
-  test('auth policy: ?authPrivateKey trades the key for a custom token and follows the return url (#661)', async (t) => {
+  test('auth policy: ?authPrivateKey trades the key for a custom token and follows the return url', async (t) => {
     const signIns = [];
     const { navigations, client, sessionParams } = await boot({
       href: 'https://brand.test/signin?authPrivateKey=pk-live-abc123&returnUrl=%2Fdashboard%2Fstream',
@@ -415,7 +416,7 @@ describe('auth-policy', () => {
     assert.ok(!printed.join(' ').includes('pk-live-abc123'), 'a credential must never be printed');
   });
 
-  test('auth policy: a rejected ?authPrivateKey strips the key and leaves the normal sign-in page (#661)', async (t) => {
+  test('auth policy: a rejected ?authPrivateKey strips the key and leaves the normal sign-in page', async (t) => {
     const signIns = [];
     const { navigations, client, sessionParams } = await boot({
       href: 'https://brand.test/signin?authPrivateKey=pk-live-revoked&returnUrl=%2Fdashboard%2Fstream',
@@ -498,7 +499,7 @@ describe('auth-policy', () => {
   // signup never sits on a loading page for the server round trip. Two states
   // stay apart: a doc not written yet is NORMAL, a rules permission-denied on
   // the account read is a real failure.
-  test('auth policy: the signup post never blocks the rest of the listener (#700)', async () => {
+  test('auth policy: the signup post never blocks the rest of the listener', async () => {
     const { navigations, fire, client } = await boot({
       href: 'https://brand.test/dashboard/admin',
       policy: 'authenticated',
@@ -517,7 +518,7 @@ describe('auth-policy', () => {
     assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account'], 'and the page moves on without it');
   });
 
-  test('auth policy: a doc that is not written yet keeps the user signed in (#700)', async () => {
+  test('auth policy: a doc that is not written yet keeps the user signed in', async () => {
     const { navigations, fire, client } = await boot({
       href: 'https://brand.test/dashboard/account',
       policy: 'authenticated',
@@ -531,7 +532,7 @@ describe('auth-policy', () => {
     assert.deepStrictEqual(navigations, []);
   });
 
-  test('auth policy: a processed doc with no legal consent is no longer signed out (#700)', async () => {
+  test('auth policy: a processed doc with no legal consent is not signed out', async () => {
     const { navigations, fire, client } = await boot({
       href: 'https://brand.test/signin',
       policy: 'unauthenticated',
@@ -549,7 +550,7 @@ describe('auth-policy', () => {
     assert.deepStrictEqual(navigations, ['https://brand.test/dashboard/account'], 'the user falls through to the policy');
   });
 
-  test('auth policy: a denied account read signs the user out and posts nothing (#700)', async () => {
+  test('auth policy: a denied account read signs the user out and posts nothing', async () => {
     const { navigations, fire, client } = await boot({
       href: 'https://brand.test/dashboard/account',
       policy: 'authenticated',
@@ -570,7 +571,7 @@ describe('auth-policy', () => {
   // signup rejection (the blocking function's rate limit, a 503 /
   // `auth/error-code:-47`) must never escape to a caller that awaits with no
   // catch after disabling the form, leaving no message and no form.
-  test('auth page: a rate-limited OAuth signup shows the reason and gives the form back (#701)', async () => {
+  test('auth page: a rate-limited OAuth signup shows the reason and gives the form back', async () => {
     const { formManager } = await bootAuthPage({
       href: 'https://brand.test/signup',
       pagePath: '/signup',
@@ -596,9 +597,9 @@ describe('auth-policy', () => {
     ], 'the form is handed back, not left disabled behind spinners');
   });
 
-  test('auth policy: the consent guard flag is gone from the source (#700)', async () => {
-    // Behaviour alone cannot tell a deleted guard from one flipped to false, and
-    // Ian's ruling was deletion.
+  test('auth policy: the source holds no consent guard flag', async () => {
+    // Behaviour alone cannot tell no guard from one flipped to false, and
+    // the guard must not exist at all.
     const source = fs.readFileSync(AUTH_ENTRY, 'utf8');
 
     assert.ok(!source.includes('ENFORCE_CONSENT_GUARD'), 'the consent guard flag must not exist at all');

@@ -1,15 +1,12 @@
 /**
- * Affirmation checks: ONE ink, ONE alignment rule (#10, #11, #44).
+ * Affirmation checks: ONE ink, ONE alignment rule.
  *
- * #44 (Ian 2026-07-31): the `.omega-check` seam is GONE. Every "you get this"
- * tick (homepage hero meta, signup benefits, plan features, comparison yes
- * cells, product-demo, alternatives) wears Bootstrap's `.text-success`, which
- * every theme's root bridge points at --omega-ok, so a check and a status
- * glyph on the same page are never two different greens and the framework
- * ships no second vocabulary for a concept Bootstrap already names.
+ * Every "you get this" tick wears Bootstrap's `.text-success`, which every
+ * theme's root bridge points at --omega-ok, so a check and a status glyph on
+ * the same page are never two different greens. No `.omega-check` class ships.
  *
- * #10: the plan-feature check is a one-line-tall box so the glyph centers on
- * the FIRST line of its feature text instead of drifting off the baseline.
+ * The plan-feature check is a one-line-tall box, so the glyph centers on the
+ * FIRST line of its feature text instead of drifting off the baseline.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,7 +34,7 @@ function compileBundle(theme) {
 
 // A catalog with plan features + a comparison table (the check-heaviest page).
 // Each feature is defined ONCE in the top-level catalog and each product names
-// only its value (#647).
+// only its value.
 const FEATURES = {
   requests: { name: 'Requests', icon: 'sparkles', usage: {} },
   support: { name: 'Priority support', icon: 'headset' },
@@ -62,23 +59,23 @@ const CATALOG = {
 };
 
 describe('checks', () => {
-  test('#44: the check seam is gone, the ink is Bootstrap success bridged to --omega-ok', () => {
+  test('a check has no token or class of its own: its ink is Bootstrap success bridged to --omega-ok', () => {
     const css = compileBundle('classy');
 
-    assert.ok(!css.includes('--omega-check'), 'the check token is gone, no second slot for the success hue');
-    assert.ok(!css.includes('.omega-check'), 'the check utility is gone, no parallel class for text-success');
+    assert.ok(!css.includes('--omega-check'), 'there is no check token, no second slot for the success hue');
+    assert.ok(!css.includes('.omega-check'), 'there is no check utility, no parallel class for text-success');
 
     // The bridge is what makes a tick the theme's green in BOTH modes.
     assert.match(css, /--bs-success: var\(--omega-ok\)/, 'the root bridge points Bootstrap success at the token');
     assert.match(css, /--bs-success-rgb: var\(--omega-ok-rgb\)/, 'the channel twin rides the token too');
 
-    // The two greens Ian caught side by side on /pricing: the plan check (now
-    // .text-success) and the money-back shield must resolve to the SAME hue.
+    // Two greens sit side by side on /pricing: the plan check (.text-success) and
+    // the money-back shield must resolve to the SAME hue.
     const guarantee = css.match(/\.omega-guarantee-icon\s*\{[^}]*\}/)[0];
     assert.match(guarantee, /color: var\(--omega-ok\)/, 'the guarantee shield reads the same success hue as a tick');
   });
 
-  test('#11: no check site paints its own tick a local color', () => {
+  test('no check site paints its own tick a local color', () => {
     const css = compileBundle('classy');
 
     assert.ok(!/\.omega-compare__yes\s*\{/.test(css), 'the comparison yes-mark dropped its local green');
@@ -86,7 +83,7 @@ describe('checks', () => {
     assert.ok(!/\.omega-feature-check\s*\{[^}]*color:/.test(css), 'the plan-feature check dropped its local accent');
   });
 
-  test('#10: the plan-feature check is a one-line box, not a magic margin, and one home', () => {
+  test('the plan-feature check is a one-line box, not a magic margin, and one home', () => {
     const css = compileBundle('classy');
     const rule = css.match(/\.omega-feature-check\s*\{[^}]*\}/)[0];
 
@@ -95,14 +92,13 @@ describe('checks', () => {
     assert.match(rule, /height: 1\.5em/, 'the box is exactly one line of the feature list tall');
     assert.ok(!/margin-top/.test(rule), 'the baseline nudge is gone');
 
-    // The rule shipped three times, declaration for declaration (plan card,
-    // enterprise band, the account page's change-plan modal). `.omega-feature-
-    // check` is the one home now, so a per-surface copy is a regression.
+    // `.omega-feature-check` is the rule's one home, for the plan card, the
+    // enterprise band and the account page's change-plan modal alike.
     assert.ok(!css.includes('.omega-price-card__check'), 'the plan card keeps no private copy');
     assert.ok(!css.includes('.omega-band__check'), 'the enterprise band keeps no private copy');
   });
 
-  test('#44: the check surfaces stamp text-success on plan features, comparison, signup', async () => {
+  test('the check surfaces stamp text-success on plan features, comparison, signup', async () => {
     const pages = await buildWith({ ...miniData, features: FEATURES, payment: CATALOG });
 
     const pricing = pages.get('/pricing');
@@ -116,7 +112,7 @@ describe('checks', () => {
     assert.match(signup, /class="fa-solid fa-check text-success fa-sm"/, 'signup benefit checks carry the success class');
   });
 
-  test('#44: every affirmation-check site wears text-success and nothing else', () => {
+  test('every affirmation-check site wears text-success and nothing else', () => {
     const affirmationSites = [
       ['themes/base/_layouts/frontend/pages/pricing.html', 'check'],
       ['themes/base/_layouts/frontend/pages/auth/signup.html', 'check'],

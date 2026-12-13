@@ -2,6 +2,7 @@ const chalk = require('chalk').default;
 const { confirm } = require('@inquirer/prompts');
 const { execSync } = require('child_process');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -183,7 +184,7 @@ class BaseCommand {
       licenseStatus,
       log: (message) => this.log(chalk.gray(`  ${message}`)),
     });
-    this.log(chalk.gray(`  Staged dist/ from src/ (omega build${environment ? `, env: ${environment}` : ''})`));
+    this.log(chalk.gray(`  Staged ${shownPath('dist')}/ from ${shownPath('src')}/ (omega build${environment ? `, env: ${environment}` : ''})`));
   }
 
   /**

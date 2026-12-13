@@ -1,5 +1,5 @@
 /**
- * Deploy executor (D13/D9) — the ONE workflow_dispatch path shared by CLI
+ * Deploy executor: the ONE workflow_dispatch path shared by CLI
  * deploys and server-side content-publish. Pins: remote-url parsing, token
  * layering, the dispatch plan shape (dry-run = the plan, nothing sent),
  * success/failure against an injected fetch, and the no-token error.
@@ -20,7 +20,7 @@ const {
   deployViaDispatch,
 } = require('../src/deploy.js');
 
-// ---- resolveDeployLane + the snapshot lane (#872)
+// ---- resolveDeployLane + the snapshot lane
 
 /** A brand tree: a root with `targets/site`, linked or registry-clean. */
 function stageBrandTree({ linked }) {
@@ -42,7 +42,7 @@ function stageBrandTree({ linked }) {
 }
 
 /**
- * The steps every delivery now starts with (#915, #922, #934, #938), recorded
+ * The steps every delivery now starts with, recorded
  * rather than run: the origin gate every lane passes, the registry lane's
  * lockfile gate, the default-branch read,
  * the gh-pages heal of the name that read returned, and the composed
@@ -88,11 +88,11 @@ describe('deploy', () => {
     assert.throws(() => resolveRepo({ execFn: () => 'https://example.com/not-github.git' }), { message: /Cannot parse a GitHub repo/ });
   });
 
-  test('dispatchRepo: the CONFIG names the SOURCE repo a dispatch addresses, never a remote (#799/#883)', () => {
+  test('dispatchRepo: the CONFIG names the SOURCE repo a dispatch addresses, never a remote', () => {
     assert.deepStrictEqual(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' } }), { owner: 'Acme-Org', repo: 'acme-omega' });
 
     // The workflows live on the SOURCE repo whatever a target publishes to, so a
-    // web target's own website repo never becomes the dispatch address (#883).
+    // web target's own website repo never becomes the dispatch address.
     assert.deepStrictEqual(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' }, targets: { web: { type: 'web' } } }), { owner: 'Acme-Org', repo: 'acme-omega' });
 
     // Half an address addresses nothing: throw instead of POSTing to `undefined/acme`.
@@ -103,7 +103,7 @@ describe('deploy', () => {
     assert.throws(() => dispatchRepo({ brand: { id: 'acme' } }), (error) => error.message.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.'));
   });
 
-  test('dispatchTarget: the repo from config, and the COMPOSED workflow name inside a brand (#847)', () => {
+  test('dispatchTarget: the repo from config, and the COMPOSED workflow name inside a brand', () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const { dispatchTarget } = require('../src/deploy.js');
@@ -196,7 +196,7 @@ describe('deploy', () => {
     assert.strictEqual(sent.length, 1);
   });
 
-  // ---- findLocalSpecs (what makes a tree LINKED, and so a snapshot lane, #872)
+  // ---- findLocalSpecs (what makes a tree LINKED, and so a snapshot lane)
   test('findLocalSpecs lists tree-wide file: @omega.js specs', () => {
     const fs = require('node:fs');
     const path = require('node:path');
@@ -223,7 +223,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(findLocalSpecs({ dir: targetDir }), []);
   });
 
-  test('resolveDeployLane: ONE lane for every brand with a repo, on omega-deploy (#915)', () => {
+  test('resolveDeployLane: ONE lane for every brand with a repo, on omega-deploy', () => {
     const path = require('node:path');
     const { resolveDeployLane } = require('../src/deploy.js');
 
@@ -259,7 +259,7 @@ describe('deploy', () => {
     assert.deepStrictEqual({ mode: looseLane.mode, ref: looseLane.ref, nested: looseLane.nested, repo: looseLane.repo }, { mode: 'dispatch', ref: 'omega-deploy', nested: false, repo: false });
   });
 
-  test('deployViaDispatch: the snapshot lane checks, composes, packs, pushes, restores, waits, THEN dispatches (#872, #915)', async () => {
+  test('deployViaDispatch: the snapshot lane checks, composes, packs, pushes, restores, waits, THEN dispatches', async () => {
     const order = [];
     const nested = stageBrandTree({ linked: true });
     let waitedFor = null;
@@ -314,11 +314,11 @@ describe('deploy', () => {
     assert.strictEqual(waitedFor.sha, 'abc123', 'it waits for the sha the push returned');
     assert.strictEqual(result.dispatched, true);
     assert.strictEqual(result.lane.mode, 'snapshot');
-    assert.strictEqual(result.sha, 'abc123', 'the verb prints and follows the sha this deploy pushed (#902)');
+    assert.strictEqual(result.sha, 'abc123', 'the verb prints and follows the sha this deploy pushed');
     assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the snapshot landed on');
   });
 
-  test('deployViaDispatch: a failed snapshot restores the tree and never dispatches (#872)', async () => {
+  test('deployViaDispatch: a failed snapshot restores the tree and never dispatches', async () => {
     const order = [];
     const nested = stageBrandTree({ linked: true });
 
@@ -341,7 +341,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`, 'defaultBranch', 'heal', 'workflows:main', 'restore'], 'the tree goes back, and nothing else runs');
   });
 
-  test('deployViaDispatch: a PLAIN brand takes the same one lane, and a brand outside git only dispatches (#915)', async () => {
+  test('deployViaDispatch: a PLAIN brand takes the same one lane, and a brand outside git only dispatches', async () => {
     const plain = stageBrandTree({ linked: false });
     const order = [];
     const steps = {
@@ -381,19 +381,19 @@ describe('deploy', () => {
       'wait',
       'dispatch',
     ]);
-    assert.strictEqual(result.sha, 'abc1234567890', 'every lane pushes a snapshot the follower can hold the run to (#902)');
+    assert.strictEqual(result.sha, 'abc1234567890', 'every lane pushes a snapshot the follower can hold the run to');
     assert.strictEqual(result.lane.mode, 'snapshot');
 
     // A brand outside git altogether: nothing to snapshot FROM, so the dispatch
     // is the whole lane, never a raw `fatal: not a git repository`.
     order.length = 0;
     const loose = await deployViaDispatch({ ...base, execFn: () => { throw new Error('not a git repository'); } });
-    assert.deepStrictEqual(order, [`origin:${plain.brandRoot}`, 'wait', 'dispatch'], 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo (#934)');
+    assert.deepStrictEqual(order, [`origin:${plain.brandRoot}`, 'wait', 'dispatch'], 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo');
     assert.strictEqual(loose.lane.mode, 'dispatch');
     assert.strictEqual(loose.plan.body.ref, 'omega-deploy', 'and it dispatches the one branch CI builds');
   });
 
-  test('deliverLane: a checkout BEHIND the default branch refuses, naming the fix (#915)', async () => {
+  test('deliverLane: a checkout BEHIND the default branch refuses, naming the fix', async () => {
     const { deliverLane, assertNotBehind } = require('../src/deploy.js');
     const lane = { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false, repo: true, brandRoot: '/brand' };
     const order = [];
@@ -428,7 +428,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, [], 'the refusal is before the workflow push and before the snapshot');
   });
 
-  test('assertNotBehind: a fetch that fails for any reason but a missing remote or ref REFUSES (#915)', () => {
+  test('assertNotBehind: a fetch that fails for any reason but a missing remote or ref REFUSES', () => {
     const { assertNotBehind } = require('../src/deploy.js');
     const fetchFailing = (said) => (args) => {
       if (args[0] === 'fetch') throw Object.assign(new Error('Command failed'), { status: 128, stderr: said });
@@ -462,7 +462,7 @@ describe('deploy', () => {
     assert.match(lines[0], /nothing to be behind/);
   });
 
-  test('deliverLane: a NESTED brand skips the behind check: its git toplevel is someone else\'s repo (#915)', async () => {
+  test('deliverLane: a NESTED brand skips the behind check: its git toplevel is someone else\'s repo', async () => {
     const { deliverLane } = require('../src/deploy.js');
     const order = [];
     const lane = { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, repo: true, brandRoot: '/brand' };
@@ -483,7 +483,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, ['origin:/brand', 'lockfile:/brand', 'defaultBranch', 'heal', 'workflows:main', 'waitRef'], 'no behind check ran');
   });
 
-  test('deliverLane: a gh-pages default is HEALED before anything is written to it (#922)', async () => {
+  test('deliverLane: a gh-pages default is HEALED before anything is written to it', async () => {
     const { deliverLane } = require('../src/deploy.js');
     const order = [];
     const composed = [];
@@ -514,7 +514,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(composed, ['main'], 'the compose commit goes to the healed branch, never to gh-pages');
   });
 
-  test('deployViaDispatch: a dry run reports the lane and touches neither git nor the network (#872)', async () => {
+  test('deployViaDispatch: a dry run reports the lane and touches neither git nor the network', async () => {
     const nested = stageBrandTree({ linked: true });
     const order = [];
     const lines = [];
@@ -535,7 +535,7 @@ describe('deploy', () => {
       },
     });
 
-    assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`], 'a dry run runs the read-only origin gate (#934) and no other step, the gh-pages heal included (#922)');
+    assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`], 'a dry run runs the read-only origin gate and no other step, the gh-pages heal included');
     assert.strictEqual(result.dispatched, false);
     assert.strictEqual(result.lane.mode, 'snapshot');
     assert.strictEqual(result.plan.body.ref, 'omega-deploy');
@@ -545,7 +545,7 @@ describe('deploy', () => {
     assert.ok(lines.some((line) => line.includes('.github/workflows') && line.includes('omega-deploy')), `the dry run names the workflow plan and the branch the folder would go to (got ${JSON.stringify(lines)})`);
   });
 
-  test('resolveDeployLane: a LINKED brand outside any git repo refuses BY NAME (#872)', () => {
+  test('resolveDeployLane: a LINKED brand outside any git repo refuses BY NAME', () => {
     const { resolveDeployLane } = require('../src/deploy.js');
 
     // The shape: `omega i local` in a folder nobody ran `git init` in. The lane
@@ -562,7 +562,7 @@ describe('deploy', () => {
       });
   });
 
-  test('deployViaDispatch: a LINKED brand that owns its repo checks it is current, composes, then snapshots (#872, #915)', async () => {
+  test('deployViaDispatch: a LINKED brand that owns its repo checks it is current, composes, then snapshots', async () => {
     const linked = stageBrandTree({ linked: true });
     const order = [];
     const steps = {
@@ -602,7 +602,7 @@ describe('deploy', () => {
     ]);
   });
 
-  test('deployViaDispatch: a snapshot the BRAND ROOT already pushed is dispatched against, never pushed again (#901)', async () => {
+  test('deployViaDispatch: a snapshot the BRAND ROOT already pushed is dispatched against, never pushed again', async () => {
     const { laneLabel } = require('../src/deploy.js');
     const nested = stageBrandTree({ linked: true });
     const order = [];
@@ -631,7 +631,7 @@ describe('deploy', () => {
 
     assert.deepStrictEqual(order, ['wait:omega-deploy', 'dispatch'], 'no compare, no stage, no second push: the wait and the dispatch stay');
     assert.strictEqual(result.dispatched, true);
-    assert.strictEqual(result.sha, 'abc1234567890', 'the run\'s snapshot is what this verb prints and follows (#902)');
+    assert.strictEqual(result.sha, 'abc1234567890', 'the run\'s snapshot is what this verb prints and follows');
     assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the root snapshot landed on');
     assert.ok(lines.some((line) => line.includes('abc1234')), 'the run says which snapshot it is dispatching against');
 
@@ -641,7 +641,7 @@ describe('deploy', () => {
     assert.strictEqual(laneLabel(result.lane), 'snapshot lane, ref omega-deploy', 'a verb that pushed its own snapshot prints what it always did');
   });
 
-  test('deployViaDispatch: a snapshot sha on a repo-less brand is an ERROR: there is nothing to skip (#901)', async () => {
+  test('deployViaDispatch: a snapshot sha on a repo-less brand is an ERROR: there is nothing to skip', async () => {
     const plain = stageBrandTree({ linked: false });
     const order = [];
 
@@ -668,7 +668,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, [], 'the refusal is before any step');
   });
 
-  test('deliverLane: the one lane checks, composes, packs, pushes, restores, and returns the sha (#901, #915)', async () => {
+  test('deliverLane: the one lane checks, composes, packs, pushes, restores, and returns the sha', async () => {
     const { deliverLane } = require('../src/deploy.js');
     const order = [];
     const lines = [];
@@ -676,7 +676,7 @@ describe('deploy', () => {
     const composed = [];
     const lane = { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true, repo: true, brandRoot: '/brand' };
     const steps = {
-      // A linked lane regenerates its lock in the pack step: no gate (#938)
+      // A linked lane regenerates its lock in the pack step: no gate
       lockfile: () => order.push('lockfile'),
       defaultBranch: async (options) => { order.push(`defaultBranch:${options.owner}/${options.repo}`); return 'main'; },
       heal: async (options) => { order.push(`heal:${options.current}`); return options.current; },
@@ -692,7 +692,7 @@ describe('deploy', () => {
         order.push(`push:${options.owner}/${options.repo}#${options.ref}`);
         return 'abc1234567890';
       },
-      // The push is not delivered until GitHub's own ref resolves to it (#902):
+      // The push is not delivered until GitHub's own ref resolves to it:
       // a dispatch sent in the same second still reads the PREVIOUS commit.
       waitRef: async (options) => {
         waited.push(options);
@@ -726,7 +726,7 @@ describe('deploy', () => {
     assert.ok(lines.some((line) => line.includes('Snapshotting /brand')), 'the delivery says what it is sending where');
   });
 
-  test('deliverLane: a brand outside git delivers NOTHING (#915)', async () => {
+  test('deliverLane: a brand outside git delivers NOTHING', async () => {
     const order = [];
     const { deliverLane } = require('../src/deploy.js');
     const lane = { mode: 'dispatch', ref: 'omega-deploy', nested: false, linked: false, repo: false, brandRoot: '/brand' };
@@ -744,12 +744,12 @@ describe('deploy', () => {
     };
 
     const result = await deliverLane({ lane, logger: { log: () => {} }, steps });
-    assert.deepStrictEqual(order, ['origin'], 'no index to snapshot from: the origin gate alone (the dispatch still acts on the derived repo, #934), and no git error');
+    assert.deepStrictEqual(order, ['origin'], 'no index to snapshot from: the origin gate alone (the dispatch still acts on the derived repo), and no git error');
     assert.strictEqual(result.sha, null, 'and no snapshot for anyone to dispatch against');
   });
 
-  // ---- #938: the registry lane's lockfile gate
-  test('deliverLane: the REGISTRY lane gates the brand lockfile first, and a refusal stops before any network step (#938)', async () => {
+  // ---- The registry lane's lockfile gate
+  test('deliverLane: the REGISTRY lane gates the brand lockfile first, and a refusal stops before any network step', async () => {
     const { deliverLane } = require('../src/deploy.js');
     const order = [];
     const lane = { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, repo: true, brandRoot: '/brand' };
@@ -772,7 +772,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, ['origin:/brand', 'lockfile:/brand'], 'no default-branch read, no heal, no workflow push, no snapshot');
   });
 
-  test('deployViaDispatch: a DRY RUN on the registry lane runs the real lockfile gate, and a linked one does not (#938)', async () => {
+  test('deployViaDispatch: a DRY RUN on the registry lane runs the real lockfile gate, and a linked one does not', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const plain = stageBrandTree({ linked: false });
@@ -811,8 +811,8 @@ describe('deploy', () => {
     assert.strictEqual(linkedResult.dispatched, false);
   });
 
-  // ---- #934: the origin gate
-  test('deliverLane: an origin that is not the derived source repo REFUSES first, before the lockfile, a read or a push (#934)', async () => {
+  // ---- The origin gate
+  test('deliverLane: an origin that is not the derived source repo REFUSES first, before the lockfile, a read or a push', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const { deliverLane } = require('../src/deploy.js');
@@ -849,7 +849,7 @@ describe('deploy', () => {
     assert.deepStrictEqual(order, ['origin'], 'no lockfile gate, no default-branch read, no workflow push, no snapshot');
   });
 
-  test('deliverLane: the DEFAULT origin step is the real gate: a drifted checkout refuses with no step injected (#934)', async () => {
+  test('deliverLane: the DEFAULT origin step is the real gate: a drifted checkout refuses with no step injected', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const { deliverLane } = require('../src/deploy.js');

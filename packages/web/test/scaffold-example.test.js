@@ -1,17 +1,13 @@
 /**
- * The scaffolded starter walkthrough (#97): src/pages/ used to ship nothing
- * but a .gitkeep, so a fresh consumer had zero in-repo demonstration of the
- * section-composition contract. `scaffold/src/pages/example.md.txt` is that
- * demonstration — and its `.txt` suffix is load-bearing: the file must sit in
- * a consumer project WITHOUT ever becoming a page.
+ * The scaffolded starter walkthrough: `scaffold/src/pages/example.md.txt` is a fresh
+ * consumer's in-repo demonstration of the section-composition contract. Its `.txt`
+ * suffix is load-bearing: the file must sit in a project WITHOUT ever becoming a page.
  *
- * Two builds over the bare fixture: one with the example file dropped in
- * verbatim (nothing may render from it), one with its walkthrough body
- * extracted into a real .md page (every idiom it teaches must actually work —
- * a stale example is worse than none). Its central CLAIM — the meta-only
- * frontmatter allow-list — is pinned against the engine's real set, so a key
- * added or dropped there fails here instead of quietly making the walkthrough
- * a lie.
+ * Two builds over the bare fixture: one with the file dropped in verbatim (nothing
+ * may render from it), one with its body extracted into a real .md page (every idiom
+ * it teaches must actually work). Its central CLAIM, the meta-only frontmatter
+ * allow-list, is pinned against the engine's real set, so a key added or dropped
+ * there fails here.
  */
 const fs = require('node:fs');
 const path = require('node:path');

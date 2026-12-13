@@ -49,7 +49,7 @@ async function caught(fn) {
   }
 }
 
-describe('run-consumer-hook: an ES module hook runs, the old form is refused', () => {
+describe('run-consumer-hook: an ES module hook runs, a CommonJS one is refused', () => {
   test('an ES module hook with imports runs its default export with the payload', async (t) => {
     const root = project(t, { 'hooks/build/pre.js': RECORDING_HOOK });
 

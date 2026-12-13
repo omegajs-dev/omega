@@ -1,5 +1,5 @@
 /**
- * #286 — `site.characters`, the literal-character set the core templates
+ * `site.characters`, the literal-character set the core templates
  * interpolate. head.html's copyright meta reads `site.characters.copyright`;
  * nothing in OMEGA defined the set, so every page fleet-wide shipped
  * `content=" 2026 Brand"`. The engine composes it beside site.omega (the

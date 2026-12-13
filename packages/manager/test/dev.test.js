@@ -23,34 +23,34 @@ let manageReport = { hasErrors: false, results: {}, brand: {} };
 // What the manage cycle does to the brand before it reports (the scripts step writes a fresh target's scripts)
 let manageSideEffect = () => {};
 
-// What OMEGA_NON_INTERACTIVE reads as at each boundary (#228): '1' during the
+// What OMEGA_NON_INTERACTIVE reads as at each boundary: '1' during the
 // boot manage cycle, back to its prior value by the time a leg spawns.
 const nonInteractiveAt = { manage: [], spawn: [], spawnEnv: [] };
 
-// What FORCE_COLOR each leg is spawned with (#395) — the legs pipe, so chalk
+// What FORCE_COLOR each leg is spawned with — the legs pipe, so chalk
 // downstream reads this switch instead of a TTY.
 const forceColorAt = [];
 
-// Whether each leg was spawned into its OWN process group (#690) — shutdown
+// Whether each leg was spawned into its OWN process group — shutdown
 // signals the group, so a same-group leg would leak its grandchild.
 const spawnDetached = [];
 
-// The env every leg was spawned with, whole — the certificate trust (#795)
+// The env every leg was spawned with, whole — the certificate trust
 // asks whether a KEY is there at all, not only what it holds.
 const legEnvs = [];
 
-// What each boot cycle asks runManage for — the lane lives here (#228)
+// What each boot cycle asks runManage for — the lane lives here
 const manageOptions = [];
 
 // The command line every leg was spawned with, by target dir
 const legCommands = [];
 
-// Every child the boot spawned, so a leg's output can be driven by hand (#230)
+// Every child the boot spawned, so a leg's output can be driven by hand
 const spawned = [];
 
 childProcess.spawn = (command, args, options) => {
   boot.push(`spawn:${path.basename(options.cwd)}`);
-  // A LEG is spawned with an explicit env; the watch child (#587) inherits
+  // A LEG is spawned with an explicit env; the watch child inherits
   // this process' own, so record only what a leg carried.
   if (options.env) {
     nonInteractiveAt.spawn.push(process.env.OMEGA_NON_INTERACTIVE);
@@ -72,13 +72,13 @@ childProcess.spawn = (command, args, options) => {
   return child;
 };
 
-// The hoisted freshness sweep (#340): stubbed at its module boundary so its
+// The hoisted freshness sweep: stubbed at its module boundary so its
 // ORDER in the boot and the lane hosts it is handed are observable without a
 // real linked dist on disk.
 let sweepResult = { checked: [], healed: [], staleLinked: [], healFailed: [], failed: [] };
 const sweepHosts = [];
 
-// The monorepo the staged brand's @omega.js deps resolve into (#587). Only the
+// The monorepo the staged brand's @omega.js deps resolve into. Only the
 // RESOLUTION is stubbed — the watch start below is devkit's real lock-aware
 // function, spawning through the fake above, so the lock behavior is the real
 // one and no watch ever runs.
@@ -99,7 +99,7 @@ stubModule(require.resolve('@omega.js/devkit/local'), {
   },
 });
 
-// The local certificate's root (#795): the helper is stubbed at its module
+// The local certificate's root: the helper is stubbed at its module
 // boundary so a leg's trust is observable on a host with no mkcert, and so the
 // "resolved ONCE per boot" rule is countable.
 let caRootPem = null;
@@ -123,7 +123,7 @@ stubModule(require.resolve('../src/manage.js'), {
 });
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const devCommand = require('../src/commands/dev.js');
@@ -131,7 +131,7 @@ const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 const { selectDevTargets, createLineDeduper } = devCommand;
 
 // The selector takes DISCOVERED targets ({ name, target: the type }): the name
-// is the picker word, the type is what orders the boot (#886).
+// is the picker word, the type is what orders the boot.
 const ALL_TARGETS = ['web', 'backend', 'desktop', 'extension'].map((type) => ({ name: type, target: type }));
 const named = (...pairs) => pairs.map(([name, target]) => ({ name, target }));
 
@@ -176,7 +176,7 @@ async function bootDev(cwd, options = {}) {
   }
 }
 
-// ─── Quiet boot (#228) ───────────────────────────────────────────────────────
+// ─── Quiet boot ───────────────────────────────────────────────────────
 
 /** Clear the boot recorder and the env/options observations before a boot. */
 function resetRecorders() {
@@ -189,7 +189,7 @@ function resetRecorders() {
   Object.values(nonInteractiveAt).forEach((seen) => { seen.length = 0; });
 }
 
-// ─── Hoisted freshness sweep (#340) ──────────────────────────────────────────
+// ─── Hoisted freshness sweep ──────────────────────────────────────────
 
 /**
  * Stage a brand with one target per type (web and backend by default), each
@@ -232,7 +232,7 @@ function resetSweep() {
   sweepResult = { checked: [], healed: [], staleLinked: [], healFailed: [], failed: [] };
 }
 
-// ─── The monorepo watch as a session child (#587) ────────────────────────────
+// ─── The monorepo watch as a session child ────────────────────────────
 
 /** A monorepo-root-shaped temp dir the watch lock can live in. */
 function stageMonorepo() {
@@ -248,7 +248,7 @@ async function waitForSpawn(t, count) {
 }
 
 /**
- * Say what a real watch says once its initial prepare has landed (#670): the
+ * Say what a real watch says once its initial prepare has landed: the
  * roster line the count comes from, then every package's ready line.
  */
 function reportWatchReady(child, packages) {
@@ -266,7 +266,7 @@ async function exitHooksAddedBy(fn) {
 }
 
 /**
- * Give the staged monorepo the log a running watch tees (#197): the header
+ * Give the staged monorepo the log a running watch tees: the header
  * naming the pid that owns it, the roster the count comes from, then a ready
  * line for every package whose initial prepare has landed.
  */
@@ -280,7 +280,7 @@ function stageWatchLog(monorepo, { pid, packages, reported }) {
   return logPath;
 }
 
-// ─── Leg output dedup (#230) ─────────────────────────────────────────────────
+// ─── Leg output dedup ─────────────────────────────────────────────────
 
 /** Feed a whole stream through one deduper, flush included; lines in → out. */
 function dedupe(lines) {
@@ -290,7 +290,7 @@ function dedupe(lines) {
 
 const LOADED = 'i  functions: Loaded environment variables from .env.';
 
-// ─── Leg color passthrough (#395) ────────────────────────────────────────────
+// ─── Leg color passthrough ────────────────────────────────────────────
 
 /** Boot one leg with the parent's TTY state (and inherited switch) staged; reports what the leg got. */
 async function forceColorForLeg({ isTTY, inherited }) {
@@ -310,7 +310,7 @@ async function forceColorForLeg({ isTTY, inherited }) {
   return forceColorAt;
 }
 
-// ─── The local certificate's trust (#795) ────────────────────────────────────
+// ─── The local certificate's trust ────────────────────────────────────
 
 /**
  * Boot with the mkcert helper's answer and the shell's own variable staged;
@@ -361,7 +361,7 @@ describe('dev', () => {
   });
 
   // The vocabulary is the brand's declared NAMES, the same list `test`, `deploy`
-  // and `update` take (#886): a type word this brand never named is a typo, and
+  // and `update` take: a type word this brand never named is a typo, and
   // a typo stops the boot instead of quietly booting the rest.
   test('a type word that names no target in THIS brand is refused, not skipped', () => {
     assert.throws(() => selectDevTargets({ available: named(['web', 'web']), target: 'web,backend' }), (error) => {
@@ -382,8 +382,8 @@ describe('dev', () => {
     assert.deepStrictEqual(selected, ['web'], 'the default set adapts to the brand instead of warning');
   });
 
-  // The retired pickers (#780) — refused before anything boots, never ignored
-  // and never aliased onto --target=
+  // --target= is the one picker: another is refused before anything boots,
+  // never ignored and never aliased onto it
   test('--only and --except are REFUSED, naming --target=', async () => {
     const root = stageBrand();
 
@@ -470,7 +470,7 @@ describe('dev', () => {
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web', `manage:${root}`, 'spawn:web'], "the summary's ⚑ pending list is the report — the stack boots regardless");
   });
 
-  test('--target= takes the target NAME, the one token every brand-root verb takes (#780, #886)', async () => {
+  test('--target= takes the target NAME, the one token every brand-root verb takes', async () => {
     resetRecorders();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
@@ -495,7 +495,7 @@ describe('dev', () => {
     });
   });
 
-  // ─── Boot lane (#228) ────────────────────────────────────────────────────────
+  // ─── Boot lane ────────────────────────────────────────────────────────
   test('the boot walks the LOCAL lane only, and says where the full setup lives', async (t) => {
     resetRecorders();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -620,7 +620,7 @@ describe('dev', () => {
     }
   });
 
-  test('the freshness sweep runs ONCE, before the manage cycle and before any leg spawns (#340)', async () => {
+  test('the freshness sweep runs ONCE, before the manage cycle and before any leg spawns', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -637,7 +637,7 @@ describe('dev', () => {
     assert.strictEqual(sweepHosts.length, 1, 'ONE sweep, not one per lane');
   });
 
-  test('the sweep is handed each selected lane\'s framework host, resolved from its target (#340)', async () => {
+  test('the sweep is handed each selected lane\'s framework host, resolved from its target', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -651,7 +651,7 @@ describe('dev', () => {
     ], 'each host resolves from the target that declares it — the same chain the lane itself would walk');
   });
 
-  test('a lane whose framework is unpicked is not swept — --target= narrows the pass too (#340)', async () => {
+  test('a lane whose framework is unpicked is not swept — --target= narrows the pass too', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -662,7 +662,7 @@ describe('dev', () => {
     assert.deepStrictEqual(sweepHosts[0].map((host) => host.packageName), ['@omega.js/web']);
   });
 
-  test('a stale monorepo-linked dist stops the boot before the manage cycle — nothing spawns (#340)', async () => {
+  test('a stale monorepo-linked dist stops the boot before the manage cycle — nothing spawns', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -679,7 +679,7 @@ describe('dev', () => {
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web'], 'the watch owns that dist — half-booting the stack on it is what the loud stop prevents');
   });
 
-  test('a monorepo-linked dist whose sweep heal FAILED stops the boot too (#398)', async () => {
+  test('a monorepo-linked dist whose sweep heal FAILED stops the boot too', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -696,7 +696,7 @@ describe('dev', () => {
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web'], 'with the watch down and the rebuild broken, no leg boots on that dist');
   });
 
-  test('a heal before the fan-out is announced, so the boot pause has a reason (#340)', async (t) => {
+  test('a heal before the fan-out is announced, so the boot pause has a reason', async (t) => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -709,7 +709,7 @@ describe('dev', () => {
     assert.match(lines.join('\n'), /@omega\.js\/web/);
   });
 
-  test('#587: a locally-linked brand boots the monorepo watch, after the manage cycle, before the legs', async (t) => {
+  test('a locally-linked brand boots the monorepo watch, after the manage cycle, before the legs', async (t) => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -722,7 +722,7 @@ describe('dev', () => {
       const booting = bootDev(root);
       const watchChild = await waitForSpawn(t, 1);
 
-      // #670: a fresh watch rewrites every dist in its initial prepare pass, so
+      // a fresh watch rewrites every dist in its initial prepare pass, so
       // the legs stay down until it reports ready — a leg booting into that
       // rewrite loads a half-written CLI.
       assert.deepStrictEqual(boot, [
@@ -747,7 +747,7 @@ describe('dev', () => {
     }
   });
 
-  test('#587: the watch dies with the session — one exit hook, and it kills the child', async () => {
+  test('the watch dies with the session — one exit hook, and it kills the child', async () => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -776,7 +776,7 @@ describe('dev', () => {
     }
   });
 
-  test('#587: a watch already running is reused, never doubled', async () => {
+  test('a watch already running is reused, never doubled', async () => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -800,7 +800,7 @@ describe('dev', () => {
     }
   });
 
-  test('#622: an already-running watch mid-prepare still holds the legs: the boot reads its log', async (t) => {
+  test('an already-running watch mid-prepare still holds the legs: the boot reads its log', async (t) => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -814,9 +814,8 @@ describe('dev', () => {
     try {
       await bootDev(root);
 
-      // The playground's normal branch: Ian keeps the root watch up, so the boot
-      // never spawns one — and skipping the wait let a leg require a dist the
-      // watch was mid-purge on.
+      // The root watch is already up, so the boot never spawns one. It still waits:
+      // without that, a leg requires a dist the watch is mid-purge on.
       assert.deepStrictEqual(boot, [
         'sweep:@omega.js/backend,@omega.js/web',
         `manage:${root}`,
@@ -837,7 +836,7 @@ describe('dev', () => {
     }
   });
 
-  test('#622: a long-idle watch costs the boot nothing — its log says every package reported', async () => {
+  test('a long-idle watch costs the boot nothing — its log says every package reported', async () => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -863,7 +862,7 @@ describe('dev', () => {
     }
   });
 
-  test('#587: a registry-installed brand spawns no watch, and says so once', async (t) => {
+  test('a registry-installed brand spawns no watch, and says so once', async (t) => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -927,16 +926,16 @@ describe('dev', () => {
     assert.match(log, /\[web\] ✔  ready/, 'the leg prefix still rides every line');
   });
 
-  test('a leg booted from a terminal carries FORCE_COLOR — piped stdio would strip chalk at the source (#395)', async () => {
+  test('a leg booted from a terminal carries FORCE_COLOR — piped stdio would strip chalk at the source', async () => {
     assert.deepStrictEqual(await forceColorForLeg({ isTTY: true }), ['1'], 'the leg pipes to the orchestrator, so chalk downstream reads the switch instead of a TTY it will never see');
   });
 
-  test('no terminal, no forced color — and a caller that asked for it still wins (#395)', async () => {
+  test('no terminal, no forced color — and a caller that asked for it still wins', async () => {
     assert.deepStrictEqual(await forceColorForLeg({ isTTY: false }), ['0'], 'nothing is painting for — a runner\'s capture stays plain');
     assert.deepStrictEqual(await forceColorForLeg({ isTTY: false, inherited: '1' }), ['1'], "the caller's own switch passes straight through");
   });
 
-  test('every leg trusts the local certificate — one CAROOT lookup, handed to all of them (#795)', async () => {
+  test('every leg trusts the local certificate — one CAROOT lookup, handed to all of them', async () => {
     const envs = await bootWithCaPem({ pem: '/fixture/mkcert/rootCA.pem', brandRoot: stageFanOutBrand() });
 
     assert.deepStrictEqual(envs.map((env) => env.NODE_EXTRA_CA_CERTS), ['/fixture/mkcert/rootCA.pem', '/fixture/mkcert/rootCA.pem'], "a brand's own leg calling the public https port VERIFIES the mkcert certificate instead of reaching for the proxy's internal port");
@@ -955,7 +954,7 @@ describe('dev', () => {
     assert.strictEqual('NODE_EXTRA_CA_CERTS' in envs[0], false);
   });
 
-  // ─── Verb log (#197, #231) ───────────────────────────────────────────────────
+  // ─── Verb log ───────────────────────────────────────────────────
   test('boot tees the brand-level fan-out to <brandRoot>/logs/dev.log, ANSI stripped', async () => {
     boot.length = 0;
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -974,11 +973,11 @@ describe('dev', () => {
     const contents = fs.readFileSync(path.join(root, 'logs', 'dev.log'), 'utf8');
     assert.match(contents, /omega dev — booting web/, "the boot banner is in the brand's dev log");
     assert.ok(!contents.includes('\x1B['), 'the file is ANSI-free');
-    assert.ok(!fs.existsSync(path.join(root, 'logs', 'manage.log')), 'manage.log stays the service walk\'s record — a boot never truncates it (#231)');
+    assert.ok(!fs.existsSync(path.join(root, 'logs', 'manage.log')), 'manage.log stays the service walk\'s record — a boot never truncates it');
   });
 
-  // ─── Shutdown signals the whole chain (#690) ─────────────────────────────────
-  test('legs spawn detached — each leg owns its process group, so shutdown can reach the grandchild (#690)', async () => {
+  // ─── Shutdown signals the whole chain ─────────────────────────────────
+  test('legs spawn detached — each leg owns its process group, so shutdown can reach the grandchild', async () => {
     boot.length = 0;
     spawnDetached.length = 0;
     manageReport = { hasErrors: false, results: {}, brand: {} };
@@ -989,7 +988,7 @@ describe('dev', () => {
     assert.deepStrictEqual(spawnDetached, [true], 'a leg is a chain (npm → the real server); a same-group leg leaks the grandchild on a programmatic stop');
   });
 
-  test('stopChild signals the process GROUP, and falls back to the direct child when the group is gone (#690)', () => {
+  test('stopChild signals the process GROUP, and falls back to the direct child when the group is gone', () => {
     const calls = [];
     const child = { pid: 4242, kill: (signal) => calls.push(`direct:${signal}`) };
 
@@ -1001,7 +1000,7 @@ describe('dev', () => {
     assert.deepStrictEqual(calls, ['direct:SIGTERM'], 'a dead group still gets the direct kill');
   });
 
-  test('#629: the boot registers the ONE stop-signal list — a closed terminal (SIGHUP) unwinds the legs too', async () => {
+  test('the boot registers the ONE stop-signal list — a closed terminal (SIGHUP) unwinds the legs too', async () => {
     boot.length = 0;
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
@@ -1029,7 +1028,7 @@ describe('dev', () => {
     }
   });
 
-  // ─── The lockstep gate (#794) ────────────────────────────────────────────────
+  // ─── The lockstep gate ────────────────────────────────────────────────
   test('a drifted @omega.js version REFUSES the boot before anything runs — no sweep, no manage, no leg', async () => {
     boot.length = 0;
     manageReport = { hasErrors: false, results: {}, brand: {} };

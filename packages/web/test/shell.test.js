@@ -1,5 +1,5 @@
 /**
- * C3 app-shell mechanics — the skin-independent backend/admin shell.
+ * App-shell mechanics: the skin-independent backend/admin shell.
  *
  * Four halves: the shell SHEET compiling clean (zero deprecations, regions +
  * states + breakpoint + token consumption all present), the core bundle
@@ -28,7 +28,7 @@ describe('shell', () => {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     });
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     // Regions painted by tokens, never hardcoded
     assert.match(result.css, /\.omega-shell\s*\{[^}]*var\(--omega-ground\)/s, 'shell ground from tokens');
@@ -134,7 +134,7 @@ describe('shell', () => {
   });
 
   // ─── Chrome switches: a page that drops a region ─────────────────────────────
-  test('#741: main pins its own row, so a page without a topbar still scrolls inside it', () => {
+  test('main pins its own row, so a page without a topbar still scrolls inside it', () => {
     const css = sass.compile(path.join(CORE_DIR, 'css', 'shell', '_index.scss'), {
       logger: { warn: () => {}, debug: () => {} },
     }).css;
@@ -152,7 +152,7 @@ describe('shell', () => {
     }
   });
 
-  test('#740: the rail toggles render only while the page HAS a rail', async () => {
+  test('the rail toggles render only while the page HAS a rail', async () => {
     const consumerDir = path.join(mkTmp('omega-shell-chrome-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(consumerDir, 'pages', 'app.html'), [
@@ -198,7 +198,7 @@ describe('shell', () => {
     assert.ok(dock.includes('id="dock-page-content"'), 'the page itself still renders in the shell');
   });
 
-  test('#719: classy gives main its FULL frame on a page with no topbar', async () => {
+  test('classy gives main its FULL frame on a page with no topbar', async () => {
     const warnings = [];
     const css = sass.compile(path.join(THEMES_DIR, 'classy', 'css', 'layout', '_shell.scss'), {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
@@ -209,7 +209,7 @@ describe('shell', () => {
     // Standalone, main IS the card: four borders, four corners, four insets.
     const main = css.match(/(?:^|\n)\.omega-shell__main \{[^}]*\}/);
     assert.ok(main, 'the main region is skinned');
-    assert.ok(!/border-top: 0/.test(main[0]), 'no unconditional open top: that painted a lidless card (#719)');
+    assert.ok(!/border-top: 0/.test(main[0]), 'no unconditional open top: that painted a lidless card');
     assert.match(main[0], /border-radius: var\(--omega-radius-xl\)(?!\s+var)/, 'all four corners round by default');
 
     // The cap-off trim is CONDITIONAL on a topbar actually being in the shell.
@@ -223,7 +223,7 @@ describe('shell', () => {
     assert.ok(pages.get('/app').includes('omega-shell__topbar'), 'the default app surface carries the cap');
   });
 
-  test('#719: a sidebar-only page floats its own drawer toggle', async () => {
+  test('a sidebar-only page floats its own drawer toggle', async () => {
     const consumerDir = path.join(mkTmp('omega-shell-drawer-'), 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
 
@@ -285,7 +285,7 @@ describe('shell', () => {
     assert.ok(kiosk.includes('id="kiosk-page-content"'), 'the page itself still renders');
   });
 
-  test('#719: a page WITH a topbar keeps exactly its own drawer toggle', async () => {
+  test('a page WITH a topbar keeps exactly its own drawer toggle', async () => {
     const pages = await buildWith(miniData);
     const app = pages.get('/app');
 

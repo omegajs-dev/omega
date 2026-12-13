@@ -29,8 +29,8 @@ function scratchFile(name) {
 // The reset-sentinel roll and the truncate-on-open are what BEM's emulator and
 // serve commands each carried a copy of; these pin the one implementation.
 
-// The deadline for a condition the 500ms-class poller satisfies.
-const POLL_DEADLINE = 4000;
+// The timeout for a condition the 500ms-class poller satisfies.
+const POLL_TIMEOUT = 4000;
 
 describe('attach-log-file', () => {
   test('exports the expected surface', () => {
@@ -146,8 +146,8 @@ describe('attach-log-file', () => {
     const outerContents = fs.readFileSync(outerPath, 'utf8');
     const innerContents = fs.readFileSync(innerPath, 'utf8');
 
-    // The legacy bug: the inner attach truncated / stole the outer tee's sink, so the
-    // outer file lost everything written before the inner detach and everything after it.
+    // An inner attach that took the outer tee's sink would lose the outer file
+    // everything written before the inner detach and everything after it.
     assert.match(outerContents, /^both tees$/m);
     assert.match(outerContents, /^outer only$/m);
     assert.match(innerContents, /^both tees$/m);
@@ -483,10 +483,10 @@ describe('attach-log-file', () => {
 
       // Another process asking this long-lived log for a fresh start.
       fs.writeFileSync(resetPath, '');
-      await t.waitFor(() => assert.ok(!fs.existsSync(resetPath), 'the sentinel must be consumed'), { timeout: POLL_DEADLINE });
+      await t.waitFor(() => assert.ok(!fs.existsSync(resetPath), 'the sentinel must be consumed'), { timeout: POLL_TIMEOUT });
 
       childLog.write('after the reset\n');
-      await t.waitFor(() => assert.ok(fs.readFileSync(logPath, 'utf8').includes('after the reset')), { timeout: POLL_DEADLINE });
+      await t.waitFor(() => assert.ok(fs.readFileSync(logPath, 'utf8').includes('after the reset')), { timeout: POLL_TIMEOUT });
     } finally {
       childLog.close();
     }
@@ -510,7 +510,7 @@ describe('attach-log-file', () => {
       childLog.write('this run keeps its output\n');
       // Long enough for several polls of a sentinel that must already be gone.
       await delay(150);
-      await t.waitFor(() => assert.ok(fs.readFileSync(logPath, 'utf8').includes('this run keeps its output')), { timeout: POLL_DEADLINE });
+      await t.waitFor(() => assert.ok(fs.readFileSync(logPath, 'utf8').includes('this run keeps its output')), { timeout: POLL_TIMEOUT });
     } finally {
       childLog.close();
     }

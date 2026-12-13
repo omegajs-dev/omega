@@ -115,7 +115,7 @@ function withConfig(run) {
   }
 }
 
-describe('Marketing custom-field catalog ↔ provider sync agreement (#695)', () => {
+describe('Marketing custom-field catalog ↔ provider sync agreement', () => {
   test('the SendGrid catalog covers every synced field except the two SendGrid holds natively', () => {
     const provisioned = fieldsForProvider('sendgrid');
     const synced = Object.keys(resolveFieldValues(USER_DOC, CONFIG));

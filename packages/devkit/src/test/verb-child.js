@@ -2,7 +2,7 @@
  * verbEnv(extra, drop), startTestVerb and runTestVerb: a framework's real
  * `omega test` run as a child in a scratch target, leading its own process group,
  * on an env free of the outer run's runner context, CI flag and run mode, with a
- * scratch machine home. runKitFixture: the kit's own runner as such a child, over
+ * scratch machine home. askUntilEnded: a second Ctrl+C. runKitFixture: the kit's own runner as such a child, over
  * a suite's fixture folder.
  */
 
@@ -30,15 +30,15 @@ function verbEnv(extra = {}, drop = () => false) {
 
 /**
  * Start `node <cli> test <args>` in `cwd`, leading its own process group, so a
- * deadline ends the verb and all it started.
+ * timeout ends the verb and all it started.
  * @param {string} cli - The framework's CLI file
  * @param {string} cwd - The target
  * @param {string[]} args - The verb's arguments after `test`
- * @param {{env?: object, deadline: number}} options - The child's whole env (verbEnv's by default), and the run's deadline
+ * @param {{env?: object, timeout: number}} options - The child's whole env (verbEnv's by default), and the run's timeout in ms
  * @returns {object} The kit's started child
  */
-function startTestVerb(cli, cwd, args, { env = verbEnv(), deadline }) {
-  return start(process.execPath, [cli, 'test', ...args], { cwd, env, detached: true, deadline });
+function startTestVerb(cli, cwd, args, { env = verbEnv(), timeout }) {
+  return start(process.execPath, [cli, 'test', ...args], { cwd, env, detached: true, timeout });
 }
 
 /**
@@ -46,13 +46,33 @@ function startTestVerb(cli, cwd, args, { env = verbEnv(), deadline }) {
  * @param {string} cli - The framework's CLI file
  * @param {string} cwd - The target
  * @param {string[]} args - The verb's arguments after `test`
- * @param {{env?: object, deadline: number}} options - As startTestVerb takes them
+ * @param {{env?: object, timeout: number}} options - As startTestVerb takes them
  * @returns {Promise<{status: number|null, pid: number, output: string, timedOut: boolean}>}
  */
 async function runTestVerb(cli, cwd, args, options) {
   const verb = startTestVerb(cli, cwd, args, options);
   const { status, timedOut } = await verb.done;
   return { status, pid: verb.pid, output: stripVTControlCharacters(verb.output()), timedOut };
+}
+
+// Past the window in which a copy of a signal is the same ask.
+const NEXT_ASK_MS = 500;
+
+/**
+ * Press Ctrl+C on a child that was asked to stop once already, again and again
+ * until it ends, as a person does. One press on a timer can land while a busy
+ * machine still holds the first, where it counts as a copy of it.
+ * @param {object} started - The kit's started child
+ * @param {string} [signal] - The signal of each press
+ * @returns {Promise<object>} How the child ended, as its `done` says it
+ */
+async function askUntilEnded(started, signal = 'SIGINT') {
+  const presses = setInterval(() => started.child.kill(signal), NEXT_ASK_MS);
+  try {
+    return await started.done;
+  } finally {
+    clearInterval(presses);
+  }
 }
 
 /**
@@ -68,4 +88,4 @@ function runKitFixture(dir, paths = [], env = {}) {
   return { status, output, lines: output.split('\n').map((line) => line.trim()) };
 }
 
-module.exports = { verbEnv, startTestVerb, runTestVerb, runKitFixture };
+module.exports = { verbEnv, startTestVerb, runTestVerb, askUntilEnded, runKitFixture };

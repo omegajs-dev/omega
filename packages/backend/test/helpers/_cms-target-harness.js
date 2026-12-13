@@ -1,6 +1,5 @@
 /**
- * Shared harness for the CMS target-path cases
- * ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)).
+ * Shared harness for the CMS target-path cases.
  *
  * The technique: the REAL route handlers, against a REAL composed brand config
  * (written to disk and read back through the backend loader, so the target
@@ -158,7 +157,7 @@ function githubDouble(options) {
     if (target.endsWith('/git/commits')) return jsonResponse(201, { sha: 'new-commit-sha' });
     if (target.includes('/git/refs/')) return jsonResponse(200, { object: { sha: 'new-commit-sha' } });
 
-    // The D13 publish dispatch
+    // The publish dispatch
     if (target.includes('/actions/workflows/')) return jsonResponse(204, null);
     if (/\/repos\/[^/]+\/[^/]+$/.test(target)) return jsonResponse(200, { default_branch: 'main' });
 

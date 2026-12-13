@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/portal — `returnUrl` must be the brand's own
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/portal — `returnUrl` must be the brand's own.
  *
  * `returnUrl` is client-settable and lands inside the provider's hosted billing
  * page as the "back to the site" link. An arbitrary host there turns the brand's

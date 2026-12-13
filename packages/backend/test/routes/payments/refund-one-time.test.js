@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/refund — refunding a ONE-TIME purchase
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/refund — refunding a ONE-TIME purchase.
  *
  * The route was subscription-shaped end to end: it read the caller's
  * `user.subscription` and rejected anybody without a paid one, so a one-time

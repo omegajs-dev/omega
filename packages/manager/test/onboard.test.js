@@ -1,7 +1,7 @@
 /**
  * Onboard wizard tests: non-interactive flag/derivation paths, the real
  * interactive wizard over fake TTY streams, fill-missing (never-overwrite)
- * semantics, dry-run, the company field (#677), resume inside an existing
+ * semantics, dry-run, the company field, resume inside an existing
  * brand, the manage handoff, and the manage pins: workspace green on a fresh
  * scaffold, testing honestly nudging toward the update service.
  */
@@ -17,7 +17,7 @@ const { driveWizard } = require('./lib/onboard-seams.js');
 const { recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677). Tests that need their own
+// temp home, never the developer's ~/.omega. Tests that need their own
 // home still override it per test.
 require('@omega.js/devkit/test/temp-home');
 
@@ -29,7 +29,7 @@ const { createMachine } = require('./lib/fake-claude.js');
 const { toolProbe } = require('./lib/tool-probe.js');
 const { CREDENTIAL_NAMES } = require('./lib/credential-names.js');
 
-// Every scaffolded @omega.js/* spec is this exact number (#794)
+// Every scaffolded @omega.js/* spec is this exact number
 const MANAGER_VERSION = require('../package.json').version;
 
 // Onboarding and manage reach for `claude`. File-wide that is a fake machine
@@ -52,8 +52,8 @@ function readConfig(root) {
   return JSON5.parse(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'));
 }
 
-// Scaffolded target package.jsons pin their framework at the family version
-// (#794); stub the packages at the brand root so the update service's
+// Scaffolded target package.jsons pin their framework at the family version;
+// stub the packages at the brand root so the update service's
 // resolution climb passes without the registry (pre-publish, and tests must
 // never install). The stub carries the family version too — a real install
 // does, and the lockstep gate refuses a walk on anything else.
@@ -111,7 +111,7 @@ describe('onboard', () => {
   });
 
   // ─── Non-interactive (flags + derivation) ────────────────────────────────────
-  test('fresh onboard initializes git with a first commit that honors .gitignore (cp196)', async () => {
+  test('fresh onboard initializes git with a first commit that honors .gitignore', async () => {
     const root = mkTmp('omega-onboard-');
 
     const report = await runOnboard(root, { id: 'gitful', manage: false });
@@ -129,7 +129,7 @@ describe('onboard', () => {
     assert.ok(!tracked.includes('.env'), '.env never committed (scaffolded .gitignore is live before the commit)');
   });
 
-  test('onboard inside an existing work tree skips git init (cp196)', async () => {
+  test('onboard inside an existing work tree skips git init', async () => {
     const root = mkTmp('omega-onboard-');
     run('git', ['-C', root, 'init']);
 
@@ -183,12 +183,12 @@ describe('onboard', () => {
       contact: { email: 'support@acme.io' },
     });
     assert.deepStrictEqual(config.theme, { id: 'classy', appearance: 'system' });
-    // Socials seed EMPTY (#462): every surface that reads the block (the footer
+    // Socials seed EMPTY: every surface that reads the block (the footer
     // row, sameAs, the /<platform> shortlinks) shows what the brand DECLARED —
     // a seeded platform key would print a link to a profile nobody owns
     assert.deepStrictEqual(config.socials, {});
     assert.deepStrictEqual(Object.keys(config.targets), ['web', 'backend', 'desktop']);
-    // Every entry declares its TYPE (#886): the key is the name and the folder,
+    // Every entry declares its TYPE: the key is the name and the folder,
     // the type says which framework runs there
     assert.deepStrictEqual(config.targets, { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } });
     // Desktop target → the reverse-DNS bundle prefix seeds (derived from the url)
@@ -199,42 +199,41 @@ describe('onboard', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.name, 'acme');
     assert.strictEqual(pkg.private, true);
-    // npm's own word for closed-source commercial code (#884). Every scaffolded
+    // npm's own word for closed-source commercial code. Every scaffolded
     // manifest states it, because a target's license field is what the Firefox
     // lane sends AMO when it creates the brand's listing (all-rights-reserved)
     assert.strictEqual(pkg.license, 'UNLICENSED');
     assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
-    // Brand-root verbs resolve the manager FROM the brand root (omega-bin) —
-    // the scaffold must declare it or nothing installs it outside the monorepo
-    // (cp195 journey catch)
-    // Exact pin, the manager's own version — the family ships lockstep (#794)
+    // Brand-root verbs resolve the manager FROM the brand root (omega-bin):
+    // the scaffold must declare it or nothing installs it outside the monorepo.
+    // Exact pin, the manager's own version: the family ships lockstep
     assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': MANAGER_VERSION });
-    // Scripts say `omega` — the ONE user-facing verb (the retired omega-manager
-    // name never scaffolds; npm scripts put node_modules/.bin on PATH, cp251).
-    // `npm start` boots the dev stack; the manage cycle is the NAMED verb (#229)
+    // Scripts say `omega`, the ONE user-facing verb (npm scripts put
+    // node_modules/.bin on PATH).
+    // `npm start` boots the dev stack; the manage cycle is the NAMED verb
     assert.deepStrictEqual(pkg.scripts, {
       start: 'omega dev', dev: 'omega dev', manage: 'omega manage', deploy: 'omega deploy',
     });
 
-    // README speaks `npx omega` too — no user-facing surface names the old bin
+    // README speaks `npx omega` too, the one bin a user-facing surface names
     const readmeText = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
     assert.ok(readmeText.includes('npx omega'));
-    assert.ok(!readmeText.includes('omega-manager'), 'README never mentions the retired bin name');
+    assert.ok(!readmeText.includes('omega-manager'), 'README names no other bin');
 
     const targetPkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'));
     assert.strictEqual(targetPkg.name, 'acme-web');
 
     // Every target, not just the root: the license travels with the manifest a
-    // store reads it from (#884)
+    // store reads it from
     for (const target of ['web', 'backend', 'desktop']) {
       const manifest = JSON.parse(fs.readFileSync(path.join(root, 'targets', target, 'package.json'), 'utf8'));
       assert.strictEqual(manifest.license, 'UNLICENSED', `targets/${target} states its license`);
     }
 
-    // cp95a seeds: framework dep per target — the backend's is a RUNTIME
-    // dependency on its ONE target manifest (src/dist pillar: the stage derives
-    // dist/package.json from it), every other target's is a devDependency —
-    // plus a bootable demo-* cloud project and the starter catalog as a comment
+    // Seeds: a framework dep per target, RUNTIME for the backend (the stage
+    // derives dist/package.json from that manifest) and dev for every other
+    // target, plus a bootable demo-* cloud project and the starter catalog as
+    // a comment
     assert.deepStrictEqual(targetPkg.devDependencies, { '@omega.js/web': MANAGER_VERSION });
     const backendPkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'));
     assert.deepStrictEqual(backendPkg.dependencies, { '@omega.js/backend': MANAGER_VERSION });
@@ -252,8 +251,8 @@ describe('onboard', () => {
     assert.match(env, /^OMEGA_ADMIN_KEY="[A-Za-z0-9_-]{43}"$/m);
     assert.match(env, /^OMEGA_WEBHOOK_KEY="[A-Za-z0-9_-]{43}"$/m);
     assert.match(env, /^OMEGA_NAMESPACE="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"$/m);
-    // The email signing key is minted here too since #569 — a brand that never
-    // gets one crashes on its first order email
+    // The email signing key is minted here too: a brand that never gets one
+    // crashes on its first order email
     assert.match(env, /^UNSUBSCRIBE_HMAC_KEY="[0-9a-f]{64}"$/m);
     assert.notStrictEqual(env.match(/^OMEGA_ADMIN_KEY=(.+)$/m)[1], env.match(/^OMEGA_WEBHOOK_KEY=(.+)$/m)[1]);
     const uncommented = env.split('\n').filter((line) => line.trim() && !line.trim().startsWith('#'));
@@ -261,7 +260,7 @@ describe('onboard', () => {
     assert.ok(uncommented.every((line) => generated.some((key) => line.startsWith(`${key}=`))), 'only omega-generated keys are provisioned');
 
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-    // logs/ joins the list with #197 — every verb writes one there now.
+    // logs/ is on the list because every verb writes one there.
     for (const entry of ['node_modules/', '.omega/', '.env', 'dist/', 'logs/']) {
       assert.ok(gitignore.includes(entry), `gitignore missing ${entry}`);
     }
@@ -289,7 +288,7 @@ describe('onboard', () => {
     assert.deepStrictEqual(Object.keys(config.targets), ['web']);
   });
 
-  test('non-interactive: --contactName is no longer a flag: no person is written', async () => {
+  test('non-interactive: --contactName is no flag: no person is written', async () => {
     const root = mkTmp('omega-onboard-');
 
     const report = await runOnboard(root, { id: 'flagged', url: 'https://flagged.test', contactName: 'Wile E. Coyote, CEO', manage: false });
@@ -348,7 +347,7 @@ describe('onboard', () => {
       assert.deepStrictEqual(Object.keys(config.targets), ['web']);
       // Inherited account list stays unwritten — the source layer keeps owning it
       assert.ok(!('account' in config));
-      // A blank company answer is the standalone brand: no key at all (#677)
+      // A blank company answer is the standalone brand: no key at all
       assert.ok(!('company' in config));
     } finally {
       tty.close();
@@ -440,7 +439,7 @@ describe('onboard', () => {
     assert.ok(readme.startsWith('# Existing Brand'));
   });
 
-  test('resume: a target NAMED admin scaffolds targets/admin around its declared type (#886)', async () => {
+  test('resume: a target NAMED admin scaffolds targets/admin around its declared type', async () => {
     const root = mkTmp('omega-onboard-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
@@ -465,7 +464,7 @@ describe('onboard', () => {
   });
 
   // ─── Legacy port ─────────────────────────────────────────────────────────────
-  test('port: a carried legacy oauth.json converts ONCE into the canonical google-oauth.json (#501)', async () => {
+  test('port: a carried legacy oauth.json converts ONCE into the canonical google-oauth.json', async () => {
     const root = mkTmp('omega-onboard-');
     const secrets = path.join(root, '.omega', 'secrets');
     fs.mkdirSync(secrets, { recursive: true });
@@ -490,7 +489,7 @@ describe('onboard', () => {
     assert.strictEqual(rerun.legacyOAuth.converted, false);
   });
 
-  // ─── The company field (#677) ────────────────────────────────────────────────
+  // ─── The company field ────────────────────────────────────────────────
   test('company: the wizard asks ONE field, and the answer lands as the top-level key', async (t) => {
     const dir = mkTmp('omega-onboard-co-');
     const root = path.join(dir, 'acme');
@@ -525,7 +524,7 @@ describe('onboard', () => {
       // The one key, outside `brand`, and nothing else about the relationship
       const config = readConfig(root);
       assert.deepStrictEqual(config.company, { id: 'fixture-co' });
-      assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired (#677)');
+      assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired');
 
       // The signing prefix comes from the COMPANY's domain, not the brand's
       assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
@@ -603,7 +602,7 @@ describe('onboard', () => {
     assert.strictEqual(run.brandId, 'handoff-brand');
   });
 
-  test('case 16: in a terminal with claude and no plugin, onboarding offers the install, and yes installs it for the user', async (t) => {
+  test('in a terminal with claude and no plugin, onboarding offers the install, and yes installs it for the user', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
     t.after(machine.activate());
     const tty = openTtyPrompt();
@@ -619,7 +618,7 @@ describe('onboard', () => {
     assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
   });
 
-  test('case 16: no to the offer changes nothing on the machine', async (t) => {
+  test('answering no to the plugin install offer changes nothing on the machine', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
     t.after(machine.activate());
     const tty = openTtyPrompt();
@@ -633,7 +632,7 @@ describe('onboard', () => {
     assert.deepStrictEqual(machine.state(), { records: {}, settings: {}, installed: {} });
   });
 
-  test('case 16: with no terminal, onboarding does not ask and installs nothing', async (t) => {
+  test('with no terminal, onboarding does not offer the plugin and installs nothing', async (t) => {
     const machine = createMachine({ published: MANAGER_VERSION });
     t.after(machine.activate());
 

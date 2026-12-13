@@ -1,6 +1,5 @@
 /**
- * Test: the request + headers lines the request pipeline logs
- * ([#275](https://github.com/Omega-JS-Stack/omega/issues/275)).
+ * Test: the request + headers lines the request pipeline logs.
  *
  * The user projection closed one half of this leak; the request itself was the
  * other. Both log lines were handed the RAW channels, and every credential the

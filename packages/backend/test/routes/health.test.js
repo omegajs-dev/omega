@@ -51,8 +51,7 @@ describe('Health route (public liveness probe)', () => {
   test('echoes-no-request-input', async () => {
     const { http } = await emulator();
     // A public, unauthenticated endpoint that reflected anything a caller
-    // sent would be a free open-reflection surface on a production host:
-    // the property that made the old carve-out defensible, kept here.
+    // sent would be a free open-reflection surface on a production host.
     const response = await http.get('omega/health', {
       status: 'pwned',
       projectId: 'evil-project',

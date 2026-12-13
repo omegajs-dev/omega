@@ -30,9 +30,9 @@ describe('version-check', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  // #364 — the refresh-new-version poll fetches the build manifest the web build
+  // the refresh-new-version poll fetches the build manifest the web build
   // emits, which is served from the site's mount. Root-relative, it 404s forever
-  // on a site served under a URL path (#355).
+  // on a site served under a URL path.
   {
     let restorePrefix;
 

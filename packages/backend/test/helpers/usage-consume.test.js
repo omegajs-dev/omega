@@ -1,6 +1,5 @@
 /**
- * Usage.consume() — the counted-feature gate
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+ * Usage.consume() — the counted-feature gate.
  *
  * The promises, all of them things a caller or a customer can be misled by:
  *  - ONE call checks, counts and writes, and a refusal is a 429 that says WHICH

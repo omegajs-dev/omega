@@ -1,22 +1,14 @@
 /**
- * Test: the notification subscribe/unsubscribe events are CANONICAL conversions
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * Test: the notification subscribe/unsubscribe events are CANONICAL conversions.
  *
- * The handler used to reach `Analytics(...).event()` directly with
- * hyphenated names of its own invention — `notification-subscribe` and
- * `notification-unsubscribe`, which appear in no catalog and therefore in no
- * other surface's vocabulary. Both now go through `deliverConversion`, which is
- * what gives them the three things the raw call had none of: the catalog's
- * name, the consent gate, and the per-provider walk (GA4 only, by catalog
- * design — no ad platform maps a push subscription).
+ * Both go through `deliverConversion`, which gives them the catalog's name, the
+ * consent gate and the per-provider walk (GA4 only: no ad platform maps a push
+ * subscription). The dedupe id is `<event>.<token>`: the doc id IS the push token
+ * and the only stable key here, since `owner` is null on an anonymous subscribe
+ * and a uid-derived id would collapse every anonymous device onto one.
  *
- * THE DEDUPE ID IS `<event>.<token>`. The doc id IS the push token, and it is
- * the only stable key this doc has: `owner` is null on an anonymous subscribe,
- * so a uid-derived id would collapse every anonymous device onto one id.
- *
- * Real handler, real omega, real ctx, real Firestore counter write. The
- * `change` pair is built by hand — the trigger's own shape — so no notification
- * doc has to exist for the branch under test.
+ * Real handler, omega, ctx and Firestore counter write; the `change` pair is
+ * built by hand in the trigger's own shape, so no notification doc has to exist.
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../dist/omega/events/firestore/notifications/on-write.js'));

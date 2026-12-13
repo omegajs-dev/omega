@@ -1,10 +1,7 @@
 /**
- * FormManager module tests (C4 cp107 — the ONE shared implementation).
- *
- * The module moved here from packages/web/core/js/libs (it always built on
- * client primitives); web/desktop/extension all import
- * `@omega.js/client/modules/form-manager.js` now. Real import under the
- * test DOM shim plus source-shape pins that keep the move honest.
+ * FormManager module tests: the ONE shared implementation, imported by
+ * web/desktop/extension as `@omega.js/client/modules/form-manager.js`. Real
+ * import under the test DOM shim plus source-shape pins that keep it shared.
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
@@ -107,7 +104,7 @@ describe('form-manager', () => {
       return $form;
     }
 
-    test('FormManager gates (#637) > holds ready() until every gate resolves, with the submit control disabled meanwhile', async () => {
+    test('FormManager gates > holds ready() until every gate resolves, with the submit control disabled meanwhile', async () => {
       await beforeHook2();
       await beforeEachHook();
       const $form = makeForm();
@@ -129,7 +126,7 @@ describe('form-manager', () => {
       assert.strictEqual($form.$submit.disabled, false, 'and the submit control arms with it');
     });
 
-    test('FormManager gates (#637) > resolving a gate before ready() is called still leaves the caller in charge of arming', async () => {
+    test('FormManager gates > resolving a gate before ready() is called still leaves the caller in charge of arming', async () => {
       await beforeHook2();
       await beforeEachHook();
       const $form = makeForm();
@@ -144,7 +141,7 @@ describe('form-manager', () => {
       assert.strictEqual(formManager.state, 'ready', 'and an ungated ready() arms at once');
     });
 
-    test('FormManager gates (#637) > resolving a gate nobody opened fails loud', async () => {
+    test('FormManager gates > resolving a gate nobody opened fails loud', async () => {
       await beforeHook2();
       await beforeEachHook();
       const $form = makeForm();
@@ -173,7 +170,7 @@ describe('form-manager', () => {
       }
     });
 
-    test('FormManager gates (#637) > a gate added after the form armed fails loud', async () => {
+    test('FormManager gates > a gate added after the form armed fails loud', async () => {
       await beforeHook2();
       await beforeEachHook();
       const $form = makeForm();
@@ -190,7 +187,7 @@ describe('form-manager', () => {
     });
   }
 
-  test('FormManager teardown (wave-4 F10) > ships a destroy() that leaves the shared registry, and the beforeunload handler skips disconnected forms', async () => {
+  test('FormManager teardown > ships a destroy() that leaves the shared registry, and the beforeunload handler skips disconnected forms', async () => {
     await beforeEachHook();
     assert.ok(SOURCE.includes('destroy()'), 'destroy() method exists');
     assert.ok(SOURCE.includes('_instances.delete(this)'), 'destroy leaves the shared instance Set');

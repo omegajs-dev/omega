@@ -4,8 +4,7 @@
  * The sweep is a BACKSTOP for a trial-end webhook that never landed — so the one
  * thing it must never do is undo a webhook that DID. Its guard re-reads the
  * subscription and compares the write stamp against the second the run took its
- * snapshot, and the Stage 1 review found two holes in that
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)):
+ * snapshot, and the Stage 1 review found two holes in that:
  *
  *   1. The stamp is a whole SECOND. A webhook that wrote inside the same second as
  *      the sweep's read carries an EQUAL number, and a strict `>` read equal as

@@ -1,4 +1,4 @@
-// Self-hosted Firebase auth helpers (cp268) — skip semantics (no project /
+// Self-hosted Firebase auth helpers: skip semantics (no project /
 // demo-* / env opt-out) plus the real fetch-and-write path against a local
 // HTTP server standing in for {projectId}.firebaseapp.com.
 const assert = require('node:assert/strict');
@@ -123,7 +123,7 @@ describe('firebase-auth-helpers', () => {
   // The fetch is write-through: a failure serves the last good copy loudly
   // instead of failing the whole run AFTER every page is emitted, so an offline
   // (or sandboxed, or rate-limited) build survives.
-  test('firebase-auth-helpers: a fetch failure serves the cached copy with a loud warn (#548)', async () => {
+  test('firebase-auth-helpers: a fetch failure serves the cached copy with a loud warn', async () => {
     const server = http.createServer((request, response) => {
       response.end(request.url === '/__/auth/iframe' ? '<script src="iframe.js"></script>' : `content of ${request.url}`);
     });
@@ -166,7 +166,7 @@ describe('firebase-auth-helpers', () => {
     assert.match(warned, /\d{4}-\d{2}-\d{2}/, 'and dates the copy it served');
   });
 
-  test('firebase-auth-helpers: a fetch failure with nothing cached stays fatal (#548)', async () => {
+  test('firebase-auth-helpers: a fetch failure with nothing cached stays fatal', async () => {
     const server = http.createServer((request, response) => {
       response.statusCode = 404;
       response.end('not found');

@@ -1,6 +1,5 @@
 /**
- * Test: the Google picker personas re-seed onto a warm emulator
- * ([#241](https://github.com/Omega-JS-Stack/omega/issues/241)).
+ * Test: the Google picker personas re-seed onto a warm emulator.
  *
  * The two google.com-provider personas are IMPORT-ONLY (`importUsers` is the
  * one server-side surface that writes providerData), and the Auth emulator

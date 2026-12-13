@@ -4,6 +4,9 @@
  * `import '<pkg>'`, read after comments are blanked. Stdlib-only, like every vendorable module.
  */
 
+// A file Node loads as a module, whichever of its three names it takes.
+const MODULE_FILE = /\.[cm]?js$/;
+
 // Group 2 is the specifier: a bare name, never a path, and never with whitespace.
 const BARE_LOAD_PATTERNS = [
   /\brequire\(\s*(['"])([^'"\s./][^'"\s]*)\1/g,
@@ -164,4 +167,4 @@ function packageName(specifier) {
   return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0];
 }
 
-module.exports = { bareSpecifiers, packageName, stripComments, stripStrings };
+module.exports = { MODULE_FILE, bareSpecifiers, packageName, stripComments, stripStrings };

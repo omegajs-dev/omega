@@ -2,17 +2,13 @@
  * The OAuth flow module (`core/js/libs/auth/oauth.js`) — the popup-vs-redirect
  * decision and the return leg of a redirect sign-in.
  *
- * Two behaviors are pinned here, both from Ian's live emulator QA: development
- * MUST use the popup (the emulator hands its credential back through
- * sessionStorage on its own origin, which Chrome's third-party storage
- * partitioning hides from the SDK iframe on the site's origin, so
- * getRedirectResult() resolves null and the page dead-ends), and a return with
- * no result after a redirect we started is LOUD, not a silent empty form.
+ * Development MUST use the popup: the emulator hands its credential back through
+ * sessionStorage on its own origin, which Chrome's storage partitioning hides from
+ * the SDK iframe, so getRedirectResult() resolves null and the page dead-ends. And a
+ * return with no result after a redirect we started is LOUD, not a silent empty form.
  *
- * Same harness convention as auth-policy.test.js: the REAL module through
- * esbuild behind the two bundler aliases, with the client stubbed here, the
- * @firebase/auth stub shared with that suite (test/lib/firebase-auth-stub.js),
- * and window hand-rolled to the minimum the module touches.
+ * Same harness as auth-policy.test.js: the REAL module through esbuild, the client
+ * stubbed here, the @firebase/auth stub shared (test/lib/firebase-auth-stub.js).
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -76,7 +72,7 @@ function makeFormManager() {
 }
 
 describe('auth-oauth', () => {
-  test('oauth: development runs the redirect flow too: the dev server proxies the emulator same-origin (#156)', async () => {
+  test('oauth: development runs the redirect flow too: the dev server proxies the emulator same-origin', async () => {
     const { module } = await load({ development: true });
 
     assert.strictEqual(module.shouldUseAuthPopup(), false);

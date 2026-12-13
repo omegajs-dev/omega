@@ -32,8 +32,8 @@ const { inAppOf } = require('./convert-suites-inapp.js');
 const isDefineCases = (spec) => DEFINE_CASES.test(spec);
 // The old shape's require: devkit's define-cases module, or a framework door.
 const isOldImport = (spec) => isDefineCases(spec) || FRAMEWORK_DOORS.includes(spec);
-const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'emulator', 'assertSuccess', 'assertError', 'SPAWN_DEADLINE', 'steps'];
-// A `timeout` key is read and dropped: a converted case or hook takes the kit's own case deadline.
+const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'emulator', 'assertSuccess', 'assertError', 'SPAWN_TIMEOUT', 'steps'];
+// A `timeout` key is read and dropped: a converted case or hook takes the kit's own case timeout.
 const SPEC_KEYS = ['type', 'description', 'tests', 'setup', 'cleanup', 'timeout', 'skip', 'stopOnFailure', 'run', 'auth'];
 const CASE_KEYS = ['name', 'run', 'skip', 'timeout', 'auth'];
 

@@ -54,7 +54,7 @@ describe('merge-line-files', () => {
     assert.match(customPart, /USER_KEY="mine"/);
   });
 
-  test('.env: an EMPTY retired default-section key drops instead of migrating (#926)', () => {
+  test('.env: an EMPTY retired default-section key drops instead of migrating', () => {
     const existing = `${DEFAULT_MARKER}\nFRAMEWORK_KEY=""\nRETIRED_BARE=\nRETIRED_QUOTED=""\nUSER_KEY="mine"\n${CUSTOM_MARKER}\n`;
     const incoming = `${DEFAULT_MARKER}\nFRAMEWORK_KEY=""\n${CUSTOM_MARKER}\n`;
     const merged = mergeLineBasedFiles(existing, incoming, '.env');
@@ -132,7 +132,7 @@ describe('merge-line-files', () => {
     assert.strictEqual(mergeLineBasedFiles(gitignore, `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\n`, '.gitignore'), `${DEFAULT_MARKER}\nnode_modules/\n\n${CUSTOM_MARKER}\nmy-dir/\n\n*.log\n`);
   });
 
-  test('.gitignore: a retired Default-block line DROPS, the Custom section is untouched (#926)', () => {
+  test('.gitignore: a retired Default-block line DROPS, the Custom section is untouched', () => {
     const existing = `${DEFAULT_MARKER}\nnode_modules/\nconfig/certs/\n${CUSTOM_MARKER}\n*.log\n`;
     const incoming = `${DEFAULT_MARKER}\nnode_modules/\nconfig/certs/*\n!config/certs/README.md\n${CUSTOM_MARKER}\n`;
     const merged = mergeLineBasedFiles(existing, incoming, '.gitignore');
@@ -143,7 +143,7 @@ describe('merge-line-files', () => {
     assert.match(customPart, /\*\.log/);
   });
 
-  test('.gitignore: the new rule is idempotent (second pass identical) (#926)', () => {
+  test('.gitignore: the new rule is idempotent (second pass identical)', () => {
     const existing = `${DEFAULT_MARKER}\nnode_modules/\nconfig/certs/\n${CUSTOM_MARKER}\n*.log\n`;
     const incoming = `${DEFAULT_MARKER}\nnode_modules/\nconfig/certs/*\n${CUSTOM_MARKER}\n`;
     const once = mergeLineBasedFiles(existing, incoming, '.gitignore');
@@ -188,7 +188,7 @@ describe('merge-line-files', () => {
     assert.doesNotMatch(customHalf, /CUSTOM_TOKEN/, 'promoted key drops out of custom');
   });
 
-  test('placeholder `# KEY=""`: existing EMPTY values converge to the placeholder instead of migrating to custom (friction #20)', () => {
+  test('placeholder `# KEY=""`: existing EMPTY values converge to the placeholder instead of migrating to custom', () => {
     const existing = `${DEFAULT_MARKER}\nOMEGA_ADMIN_KEY=""\nOMEGA_WEBHOOK_KEY=\n${CUSTOM_MARKER}\n`;
     const incoming = `${DEFAULT_MARKER}\n# OMEGA_ADMIN_KEY=""\n# OMEGA_WEBHOOK_KEY=""\n${CUSTOM_MARKER}\n`;
     const merged = mergeLineBasedFiles(existing, incoming, '.env');

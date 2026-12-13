@@ -1,5 +1,5 @@
 /**
- * limit-collections.js — dev-mode collection sampling (#190):
+ * limit-collections.js — dev-mode collection sampling:
  *  1. the config read: unknown collection names, bad limits and a non-boolean
  *     randomize are ERRORS, and randomize is opt-in
  *  2. the sample itself: deterministic first-N, a random draw that still

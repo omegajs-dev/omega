@@ -1,5 +1,5 @@
 /**
- * The manager's own `omega`/`omg`/`mgr` bins (#276). A fresh brand-template
+ * The manager's own `omega`/`omg`/`mgr` bins. A fresh brand-template
  * clone runs `npx omega onboard` before a single target framework is installed —
  * with no `bin` declared, npx fell through to an unrelated public npm package.
  * @omega.js/manager therefore ships the same three bins the frameworks do,
@@ -85,7 +85,7 @@ function stageBrandWithTarget(prefix) {
 describe('bin', () => {
   test('package: the manager declares the frameworks\' three bins, and ships them', () => {
     // Parity with every framework's bin block — `mgr` is the same file as
-    // `omega`, and the retired `omega-manager` name never comes back.
+    // `omega`, and no bin is named `omega-manager`.
     assert.deepStrictEqual(MANIFEST.bin, {
       omega: 'bin/omega',
       omg: 'bin/omg',
@@ -195,7 +195,7 @@ describe('bin', () => {
     assert.strictEqual(fs.readFileSync(path.join(scratch, 'config', 'omega.json5'), 'utf8'), before, 'a report writes nothing');
   });
 
-  test('#1031 case 10: `omega status` typed inside a target is the manager\'s, reporting from the brand root', () => {
+  test('`omega status` typed inside a target is the manager\'s, reporting from the brand root', () => {
     const { scratch, targetDir } = stageBrandWithTarget('omega-manager-bin-status-');
 
     const { stdout, stderr } = spawnBin('omega', ['status', '--json'], targetDir);
@@ -207,7 +207,7 @@ describe('bin', () => {
     assert.ok(JSON.stringify(report.inTarget).includes('"site"'), `inTarget names the target: ${stdout}`);
   });
 
-  test('#1031 status reads only: no boot prelude and no freshness heal runs, so the origin, the brand and stdout stay clean', () => {
+  test('status reads only: no boot prelude and no freshness heal runs, so the origin, the brand and stdout stay clean', () => {
     // An origin the heal would move, a gh that answers with the move, and the manager linked to this checkout
     const { scratch } = stageBrandWithTarget('omega-manager-bin-status-prelude-');
     withOrigin(scratch, 'https://github.com/old-owner/acme-omega.git');
@@ -227,7 +227,7 @@ describe('bin', () => {
     assert.deepStrictEqual(snapshot(scratch), before, 'no file under the brand changed');
   });
 
-  test('#1031 case 10: `omega status` typed in a folder with no brand is the manager\'s', () => {
+  test('`omega status` typed in a folder with no brand is the manager\'s', () => {
     const scratch = scratchRepo('omega-manager-bin-status-nobrand-');
     fs.writeFileSync(path.join(scratch, 'notes.txt'), 'not a brand\n');
 
@@ -237,7 +237,7 @@ describe('bin', () => {
     assert.strictEqual(JSON.parse(stdout).state, 'unrelated', stdout);
   });
 
-  test('#1031 case 10: `omega onboard` typed inside a target is the manager\'s', (t) => {
+  test('`omega onboard` typed inside a target is the manager\'s', (t) => {
     // A fake claude and gh, so the wizard's machine checks never reach the real ones
     const restoreMachine = createMachine({
       marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },

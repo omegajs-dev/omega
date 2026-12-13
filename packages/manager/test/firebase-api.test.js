@@ -2,7 +2,7 @@
  * FirebaseAPI long-operation tests — the poller's two endings: a terminal
  * failure (the operation reported an error, or the caller has no notion of
  * "still running") and a KNOWN-PENDING state (a hosting custom-domain claim
- * runs until DNS verification lands, which is normal, #56).
+ * runs until DNS verification lands, which is normal).
  *
  * Every test drives the real class with a stubbed `request` (the one seam
  * that would touch the network).
@@ -47,7 +47,7 @@ describe('firebase-api', () => {
     assert.strictEqual(api.calls.length, 2);
   });
 
-  test('waitForOperation: pendingOk reports still-running instead of throwing (#56)', async () => {
+  test('waitForOperation: pendingOk reports still-running instead of throwing', async () => {
     const api = stubbedApi(() => ({ done: false }));
 
     const result = await api.waitForOperation(OP_NAME, 'https://api.test/v1', {
@@ -66,7 +66,7 @@ describe('firebase-api', () => {
     await assert.rejects(api.waitForOperation(OP_NAME, 'https://api.test/v1', { pendingOk: true }), { message: /Operation failed: invalid domain/ });
   });
 
-  test('createCustomDomain: a claim pending DNS verification resolves as pending, not a timeout (#56)', async () => {
+  test('createCustomDomain: a claim pending DNS verification resolves as pending, not a timeout', async () => {
     // The claim's operation never finishes while DNS verification is outstanding.
     const api = stubbedApi((url, options) => (options.method === 'POST'
       ? { name: OP_NAME }
@@ -88,7 +88,7 @@ describe('firebase-api', () => {
     assert.strictEqual(result.pending, undefined);
   });
 
-  test('undeleteCustomDomain: a restored claim pending verification is pending too (#56)', async () => {
+  test('undeleteCustomDomain: a restored claim pending verification is pending too', async () => {
     const api = stubbedApi((url, options) => (options.method === 'POST'
       ? { name: OP_NAME }
       : { done: false }));
@@ -98,12 +98,11 @@ describe('firebase-api', () => {
     assert.strictEqual(result.pending, true);
   });
 
-  test('enableFirestorePITR: a done-on-arrival operation is never polled (#164)', async () => {
-    // Recorded live (2026-08-03, omegajs-playground): the PITR PATCH answers
-    // with a FINISHED operation (done: true, the updated Database embedded) and
-    // Firestore purges the operation record immediately — a GET on its name
-    // 404s "Operation does not exist" from the very first poll, both for real
-    // state changes and no-op updates.
+  test('enableFirestorePITR: a done-on-arrival operation is never polled', async () => {
+    // The real API's answer: the PITR PATCH returns a FINISHED operation (done:
+    // true, the updated Database embedded) and Firestore purges its record at once,
+    // so a GET on its name 404s "Operation does not exist" from the very first
+    // poll, for real state changes and no-op updates alike.
     const api = stubbedApi((url, options) => {
       if (options.method === 'PATCH') {
         return {

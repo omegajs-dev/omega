@@ -1,11 +1,9 @@
 /**
- * `meta:` frontmatter and the pagination alias (#544, found porting trusteroo).
- * Only `resolved.`/`page.`-prefixed refs used to defer to render time, so
- * `{{ brand_doc.name }}` under a `brand_doc` alias rendered EMPTY at cache time
- * and cached that — 280 generated brand pages shipped one nameless title. An
- * alias ref now defers like any other per-page ref; a meta ref whose root
- * nothing in the cascade defines fails the build loudly instead of caching an
- * empty render.
+ * `meta:` frontmatter and the pagination alias. `{{ brand_doc.name }}` under a
+ * `brand_doc` alias defers to render time like any `resolved.`/`page.` ref:
+ * rendered at cache time it is EMPTY, and every generated page would share one
+ * nameless title. A meta ref whose root nothing in the cascade defines fails the
+ * build loudly instead of caching an empty render.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -59,7 +57,7 @@ const flatten = (error) => {
 };
 
 describe('meta-pagination-alias', () => {
-  test('#544: a meta ref rooted at the page\'s pagination alias defers and renders per page', async () => {
+  test('a meta ref rooted at the page\'s pagination alias defers and renders per page', async () => {
     const consumerDir = makeConsumer('{{ brand_doc.name }} review');
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'meta-alias-defer');
 
@@ -72,7 +70,7 @@ describe('meta-pagination-alias', () => {
     assert.ok(!alpha.includes('<h1> review</h1>'), 'nothing ships the nameless title');
   });
 
-  test('#544: an alias-titled page carries that title into the meta files too', async () => {
+  test('an alias-titled page carries that title into the meta files too', async () => {
     const consumerDir = makeConsumer('{{ brand_doc.name }} review');
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'meta-alias-metafiles');
     const pagesJson = pages.get('/pages.json');
@@ -84,7 +82,7 @@ describe('meta-pagination-alias', () => {
     assert.ok(!pagesJson.includes('brand_doc'), 'no raw Liquid ships into the search index');
   });
 
-  test('#544: a meta ref with an UNDEFINED root fails the build, naming the file and the ref', async () => {
+  test('a meta ref with an UNDEFINED root fails the build, naming the file and the ref', async () => {
     const consumerDir = makeConsumer('{{ brand_dcoument.name }} review');
     await assert.rejects(buildSite(consumerDir, bareData, { environment: 'development' }, 'meta-alias-undefined'), (error) => {
       const message = flatten(error);
@@ -94,7 +92,7 @@ describe('meta-pagination-alias', () => {
     });
   });
 
-  test('#544: legit empty optional values still pass', async () => {
+  test('legit empty optional values still pass', async () => {
     // `resolved.meta.keywords` is simply unset on the bare brand: an empty
     // OPTIONAL value, not an undefined root, and the build must not care.
     const consumerDir = makeConsumer('{{ brand_doc.name }} review', [

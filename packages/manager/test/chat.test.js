@@ -140,7 +140,7 @@ describe('chat', () => {
     assert.deepStrictEqual(OPERATIONS.chat.map((o) => o.name), ['chat', 'user']);
   });
 
-  // #23 D4 — ONE chatsy home. The dotted path pinned here is the SAME string
+  // ONE chatsy home. The dotted path pinned here is the SAME string
   // @omega.js/client reads (pinned on that side in packages/web's
   // test/config-rekey.test.js): rename one without the other and both break.
   test('chat: the agent id lands at inbound.chat.providers.chatsy.agentId — the path the client reads', () => {
@@ -181,7 +181,7 @@ describe('chat', () => {
   });
 
   test('chat: pricing quotes the CATALOG\'s own words, formats free/unlimited, and skips archived ones', () => {
-    // A product names only VALUES (#647); the catalog says what each id is
+    // A product names only VALUES; the catalog says what each id is
     // called, so the agent never quotes a raw config key at a customer.
     const knowledge = getBaselineKnowledge(brandConfig({
       features: {
@@ -236,7 +236,7 @@ describe('chat', () => {
     assert.match(result.reason, /no web target/);
   });
 
-  // The gate is by TYPE (#886): a brand may name its web target anything
+  // The gate is by TYPE: a brand may name its web target anything
   test('chat: a web target named `site` runs the service, key spelling is not the gate', async () => {
     const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
     const result = await runService(config, { db: fakeDb(convergedResponses(config)) });

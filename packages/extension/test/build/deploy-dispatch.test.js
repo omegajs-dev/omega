@@ -132,7 +132,7 @@ async function inTarget(targetDir, run) {
 describe('deploy: the CI dispatch address comes from config', () => {
   const step = steps();
 
-  test('the dispatch gets the helper\'s address: the CONFIG\'s repo and the COMPOSED workflow (#799, #847)', step(async () => {
+  test('the dispatch gets the helper\'s address: the CONFIG\'s repo and the COMPOSED workflow', step(async () => {
     const { brandRoot, targetDir } = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },
@@ -161,7 +161,7 @@ describe('deploy: the CI dispatch address comes from config', () => {
     }
   }));
 
-  test('dispatch address: a config that names no repo REFUSES instead of dispatching somewhere (#799)', step(async () => {
+  test('dispatch address: a config that names no repo REFUSES instead of dispatching somewhere', step(async () => {
     const { brandRoot, targetDir } = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       targets: { extension: { type: 'extension' } },
@@ -190,7 +190,7 @@ describe('deploy: the CI dispatch address comes from config', () => {
   // The brand root pushes the snapshot ONCE and hands every target of the run
   // the sha, so this verb dispatches against it and pushes nothing. The flag
   // is the root's word to the verb, never typed.
-  test('--snapshot=<sha> reaches the executor as the run\'s snapshot (#901)', step(async (t) => {
+  test('--snapshot=<sha> reaches the executor as the run\'s snapshot', step(async (t) => {
     const { brandRoot, targetDir } = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },
@@ -232,7 +232,7 @@ describe('deploy: the CI dispatch address comes from config', () => {
 
   // The dispatch is not the verb's answer: the verb follows the run, so a run
   // that goes red minutes later fails the deploy.
-  test('a dispatched deploy FOLLOWS its run, and a red run fails the verb (#873)', step(async () => {
+  test('a dispatched deploy FOLLOWS its run, and a red run fails the verb', step(async () => {
     const { brandRoot, targetDir } = stageBrand({
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       repo: { provider: 'github', owner: 'Acme-Org' },

@@ -99,7 +99,7 @@ describe('env-order', () => {
     assert.doesNotMatch(content, /Other keys/);
   });
 
-  test('env-order: every key the backend composer knows has a template placeholder (#502)', () => {
+  test('env-order: every key the backend composer knows has a template placeholder', () => {
     const content = renderEnvTemplate();
 
     const missing = envKeysForTarget('backend').filter((key) => !new RegExp(`^(# )?${key}=`, 'm').test(content));
@@ -252,7 +252,7 @@ describe('env-order', () => {
     assert.strictEqual(convergeEnv(env).changed, false);
   });
 
-  // context.companyRoot is the company TREE the walk resolved (#677): a dir
+  // context.companyRoot is the company TREE the walk resolved: a dir
   // with a `.env` like any other layer root, which is all this op needs.
   test('workspace env-order op: converges brand AND company .env files onto the markers', async () => {
     const brandRoot = mkTmp('omega-env-order-');

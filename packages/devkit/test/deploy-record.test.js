@@ -1,8 +1,8 @@
 /**
- * Deploy record (cp196): brand-root-resolved `<target>` under the `deploy`
- * section of .omega/state.json — written by deploy verbs, read by the
+ * Deploy record: brand-root-resolved `<target>` under the `deploy`
+ * section of .omega/state.json, written by deploy verbs, read by the
  * testing service to split never-deployed (nudge) from deployed-but-down
- * (error). state.json is the ONE sectioned record file (#479): a brand still
+ * (error). state.json is the ONE sectioned record file: a brand still
  * carrying the interim .omega/deploys.json (0.45.0) has it adopted once,
  * loudly, and a brand still carrying retired config-shaped keys beside its
  * records keeps them untouched.
@@ -59,7 +59,7 @@ describe('deploy-record', () => {
     assert.strictEqual(readDeployRecord({ dir: targetDir, target: 'backend' }), null, 'target-scoped');
   });
 
-  test('the record key is the target NAME, so sibling web targets never share a stamp (#886)', () => {
+  test('the record key is the target NAME, so sibling web targets never share a stamp', () => {
     const root = makeBrand();
 
     recordDeploy({ dir: root, target: 'web', detail: { method: 'dispatch' } });
@@ -83,7 +83,7 @@ describe('deploy-record', () => {
     assert.ok(records.web.at);
   });
 
-  test('a foreign top-level state.json section survives a record write untouched (#479)', () => {
+  test('a foreign top-level state.json section survives a record write untouched', () => {
     const root = makeBrand();
     writeState(root, { install: { lastCheck: '2026-08-22T00:00:00.000Z', packages: ['web'] } });
 
@@ -94,7 +94,7 @@ describe('deploy-record', () => {
     assert.strictEqual(state.deploy.web.method, 'direct', 'the deploy section is the only one this module writes');
   });
 
-  test('a standalone .omega/deploys.json is adopted into state.json, LOUDLY, and the old file goes (#479)', (t) => {
+  test('a standalone .omega/deploys.json is adopted into state.json, LOUDLY, and the old file goes', (t) => {
     const root = makeBrand();
     writeLegacyDeploys(root, { backend: { at: '2026-08-01T00:00:00.000Z', method: 'firebase' } });
 
@@ -118,7 +118,7 @@ describe('deploy-record', () => {
     assert.strictEqual(readRecords(root).backend.method, 'firebase', 'the adopted record survives the next write');
   });
 
-  test('an EMPTY legacy deploys.json is cleaned up silently: no "Adopted 0" line (#479)', (t) => {
+  test('an EMPTY legacy deploys.json is cleaned up silently: no "Adopted 0" line', (t) => {
     const root = makeBrand();
     writeLegacyDeploys(root, {});
 
@@ -129,7 +129,7 @@ describe('deploy-record', () => {
     assert.deepStrictEqual(lines, [], 'nothing was adopted, so nothing is announced');
   });
 
-  test('an unmigrated brand reads its records in place: retired keys untouched, nothing announced (#479)', (t) => {
+  test('an unmigrated brand reads its records in place: retired keys untouched, nothing announced', (t) => {
     const root = makeBrand();
     writeState(root, {
       edge: { zoneId: 'zone-abc' },

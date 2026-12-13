@@ -12,7 +12,7 @@ describe('session-moments', () => {
   before(() => createOmega(makeDocument()));
   after(() => disposeOmega());
 
-  // #798: the probe is only worth having if something ASKS it. The boot wires the
+  // the probe is only worth having if something ASKS it. The boot wires the
   // two free moments of doubt (the tab coming back into view, and the network
   // coming back) beside the auth state listener, so web, desktop and extension
   // get them from the one place. The third moment, a 401, is the request layer's
@@ -22,8 +22,7 @@ describe('session-moments', () => {
 
     // Booting Firebase is what registers the moments, so the SDK is the seam:
     // the four lazily-imported specifiers resolve to stubs reading
-    // `globalThis.__omegaFirebase` (the #700 firestore stub's pattern). Nothing
-    // else in this file imports them.
+    // `globalThis.__omegaFirebase`. Nothing else in this file imports them.
     const STUB_URLS = {
       'firebase/app': 'omega-test-stub:firebase-app',
       'firebase/auth': 'omega-test-stub:firebase-auth',
@@ -109,7 +108,7 @@ describe('session-moments', () => {
       globalThis.__omegaFirebase.auth.currentUser = USER;
     };
 
-    test('Omega: the session probe\'s moments of doubt (#798) > should register visibilitychange on the document and online on the window', async () => {
+    test('Omega: the session probe\'s moments of doubt > should register visibilitychange on the document and online on the window', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -117,7 +116,7 @@ describe('session-moments', () => {
       assert.ok(listeners('window', 'online').length >= 1, 'the network coming back is the second moment');
     });
 
-    test('Omega: the session probe\'s moments of doubt (#798) > should probe when the tab comes back into view, and not while it is hidden', async () => {
+    test('Omega: the session probe\'s moments of doubt > should probe when the tab comes back into view, and not while it is hidden', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -135,7 +134,7 @@ describe('session-moments', () => {
       assert.strictEqual(calls.signOut, 1, 'a revoked session signs out, and the emission drives the policy listener');
     });
 
-    test('Omega: the session probe\'s moments of doubt (#798) > should probe when the network comes back', async () => {
+    test('Omega: the session probe\'s moments of doubt > should probe when the network comes back', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();

@@ -1,10 +1,9 @@
 /**
- * Markdown images render as optimized image markup (#193) — the port of
- * jekyll-uj-powertools' markdown-images hook. A `![alt](src)` in prose comes
- * out of template-kit's buildImageHtml (the same builder omega_image uses),
+ * Markdown images render as optimized image markup. A `![alt](src)` in prose
+ * comes out of template-kit's buildImageHtml (the same builder omega_image uses),
  * `@post/<file>` expands to the rendering post's image dir, and an `@post/`
- * reference off a post fails the build instead of shipping a literal
- * `@post/…` src to production the way the legacy warn did.
+ * reference off a post fails the build, never shipping a literal `@post/…` src
+ * to production.
  */
 const markdownIt = require('markdown-it');
 const assert = require('node:assert/strict');

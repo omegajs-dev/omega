@@ -1,10 +1,10 @@
 /**
- * Test: admin/post schemas carry the D13 deploy flag
+ * Test: admin/post schemas carry the deploy flag
  *
- * Regression: the schemas didn't declare `deploy`, and unknown keys are
- * stripped at validation (the pipeline's includeUnknown defaults false), so
- * `deploy: false` could NEVER reach dispatch-deploy and the documented
- * opt-out was dead on arrival. These validate against the REAL schema
+ * Unknown keys are stripped at validation (the pipeline's includeUnknown
+ * defaults false), so a schema that does not declare `deploy` keeps
+ * `deploy: false` from ever reaching dispatch-deploy, and the documented
+ * opt-out does nothing. These validate against the REAL schema
  * modules' declarations through helpers/schema.js and pin the contract:
  * absent → true, explicit false → false.
  */
@@ -39,7 +39,7 @@ const EDIT_INPUT = {
   body: 'Body',
 };
 
-describe('admin/post schemas: D13 deploy flag survives validation', () => {
+describe('admin/post schemas: the deploy flag survives validation', () => {
   test('create: deploy defaults true when absent', async () => {
     const settings = resolve(createSchema(), { ...CREATE_INPUT });
     assert.strictEqual(settings.deploy, true, `deploy should default true, got ${settings.deploy}`);

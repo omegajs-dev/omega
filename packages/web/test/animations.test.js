@@ -1,13 +1,12 @@
 /**
- * #184/#185: the core css reduced-motion deal: every CONTINUOUS loop parks,
- * every one-shot keeps running.
+ * The reduced-motion deal: every CONTINUOUS loop parks, every one-shot keeps
+ * running.
  *
  * docs/shared/theming.md presents the reduced-motion branch as the deal a
  * looping effect makes, so the pin is written off the loop marker itself
  * (`infinite` in the shorthand), not off a hand-kept list: a new infinite
- * utility with no park fails here. #185 widens the same pin from the
- * animation sheet to EVERY core sheet that declares a loop, roster derived
- * from the tree; #186 widens the roster again, over the theme trees.
+ * utility with no park fails here. The roster is derived from the tree: every
+ * core and theme sheet that declares a loop.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -50,11 +49,10 @@ const loopingSheets = (root) => fs.readdirSync(root, { recursive: true, withFile
 const loopNames = (file) => [...fs.readFileSync(file, 'utf8')
   .matchAll(/animation:\s*([a-zA-Z][\w-]*)[^;{}]*\binfinite\b/g)].map((match) => match[1]);
 
-// A theme partial is a fragment, not a compilation unit: its variables and
-// mixins arrive through the theme entry's import chain, so the entry is what
-// compiles. Component, section and hero-animation sheets are the exception,
-// because the `omega:sections` lane compiles each one on its own (#441 put
-// `_hero/<name>/style.scss` on that same lane).
+// A theme partial is a fragment: its variables and mixins arrive through the
+// theme entry's import chain, so the entry is what compiles. Component, section
+// and hero-animation sheets are the exception: the `omega:sections` lane
+// compiles each one on its own.
 const SELF_CONTAINED_AREAS = ['_components', '_sections', '_hero'];
 const compileUnitFor = (sheet) => {
   const [theme, area] = path.relative(THEMES_DIR, sheet).split(path.sep);
@@ -87,10 +85,10 @@ const parkedRules = (css) => {
 };
 
 describe('animations', () => {
-  test('#184: every continuous loop utility parks under reduced motion', () => {
+  test('every continuous loop utility parks under reduced motion', () => {
     const { css, warnings } = compileAnimationSheet();
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns (the #16 bar)');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const loops = loopingSelectors(css);
     assert.deepStrictEqual(loops.sort(), [
@@ -110,7 +108,7 @@ describe('animations', () => {
     }
   });
 
-  test('#184: the shimmer parks at its resting frame, not on an initial background-position', () => {
+  test('the shimmer parks at its resting frame, not on an initial background-position', () => {
     const { css } = compileAnimationSheet();
 
     // Dropping the animation hands the element back its authored
@@ -119,7 +117,7 @@ describe('animations', () => {
     assert.match(parkedRules(css).get('.animation-shimmer'), /background-position: 0 50%/);
   });
 
-  test('#184: one-shot utilities are NOT parked, because a 1s fade is not a motion hazard', () => {
+  test('one-shot utilities are NOT parked, because a 1s fade is not a motion hazard', () => {
     const { css } = compileAnimationSheet();
 
     const parks = parkedRules(css);
@@ -135,7 +133,7 @@ describe('animations', () => {
     }
   });
 
-  test('#185: every core sheet that loops parks that loop, not just the animation sheet', () => {
+  test('every core sheet that loops parks that loop, not just the animation sheet', () => {
     const sheets = loopingSheets(CSS_DIR);
     assert.ok(sheets.includes(ANIMATION_SHEET), 'the derivation finds the animation sheet at minimum');
 
@@ -154,7 +152,7 @@ describe('animations', () => {
     }
   });
 
-  test('#186: theme sheets loop under the same deal as core css', () => {
+  test('theme sheets loop under the same deal as core css', () => {
     const sheets = loopingSheets(THEMES_DIR);
     for (const theme of ['base', 'classy', 'newsflash']) {
       assert.ok(sheets.some((sheet) => sheet.startsWith(path.join(THEMES_DIR, theme) + path.sep)), `the derivation still reaches themes/${theme}`);

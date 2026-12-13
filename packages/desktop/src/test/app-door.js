@@ -1,13 +1,13 @@
 /**
  * The door a `main` suite file loads inside the harness app, where the whole
  * file runs: `harness/main-entry.js` sets `IN_APP_GLOBAL` to `{ call, start(fn), scratchRoot }`
- * before it requires the file, and this door's `inApp` hands call number `call`
- * its `fn`, the real one, so code outside `fn` is reachable inside it. `describe`
- * runs its body exactly where Node does, so the calls number alike in both, and
- * `fixtureOnly()` reads the same run facts Node's does, so a describe it skips is
- * skipped in both; `scratchDir()` answers a folder of the call's own; every other
- * word of the Node door is a no-op here, its forms (`test.skip`) too. It loads
- * nothing of the kit: workkit-core is an ES module Electron never loads.
+ * and answers `appDoorSource` for the Node door before it loads the file, and this
+ * door's `inApp` hands call number `call` its `fn`, the real one, so code outside
+ * `fn` is reachable inside it. `describe` runs its body exactly where Node does,
+ * and `fixtureOnly()` reads the same run facts, so the calls number alike in both;
+ * `scratchDir()` answers a folder of the call's own; every other word of the Node
+ * door is a no-op here, its forms (`test.skip`) too. It loads nothing of the kit,
+ * whose cases only Node registers.
  */
 
 const fs = require('fs');
@@ -72,4 +72,16 @@ function appDoor() {
   return new Proxy(door, { get: (own, name) => (name in own ? own[name] : word(name) ? noop : undefined) });
 }
 
-module.exports = { IN_APP_GLOBAL, appDoor };
+/**
+ * The ES source that stands in for the Node door (index.mjs, beside this file)
+ * inside the harness app: the app door's words under the same names, so a suite
+ * takes them by `import` or `require()` as it does in Node, and `scratchDir`,
+ * which only the app has.
+ * @param {Array<string>} words - Every name the Node door exports.
+ * @returns {string} The module's source.
+ */
+function appDoorSource(words) {
+  return `import { appDoor } from './app-door.js';\nexport const { scratchDir, ${words.join(', ')} } = appDoor();\n`;
+}
+
+module.exports = { IN_APP_GLOBAL, appDoor, appDoorSource };

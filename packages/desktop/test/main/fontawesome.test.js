@@ -76,7 +76,7 @@ describe('fontawesome (main)', () => {
       assert.strictEqual(hasUnknown, false);
     });
 
-    test('OMEGA_FONTAWESOME_ROOT wins the root chain; free stays as fallthrough (cp111)', step(() => {
+    test('OMEGA_FONTAWESOME_ROOT wins the root chain; free stays as fallthrough', step(() => {
       const jetpack = require('fs-jetpack');
       const fa = omega.fontawesome;
 

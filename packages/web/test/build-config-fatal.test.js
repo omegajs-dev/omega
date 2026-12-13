@@ -1,11 +1,9 @@
 /**
  * The build's config contract: a FATAL config-validation finding stops
  * `omega build`, and the process it ran in exits NON-ZERO. A retired key is
- * the canonical fatal — renamed outright, so nothing reads the old name and
- * the settings under it are silently lost — and a build that printed the
- * findings, produced no usable output and still exited 0 reads as SUCCESS to
- * CI and to every scripted caller
- * ([#426](https://github.com/Omega-JS-Stack/omega/issues/426)).
+ * the canonical fatal: nothing reads it, so the settings under it would be
+ * silently lost. A build that printed the findings, produced no usable output
+ * and still exited 0 would read as SUCCESS to CI and to every scripted caller.
  *
  * Driven against a real temp consumer with the real command, and once through
  * the real bin as its own process — the exit code IS the contract, and only a
@@ -61,7 +59,7 @@ describe('build-config-fatal', () => {
    * everything else about the build's config: a retired key in the file that
    * composes is fatal, and the base here is clean, so only the overlay can throw.
    */
-  test('build: the PRODUCTION overlay composes, never the machine ambient one (#856)', async (t) => {
+  test('build: the PRODUCTION overlay composes, never the machine ambient one', async (t) => {
     const root = consumer({
       'config/omega.json5': `{
   brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },

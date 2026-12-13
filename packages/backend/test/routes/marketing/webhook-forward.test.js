@@ -2,7 +2,7 @@
  * Test: POST /marketing/webhook/forward (parent forwarder)
  *
  * This route is gated to the webhook ROOT: a brand that names no company, or
- * names itself as one (`company: { id: 'self' }`, #677). Most test runs happen
+ * names itself as one (`company: { id: 'self' }`). Most test runs happen
  * on a brand that BELONGS to a company (its config names
  * `company: { id: 'itw-creative-works' }`), so the route should return 404.
  *

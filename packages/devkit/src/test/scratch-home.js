@@ -31,9 +31,9 @@ function takeScratchHome() {
 
 /**
  * A run of a project that is no brand of this machine takes `./temp-home` before
- * its first config load, and every child inherits it. The test verbs call it for
- * their bundled fixture, and web's test door for a run from the web package
- * itself. Any other project keeps the real home.
+ * its first config load, and every child inherits it. Backend's and desktop's test
+ * verbs call it for their bundled fixture, and web's test door for a run from the
+ * web package itself. Any other project keeps the real home.
  *
  * @param {string} project - The project the run boots.
  * @param {string} bundled - The project that takes the scratch home (an absolute path).

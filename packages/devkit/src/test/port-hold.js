@@ -2,7 +2,7 @@
  * Classic-port holding: how an e2e lane owns a whole stack without ever
  * disturbing the one a developer has running.
  *
- * The N7 allocator starts from the CLASSIC defaults and bumps past anything
+ * The port allocator starts from the CLASSIC defaults and bumps past anything
  * taken, so a lane that HOLDS every classic port forces its children onto
  * fresh numbers while a live `omega dev` keeps serving. A busy classic port
  * is somebody else's stack: the hold declines it and the allocator bumps.

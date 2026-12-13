@@ -1,4 +1,4 @@
-// Unit tests for the monorepo watch's readiness gate (src/local.js, #670).
+// Unit tests for the monorepo watch's readiness gate (src/local.js).
 //
 // The tracker is pure — lines in, verdict out — so it is fed the REAL lines
 // scripts/watch-all.js prints (copied from .temp/logs/watch-all.log). No watch
@@ -37,7 +37,7 @@ const SHARED_ROSTER = 'Watching 6 shared packages (change → re-prepare all): d
 /** The line a package prints once its first src→dist pass has landed. */
 const readyLine = (name) => `[${name.padEnd(9)}] [17:47:26] 'prepare-package': Ready for changes!`;
 
-// ─── The ALREADY-RUNNING watch's gate (#622) ─────────────────────────────────
+// ─── The ALREADY-RUNNING watch's gate ─────────────────────────────────
 // A boot that reuses a running watch has no child stdout, so the same tracker
 // is fed the watch's tee'd log. Everything below is files on disk: no watch is
 // started, nothing is signalled, and no pid but this test process' own is ever
@@ -75,11 +75,11 @@ function deadPid() {
   throw new Error('every probed pid is taken — this machine is busier than any test expects');
 }
 
-// The deadline a propagation pass has to raise or clear its marker.
-const PASS_DEADLINE = 2000;
+// The timeout a propagation pass has to raise or clear its marker.
+const PASS_TIMEOUT = 2000;
 
 describe('watch-ready', () => {
-  test('#670: the roster line sets the count, and the tracker holds until every package reports', () => {
+  test('the roster line sets the count, and the tracker holds until every package reports', () => {
     const tracker = local.createWatchReadyTracker();
 
     tracker.push(ROSTER);
@@ -98,7 +98,7 @@ describe('watch-ready', () => {
     assert.strictEqual(tracker.isReady(), true);
   });
 
-  test('#670: a package repeating its ready line never counts twice', () => {
+  test('a package repeating its ready line never counts twice', () => {
     const tracker = local.createWatchReadyTracker();
     tracker.push(ROSTER);
 
@@ -109,7 +109,7 @@ describe('watch-ready', () => {
     assert.deepStrictEqual(tracker.pending(), ['client', 'desktop', 'extension', 'manager', 'web']);
   });
 
-  test('#670: pending() names the stragglers the timeout warning has to report', () => {
+  test('pending() names the stragglers the timeout warning has to report', () => {
     const tracker = local.createWatchReadyTracker();
     tracker.push(ROSTER);
     ['backend', 'client', 'desktop', 'manager'].forEach((name) => tracker.push(readyLine(name)));
@@ -117,7 +117,7 @@ describe('watch-ready', () => {
     assert.deepStrictEqual(tracker.pending(), ['extension', 'web']);
   });
 
-  test('#670: no roster line means no verdict — the wait falls through to the timeout', () => {
+  test('no roster line means no verdict — the wait falls through to the timeout', () => {
     const tracker = local.createWatchReadyTracker();
     ['backend', 'client', 'desktop', 'extension', 'manager', 'web'].forEach((name) => tracker.push(readyLine(name)));
 
@@ -125,7 +125,7 @@ describe('watch-ready', () => {
     assert.deepStrictEqual(tracker.pending(), []);
   });
 
-  test('#670: the watch\'s ordinary prepare chatter moves nothing', () => {
+  test('the watch\'s ordinary prepare chatter moves nothing', () => {
     const tracker = local.createWatchReadyTracker();
     tracker.push(ROSTER);
     tracker.push('[backend  ] > @omega.js/backend@0.1.0 prepare:watch');
@@ -136,7 +136,7 @@ describe('watch-ready', () => {
     assert.strictEqual(tracker.pending().length, 6);
   });
 
-  test('#622: a long-idle watch answers from its log at once — no boot pays for a settled watch', async () => {
+  test('a long-idle watch answers from its log at once — no boot pays for a settled watch', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] }));
 
     const started = Date.now();
@@ -144,7 +144,7 @@ describe('watch-ready', () => {
     assert.ok(Date.now() - started < 100, 'the verdict comes off the log already on disk, not off a poll');
   });
 
-  test('#622: the gate holds while a package is still preparing, and settles when its ready line lands', async () => {
+  test('the gate holds while a package is still preparing, and settles when its ready line lands', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend'] }));
     const logPath = path.join(root, ...local.WATCH_LOG.split(path.sep));
 
@@ -159,7 +159,7 @@ describe('watch-ready', () => {
     assert.strictEqual(outcome, 'ready');
   });
 
-  test('#622: a propagation pass holds the gate even on a fully-reported log', async () => {
+  test('a propagation pass holds the gate even on a fully-reported log', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] }));
     const markerPath = path.join(root, ...local.VENDOR_PROPAGATION_LOCK.split(path.sep));
     jetpack.write(markerPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
@@ -175,7 +175,7 @@ describe('watch-ready', () => {
     assert.strictEqual(outcome, 'ready');
   });
 
-  test('#622: a marker whose owner is gone gates nothing, and is swept', () => {
+  test('a marker whose owner is gone gates nothing, and is swept', () => {
     const root = stageWatchRoot();
     const markerPath = path.join(root, ...local.VENDOR_PROPAGATION_LOCK.split(path.sep));
     jetpack.write(markerPath, JSON.stringify({ pid: deadPid(), startedAt: new Date().toISOString() }));
@@ -184,7 +184,7 @@ describe('watch-ready', () => {
     assert.strictEqual(fs.existsSync(markerPath), false, 'the stale marker is cleared, not left behind');
   });
 
-  test('#622: a running propagation pass holds its marker for the pass\'s whole life', async (t) => {
+  test('a running propagation pass holds its marker for the pass\'s whole life', async (t) => {
     const root = stageWatchRoot();
     const packagesDir = path.join(root, 'packages');
     fs.mkdirSync(path.join(packagesDir, 'web'), { recursive: true });
@@ -199,17 +199,17 @@ describe('watch-ready', () => {
     });
 
     try {
-      // One deadline for the whole pass: raising the marker and clearing it share it.
-      const deadline = Date.now() + PASS_DEADLINE;
+      // One timeout for the whole pass: raising the marker and clearing it share it.
+      const deadline = Date.now() + PASS_TIMEOUT;
       propagation.poke('devkit');
-      await t.waitFor(() => assert.strictEqual(heldDuringPrepare, true, 'the marker is up before the first dist is touched'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.strictEqual(heldDuringPrepare, true, 'the marker is up before the first dist is touched'), { timeout: PASS_TIMEOUT });
       await t.waitFor(() => assert.strictEqual(local.vendorPropagationActive(root), false, 'the pass clears its own marker when it lands'), { timeout: Math.max(deadline - Date.now(), 0) });
     } finally {
       propagation.close();
     }
   });
 
-  test('#622: a log this watch never wrote is not read — a foreign pid header gates nothing', async () => {
+  test('a log this watch never wrote is not read — a foreign pid header gates nothing', async () => {
     // watch-all truncates its log at launch, so a header naming anyone else is a
     // previous run's file: unreadable state, and never a reason to wait 120s.
     const root = stageWatchRoot(watchLog({ pid: deadPid(), packages: ['backend', 'web'], reported: [] }));
@@ -219,20 +219,20 @@ describe('watch-ready', () => {
     assert.ok(Date.now() - started < 100);
   });
 
-  test('#622: no log at all — the boot goes straight through instead of waiting on a missing file', async () => {
+  test('no log at all — the boot goes straight through instead of waiting on a missing file', async () => {
     const root = stageWatchRoot();
 
     assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
   });
 
-  test('#622: a watch that dies mid-wait settles the gate at once — nothing is coming', async () => {
+  test('a watch that dies mid-wait settles the gate at once — nothing is coming', async () => {
     const gone = deadPid();
     const root = stageWatchRoot(watchLog({ pid: gone, packages: ['backend', 'web'], reported: ['backend'] }));
 
     assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: gone }), 'exit');
   });
 
-  test('#622: a relaunched log whose header names another pid settles the gate — its ready lines are not this watch\'s', async () => {
+  test('a relaunched log whose header names another pid settles the gate — its ready lines are not this watch\'s', async () => {
     // watch-all truncates its log per launch, so a mid-wait SHRINK is a relaunch.
     // Whoever wrote the new file, the pid this boot waits on no longer owns the
     // log: those ready lines belong to a different watch and must not be
@@ -255,7 +255,7 @@ describe('watch-ready', () => {
     assert.strictEqual(outcome, 'exit', 'a log this watch no longer owns is unreadable state, never a ready verdict');
   });
 
-  test('#670: a watch child that exits before reporting settles the wait at once', async () => {
+  test('a watch child that exits before reporting settles the wait at once', async () => {
     const scratch = mkTmp('omega-watch-ready-');
     const exitHooksBefore = process.listeners('exit');
     try {

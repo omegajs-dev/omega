@@ -15,20 +15,20 @@ describe('analytics', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  test('Analytics Module (C4 cp106a: de-ITW) > carries ZERO baked-in GA4 credentials', async () => {
+  test('Analytics Module > carries ZERO baked-in GA4 credentials', async () => {
     await beforeEachHook();
     assert.ok(!SOURCE.includes('DEV_CREDENTIALS'), 'dev-credentials table is gone');
     assert.ok(!/G-[A-Z0-9]{6,}/.test(SOURCE), 'no measurement ids in source');
     assert.ok(SOURCE.includes('config.measurementId || config.id'), 'ids come from config alone');
   });
 
-  test('Analytics Module (C4 cp106a: de-ITW) > flat analytics handoff is dead — canonical providers shape only', async () => {
+  test('Analytics Module > reads the canonical providers shape only, never a flat analytics handoff', async () => {
     await beforeEachHook();
     assert.ok(!INDEX_SOURCE.includes('googleSecret'), 'flat googleSecret handoff gone from index.js');
     assert.ok(INDEX_SOURCE.includes('analytics?.providers?.google'), 'index.js reads the canonical providers shape');
   });
 
-  test('Analytics Module (C4 cp106a: de-ITW) > dev mode logs events without posting; production posts', async (t) => {
+  test('Analytics Module > dev mode logs events without posting; production posts', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -70,7 +70,7 @@ describe('analytics', () => {
     assert.strictEqual(bare.initialized, false, 'no config → no analytics, no fallback creds');
   });
 
-  test('Analytics Module (C4 cp106a: de-ITW) > identity: uuidv5 client_id/user_id in the project namespace (desktop convention)', async (t) => {
+  test('Analytics Module > identity: uuidv5 client_id/user_id in the project namespace (desktop convention)', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
     const { v5: uuidv5 } = require('uuid');
@@ -135,7 +135,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics Module (C4 cp106a: de-ITW) > the device id is the shared derivation, storage-backed, always a real UUID (#396)', async () => {
+  test('Analytics Module > the device id is the shared derivation, storage-backed, always a real UUID', async () => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -154,7 +154,7 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     // An insecure origin: `crypto.getRandomValues` is there, `crypto.randomUUID`
-    // is NOT — where the old fallback minted `<base36>.<timestamp>` (#396)
+    // is NOT
     const realCrypto = globalThis.crypto;
     Object.defineProperty(globalThis, 'crypto', {
       value: { getRandomValues: (array) => realCrypto.getRandomValues(array) },
@@ -184,7 +184,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics on web (#159: gtag delegation) > web events delegate to the page gtag; the Measurement Protocol stays off web', async (t) => {
+  test('Analytics on web (gtag delegation) > web events delegate to the page gtag; the Measurement Protocol stays off web', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -238,7 +238,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics on web (#159: gtag delegation) > the Omega instance initializes web analytics with no provider config (the vert_click chain)', async () => {
+  test('Analytics on web (gtag delegation) > the Omega instance initializes web analytics with no provider config (the vert_click chain)', async () => {
     await beforeEachHook();
     const omega = getOmega();
 
@@ -258,7 +258,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > a bridged renderer forwards every event to main and never sends one itself', async (t) => {
+  test('Analytics in desktop\'s renderer (one sender, reached over IPC) > a bridged renderer forwards every event to main and never sends one itself', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -326,7 +326,7 @@ describe('analytics', () => {
     assert.strictEqual(forwarded.length, 1, 'it forwards instead');
   });
 
-  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > a forward never throws at the caller, and an unknown name never leaves the renderer', async () => {
+  test('Analytics in desktop\'s renderer (one sender, reached over IPC) > a forward never throws at the caller, and an unknown name never leaves the renderer', async () => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -374,7 +374,7 @@ describe('analytics', () => {
     broken.setUserProperties({ plan: 'premium' });
   });
 
-  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > identity is main\'s: a renderer-side setUserId raises instead of no-opping (#480)', async () => {
+  test('Analytics in desktop\'s renderer (one sender, reached over IPC) > identity is main\'s: a renderer-side setUserId raises instead of no-opping', async () => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -403,7 +403,7 @@ describe('analytics', () => {
     assert.deepStrictEqual(forwarded, [], 'and fires nothing main already fires');
   });
 
-  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > the seam is the host\'s injected config value alone — a global can never bridge a page', async () => {
+  test('Analytics in desktop\'s renderer (one sender, reached over IPC) > the seam is the host\'s injected config value alone — a global can never bridge a page', async () => {
     await beforeEachHook();
     const omega = getOmega();
     const savedConfig = omega.config;
@@ -452,7 +452,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > the catalog decides the name, and an unknown one is never posted', async (t) => {
+  test('Analytics rides the shared catalog > the catalog decides the name, and an unknown one is never posted', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -484,7 +484,7 @@ describe('analytics', () => {
     assert.strictEqual(bodies.length, 0, 'an uncatalogued name is never posted');
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > the Measurement Protocol answers false for a provider whose row has none', async (t) => {
+  test('Analytics rides the shared catalog > the Measurement Protocol answers false for a provider whose row has none', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
     const facade = require('@omega.js/analytics');
@@ -519,7 +519,7 @@ describe('analytics', () => {
     assert.deepStrictEqual(bodies.map((body) => body.events[0].name), ['sign_up'], 'one post, under the GA4 name');
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > login/logout fire off auth change on the runtimes that own them', async (t) => {
+  test('Analytics rides the shared catalog > login/logout fire off auth change on the runtimes that own them', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -580,13 +580,13 @@ describe('analytics', () => {
 
       assert.deepStrictEqual(namesOf(), [], 'web never posts to the Measurement Protocol');
       assert.deepStrictEqual(calls.filter(([command, name]) => command === 'event' && name === 'login'), [], 'and never double-fires the login the auth page already counted');
-      assert.deepStrictEqual(calls[0], ['set', { user_id: web.userId }], 'the identity is sent (#159)');
+      assert.deepStrictEqual(calls[0], ['set', { user_id: web.userId }], 'the identity is sent');
     } finally {
       delete globalThis.gtag;
     }
   });
 
-  test('Analytics session id in an extension context (#412) > a reopened popup rejoins the live session, and rotates after 30 idle minutes', async (t) => {
+  test('Analytics session id in an extension context > a reopened popup rejoins the live session, and rotates after 30 idle minutes', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 

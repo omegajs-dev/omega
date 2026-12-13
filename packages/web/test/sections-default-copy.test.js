@@ -1,15 +1,12 @@
 /**
- * #512 sweep — a section default is a STRUCTURE default, never live demo copy
- * a brand's own band inherits. The bug came in through `marketing/bento`
- * (pinned in sections-bento.test.js); the same pattern sat on the two about
- * bands, whose demo sub lines leaked onto any band a page authored without
- * one. Their copy moved to the gallery variants, where sample content
- * belongs, and an absent sub line now renders NOTHING.
+ * A section default is a STRUCTURE default, never live demo copy a brand's own
+ * band inherits: an absent sub line renders NOTHING, and the demo line lives in
+ * the band's gallery variant. `marketing/bento` is pinned in
+ * sections-bento.test.js.
  *
- * The about layout authors both bands' real sub lines itself, so the packaged
- * /about page is unchanged — that half is pinned by the about page tests.
+ * The about layout authors both about bands' real sub lines itself; the about
+ * page tests pin that half.
  */
-const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
@@ -53,12 +50,10 @@ const SWEPT = [
 ];
 
 /**
- * #530 — the sweep remainder: the three marketing bands the packaged homepage
- * composes WITHOUT copy of its own, so a demo sub line in their defaults is
- * the leak in its purest form. Same rule, same shape: the default is empty,
- * the demo line lives in each band's gallery variant.
+ * The three marketing bands the packaged homepage composes WITHOUT copy of its
+ * own, so a demo sub line in their defaults would reach every brand's homepage.
  */
-const SWEPT_530 = [
+const HOMEPAGE_BANDS = [
   {
     id: 'marketing/showcase',
     // Off by default (a family gate), so the band has to be switched on
@@ -91,7 +86,7 @@ function headOf(html) {
 
 describe('sections-default-copy', () => {
   for (const band of SWEPT) {
-    test(`#512: ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
+    test(`about page band ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
       const { engine, warnings } = makeEngine();
       const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
 
@@ -101,7 +96,7 @@ describe('sections-default-copy', () => {
       assert.deepStrictEqual(warnings, []);
     });
 
-    test(`#512: ${band.id} keeps its demo line in the gallery`, async () => {
+    test(`about page band ${band.id} keeps its demo line in the gallery`, async () => {
       const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
       const frame = pages.get(band.frame);
       assert.ok(frame, `the ${band.id} default variant frame built`);
@@ -110,7 +105,7 @@ describe('sections-default-copy', () => {
     });
   }
 
-  test('#512: an authored sub line still renders on the swept bands', async () => {
+  test('an authored sub line still renders on the about page bands', async () => {
     const { engine } = makeEngine();
     for (const band of SWEPT) {
       const html = await engine.parseAndRender(
@@ -121,8 +116,8 @@ describe('sections-default-copy', () => {
     }
   });
 
-  for (const band of SWEPT_530) {
-    test(`#530: ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
+  for (const band of HOMEPAGE_BANDS) {
+    test(`homepage band ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
       const { engine, warnings } = makeEngine();
       const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
 
@@ -132,7 +127,7 @@ describe('sections-default-copy', () => {
       assert.deepStrictEqual(warnings, []);
     });
 
-    test(`#530: ${band.id} keeps its demo line in the gallery`, async () => {
+    test(`homepage band ${band.id} keeps its demo line in the gallery`, async () => {
       const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
       const frame = pages.get(band.frame);
       assert.ok(frame, `the ${band.id} default variant frame built`);
@@ -141,9 +136,9 @@ describe('sections-default-copy', () => {
     });
   }
 
-  test('#530: an authored sub line still renders on the marketing bands', async () => {
+  test('an authored sub line still renders on the marketing bands', async () => {
     const { engine } = makeEngine();
-    for (const band of SWEPT_530) {
+    for (const band of HOMEPAGE_BANDS) {
       const html = await engine.parseAndRender(
         `{% section "${band.id}" %}\nsubheadline: "Our own line."\n${band.body}{% endsection %}`,
         {},

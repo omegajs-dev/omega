@@ -12,7 +12,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, after, happensWithin, SPAWN_DEADLINE, alive, endTree, mkTmp, readPid, start,
+  describe, test, before, after, happensWithin, SPAWN_TIMEOUT, alive, endTree, mkTmp, readPid, start,
 } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -55,7 +55,7 @@ const shellWithChild = async (t) => {
   t.after(() => {
     for (const pid of [reported(), shell.pid].filter((pid) => pid > 0)) endTree(pid, 'SIGKILL');
   });
-  await t.waitFor(() => assert.ok(reported() > 0, 'the shell never reported its child'), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => assert.ok(reported() > 0, 'the shell never reported its child'), { timeout: SPAWN_TIMEOUT });
   return { root: shell.child, child: reported() };
 };
 
@@ -123,7 +123,7 @@ describe('kill-tree', () => {
     assert.strictEqual(sameProcess({ ...captured, command: 'other-program --serve' }, readProcessTable()), false, 'another command');
 
     process.kill(child, 'SIGKILL');
-    await t.waitFor(() => assert.ok(!alive(child), `the child ${child} never went`), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.ok(!alive(child), `the child ${child} never went`), { timeout: SPAWN_TIMEOUT });
     assert.strictEqual(sameProcess(captured, readProcessTable()), false, 'an absent id');
   });
 
@@ -144,12 +144,46 @@ describe('kill-tree', () => {
     await t.waitFor(() => assert.ok(!alive(pids.grandchild), `the grandchild ${pids.grandchild} is still alive`), { timeout: GRACE_WINDOW });
   });
 
+  test('with no readable process table a disable still closes the child, and says why nothing under it is forced', { skip: process.platform === 'win32' && 'no ps on Windows' }, async (t) => {
+    const root = mkTmp('mcp-router-no-ps-');
+    const marker = path.join(root, 'pids.json');
+    const overlayDir = path.join(root, 'servers');
+    writeOverlay(overlayDir, {
+      'fixture-tree': {
+        enabled: true, command: 'node', args: [TREE_SERVER], env: { TREE_MARKER: marker },
+        tools: [{ name: 'ping', description: 'Answer with pong.', inputSchema: schema }],
+      },
+    });
+    fs.writeFileSync(path.join(root, 'ps'), "#!/bin/sh\necho 'ps is out of order' >&2\nexit 2\n", { mode: 0o755 });
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [ROUTER],
+      env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir, PATH: `${root}${path.delimiter}${process.env.PATH}` },
+      stderr: 'pipe',
+    });
+    let stderr = '';
+    transport.stderr.on('data', (chunk) => { stderr += chunk; });
+    const lost = new Client({ name: 'router-no-ps', version: '1.0.0' }, { capabilities: {} });
+    await lost.connect(transport);
+    t.after(() => lost.close());
+
+    await lost.callTool({ name: 'fixture-tree__ping', arguments: {} });
+    const pids = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    t.after(() => { for (const pid of Object.values(pids)) if (alive(pid)) endTree(pid, 'SIGKILL'); });
+    const disabled = await lost.callTool({ name: 'router__disable_upstream', arguments: { name: 'fixture-tree' } });
+
+    assert.ok(!disabled.isError, JSON.stringify(disabled));
+    await t.waitFor(() => assert.ok(!alive(pids.server), `the upstream child ${pids.server} is still alive`), { timeout: GRACE_WINDOW });
+    await t.waitFor(() => assert.match(stderr, /process table could not be read: [^]*ps is out of order/), { timeout: SPAWN_TIMEOUT });
+  });
+
   test('a whole tree goes with a disabled upstream, not just its top level', async (t) => {
     const result = await callTool('fixture-deep__ping', {});
     assert.strictEqual(result.isError, false, result.text);
 
     // The middle level writes the marker once it has started the leaf.
-    await t.waitFor(() => assert.ok(fs.existsSync(deepMarker), 'the fixture never reported its tree'), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.ok(fs.existsSync(deepMarker), 'the fixture never reported its tree'), { timeout: SPAWN_TIMEOUT });
     const deep = JSON.parse(fs.readFileSync(deepMarker, 'utf8'));
     assert.ok(alive(deep.mid) && alive(deep.leaf), 'both levels under the child are running');
 
@@ -172,7 +206,7 @@ describe('kill-tree', () => {
     const disabled = await callTool('router__disable_upstream', { name: 'fixture-exec' });
     assert.strictEqual(disabled.isError, false, disabled.text);
 
-    await t.waitFor(() => assert.ok(readProcessTable().some((row) => row.pid === watcher && row.command === 'sleep 30'), `the watcher ${watcher} never became another program`), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.ok(readProcessTable().some((row) => row.pid === watcher && row.command === 'sleep 30'), `the watcher ${watcher} never became another program`), { timeout: SPAWN_TIMEOUT });
 
     // The 2s grace starts once close() returns, which the answer above waited for.
     const forced = await happensWithin(t, () => assert.ok(!alive(watcher)), { interval: 1, timeout: 3000 });

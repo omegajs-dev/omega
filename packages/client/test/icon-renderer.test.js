@@ -1,5 +1,5 @@
 /**
- * icon-renderer tests — the ONE Font Awesome DOM auto-render (C4 cp112)
+ * icon-renderer tests: the ONE Font Awesome DOM auto-render
  * shared by desktop renderers, web pages, and extension pages, plus the
  * instance's wrapper around it (`omega.icons`). ESM like its siblings,
  * required straight from dist (require(esm)) like desktop main does.
@@ -105,7 +105,7 @@ describe('icon-renderer', () => {
       assert.ok(icon.innerHTML.includes('viewBox="0 0 512 512"'), 'existing attributes survive');
     });
 
-    test('icon-renderer > rendering > #619: renders the country-flag namespace through the same lookup', async () => {
+    test('icon-renderer > rendering > renders the country-flag namespace through the same lookup', async () => {
       await beforeHook();
       await beforeEachHook();
       const { calls, resolve } = transport();

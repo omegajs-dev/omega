@@ -1,33 +1,13 @@
 /**
- * The account page's CONNECTION CARDS — who decides which providers a user can
- * link, and where a card's name and logo come from
- * ([#771](https://github.com/Omega-JS-Stack/omega/issues/771),
- * [#792](https://github.com/Omega-JS-Stack/omega/issues/792),
- * [#793](https://github.com/Omega-JS-Stack/omega/issues/793)).
- *
- * The list used to be closed twice over and the CARD had two homes: the layout
- * drew one per `connections:` frontmatter row (twelve of them, hardcoded CDN
- * URLs — the Twitch and Kick ones 404), and a row WON over the brand's own
- * config entry, so a brand could not correct one. The rows are gone: the CONFIG
- * is the only list, the framework's config DEFAULTS carry each packaged
+ * The account page's CONNECTION CARDS: the CONFIG is the only list of providers
+ * a user can link. The framework's config DEFAULTS carry each packaged
  * provider's name, logo and description, and a brand's values win through the
- * ordinary merge chain.
+ * merge chain. A provider with no name and logo gets the unsupported card.
  *
- * What is pinned here:
- *  - the packaged defaults exist, name a mark that SHIPS in this package, and a
- *    brand that declares nothing else still gets a drawn card;
- *  - a brand's own `logo` wins over the packaged one, and a full URL still
- *    renders as an `<img>` while a mark NAME renders inline;
- *  - no `connections:` frontmatter row survives anywhere in the theme;
- *  - an enabled provider with no name+logo still gets the unsupported card, and
- *    `connections.js` drives from `Object.keys(connectionsConfig)` alone.
- *
- * Two harnesses, because the feature has two halves: the REAL Liquid include
- * over the REAL base theme for the markup, and the REAL section module through
- * esbuild over a hand-rolled document for the behavior (node has no DOM and web
- * pulls in no jsdom) — the convention account-orders.test.js set. The document's
- * card ids come from the rendered Liquid, so the two halves meet where the page
- * makes them meet.
+ * Two harnesses, one per half: the REAL Liquid include over the REAL base theme
+ * for the markup, and the REAL section module through esbuild over a hand-rolled
+ * document for the behavior. The document's card ids come from the rendered
+ * Liquid, so the halves meet where the page makes them meet.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -767,7 +747,7 @@ function themeFiles(dir) {
 }
 
 describe('connections-cards', () => {
-  test('#793: the framework ships a card for every packaged provider, in the config defaults', () => {
+  test('the framework ships a card for every packaged provider, in the config defaults', () => {
     const expected = ['google', 'discord', 'spotify', 'twitch', 'kick'];
 
     assert.deepStrictEqual(Object.keys(PACKAGED).sort(), [...expected].sort(), 'the five providers @omega.js/backend ships a module for');
@@ -782,7 +762,7 @@ describe('connections-cards', () => {
     }
   });
 
-  test('#792: a brand that only ENABLES a packaged provider gets a drawn card', async () => {
+  test('a brand that only ENABLES a packaged provider gets a drawn card', async () => {
     const html = await renderConnections({ google: { ...PACKAGED.google, enabled: true } });
 
     assert.deepStrictEqual(cardIds(html), ['google'], 'the config is the whole list');
@@ -793,7 +773,7 @@ describe('connections-cards', () => {
     assert.ok(html.includes(markSignature('google')), "the mark drawn is the one the logo names");
   });
 
-  test("#792: a brand's own logo wins over the packaged one, and a URL still renders an img", async () => {
+  test("a brand's own logo wins over the packaged one, and a URL still renders an img", async () => {
     const overridden = await renderConnections({ google: { ...PACKAGED.google, enabled: true, logo: 'github' } });
 
     assert.ok(overridden.includes(markSignature('github')), "the brand's mark is what is drawn");
@@ -805,7 +785,7 @@ describe('connections-cards', () => {
     assert.ok(url.includes('https://cdn.test/google.svg'), 'pointing at what the brand named');
   });
 
-  test('#792: no connections: frontmatter row survives anywhere in the theme', () => {
+  test('no connections: frontmatter row sits anywhere in the theme', () => {
     const offenders = themeFiles(THEMES_DIR).filter((file) => {
       const source = fs.readFileSync(file, 'utf8');
 
@@ -823,7 +803,7 @@ describe('connections-cards', () => {
     assert.ok(ACCOUNT_LAYOUT.includes('{% include frontend/sections/account-connections.html %}'), 'the layout renders the shared connections include');
   });
 
-  test('#771: an enabled provider with a card is shown; one without gets the unsupported card', async () => {
+  test('an enabled provider with a card is shown; one without gets the unsupported card', async () => {
     const { elements, appended } = await runSection();
 
     assert.ok(!elements['connection-google'].classes.has('d-none'), 'a packaged provider the brand enabled is shown');
@@ -839,7 +819,7 @@ describe('connections-cards', () => {
     assert.ok(!/Ultimate Jekyll Manager/i.test(warning.innerHTML), 'and never tells anyone to update a framework that does not exist');
   });
 
-  test('#771: a disabled provider is hidden, and a page with nothing enabled says so', async () => {
+  test('a disabled provider is hidden, and a page with nothing enabled says so', async () => {
     const { elements, appended } = await runSection({
       connectionsConfig: {
         google: { ...PACKAGED.google, enabled: false },
@@ -853,7 +833,7 @@ describe('connections-cards', () => {
     assert.ok(!elements['connections-empty'].classes.has('d-none'), 'the empty message is shown instead');
   });
 
-  test('#771: a config key that is not a legal provider name never shows a live card', async () => {
+  test('a config key that is not a legal provider name never shows a live card', async () => {
     const { elements, appended } = await runSection({ connectionsConfig: CONNECTIONS_CONFIG_BAD_KEY });
 
     // The card may EXIST (the key carries name + logo), but it is never shown:
@@ -868,7 +848,7 @@ describe('connections-cards', () => {
     assert.ok(!/"name"/.test(warning.innerHTML), 'and never blames the fields, which this entry has');
   });
 
-  test('#793: the section drives from the config alone: no allowlist, no second description list', async () => {
+  test('the section drives from the config alone: no allowlist, no second description list', async () => {
     assert.ok(!/supportedProviders/.test(CONNECTIONS_SOURCE), 'the hardcoded provider allowlist is gone');
     assert.ok(!/defaultDescriptions/.test(CONNECTIONS_SOURCE), 'and the descriptions map naming providers this lane cannot connect');
     assert.ok(/Object\.keys\(availableProviders\)/.test(CONNECTIONS_SOURCE), 'the config keys are the list');
@@ -881,7 +861,7 @@ describe('connections-cards', () => {
     assert.strictEqual(elements['google-connection-description'].textContent, PACKAGED.google.description, "the packaged description is what the card says when the brand wrote none");
   });
 
-  test('#1061: two linked accounts at max 2 draw two cards, each with its own Disconnect, and no Connect', async () => {
+  test('two linked accounts at max 2 draw two cards, each with its own Disconnect, and no Connect', async () => {
     const document = await runAccountSection({
       connectionsConfig: { google: { ...PACKAGED.google, enabled: true, max: 2 } },
       account: accountWith(linkedAccount('sub-alpha', 'Alpha Channel'), linkedAccount('sub-beta', 'Beta Channel')),
@@ -904,7 +884,7 @@ describe('connections-cards', () => {
     assert.strictEqual(shownControls(list, 'Connect').length, 0, 'at max, no Connect control shows');
   });
 
-  test('#1061: under max, the Connect control shows beside the linked account', async () => {
+  test('under max, the Connect control shows beside the linked account', async () => {
     const document = await runAccountSection({
       connectionsConfig: { google: { ...PACKAGED.google, enabled: true, max: 2 } },
       account: accountWith(linkedAccount('sub-alpha', 'Alpha Channel')),
@@ -917,7 +897,7 @@ describe('connections-cards', () => {
     assert.strictEqual(shownControls(list, 'Connect').length, 1, 'one account of two allowed: the Connect control shows');
   });
 
-  test('#1061: a record still in the old one-level shape draws no card and keeps Connect', async () => {
+  test('a record still in the old one-level shape draws no card and keeps Connect', async () => {
     // Until the users migration runs, the record sits at `connections.google`
     // itself: its keys are not accounts, so nothing is drawn for them
     const document = await runAccountSection({

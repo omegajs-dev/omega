@@ -48,7 +48,7 @@ describe('bundled-configs', () => {
   });
 
   test('no bundled upstream launches through a shell', () => {
-    // A shell command bypasses resolveBin entirely (Omega-JS-Stack/omega#178) and
+    // A shell command bypasses resolveBin entirely and
     // hands the child's argv to a word-splitter nobody audits.
     for (const name of EXPECTED) {
       const upstream = registry.loadUpstream(name, BUNDLED_ONLY);

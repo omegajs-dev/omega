@@ -1,6 +1,5 @@
 /**
- * Test: Coinbase Commerce createIntent()
- * ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
+ * Test: Coinbase Commerce createIntent().
  *
  * The intent provider asks Coinbase for a hosted CHARGE and hands the checkout
  * its `hosted_url` to redirect to. The HTTP call is the one thing stubbed here —

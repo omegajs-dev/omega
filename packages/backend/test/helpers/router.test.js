@@ -1,18 +1,13 @@
 /**
  * Test: router.js: request URL to pipeline route path
  *
- * Every incoming HTTP request enters the pipeline through this one
- * resolution, and the prefix table is a contract:
- *   /omega/…            the canonical prefix
- *   /omega_api/…        the direct Cloud Function URL
- * Everything else keeps its path, minus the leading slash, including a first
- * segment that merely STARTS with a prefix word (/omegatron/…), since a prefix
- * only counts as a whole segment. The retired /backend-manager/ alias is no
- * prefix at all: a legacy client's path names no route.
+ * Every incoming HTTP request enters the pipeline through this one resolution:
+ * /omega/… is the canonical prefix and /omega_api/… the direct Cloud Function
+ * URL, each only as a whole segment. Everything else keeps its path, minus the
+ * leading slash, a legacy client's /backend-manager/ included.
  *
  * dispatch() serves the MCP endpoint, else the FRAMEWORK's route of that name:
- * `omega_api` is omega's own, and a consumer route rides its own function
- * (omega.routes.run()), so a consumer route of the same name is never reached.
+ * a consumer route rides its own function (omega.routes.run()).
  */
 const { resolveRoutePath, dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('./_boot-omega.js');
@@ -50,7 +45,7 @@ describe('router resolveRoutePath() route path extraction', () => {
     assert.strictEqual(resolve('/omega/health'), 'health');
   });
 
-  test('the-retired-backend-manager-alias-is-no-prefix', async () => {
+  test('a-legacy-clients-backend-manager-path-carries-no-prefix', async () => {
     assert.strictEqual(resolve('/backend-manager/user/sign-up'), 'backend-manager/user/sign-up');
   });
 

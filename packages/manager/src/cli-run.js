@@ -1,24 +1,18 @@
 /**
- * run() — the manager CLI body, reached through the omega-bin brand-root
- * dispatch ('@omega.js/manager/cli'): at a brand root, every framework's
- * `omega` bin hands over here so brand-level commands (`omega test`,
- * `omega manage`) fan out over targets/* instead of guessing one framework.
- * The manager ships that bin itself too (bin/omega → src/omega-bin.js, #276),
- * so a fresh clone with no framework installed still lands here — that is
- * where `npx omega onboard` runs. The onboard handoff spawns this file
- * directly as its manage child entry.
+ * run(): the manager CLI body ('@omega.js/manager/cli'). At a brand root every
+ * framework's `omega` bin hands over here, so a brand-level command fans out over
+ * targets/*. The manager ships that bin too, so a fresh clone with no framework
+ * installed lands here for `npx omega onboard`, whose handoff spawns this file
+ * directly as its manage child.
  */
-// The value-LESS flags, the only list a CLI owes the parse: every other flag
-// takes the next token as its value, which is the spelling the docs teach
-// (`omega manage --service publishing`) and the one a fan-out forwards to a
-// target (mirrors the framework bins).
-// `--reset-assets` is deliberately NOT here: it is value-TAKING (bare resets
-// both kinds, `=logos`/`=templates` names one, services/assets/lib/reset.js).
-const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
 
+// The value-less flags this CLI owes the parse: every other flag takes the next
+// token as its value (`omega manage --service publishing`). Those of a verb that
+// takes paths are on its verb row. `--reset-assets` is not here: it takes a value
+// (bare resets both kinds, `=logos`/`=templates` names one).
 const BOOLEAN_FLAGS = [
-  'continue-on-error', 'dry-run', 'execute', 'manage', 'all', 'full', 'verify', 'publish', 'extended',
-  'verbose', 'strict', 'major', 'force-fresh', 'local', 'dev', 'json', ...GONE_SWITCHES,
+  'continue-on-error', 'dry-run', 'execute', 'manage', 'all', 'full', 'verify', 'publish',
+  'verbose', 'strict', 'major', 'force-fresh', 'local', 'dev', 'json',
 ];
 
 async function run() {

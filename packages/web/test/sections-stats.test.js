@@ -1,12 +1,10 @@
 /**
- * marketing/stats — the per-item icon and color (#518).
+ * marketing/stats — the per-item icon and color.
  *
- * Found porting operst: legacy stat rails carried an icon and an accent color
- * per stat, and the band took value + label only, so every stats band on the
- * port dropped both. Items now take an optional `icon` (the ONE icon
- * mechanism) and an optional `color` naming a slot in the categorical token
- * palette — never a raw hex, so a stat can never paint outside the theme.
- * Absent: the band renders exactly what it always did.
+ * Beside value + label, an item takes an optional `icon` (the ONE icon mechanism)
+ * and an optional `color` naming a slot in the categorical token palette, never a
+ * raw hex, so a stat can never paint outside the theme. Absent: the band renders
+ * value + label alone.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -39,7 +37,7 @@ function makeEngine() {
 }
 
 describe('sections-stats', () => {
-  test('#518: an item with icon and color renders the glyph and the token class', async () => {
+  test('an item with icon and color renders the glyph and the token class', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n'
@@ -55,7 +53,7 @@ describe('sections-stats', () => {
     assert.deepStrictEqual(warnings, [], 'icon and color are declared item keys');
   });
 
-  test('#518: no icon, no color: the band renders exactly what it always did', async () => {
+  test('no icon, no color: the band renders exactly what it always did', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n  - number: "99.98%"\n    label: "Uptime"\n{% endsection %}',
@@ -68,7 +66,7 @@ describe('sections-stats', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#518: a color that is not a palette name paints nothing: no hex ever reaches the markup', async () => {
+  test('a color that is not a palette name paints nothing: no hex ever reaches the markup', async () => {
     const { engine } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n'
@@ -82,7 +80,7 @@ describe('sections-stats', () => {
     assert.ok(html.includes('fa-bolt'), 'while the icon still renders');
   });
 
-  test('#518: the gallery variant shows the iconed, toned rail', async () => {
+  test('the gallery variant shows the iconed, toned rail', async () => {
     const pages = await buildWith(miniData, {}, 'stats-args-test');
     const frame = pages.get('/test/sections/marketing/stats/frames/icons-and-tones');
     assert.ok(frame, 'the icons-and-tones variant frame built');

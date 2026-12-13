@@ -1,5 +1,5 @@
 /**
- * marketing/testimonials — the head cluster (#436).
+ * marketing/testimonials — the head cluster.
  *
  * The band declared superheadline/items/placeholder and nothing else, so a
  * migrating brand's headline/headline_accent/subheadline copy warned as
@@ -40,7 +40,7 @@ function makeEngine() {
 const ITEMS = 'items:\n  - quote: "Shipped in a weekend."\n    author: "Avery Quinn"\n    role: "CTO"\n';
 
 describe('sections-testimonials', () => {
-  test('#436: headline/headline_accent/subheadline render through the section-head idiom, warn-free', async () => {
+  test('headline/headline_accent/subheadline render through the section-head idiom, warn-free', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "marketing/testimonials" %}\nsuperheadline: "Testimonials"\nheadline: "What builders"\nheadline_accent: "say"\nsubheadline: "Real teams, real ships."\n${ITEMS}{% endsection %}`,
@@ -55,7 +55,7 @@ describe('sections-testimonials', () => {
     assert.deepStrictEqual(warnings, [], 'ported head copy no longer warns as unknown');
   });
 
-  test('#436: the eyebrow joins the cluster when there is a head, and stays in the quote when there is not', async () => {
+  test('the eyebrow joins the cluster when there is a head, and stays in the quote when there is not', async () => {
     const { engine, warnings } = makeEngine();
 
     const withHead = await engine.parseAndRender(
@@ -74,7 +74,7 @@ describe('sections-testimonials', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#436: the { text } superheadline shape still serves the cluster', async () => {
+  test('the { text } superheadline shape still serves the cluster', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "marketing/testimonials" %}\nsuperheadline:\n  text: "Loved by teams"\nheadline: "What builders say"\n${ITEMS}{% endsection %}`,

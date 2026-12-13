@@ -1,13 +1,9 @@
 /**
- * Signing-tree READER tests
- * ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)).
+ * Signing-tree READER tests.
  *
- * There is no delivery left to test
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): nothing copies
- * signing material into a target any more, so the copy layer, its rule table
- * and the manager's disperse `certs` operation are gone. What `@omega.js/devkit/certs`
- * still answers is WHERE the tree is, in two tiers, and that is what these
- * prove. The derivation that reads it lives in signing-env.test.js.
+ * Nothing copies signing material into a target: `@omega.js/devkit/certs` answers
+ * WHERE the tree is, in two tiers, and that is what these prove. The derivation
+ * that reads it lives in signing-env.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -29,7 +25,7 @@ function stage(t) {
 }
 
 describe('certs', () => {
-  test('certs: the module exports the tree readers, and no delivery (#891)', () => {
+  test('certs: the module exports the tree readers, and no delivery', () => {
     const certs = require('../src/certs.js');
 
     assert.deepStrictEqual(Object.keys(certs).sort(), ['EXPIRY_WARN_DAYS', 'certificateExpiry', 'certsSourceDir', 'signingTree']);

@@ -1,39 +1,13 @@
 /**
- * The confirmation page's purchase PIXEL — revived, deduped, and classified
- * ([#386](https://github.com/Omega-JS-Stack/omega/issues/386), stage E of
- * [#328](https://github.com/Omega-JS-Stack/omega/issues/328); the two carried
- * bugs are specced on [#302](https://github.com/Omega-JS-Stack/omega/issues/302)).
+ * The confirmation page's purchase PIXEL: it fires to GA4, Meta and TikTok, with
+ * the dedupe id the server half sends, so each platform counts one purchase.
  *
- * Three things were wrong at once, and each has a case here:
+ * Two traps: checkout sends `frequency=once` for a one-time buy, so the
+ * classifier reads the product, never that string; and `?track=true` rides EVERY
+ * checkout, so a trial must fire `trial_start`, since two event names never
+ * deduplicate.
  *
- *  1. THE CALL WAS COMMENTED OUT. The backend's webhook captured the revenue,
- *     but the browser never told Meta or TikTok anything — so every purchase
- *     was invisible to the retargeting that paid for it.
- *  2. THE CLASSIFIER READ THE FREQUENCY STRING. `state.frequency ? 'subscription'
- *     : 'one-time'` called a one-time buy a subscription, because checkout sends
- *     `frequency=once` for one (#282, the same bug the receipt copy carried).
- *  3. NO DEDUPE ID. A browser half and a server half of the same purchase with
- *     no shared id are two purchases to Meta and TikTok.
- *
- * Two more landed on 2026-08-27, and each has its case below too:
- *
- *  4. A TRIAL CHECKOUT FIRED A PURCHASE
- *     ([#654](https://github.com/Omega-JS-Stack/omega/issues/654)). `?track=true`
- *     rides EVERY checkout, so a $0 trial sent a browser Purchase while the
- *     webhook sent `trial_start`. The value was already 0 (the intent route puts
- *     `amount=0` on a trial's confirmation URL); the NAME was the defect — two
- *     different event names never deduplicate, so each platform counted the
- *     browser half as a second conversion on top of the server's trial.
- *  5. GA4 WAS LEFT OFF THE PURCHASE
- *     ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). GA4
- *     deduplicates `purchase` on `transaction_id`, so the browser half can carry
- *     the session and the campaign a webhook has none of, and GA4 still counts
- *     one purchase.
- *
- * The module is browser code behind two bundler aliases, so the harness drives
- * the REAL file through esbuild — and through the REAL catalog, adapters and
- * guarded transport, so what the page globals receive is what a live pixel
- * would (the convention analytics-blocked.test.js sets).
+ * The harness drives the REAL file, catalog, adapters and transport.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -51,7 +25,7 @@ const TRACKING_ENTRY = path.join(CONFIRMATION, 'modules', 'tracking.js');
 function wirePage(brandConfig) {
   const tracked = [];
   const stored = new Map([
-    // The tracking-consent record the banner writes (#383). Without a granted
+    // The tracking-consent record the banner writes. Without a granted
     // record the marketing category is closed and no pixel may be told anything.
     ['trackingConsent', { analytics: true, marketing: true, region: 'opt-out', version: 1 }],
   ]);
@@ -117,12 +91,12 @@ async function trackOnce(state, brandConfig = { analytics: { providers: { meta: 
 }
 
 describe('confirmation-purchase-pixel', () => {
-  test('#386/#656: the purchase pixel fires to all three, GA4 included', async (t) => {
+  test('the purchase pixel fires to all three, GA4 included', async (t) => {
     t.after(clearPage);
 
     const { tracked } = await trackOnce(purchaseState());
 
-    assert.deepStrictEqual(tracked.map(([provider]) => provider), pixelsOf(() => true), 'a purchase reaches every provider: GA4 deduplicates against the webhook on transaction_id (#656)');
+    assert.deepStrictEqual(tracked.map(([provider]) => provider), pixelsOf(() => true), 'a purchase reaches every provider: GA4 deduplicates against the webhook on transaction_id');
     assert.deepStrictEqual(pixelsOf(() => true), ['gtag', 'fbq', 'ttq']);
 
     const [google, meta, tiktok] = tracked;
@@ -132,10 +106,10 @@ describe('confirmation-purchase-pixel', () => {
     assert.strictEqual(google[3].value, 19, 'and the browser half carries the real amount');
     assert.strictEqual(meta[1], 'track', 'Purchase is one of Meta\'s standard events');
     assert.strictEqual(meta[2], 'Purchase');
-    assert.strictEqual(tiktok[1], 'Purchase', 'TikTok retired CompletePayment for its own Purchase (#652)');
+    assert.strictEqual(tiktok[1], 'Purchase', 'TikTok retired CompletePayment for its own Purchase');
   });
 
-  test('#386: both halves name the same dedupe id, derived from the order', async (t) => {
+  test('both halves name the same dedupe id, derived from the order', async (t) => {
     t.after(clearPage);
 
     const { tracked } = await trackOnce(purchaseState());
@@ -148,7 +122,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.deepStrictEqual(tiktok.at(-1), { event_id: 'purchase.ORD-1' }, 'and TikTok on event_id');
   });
 
-  test('#654: a trial checkout fires trial_start with value 0, never a purchase', async (t) => {
+  test('a trial checkout fires trial_start with value 0, never a purchase', async (t) => {
     t.after(clearPage);
 
     const { tracked } = await trackOnce(purchaseState({ hasFreeTrial: true }));
@@ -168,7 +142,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.deepStrictEqual(tiktok.at(-1), { event_id: 'trial_start.ORD-1' });
   });
 
-  test('#654: a trial never sends a Purchase to any platform', async (t) => {
+  test('a trial never sends a Purchase to any platform', async (t) => {
     t.after(clearPage);
 
     // The state's `amount: 19` is DEFENSIVE, not what a live trial arrives with:
@@ -191,7 +165,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.deepStrictEqual(tracked.map(([provider]) => provider), pixelsOf((row) => row.dedupesOnEventId));
   });
 
-  test('#386: a one-time buy is not a subscription (the frequency-string bug)', async (t) => {
+  test('a one-time buy is not a subscription, whatever frequency string it carries', async (t) => {
     t.after(clearPage);
 
     // Checkout sends `frequency=once` for a one-time purchase, so a truthiness
@@ -206,7 +180,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.ok(subscription.length, 'a subscription purchase still fires');
   });
 
-  test('#386: the classifier reads the product, never the frequency string', async () => {
+  test('the classifier reads the product, never the frequency string', async () => {
     const { buildItems } = await loadModule(TRACKING_ENTRY);
 
     assert.strictEqual(buildItems(purchaseState({ frequency: 'once' }))[0].item_category, 'one-time', 'frequency=once is a one-time purchase');
@@ -214,7 +188,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.strictEqual(buildItems(purchaseState({ frequency: '' }))[0].item_category, 'one-time', 'and no frequency at all is not a subscription either');
   });
 
-  test('#668: a one-time purchase reports itself as one to every platform', async () => {
+  test('a one-time purchase reports itself as one to every platform', async () => {
     const { buildItems } = await loadModule(TRACKING_ENTRY);
 
     // A one-time buy can arrive as `frequency=annually` (a cadence checkout
@@ -247,7 +221,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.strictEqual(item.item_variant, 'once', 'and its variant is the one-time word, not a cadence');
   });
 
-  test('#386: the page really calls the tracker: the commented-out state is gone', () => {
+  test('the page really calls the tracker, outside any comment', () => {
     const source = fs.readFileSync(path.join(CONFIRMATION, 'index.js'), 'utf8');
 
     // Comments blanked, line structure intact: a call that only exists inside a

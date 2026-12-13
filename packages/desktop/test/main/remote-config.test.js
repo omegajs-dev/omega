@@ -21,7 +21,7 @@ describe('remote-config (main)', () => {
       assert.strictEqual(initialized, true);
     });
 
-    test('URL derived from brand.url (legacy convention path)', step(() => {
+    test('URL derived from brand.url (the convention path)', step(() => {
       // Test config has a brand.url, so we should have a URL set.
       // (If brand.url is missing in test config, this test verifies the resolution shape.)
       const u = omega.remoteConfig._url;

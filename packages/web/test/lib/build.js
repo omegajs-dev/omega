@@ -31,8 +31,8 @@ const BARE = path.join(WEB, 'test', 'fixtures', 'bare-site');
  * @returns {Promise<Array<object>>} Eleventy's toJSON results
  */
 async function buildResults(inputDir, siteData, overrides = {}, name = 'site-build') {
-  // The lane NAMES the environment
-  // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): `omega build`
+  // The lane NAMES the environment:
+  // `omega build`
   // names production and `omega dev` names development, and the engine reads
   // that ONE input instead of a loose `options.environment` of its own. This
   // harness is the lane for a fixture build, so it names one here. A fixture
@@ -55,12 +55,12 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
             main: '/assets/js/main-TEST.js',
             firstPaint: '/assets/js/first-paint-TEST.js',
             pages: {},
-            // The one layout asset the framework ships (#624) — every redirect
+            // The one layout asset the framework ships — every redirect
             // page's hop rides it, so the fixture manifest carries it.
             layouts: { 'modules/utilities/redirect': ['/assets/js/layouts/modules/utilities/redirect-TEST.js'] },
           },
           css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} },
-          // The head's font-preload loop reads the manifest (#765) — one
+          // The head's font-preload loop reads the manifest — one
           // fixture face, so every render carries the link the real lane emits.
           fontPreloads: ['/assets/fonts/preload-TEST.woff2'],
         },
@@ -85,12 +85,12 @@ async function buildSite(inputDir, siteData, overrides = {}, name = 'site-build'
   const results = await buildResults(inputDir, siteData, overrides, name);
   // Only the pages that SHIP. A framework page the consumer took over, or a
   // sample the brand's own content replaced, is registered and gated at render
-  // time (#200 Lane B) — it writes no file, which Eleventy reports as `url:
-  // false`, and a build's product is the files it wrote.
+  // time: it writes no file, which Eleventy reports as `url: false`, and a
+  // build's product is the files it wrote.
   const pages = new Map(results.filter((r) => typeof r.url === 'string').map((r) => [r.url, r.content]));
 
-  // The build snapshot is a FILE the engine writes on its way into the run
-  // (#743), served at `/build.js` like any other artifact, so it is indexed
+  // The build snapshot is a FILE the engine writes on its way into the run,
+  // served at `/build.js` like any other artifact, so it is indexed
   // under the URL a browser asks for it by, beside the pages that load it.
   const buildJs = path.join(outDir, 'build.js');
   if (fs.existsSync(buildJs)) pages.set('/build.js', fs.readFileSync(buildJs, 'utf8'));
@@ -110,8 +110,8 @@ function buildWith(siteData, overrides = {}, name = 'mini-build') {
 }
 
 /**
- * The OMEGA_BUILD_JSON wrapper a built site hands every context
- * ([#743](https://github.com/Omega-JS-Stack/omega/issues/743)): the ONE
+ * The OMEGA_BUILD_JSON wrapper a built site hands every context:
+ * the ONE
  * `build.js` at the site root, which the head loads with its first script tag
  * and the service worker with importScripts. RUN, not string-matched, the way a
  * browser resolves it: a Liquid or writer slip that emits unparseable JS fails
@@ -151,7 +151,7 @@ function readBuildJson(pages) {
 /**
  * The config a PAGE ends up with: the site's snapshot plus the page's own
  * `config:` delta, which head.html emits as one `Object.assign` line after the
- * loader tag (#607). A page with no block emits none and reads the site's.
+ * loader tag. A page with no block emits none and reads the site's.
  * @param {Map<string, string>} pages - the build's pages
  * @param {string} html - the rendered page
  * @returns {object} the config that page's runtime readers see

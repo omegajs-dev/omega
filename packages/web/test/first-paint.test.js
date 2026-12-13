@@ -1,18 +1,10 @@
 /**
- * #585 (Ian's ruling 2026-08-26): the reveal starter runs from its own tiny
- * first-paint script, not from the main bundle.
+ * The reveal starter runs from its own tiny first-paint script, not from the
+ * main bundle: it loads before the bundle and runs at DOMContentLoaded, so the
+ * hero's entrance never waits on firebase, auth or analytics.
  *
- * The bug was never the animation — it was WHERE the starter lived. The reveal
- * engine booted from `core/js/main.js`, behind firebase/auth/analytics init, so
- * the hero's entrance waited on the whole bundle and a cold cache showed blank
- * text for seconds. The fix keeps the ORIGINAL engine and the ORIGINAL CSS
- * transition and moves the starter to a script that loads before the bundle and
- * runs at DOMContentLoaded — independent of images, fonts, and firebase.
- *
- * An earlier round answered this with a SECOND CSS lane (paint-time keyframes,
- * a lead-in hold, an nth-child cap, a 1s net, will-change staging). Its
- * different rhythm is the "different, worse animation" the ruling rejected, so
- * these cases also pin that lane STAYS deleted.
+ * The reveal is ONE css transition. These cases also pin that no second,
+ * keyframe-driven css lane ships beside it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,14 +48,14 @@ const noPreferenceBlock = (css) => {
   throw new Error('unterminated no-preference block');
 };
 
-// The built graph, not just the source: #182's pid-namespaced out dir, since a
+// The built graph, not just the source: a pid-namespaced out dir, since a
 // second suite run must not wipe this one's assets mid-flight.
 const ASSET_OUT = path.join(WEB, '.omega', `first-paint-assets-out-${process.pid}`);
 
 describe('first-paint', () => {
   after(() => fs.rmSync(ASSET_OUT, { recursive: true, force: true }));
 
-  test('#585: the reveal starter loads BEFORE the main bundle', async () => {
+  test('the reveal starter loads BEFORE the main bundle', async () => {
     const pages = await buildWith(miniData);
     const demo = pages.get('/sections-demo');
 
@@ -88,7 +80,7 @@ describe('first-paint', () => {
     assert.match(scriptTag(firstPaint), /type="module"/, 'the first-paint script is a deferred module');
   });
 
-  test('#585: the first-paint script boots the engine without the client singleton', () => {
+  test('the first-paint script boots the engine without the client singleton', () => {
     const js = fs.readFileSync(FIRST_PAINT_JS, 'utf8');
 
     // The ORIGINAL engine, started the ORIGINAL way.
@@ -105,7 +97,7 @@ describe('first-paint', () => {
     }
   });
 
-  test('#585: the reveal is the original transition, with no JS-bundle gate in its path', () => {
+  test('the reveal is the original transition, with no JS-bundle gate in its path', () => {
     const rules = cssRules(noPreferenceBlock(motionCss()));
 
     // The original contract: hidden under the head stamp, transitioned back by
@@ -145,7 +137,7 @@ describe('first-paint', () => {
     assert.ok(!/REVEAL_WAIT/.test(motionJs), 'the boot module races no safety net');
   });
 
-  test('#585: the shipped first-paint bundle carries the engine and NO firebase', async () => {
+  test('the shipped first-paint bundle carries the engine and NO firebase', async () => {
     const themeRoots = [path.join(THEMES_DIR, 'classy'), BASE_THEME];
     const manifest = await buildAssets({
       layers: [path.join(__dirname, 'fixtures', 'site-assets'), ...themeRoots, CORE_DIR],
@@ -190,7 +182,7 @@ describe('first-paint', () => {
     assert.ok(bytes < 60000, `the first-paint graph stays tiny (${bytes} bytes across ${seen.size} files)`);
   });
 
-  test('#585: reduced motion and no-JS still render final states', async () => {
+  test('reduced motion and no-JS still render final states', async () => {
     const css = motionCss();
     const inside = noPreferenceBlock(css);
     const outside = css.replace(inside, '');

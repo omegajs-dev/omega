@@ -1,6 +1,6 @@
 /**
  * social-pages.js — the shortlink redirect page a brand gets per entry of the
- * `socials` config block (#429, legacy UJM's per-social redirect pages):
+ * `socials` config block (legacy UJM's per-social redirect pages):
  *  1. the config read: the string form is a handle, the object form adds a
  *     redirect target that WINS over the derived profile URL, and a shape the
  *     brand fat-fingered is an error (a silently dropped entry is a 404 on a

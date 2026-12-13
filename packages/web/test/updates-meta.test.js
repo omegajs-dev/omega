@@ -1,10 +1,8 @@
 /**
- * #143 — blueprint/updates/update's meta description. The layout's `default:`
- * fallback ran its `append` filters UNCONDITIONALLY, so an update WITH a
- * summary rendered "…this is the product.1.0.0 of MiniCo" — the version/brand
- * suffix glued onto the real summary. The suffix belongs to the summary-LESS
- * fallback only, and both surfaces (the page's own meta tag and the pages.json
- * entry the meta-file lane emits since #141) must carry the clean string.
+ * blueprint/updates/update's meta description. The version/brand suffix belongs
+ * to the summary-LESS fallback only: an update WITH a summary describes itself
+ * with the summary alone, on both surfaces (the page's own meta tag and its
+ * pages.json entry).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,15 +61,15 @@ describe('updates-meta', () => {
     pages = await buildSite(consumerDir, miniData, {}, 'updates-meta');
   });
 
-  test('an update WITH a summary describes itself with the summary alone (#143)', () => {
+  test('an update WITH a summary describes itself with the summary alone', () => {
     assert.strictEqual(description('/updates/v1.0.0'), SUMMARY, 'no version/brand suffix glued on');
   });
 
-  test('an update WITHOUT a summary falls back to version + brand (#143)', () => {
+  test('an update WITHOUT a summary falls back to version + brand', () => {
     assert.strictEqual(description('/updates/v1.1.0'), 'Release notes for version 1.1.0 of MiniCo');
   });
 
-  test('pages.json carries the same clean descriptions (the #141 lane)', () => {
+  test('pages.json carries the same clean descriptions', () => {
     const index = JSON.parse(pages.get('/pages.json'));
     const withSummary = index.find((entry) => entry.url.endsWith('/updates/v1.0.0'));
     const without = index.find((entry) => entry.url.endsWith('/updates/v1.1.0'));

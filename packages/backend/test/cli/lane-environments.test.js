@@ -55,7 +55,7 @@ function captureStaging(command) {
   return staged;
 }
 
-describe('Every local lane stages for the environment it pins (#586)', () => {
+describe('Every local lane stages for the environment it pins', () => {
   test('the-emulator-lane-stages-development-unless-a-caller-names-one', async () => {
     const { projectDir, cleanup } = makeProject();
 

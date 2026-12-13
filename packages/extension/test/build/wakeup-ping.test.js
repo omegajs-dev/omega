@@ -46,7 +46,7 @@ function makeContext({ needsSync = false } = {}) {
   };
 }
 
-describe('wakeup ping: a surface warms the backend before it waits on auth (#644)', () => {
+describe('wakeup ping: a surface warms the backend before it waits on auth', () => {
   const step = steps();
 
   test('syncWithBackground fires exactly one wakeup, aimed at the shared route', step(async () => {

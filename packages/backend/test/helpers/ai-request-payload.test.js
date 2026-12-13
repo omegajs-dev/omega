@@ -473,7 +473,7 @@ describe('AI request payload shape (system/developer/user roles)', () => {
 
     // The object form is loaded at the ONE normalize point, so the file text
     // and the universal rules both reach Claude: nothing competes for the
-    // `content` slot inside a provider any more
+    // `content` slot inside a provider
     assert.strictEqual(system.includes(SYSTEM_PROMPT_INJECTIONS[0]), true, 'first universal rule survives the object form');
     assert.strictEqual(system.includes(SYSTEM_PROMPT_INJECTIONS[1]), true, 'second universal rule survives the object form');
     assert.strictEqual(system.includes('House style for OMEGA Playground.'), true, 'object-form prompt file loaded and templated');

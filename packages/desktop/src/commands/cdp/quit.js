@@ -24,10 +24,12 @@ async function portUp() {
 function devProcsAlive() {
   const escaped = escapeRegex(process.cwd());
   try {
-    const out = execFileSync('pgrep', ['-f', `${escaped}/node_modules/(electron/dist|\\.bin/(mgr start|gulp))`]);
-    return out.toString().trim().split('\n').filter(Boolean).length;
+    const out = execFileSync('pgrep', ['-f', `${escaped}/node_modules/(electron/dist|\\.bin/(mgr start|gulp))`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return out.trim().split('\n').filter(Boolean).length;
   } catch (error) {
-    return 0; // pgrep exits 1 when nothing matches
+    // pgrep's own word for no match; any other failure says nothing about the app
+    if (error.status === 1) return 0;
+    throw new Error(`the app's processes could not be read: ${error.message.trim()}`, { cause: error });
   }
 }
 
@@ -83,3 +85,4 @@ module.exports = async function (options) {
 };
 
 module.exports.quitAndDrain = quitAndDrain;
+module.exports.devProcsAlive = devProcsAlive;

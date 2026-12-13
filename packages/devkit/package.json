@@ -20,6 +20,7 @@
     "./ci": "./src/ci.js",
     "./stop-signals": "./src/stop-signals.js",
     "./process-tree": "./src/process-tree.js",
+    "./settles-within": "./src/settles-within.js",
     "./bare-requires": "./src/bare-requires.js",
     "./load-forms": "./src/load-forms.js",
     "./run-consumer-hook": "./src/run-consumer-hook.js",
@@ -76,7 +77,7 @@
     "./bundle": "./src/bundle.js",
     "./browser-floor": "./src/browser-floor.js",
     "./build-json": "./src/build-json.js",
-    "./test": "./src/test/index.js",
+    "./test": "./src/test/index.mjs",
     "./test/run-kit": "./src/test/run-kit.js",
     "./test/run-facts": "./src/test/run-facts.js",
     "./test/fixture-only": "./src/test/fixture-only.js",
@@ -85,7 +86,6 @@
     "./test/in-app": "./src/test/in-app.js",
     "./test/app-engine": "./src/test/app-engine.js",
     "./test/handed": "./src/test/handed.js",
-    "./test/gone-flags": "./src/test/gone-flags.js",
     "./test/unknown-lane": "./src/test/unknown-lane.js",
     "./test/declared-lanes": "./src/test/declared-lanes.js",
     "./test/init-hooks": "./src/test/init-hooks.js",
@@ -117,7 +117,8 @@
     "./omega-bin": "./src/omega-bin.js",
     "./verbs": "./src/verbs.js",
     "./verb-scripts": "./src/verb-scripts.js",
-    "./target-picker": "./src/target-picker.js"
+    "./target-picker": "./src/target-picker.js",
+    "./typed-path": "./src/typed-path.js"
   },
   "scripts": {
     "test": "workkit test"
@@ -141,6 +142,6 @@
     "wonderful-version": "^1.3.2"
   },
   "devDependencies": {
-    "workkit-core": "^0.112.0"
+    "workkit-core": "^0.119.0"
   }
 }

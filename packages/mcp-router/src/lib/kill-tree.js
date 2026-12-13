@@ -17,10 +17,10 @@ const { readProcessTable, descendantsOf } = require('@omega.js/devkit/process-tr
  * the root above it, and the browser it started is out of every later walk.
  *
  * @param {number} pid - Root pid
- * @returns {Array<{pid: number, command: string}>} The tree, empty when the table could not be read
+ * @param {Array<{pid: number, ppid: number, command: string}>} [rows] - A readProcessTable snapshot, read now unless given
+ * @returns {Array<{pid: number, command: string}>} The tree, empty when the snapshot does not hold it
  */
-const captureTree = (pid) => {
-  const rows = readProcessTable();
+const captureTree = (pid, rows = readProcessTable()) => {
   const commands = new Map(rows.map((row) => [row.pid, row.command]));
   return [...descendantsOf(rows, pid).reverse(), pid]
     .filter((member) => commands.has(member))

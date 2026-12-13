@@ -4,8 +4,7 @@
  * The most common checkout outcome is that nothing happens: a session is created,
  * the customer closes the tab, and the provider never sends an event because none
  * occurred. Every OTHER payment test drives an event through the pipeline, so the
- * one state nothing covered was the state where the pipeline never runs at all
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * one state nothing covered was the state where the pipeline never runs at all.
  *
  * What it must leave behind is exactly one thing — the pending intent, which is
  * what the abandoned-cart lane and any later reconciliation read. What it must NOT

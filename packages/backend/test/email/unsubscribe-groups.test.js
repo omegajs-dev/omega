@@ -2,17 +2,12 @@
  * Unsubscribe-group resolution test — the ASM group a send attaches comes from
  * CONFIG, never from a constant.
  *
- * SendGrid unsubscribe-group ids are per ACCOUNT, so the seven ids that used to
- * sit in constants.js belonged to one company's account: every other brand sent
- * with ids that do not exist in its own. The manager's campaigns service now
- * provisions the groups by name and writes each id into
- * `marketing.campaigns.providers.sendgrid.groups.<key>`; prepare.js reads it
- * there, and a missing one is a LOUD failure (the manage walk never ran) rather
- * than a silent send under someone else's group
- * ([#649](https://github.com/Omega-JS-Stack/omega/issues/649)).
- *
- * Plain-node unit test (no emulator, no network) — the build path is pure, so
- * the assertions run against the real Transactional.build().
+ * SendGrid's ids are per ACCOUNT, so one account's id exists in no other brand's.
+ * The manager's campaigns service provisions the groups by name and writes each id
+ * into `marketing.campaigns.providers.sendgrid.groups.<key>`. prepare.js reads it
+ * there, and a missing one is a LOUD failure (the manage walk never ran), never a
+ * silent send under someone else's group. Plain-node unit test: the build path is
+ * pure, so the assertions run against the real Transactional.build().
  */
 const { GROUP_KEYS, DEFAULT_GROUP_KEY } = require('../../dist/omega/libraries/email/constants.js');
 const assert = require('node:assert/strict');
@@ -21,8 +16,7 @@ const { describe, test, applyEnv } = require('@omega.js/backend/test');
 // A transactional build signs its unsubscribe link, so the file needs a key.
 applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
-// This brand's own account ids — deliberately nothing like the ITW ids that
-// used to be compiled in.
+// This brand's own account ids, deliberately nothing like the parent company's.
 const GROUP_IDS = {
   orders: 900001,
   hello: 900002,
@@ -59,7 +53,7 @@ function build(settings, { groups = GROUP_IDS } = {}) {
   });
 }
 
-describe('Unsubscribe group ids resolve from config (#649)', () => {
+describe('Unsubscribe group ids resolve from config', () => {
   test('constants carry KEYS only — no compiled-in ASM ids', () => {
     const constants = require('../../dist/omega/libraries/email/constants.js');
 

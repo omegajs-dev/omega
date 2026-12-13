@@ -45,13 +45,13 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('parent is retired OUTRIGHT, and its last meaning is company.webhooks (#677)', () => {
+  test('parent is retired OUTRIGHT, and its last meaning is company.webhooks', () => {
     for (const value of [false, 'self', 'https://api.example.com', true]) {
       assert.ok(fired({ ...VALID, parent: value }, 'parent', 'company.webhooks'), `parent: ${value} names the new home`);
     }
   });
 
-  test('the flat provider picks are retired: one providers block per role (#425)', () => {
+  test('the flat provider picks are retired: one providers block per role', () => {
     const config = {
       ...VALID,
       translation: { languages: ['es'], provider: 'chatgpt' },
@@ -74,7 +74,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('every converted monitoring + marketing leaf is retired by its exact path (#425)', () => {
+  test('every converted monitoring + marketing leaf is retired by its exact path', () => {
     const config = {
       ...VALID,
       monitoring: {
@@ -115,7 +115,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('a retired NAME fires wherever it sits: shared level and inside a target (#142)', () => {
+  test('a retired NAME fires wherever it sits: shared level and inside a target', () => {
     assert.ok(fired({ ...VALID, web_manager: { auth: { enabled: true } } }, 'web_manager', 'client'));
     assert.ok(fired({ ...VALID, targets: { web: { web_manager: { chatsy: {} } } } }, 'targets.web.web_manager', 'client'));
     assert.ok(fired({ ...VALID, firebaseConfig: { projectId: 'acme' } }, 'firebaseConfig', 'cloud'));
@@ -128,7 +128,7 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys(config), []);
   });
 
-  test('#610: the legacy download and extension page maps name the blocks they derive from', () => {
+  test('the legacy download and extension page maps name the blocks they derive from', () => {
     const config = {
       ...VALID,
       targets: { web: { type: 'web', download: { mac: { universal: 'https://acme.com/dl/mac' } }, extension: { chrome: 'https://acme.com/ext' } } },
@@ -138,7 +138,7 @@ describe('migrate-retired', () => {
     assert.ok(fired(config, 'targets.web.extension', 'targets.extension.listings'));
   });
 
-  test('#850: the four schema-less web sections are retired, one row each', () => {
+  test('the four schema-less web sections are retired, one row each', () => {
     const config = {
       ...VALID,
       targets: {
@@ -158,7 +158,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('#466 / #737 / #799: the web redirect map, the webpack externals and the downloads mirror keys', () => {
+  test('the web redirect map, the webpack externals and the downloads mirror keys', () => {
     assert.ok(fired({ ...VALID, targets: { web: { redirects: [{ from: '/c/:id', to: '/code?id=:id' }] } } }, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect'));
     assert.ok(fired({ ...VALID, targets: { desktop: { em: { webpack: { externals: ['better-sqlite3'] } } } } }, 'targets.desktop.em.webpack.externals', 'esbuild'));
 
@@ -168,7 +168,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('every de-branded top-level key names its new home (#23)', () => {
+  test('every de-branded top-level key names its new home', () => {
     const moved = {
       slapform: 'forms.providers.slapform',
       chatsy: 'inbound.chat.providers.chatsy',
@@ -187,14 +187,14 @@ describe('migrate-retired', () => {
     assert.ok(fired({ ...VALID, advertising: { providers: { 'google-adsense': { client: 'ca-pub-1' } } } }, 'advertising.providers.google-adsense', 'advertising.providers.adsense'));
   });
 
-  test('the retired adsense gates name the one switch (#628)', () => {
+  test('the retired adsense gates name the one switch', () => {
     for (const key of ['enabled', 'units']) {
       const config = { ...VALID, advertising: { providers: { adsense: { client: 'ca-pub-1', [key]: false } } } };
       assert.ok(fired(config, `advertising.providers.adsense.${key}`, 'advertising.providers.adsense', '#527'), `adsense.${key}`);
     }
   });
 
-  test('#607: config meta.title / meta.description are retired, and only as PATHS', () => {
+  test('config meta.title / meta.description are retired, and only as PATHS', () => {
     const config = { ...VALID, meta: { title: 'Site default', description: 'Site desc' } };
     assert.ok(fired(config, 'meta.title', 'brand.name'));
     assert.ok(fired(config, 'meta.description', 'brand.description'));
@@ -205,19 +205,19 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } }), []);
   });
 
-  test('#564 / #858: seo.index and translation.exclude name their one-name homes', () => {
+  test('seo.index and translation.exclude name their one-name homes', () => {
     assert.ok(fired({ ...VALID, seo: { index: false } }, 'seo.index', 'targets.web.meta.index'));
     assert.ok(fired({ ...VALID, translation: { exclude: ['docs'] } }, 'translation.exclude', 'translation.include'));
     assert.ok(fired({ ...VALID, targets: { web: { type: 'web', translation: { exclude: ['docs'] } } } }, 'targets.web.translation.exclude', 'translation.include'));
   });
 
-  test('#858: the translation.exclude row CONVERTS: each skipped route becomes a negation', () => {
+  test('the translation.exclude row CONVERTS: each skipped route becomes a negation', () => {
     const [finding] = findRetiredKeys({ ...VALID, translation: { exclude: ['docs', '/changelog/'] } });
 
     assert.deepStrictEqual(finding.convert(['docs', '/changelog/']), ['**', '!docs', '!changelog']);
   });
 
-  test('#732 / #886: a targets.<type> row fires inside the entry, on a target NAMED anything', () => {
+  test('a targets.<type> row fires inside the entry, on a target NAMED anything', () => {
     const config = {
       ...VALID,
       targets: {
@@ -236,14 +236,14 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' } } } }), []);
   });
 
-  test('#588 / #788: subdomains and oauth2 are NAME rows, walked at every depth', () => {
+  test('subdomains and oauth2 are NAME rows, walked at every depth', () => {
     assert.ok(fired({ ...VALID, brand: { ...VALID.brand, subdomains: ['admin', 'cdn'] } }, 'brand.subdomains', 'targets.web', "admin: { type: 'web' }"));
     assert.ok(fired({ ...VALID, targets: { admin: { type: 'web', brand: { subdomains: ['x'] } } } }, 'targets.admin.brand.subdomains', 'targets.web'));
     assert.ok(fired({ ...VALID, oauth2: { discord: { enabled: true } } }, 'oauth2', 'connections'));
     assert.ok(fired({ ...VALID, targets: { backend: { oauth2: { google: {} } } } }, 'targets.backend.oauth2', 'connections'));
   });
 
-  test('#883: every retired repo key names what replaced it', () => {
+  test('every retired repo key names what replaced it', () => {
     const config = {
       ...VALID,
       repo: { providers: { github: { enabled: true, org: 'Acme-Org', repo: 'acme-site', shared: false, private: true } } },
@@ -335,14 +335,14 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, seo: { github: { content: [{ name: 'fixture-tool', author: { tokenEnv: 'GH_SOCK' } }] } } }), []);
   });
 
-  test('#647: product limits and rateLimit name the features catalog, at their real array path', () => {
+  test('product limits and rateLimit name the features catalog, at their real array path', () => {
     const config = { ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', limits: { saves: 100 }, rateLimit: 'monthly' }] } };
 
     assert.ok(fired(config, 'payment.products[0].limits', 'payment.products[].features'), lines(config).join(' | '));
     assert.ok(fired(config, 'payment.products[0].rateLimit', 'features.<id>.usage.pace'), lines(config).join(' | '));
   });
 
-  test('#849: a price spelled `amount` names `once`, at its real array path, and CONVERTS', () => {
+  test('a price spelled `amount` names `once`, at its real array path, and CONVERTS', () => {
     const config = { ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { amount: 9.99 } }] } };
     const [finding] = findRetiredKeys(config);
 
@@ -353,7 +353,7 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { once: 9.99 } }] } }), []);
   });
 
-  test('#677: the typed company name and parent wordmark name the resolved company', () => {
+  test('the typed company name and parent wordmark name the resolved company', () => {
     const config = { ...VALID, brand: { ...VALID.brand, company: 'Acme Holdings Inc', images: { companyWordmark: '/wordmark.png' } } };
 
     assert.ok(fired(config, 'brand.company', 'company.name'));
@@ -391,7 +391,7 @@ describe('migrate-retired', () => {
     assert.strictEqual(converted.code, undefined, converted.text);
   });
 
-  test('the top-level adsense section and download map are rows too (#859)', () => {
+  test('the top-level adsense section and download map are rows too', () => {
     const config = {
       ...VALID,
       adsense: { accountId: 'pub-0000000000000000' },
@@ -433,7 +433,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('an env-side rename names the new ENV key, not a config path (#845)', () => {
+  test('an env-side rename names the new ENV key, not a config path', () => {
     for (const name of ['OAUTH2_GOOGLE_CLIENT_ID', 'OAUTH2_GOOGLE_CLIENT_SECRET']) {
       const row = RETIRED_ENV_KEYS[name];
 
@@ -442,7 +442,7 @@ describe('migrate-retired', () => {
     }
   });
 
-  test('the test-lane pair is retired outright, naming the mechanism (#819)', () => {
+  test('the test-lane pair is retired outright, naming the mechanism', () => {
     for (const name of ['OMEGA_TEST_FIREBASE_ADMIN_KEY', 'OMEGA_TEST_USER_UID']) {
       assert.strictEqual(RETIRED_ENV_KEYS[name].replacement, null);
       assert.ok(RETIRED_ENV_KEYS[name].why.includes('#904'), `${name}: names the seeded persona`);

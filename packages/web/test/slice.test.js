@@ -1,6 +1,6 @@
 /**
  * Engine invariants against the mini-site fixture, rendered through the REAL
- * packaged content (B2): layered layouts (virtual AND farm), the blueprint →
+ * packaged content: layered layouts (virtual AND farm), the blueprint →
  * theme dispatch chain, default pages + consumer suppression, resolved
  * deep-merge (site seed + layout chain + page), frontmatter Liquid, Jekyll
  * conventions, blog + taxonomy generators, and template-kit tags inside
@@ -10,8 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
+// The lane NAMES the environment:
+// the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
 const { setEnvironment } = require('../dist/vendor/config/environment.js');
@@ -45,7 +45,7 @@ async function buildMini(overrides = {}) {
         assetManifest: {
           js: {
             main: '/assets/js/main-TEST.js',
-            // One key, every layer's bundle, in load order (#624)
+            // One key, every layer's bundle, in load order
             pages: {
               'signin/index': ['/assets/js/pages/signin/index-CORE.js', '/assets/js/pages/signin/index.classy-THEME.js', '/assets/js/pages/signin/index.site-TEST.js'],
               'blog/[slug]': ['/assets/js/pages/blog/[slug]-TEST.js'],
@@ -67,8 +67,8 @@ async function buildMini(overrides = {}) {
   const results = await elev.toJSON();
   const indexed = new Map(results.map((r) => [r.url, r.content]));
 
-  // The build snapshot is a FILE the engine writes on the way into the run
-  // (#743), served at `/build.js` like any other artifact.
+  // The build snapshot is a FILE the engine writes on the way into the run,
+  // served at `/build.js` like any other artifact.
   const buildJs = path.join(WEB, '.omega', 'test-out', 'build.js');
   if (fs.existsSync(buildJs)) indexed.set('/build.js', fs.readFileSync(buildJs, 'utf8'));
 
@@ -90,7 +90,7 @@ describe('slice', () => {
     assert.ok(html.includes('<title>MiniCo - Home of Mini</title>'), 'frontmatter {{ site.meta.title }} rendered');
   });
 
-  test('a bracket layout value does not resolve: the build fails loudly (#148)', async () => {
+  test('a bracket layout value does not resolve: the build fails loudly', async () => {
     // Plain layout names are the one form: a `themes/[ site.theme.id ]/…`
     // spelling has no alias table, and the migrate codemod (`omega migrate`,
     // bracket-layout rule) is the sanctioned converter.
@@ -165,7 +165,7 @@ describe('slice', () => {
   // The ONE rule reaches the markup: the page links every layer's asset
   // for its URL, in LOAD order, which for module scripts IS execution order and
   // for stylesheets IS the cascade.
-  test('#624: every layer\'s page asset is emitted, in layer order', () => {
+  test('every layer\'s page asset is emitted, in layer order', () => {
     const signin = pages.get('/signin');
 
     const at = (url) => {
@@ -186,7 +186,7 @@ describe('slice', () => {
     assert.ok(mainCss < coreCss && coreCss < themeCss, 'the sheets follow the same order: the theme wins the cascade by loading last');
   });
 
-  test('wildcard page modules emit for every URL in the family (spec §7, asset_path is dead)', () => {
+  test('wildcard page modules emit for every URL in the family', () => {
     // Every sample post URL rides the ONE blog/[slug] manifest entry, resolved
     // from the URL alone at render time, emitted verbatim (brackets included).
     // (`[^/.]+` keeps the blog's machine file, /blog/index.json, out of the family)
@@ -199,7 +199,7 @@ describe('slice', () => {
     assert.ok(!pages.get('/blog').includes('[slug]-TEST.js'), 'the list page does not match the wildcard');
   });
 
-  test('zero-page consumer still gets a homepage at / (cp194 wizard-rehearsal catch)', async () => {
+  test('zero-page consumer still gets a homepage at /', async () => {
     // A wizard-born brand has NO consumer pages at all: the first thing its
     // owner sees must be the branded default homepage, not a 404. (The mini
     // fixture owns /, so the suite's first test doubles as the suppression pin.)
@@ -243,7 +243,7 @@ describe('slice', () => {
     assert.ok(pages.get('/').includes('src="/assets/js/main-TEST.js"'), 'main bundle from the manifest');
   });
 
-  test('pricing: template-default hero copy renders (layout frontmatter knobs are gone)', () => {
+  test('pricing: template-default hero copy renders, with no layout frontmatter knob', () => {
     const html = pages.get('/pricing');
     assert.ok(html.includes('The right plans,'), 'classy pricing hero default');
     assert.ok(html.includes('for the right price'), 'hero accent');
@@ -262,7 +262,7 @@ describe('slice', () => {
     assert.ok(html.includes('First post') && html.includes('Second post'), 'both posts listed via paginator.posts');
   });
 
-  test('#598: the blog hub featured card reads the post\'s REAL read time', () => {
+  test('the blog hub featured card reads the post\'s REAL read time', () => {
     // The featured slot does not go through post-card.html, and the flattened
     // Jekyll doc it renders from carries no `content`, so a hub that read it
     // would print "1 min read" for a long post while the post's page prints the truth.
@@ -287,7 +287,7 @@ describe('slice', () => {
     assert.ok(pages.get('/blog/tags/automation').includes('Second post'), 'tag page');
   });
 
-  test('#504: the root chrome stamps no attribute from a key the schema never had', () => {
+  test('the root chrome stamps no attribute from a key the schema never had', () => {
     // `data-theme-target` would interpolate `resolved.theme.target`, a legacy UJM
     // key the omega schema does not know, read by no CSS selector and no JS. A
     // brand that correctly drops it would render the attribute empty.
@@ -297,7 +297,7 @@ describe('slice', () => {
     assert.ok(pages.get('/').includes('data-theme-id="classy"'), 'the LIVE theme stamps stay');
   });
 
-  test('#488: a term with `&` links the slug its own page is generated at', () => {
+  test('a term with `&` links the slug its own page is generated at', () => {
     // ONE slugifier answers both sides: Eleventy's universal `slugify` filter
     // (`&` → "and") where posts and the tag cloud LINK a term and template-kit's
     // where the taxonomy page is GENERATED would ship every term containing `&`
@@ -337,14 +337,14 @@ describe('slice', () => {
     assert.ok(account, 'account serves at /dashboard/account');
     assert.ok(account.includes('omega-shell'), 'account wears the app shell');
     assert.ok(account.includes('id="account-nav"'), 'section rail contract intact');
-    // cp183: the account interior speaks the admin dialect: the rail reuses
-    // the shell sidebar recipe, sections open with the page-header anatomy,
-    // cards wear admin caps, and the marketing serif voice is gone.
+    // The account interior speaks the admin dialect: the rail reuses the shell
+    // sidebar recipe, sections open with the page-header anatomy, cards wear
+    // admin caps, and the marketing serif voice stays out.
     assert.ok(account.includes('omega-side__item'), 'rail speaks the shell sidebar dialect');
     assert.ok(account.includes('page-title'), 'sections open with the admin page-header anatomy');
     assert.ok(account.includes('card-header'), 'cards wear admin caps');
     assert.ok(!account.includes('omega-display--section'), 'marketing display voice does not leak into the app');
-    // cp185: one skeleton on every section: the rail/content row fills the
+    // One skeleton on every section: the rail/content row fills the
     // panel and the rail column draws its full-height lane divider (the rail
     // box must not track whichever column happens to be tallest).
     assert.ok(account.includes('row flex-grow-1'), 'the rail/content row fills the panel');
@@ -359,7 +359,7 @@ describe('slice', () => {
     assert.ok(pages.get('/admin/dashboard').includes('data-url="/admin"'), '/admin/dashboard redirects to the root overview');
   });
 
-  test('admin verts card serves at /admin/verts (docs/web/ads-system.md phase 3)', () => {
+  test('admin verts card serves at /admin/verts', () => {
     const verts = pages.get('/admin/verts');
     assert.ok(verts, 'verts card serves at /admin/verts');
     assert.ok(verts.includes('omega-shell'), 'verts card wears the app shell (admin/core/minimal gate)');
@@ -396,7 +396,7 @@ describe('slice', () => {
     assert.ok(fs.lstatSync(link).isSymbolicLink(), 'farm is symlinks, not copies');
   });
 
-  test('dev chrome (N7): the snapshot\'s dev map is null by default, the resolved ports map when omega dev injects it', async () => {
+  test('dev chrome: the snapshot\'s dev map is null by default, the resolved ports map when omega dev injects it', async () => {
     assert.strictEqual(readBuildJson(pages).config.dev, null, 'default builds carry no dev map (client falls back to classics)');
 
     const dev = await buildMini({ environment: 'development', dev: { ports: { website: 4001, hosting: 5003 } } });

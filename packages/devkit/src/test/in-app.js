@@ -13,17 +13,21 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { getCallSites } = require('node:util');
 const {
-  appCases, eventLine, parseEventLine, CASE_DEADLINE,
+  appCases, eventLine, parseEventLine, CASE_TIMEOUT,
 } = require('workkit-core/test');
 const { FAILED: STEP_FAILED } = require('./steps.js');
+const { caseLimit } = require('./app-engine.js');
 
 // The texts a payload inlines; both stand alone, with no `require` call.
 const STEPS_SOURCE = fs.readFileSync(require.resolve('./steps.js'), 'utf8');
 const ENGINE_SOURCE = fs.readFileSync(require.resolve('./app-engine.js'), 'utf8');
 // Devkit's own source, whose frames are never the suite calling inApp.
 const DEVKIT_SRC = `${path.resolve(__dirname, '..')}${path.sep}`;
+// The names the kit runs as a suite.
+const SUITE_FILE = /\.test\.[cm]?js$/;
 
 /**
  * The text of an expression answering app-engine's `runInApp(fn, handed, emit)`,
@@ -194,22 +198,24 @@ function skipEvery(cases, onLine, reason) {
 
 /**
  * The `inApp` a framework door exports, over its layers' drivers. A driver is
- * `{ helpers, viewHelpers?, options, timeout?, drive }`: the helper names its app
- * hands `fn` (a call passing `view` gets `viewHelpers` in their place, when the
- * driver has them), the option keys a call may pass, each case's limit in Node, and
- * `drive({ source, file, call, options, helpers, cases, onLine })`, which runs the app.
+ * `{ helpers, viewHelpers?, options, launch?, drive }`: the helper names its app
+ * hands `fn` (`viewHelpers` in their place on a call passing `view`), the option
+ * keys a call may pass, how long its launch may run, and the drive, which runs the app.
  * `inApp` reads its file from the first frame outside devkit's source, so a suite
- * calls it directly: a frame that is no `*.test.js` (a wrapping door) is refused.
- * Node waits on each case as long as the largest of the driver's limit and the cases' own.
- * @param {Object<string, {helpers: Array<string>, options: Array<string>, timeout?: number, drive: Function}>} drivers
+ * calls it directly: a frame that is no suite file (a wrapping door) is refused.
+ * The app holds each case to its own limit; Node only catches an app that stopped
+ * answering, so the launch and CASE_TIMEOUT come on top of the longest case limit.
+ * @param {Object<string, {helpers: Array<string>, options: Array<string>, launch?: number, drive: Function}>} drivers
  * @returns {(layer: string, options: object|Function, fn?: Function) => void}
  */
 function createInApp(drivers) {
   const calls = new Map();
 
   return function inApp(layer, ...rest) {
-    const file = getCallSites().find((site) => !site.scriptName.startsWith(DEVKIT_SRC)).scriptName;
-    if (!file.endsWith('.test.js')) {
+    const frame = getCallSites().find((site) => !site.scriptName.startsWith(DEVKIT_SRC)).scriptName;
+    // An ES suite's frame names its file as a URL.
+    const file = frame.startsWith('file:') ? fileURLToPath(frame) : frame;
+    if (!SUITE_FILE.test(file)) {
       throw new Error(`inApp() reads its suite file from the frame that calls it, and that frame is ${file}, no *.test.js: call inApp from the suite file itself, never through a wrapper`);
     }
     const call = calls.get(file) ?? 0;
@@ -225,7 +231,7 @@ function createInApp(drivers) {
 
     const helpers = options.view !== undefined && driver.viewHelpers ? driver.viewHelpers : driver.helpers;
     const cases = listCases(layer, fn, helpers);
-    const timeout = Math.max(driver.timeout ?? CASE_DEADLINE, ...cases.map((item) => item.timeout ?? 0));
+    const timeout = CASE_TIMEOUT + (driver.launch ?? 0) + Math.max(0, ...cases.map(caseLimit));
     const checks = stepChecks(cases);
     appCases(checks.cases, async (onLine) => {
       const { onLine: settled, drained } = checks.settle(onLine);

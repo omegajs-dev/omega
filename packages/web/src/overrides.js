@@ -1,44 +1,22 @@
 /**
- * The layered override map (#94) — what `omega customize --list` prints and
- * what `omega customize <path>` materializes.
- *
- * A consumer overrides a framework file by OWNING the same relative path; until
- * now nothing listed those paths, so restyling one section meant reading the
- * theme source tree. This module answers both questions from the SAME layer
- * chains the build resolves through (`resolveThemeLayers` + `collectProviders`
- * in ./layers.js) — never a second table of layer order:
- *
- * - sections/components — consumer → active theme → base (engine.js hands
- *   registerSectionTags exactly these bases; core owns no entries). Resolution
- *   is per ENTRY, not per file: the layer owning `section.html` wins the whole
- *   folder unless the winner declares `inherit` (docs/web/sections.md), so a
- *   materialized asset file carries that note.
- * - includes — consumer → theme layers → core (engine.js includeRoots).
- * - css — ONLY `main.scss`, the one stylesheet the sass layer chain RESOLVES
- *   (assets.js): the first layer that ships one wins, and it extends the layers
- *   below with `@use 'omega:main'`. Page and layout sheets are deliberately
- *   absent (#624): every layer's sheet for a key loads, so a consumer's copy
- *   shadows nothing — materializing one would duplicate every rule it carries
- *   rather than replace it. Every other stylesheet is reached by a bare relative
- *   `@import`/`@use`, which Dart Sass resolves relative to the IMPORTING file
- *   before any loadPath — a consumer copy of `css/base/_utilities.scss` never
- *   loads. Listing either kind would hand a consumer a file that does the wrong
- *   thing, so the map lists neither. Paths carry the `assets/` prefix because
- *   the consumer's css layer root is `src/assets`.
- * - pages — the URL-addressable default pages, straight from ./customize.js's
- *   listCustomizable (the page lane keeps its own two materialize modes).
- *
- * Every non-page path in the map is CONSUMER-RELATIVE (`src/`), so the string
- * `--list` prints is the string `omega customize <path>` takes and the place
- * the copy lands.
+ * The layered override map: what `omega customize --list` prints and what
+ * `omega customize <path>` materializes, read from the SAME layer chains the
+ * build resolves through (./layers.js), never a second table of layer order.
+ * Every file's path in it is spelled from the target's folder
+ * (`src/_includes/...`), where the command runs, so the string `--list` prints
+ * is the string `omega customize <path>` takes and the place the copy lands.
+ * The default pages come by URL from ./customize.js's listCustomizable.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { resolveTyped, respell } = require('@omega.js/devkit/typed-path');
 const { collectProviders, resolveThemeLayers } = require('./layers.js');
 const { listCustomizable } = require('./customize.js');
 const { PATHS } = require('./paths.js');
 
-// The one css lane the sass build RESOLVES by layer (assets.js).
+// The one sheet the sass build RESOLVES by layer (assets.js). A page or layout
+// sheet loads from every layer, so a copy would duplicate its rules, and a partial
+// resolves against the file importing it, so a copy never loads.
 const CSS_MAIN = /^main\.scss$/;
 // Section entries are folders of these four files.
 const SECTION_ENTRY = /^(?:.*\/)?(section|component)\.(html|scss|js|json5)$/;
@@ -62,6 +40,7 @@ function overrideLanes({ consumerDir, siteData }) {
   const core = { dir: PATHS.core, layer: 'framework' };
 
   return [
+    // Resolved per ENTRY: the layer owning section.html wins the folder (docs/web/sections.md)
     { kind: 'section', subdirs: ['_sections', '_components'], prefix: '', roots: [consumer, ...themeRoots], filter: SECTION_ENTRY },
     { kind: 'include', subdirs: ['_includes'], prefix: '', roots: [consumer, ...themeRoots, core], filter: undefined },
     // main.scss layers across the whole chain — the one sheet a consumer copy
@@ -92,18 +71,18 @@ function buildOverrideMap({ consumerDir, siteData }) {
 
       for (const [rel, providers] of collectProviders(dirs, lane.filter)) {
         const stack = providers.map(({ dir, file }) => ({ layer: layerOf.get(dir), file }));
-        const shadowPath = `${lane.prefix}${path.join(subdir, rel)}`;
+        const target = path.join(consumerDir, lane.prefix, subdir, rel);
         const framework = stack.find((provider) => provider.layer !== 'consumer') || null;
 
         entries.push({
           kind: lane.kind,
-          path: shadowPath,
+          path: respell(target, consumerDir, path.dirname(consumerDir)),
           layer: stack[0].layer,
           shadowed: stack[0].layer === 'consumer',
           // What a materialize would copy: the file the consumer would shadow
           source: framework && framework.file,
           shadows: stack.slice(1).map((provider) => provider.layer),
-          target: path.join(consumerDir, shadowPath),
+          target,
         });
       }
     }
@@ -158,17 +137,23 @@ function provenanceHeader(entry, notes = []) {
  * Materialize ONE shadowable file into the consumer tree. Idempotent: an
  * existing consumer file is never overwritten — the caller is told it exists.
  * @param {object} options
- * @param {string} options.path - a map path (`_includes/…`, `assets/css/…`)
+ * @param {string} options.path - a map path as typed, read from the target's folder (`src/_includes/...`)
+ * @param {string} [options.asTyped] - the text the user typed, when a brand root re-spelled it into `path`
  * @param {string} options.consumerDir
  * @param {object} [options.siteData]
- * @returns {object} { status: 'created'|'exists'|'unknown', ... }
+ * @returns {object} { status: 'created'|'exists'|'unknown', ... }; `hint` on an unknown one is
+ *   the map path either text names read from `src/`, or the typed one from the target's folder, or null
  */
-function materializeOverride({ path: shadowPath, consumerDir, siteData }) {
-  const wanted = String(shadowPath || '').trim().replace(/^\.?\//, '');
-  const map = buildOverrideMap({ consumerDir, siteData });
-  const entry = map.find((candidate) => candidate.kind !== 'page' && candidate.path === wanted);
+function materializeOverride({ path: typed, asTyped = typed, consumerDir, siteData }) {
+  const root = path.dirname(consumerDir);
+  const files = buildOverrideMap({ consumerDir, siteData }).filter((candidate) => candidate.kind !== 'page');
+  const readFrom = (text, dir) => files.find((candidate) => candidate.target === resolveTyped(text, dir));
+  const entry = readFrom(typed, root);
 
-  if (!entry) return { status: 'unknown', path: wanted, known: map.filter((c) => c.kind !== 'page').map((c) => c.path) };
+  if (!entry) {
+    const meant = readFrom(typed, consumerDir) || readFrom(asTyped, consumerDir) || readFrom(asTyped, root);
+    return { status: 'unknown', hint: meant ? meant.path : null };
+  }
   if (entry.shadowed || fs.existsSync(entry.target)) return { ...entry, status: 'exists' };
 
   // Sections resolve per entry: shadowing an asset lane alone changes nothing

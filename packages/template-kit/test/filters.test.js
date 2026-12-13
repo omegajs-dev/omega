@@ -1,17 +1,13 @@
 /**
  * filters.test.js — omega_* filter semantics, incl. Ruby-parity pins.
  *
- * Parity values verified against real Ruby (ruby 4.0.0, 2026-07-06):
+ * Parity values, as real Ruby answers them:
  *   Digest::MD5.hexdigest('hello').hex % 1000 == 994
  *   Digest::MD5.hexdigest('somiibo').hex % 360 == 305
  *   'hello WORLD' per-word capitalize == 'Hello World'
- * Documented divergence: Ruby's omega_commaify groups DECIMAL digits too
- * ('1234.5678' => '1,234.5,678' — a latent bug); ours commas only the whole
- * part ('1,234.5678') per the best-implementation-wins rule.
- *
- * The helpers that replaced the Jekyll-era names (omega_slugify, the dates,
- * the url joins, omega_where / omega_group_by) are pinned through a real engine
- * by their registered names: those names are what templates are written against.
+ * One divergence: Ruby's commaify groups DECIMAL digits too ('1,234.5,678'),
+ * ours only the whole part ('1,234.5678'). The helpers with a Jekyll twin are
+ * pinned through a real engine by the names templates are written against.
  */
 
 const assert = require('node:assert/strict');
@@ -66,7 +62,7 @@ describe('filters', () => {
     assert.strictEqual(filters.omegaTitleCase('social media automation'), 'Social Media Automation');
   });
 
-  test('omegaJsonify is compact by default and pretty-prints with an indent (#830)', () => {
+  test('omegaJsonify is compact by default and pretty-prints with an indent', () => {
     assert.strictEqual(filters.omegaJsonify({ a: 1, b: [2, 3] }), '{"a":1,"b":[2,3]}');
     assert.strictEqual(filters.omegaJsonify('hi'), '"hi"');
     assert.strictEqual(filters.omegaJsonify({ a: 1 }, 2), '{\n  "a": 1\n}');

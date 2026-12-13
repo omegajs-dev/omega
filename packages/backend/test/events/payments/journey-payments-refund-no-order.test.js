@@ -1,17 +1,14 @@
 /**
- * Test: Payment Journey - Refund with no order doc ([#216](https://github.com/Omega-JS-Stack/omega/issues/216))
+ * Test: Payment Journey - Refund with no order doc
  * Simulates: paid, pending cancellation, WITHOUT an order doc → POST /payments/refund → cancelled, product intact
  *
- * The same hole #210 fixed in the cancel provider: the refund test provider
- * resolved the plan's product from the payments-orders doc only, so a paid user
- * with no order got a webhook carrying plan.product = null — the pipeline
- * resolved that to Basic and downgraded the user mid-refund instead of recording
- * a cancelled paid subscription. The product falls back to the subscription's own.
+ * With no payments-orders doc to name the plan's product, the refund test provider
+ * falls back to the subscription's own: a webhook carrying plan.product = null
+ * resolves to Basic and downgrades the user mid-refund.
  *
- * The refund-no-order persona is seeded paid + pending cancellation on the test
- * provider with payment.orderId null. Product-agnostic: the persona's 'premium'
- * is remapped to the brand's first paid product at seed time, and the assertions
- * compare against whatever the user doc starts with.
+ * Product-agnostic: the refund-no-order persona's 'premium' is remapped to the
+ * brand's first paid product at seed time, so the assertions compare against
+ * whatever the user doc starts with.
  */
 
 const assert = require('node:assert/strict');

@@ -39,8 +39,9 @@
 
 ```bash
 npx omega test                          # the target's own suites in test/
-npx omega test build/config.test.js     # one file, read against test/
-npx omega test boot                     # one folder
+npx omega test test/build/config.test.js   # one file
+npx omega test test/boot                # one folder
+npx omega test "test/**/*.ipc.test.js"  # every suite file the quoted glob matches
 npx omega test --filter="storage"       # only the cases whose name holds "storage"
 npx omega test --scope=framework        # @omega.js/desktop's shipped suites, against this target
 npx omega test --scope=all              # the target's suites, then the framework's
@@ -48,9 +49,10 @@ npx omega test --extended               # extended mode: real external APIs (als
 OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget (default 60s)
 ```
 
-- The flag set is the one every target takes ([testing.md](../shared/testing.md#the-flags)): a prefix word (`desktop:`, `framework:`, `full:`, ...) is refused naming `--scope`, and the gone `--layer`, `--reporter`, `--isolation`, `--root` and `--log` by name.
-- A path is a suite file or folder read against each chosen scope's `test/` folder first, then the scope's root, so `build/config.test.js` and `test/build/config.test.js` run the same file; one that matches nothing in any chosen scope fails before anything builds, naming it, exit 1.
-- Under a brand fan-out a path the target does not carry is named to the brand instead, and the no-match code 3 answers only a run where nothing ran ([testing.md](../shared/testing.md#brand-root-cp94b)).
+- The flag set is the one every target takes ([testing.md](../shared/testing.md#the-flags)): a prefix word (`desktop:`, `framework:`, `full:`, ...) is refused naming `--scope`, and any flag no run takes by name. `--pool` takes only 1, since a suite file holds the app.
+- A path is a suite file, a folder or a quoted glob, read from the folder the command runs in ([testing.md](../shared/testing.md#the-flags)); one picking no suite fails before anything builds, naming it, exit 1.
+- One of @omega.js/desktop's own suites is named by where it is, with no `--scope`: `npx omega test ../../node_modules/@omega.js/desktop/test/build`.
+- Under a brand fan-out the no-match code 3 answers a run whose `--filter` matched no case ([testing.md](../shared/testing.md#brand-root-cp94b)).
 - `--lane` is refused for every name: desktop owns no lane.
 
 ### What a run does, in order
@@ -64,7 +66,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 7. **The kit's runner** over each chosen scope, `--pool=1`: every in-app file launches its own app, so files never share one.
 
 - The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
-- In @omega.js/desktop itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture app; its paths are read from the package root (`npm test -- test/boot/theme.test.js`).
+- In @omega.js/desktop itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture app (`npm test -- test/boot/theme.test.js` for one file).
   - That run boots the bundled fixture on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load, so the machine's brand list stays as it was. A consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
 
 ### Extended vs normal mode
@@ -160,10 +162,11 @@ describe('storage (main)', () => {
   - In Node, `fn` is called once to list its cases: a helper read outside a case fails loudly there (`omega is reachable only inside a case`), and an `async` `fn` is refused.
 - **Each `inApp` call launches its own app** at its first selected case, runs its `before` hooks, each case under its limit, then its `after` hooks, and reports each case by name in the kit's output.
   - A failed `before` fails every case; an app that ends early fails every case it had not reported.
-  - An in-app case's limit is 30s unless its `timeout` option says otherwise; every launch has an idle budget, `OMEGA_TEST_BOOT_TIMEOUT_MS` or 60s and never less than the longest case limit, past which the app is ended and its unreported cases fail naming the last `logs/runtime.log` line (with every case reported, the end fails nothing).
+  - An in-app case's limit is 30s unless its `timeout` option says otherwise; every launch has an idle budget, `OMEGA_TEST_BOOT_TIMEOUT_MS` or 60s on top of the longest case limit, so the launch takes nothing from a case's own limit. Past it the app is ended and its unreported cases fail naming the last `logs/runtime.log` line (with every case reported, the end fails nothing).
+  - A Node case's limit is the kit's `CASE_TIMEOUT` (120000 ms); a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 - **A flow of steps** wraps each case with `steps()`: `const step = steps(); test('...', step(() => ...), check)`. After a step fails, in the app or in its Node check, every later step of the flow is reported skipped, `an earlier step failed`.
 - **Inside the app**: `waitFor(condition, { timeout, interval })` polls until the condition returns a truthy value; `thrownBy(fn)` answers the message `fn` throws (null when it returns, a promise for an async `fn`), for a case that returns it where Node would call `assert.throws`.
-- **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')` answers the app door: `inApp`, `describe`, `steps`, `fixtureOnly()` (Node's answer, read off the same run facts), and `scratchDir()`, a new empty folder of the call's own that its runner removes when the call ends. Every other export is a no-op there.
+- **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')`, or an ES file's `import` of it, answers the app door: `inApp`, `describe`, `steps`, `fixtureOnly()` (Node's answer, read off the same run facts), and `scratchDir()`, a new empty folder of the call's own that its runner removes when the call ends. Every other export is a no-op there.
   - So in-app code that needs a devkit helper requires the vendored copy by path, `require('../../dist/vendor/devkit/test/free-port.js')`, never through the door.
 - **The harness ends its run with `endRun`** (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once, never through Electron's `app.exit()`, which waits on the profile's shutdown work.
 - **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `withEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
@@ -221,7 +224,7 @@ describe('a forwarded launch exits as a duplicate', () => {
 
 - `src/test/runners/electron.js` is the `main` and `renderer` drive: each call writes a spec file and spawns its own Electron on the harness directory (`src/test/harness/package.json` names `main-entry.js`) with `OMEGA_TEST_SPEC` naming the file.
 - `src/test/harness/main-entry.js` boots `omega` with `skipWindowCreation: true`, then removes the `window-all-closed` listeners, so a case that closes its last window does not quit the app mid-run.
-  - For `main` it requires the suite file whole, with the app door's global set, so the call numbered in the spec runs its real `fn`.
+  - For `main` it loads the suite file whole (CommonJS or ES), with the app door's global set and a module load hook answering the app door in place of `@omega.js/desktop/test`, so the call numbered in the spec runs its real `fn`.
   - For `renderer` it opens the hidden harness window and runs the payload in the page (`src/test/harness/window-run.js`); a page that fails to load or loses its renderer fails every case it has not reported.
 - Every case event is one kit event line on stdout (the kit's `eventLine`, `__WORKKIT_TEST__`); every other line the app prints passes through.
 - `ELECTRON_RUN_AS_NODE` is stripped from the spawn env (it would make Electron behave as Node).

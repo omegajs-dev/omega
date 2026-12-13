@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/webhook — the test provider's production guard
- * ([#50](https://github.com/Omega-JS-Stack/omega/issues/50)).
+ * Test: POST /payments/webhook — the test provider's production guard.
  *
  * The shared `?key=OMEGA_WEBHOOK_KEY` compare is the whole verification story for
  * the webhook door. The `test` provider fabricates Stripe-shaped events, so it is

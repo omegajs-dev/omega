@@ -1,5 +1,5 @@
 /**
- * logger tests — the client's runtime tag shape ([#12]): every module logs
+ * logger tests — the client's runtime tag shape: every module logs
  * `[@omega.js/client:<module>] message` with NO timestamp (devtools stamps
  * runtime lines; only the build-time devkit logger prefixes [HH:MM:SS]).
  */

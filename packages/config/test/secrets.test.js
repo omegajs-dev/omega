@@ -45,8 +45,7 @@ describe('secrets', () => {
     assert.strictEqual(SECRET_KEY_PATTERN.test('publishableKey'), false);
   });
 
-  // ─── wave-4 regressions (F12, F15) ───
-  test('wave-4 secret shapes are flagged: service-account snake_case, secretKey, password, token forms', () => {
+  test('secret shapes are flagged: service-account snake_case, secretKey, password, token forms', () => {
     const found = findSecretKeys({
       cloud: { serviceAccount: { private_key: '-----BEGIN-----', private_key_id: 'abc' } },
       payment: { providers: { stripe: { secretKey: 'sk_live_x' } } },
@@ -67,7 +66,7 @@ describe('secrets', () => {
     }
   });
 
-  test('wave-4 public shapes still pass: vapidKey, siteKey, apiKey', () => {
+  test('public key shapes still pass: vapidKey, siteKey, apiKey', () => {
     const found = findSecretKeys({
       cloud: { messaging: { vapidKey: 'B_public' }, config: { apiKey: 'public' } },
       captcha: { providers: { recaptcha: { siteKey: 'public' } } },

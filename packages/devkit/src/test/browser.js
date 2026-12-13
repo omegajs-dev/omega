@@ -23,6 +23,10 @@ const LAUNCH_ARGS = [
   '--disable-dev-shm-usage',
 ];
 
+// Puppeteer ends any one command at 180s of its own, and a case is one command; 0 is
+// no limit, so a case ends at its own. Every Chrome a test launches takes it.
+const PROTOCOL_TIMEOUT = 0;
+
 /**
  * The directory puppeteer resolves from: the nearest package.json declaring
  * @omega.js/manager, else the NEAREST package.json above `fromDir`.
@@ -127,6 +131,7 @@ function launchBrowser(options = {}) {
 
   return driver.launch({
     headless: true,
+    protocolTimeout: PROTOCOL_TIMEOUT,
     ...launchOptions,
     args: [...LAUNCH_ARGS, ...args],
   });
@@ -153,4 +158,4 @@ async function closeChrome(browser) {
   await closing;
 }
 
-module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, BRAND_DEPENDENCY, CLOSE_GRACE_MS };
+module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, PROTOCOL_TIMEOUT, BRAND_DEPENDENCY, CLOSE_GRACE_MS };

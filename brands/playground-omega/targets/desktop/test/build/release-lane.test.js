@@ -92,7 +92,7 @@ describe('release-lane: the playground prunes to one release per family', () => 
     }
   }));
 
-  test('writes no version anywhere: the brand root owns that number (#869)', step(async () => {
+  test('writes no version anywhere: the brand root owns that number', step(async () => {
     const brand = makeBrand();
 
     await prepareRelease({ build: brand.build, projectRoot: brand.projectRoot }, { tagFamily: /^v\d/, run: brand.run });

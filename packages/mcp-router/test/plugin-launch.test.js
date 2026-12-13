@@ -1,5 +1,5 @@
 /**
- * The plugin's MCP entry (#144). The omega Claude plugin declares exactly one
+ * The plugin's MCP entry. The omega Claude plugin declares exactly one
  * server, and it launches through `agent-plugins/claude/mcp-router-launch.js`,
  * a file INSIDE the plugin, so the declaration travels with the plugin
  * wherever it is fetched to. The launcher resolves this package from the
@@ -139,7 +139,7 @@ describe('plugin-launch', () => {
     assert.strictEqual(require.resolve(ROUTER_BIN, { paths: [PLUGIN_DIR] }), path.join(__dirname, '..', 'bin', 'mcp-router.js'));
   });
 
-  test('case 12: the launcher in this monorepo runs the workspace router, even in a brand that installs its own', async () => {
+  test('the launcher in this monorepo runs the workspace router, even in a brand that installs its own', async () => {
     const server = launch(PLUGIN_DIR, brandWithRouter());
     try {
       const answer = await server.initialize();
@@ -149,7 +149,7 @@ describe('plugin-launch', () => {
     }
   });
 
-  test('case 12: a fetched launcher in a brand runs the brand\'s installed router', async () => {
+  test('a fetched launcher in a brand runs the brand\'s installed router', async () => {
     const server = launch(fetchedPlugin(), brandWithRouter());
     try {
       const answer = await server.initialize();
@@ -159,7 +159,7 @@ describe('plugin-launch', () => {
     }
   });
 
-  test('case 12: a fetched launcher with no router anywhere answers with an empty tool list and exits 0 when its input closes', async () => {
+  test('a fetched launcher with no router anywhere answers with an empty tool list and exits 0 when its input closes', async () => {
     const server = launch(fetchedPlugin(), mkTmp('plugin-launch-empty-'));
 
     const init = await server.initialize();
@@ -180,7 +180,7 @@ describe('plugin-launch', () => {
       cwd: brand,
       env: { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: brand },
       input: '',
-      deadline: 15000,
+      timeout: 15000,
     });
 
     assert.strictEqual(result.status, 1, `exit code: ${describeRun(result)}`);

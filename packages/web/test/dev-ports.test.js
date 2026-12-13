@@ -1,5 +1,5 @@
 /**
- * N7 web-side port resolution: `omega dev`'s website-port allocator (pin via
+ * Web-side port resolution: `omega dev`'s website-port allocator (pin via
  * --port or config ports.website, bump when taken, env-derived wanted) and
  * the sibling ports-file reader that composes the injected dev.ports map.
  * Real execution — real sockets hold ports, real temp-dir brands with real
@@ -29,7 +29,7 @@ function occupy(port) {
 
 /**
  * A brand with a website target and a backend publishing `ports` — no `ports`
- * means the backend has not published yet (the boot-order case, #346).
+ * means the backend has not published yet (the boot-order case).
  */
 function bumpedBrand(ports) {
   const brand = mkTmp('dev-ports-brand-');
@@ -46,7 +46,7 @@ function bumpedBrand(ports) {
   return { brand, backend, website, publish };
 }
 
-/** The dev chrome a BUILD wrote, read back out of its /build.js (#743). */
+/** The dev chrome a BUILD wrote, read back out of its /build.js. */
 function buildChrome(pages) {
   return readBuildJson(pages).config.dev;
 }
@@ -137,7 +137,7 @@ describe('dev-ports', () => {
 
   // ---- websiteWantedPort (per-target offsets: deterministic, no binding)
 
-  test('websiteWantedPort: each web target wants base + its position among the web targets (#886)', () => {
+  test('websiteWantedPort: each web target wants base + its position among the web targets', () => {
     // A brand running two NAMED web targets: targets/web + targets/admin
     const brand = mkTmp('dev-ports-named-');
     fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
@@ -176,7 +176,7 @@ describe('dev-ports', () => {
     assert.strictEqual(websiteWantedPort(mkTmp('dev-ports-bare-')), 4000, 'no config → classic base, never a dev-loop failure');
   });
 
-  test('devPortsOption: the classic floor, the backend map over it, this server\'s port on top (#300, #834)', () => {
+  test('devPortsOption: the classic floor, the backend map over it, this server\'s port on top', () => {
     const { CLASSIC_PORTS } = require('../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand({ auth: 9100, firestore: 8081, hosting: 5003 });
 
@@ -201,7 +201,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(devPortsOption(standalone, 4000, 'http://localhost:4000')().ports, { ...CLASSIC_PORTS, website: 4000 });
   });
 
-  test('the dev website ORIGIN is a resolved fact: published beside the map, carried in the chrome (#262)', () => {
+  test('the dev website ORIGIN is a resolved fact: published beside the map, carried in the chrome', () => {
     const { readSiblingOrigin } = require('../dist/vendor/config/index.js');
     const { website, brand } = bumpedBrand({ auth: 9100 });
 
@@ -219,7 +219,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(readPortsFile(website), { website: 4001 }, 'the port map reads back unchanged');
   });
 
-  test('the built dev snapshot carries the BUMPED emulator ports, refreshed per build (#300)', async () => {
+  test('the built dev snapshot carries the BUMPED emulator ports, refreshed per build', async () => {
     const { website, publish } = bumpedBrand({ auth: 9100, firestore: 8081, hosting: 5003 });
     const dev = devPortsOption(website, 4001);
 
@@ -227,7 +227,7 @@ describe('dev-ports', () => {
 
     const first = await buildWith(miniData, { environment: 'development', dev }, 'dev-ports-render-1');
     assert.ok(first.get('/'), 'the dev page rendered');
-    assert.deepStrictEqual(buildChrome(first).ports, { ...CLASSIC_PORTS, auth: 9100, firestore: 8081, hosting: 5003, website: 4001 }, 'the browser is handed the map of the stack that is ACTUALLY running, over the classic floor (#834)');
+    assert.deepStrictEqual(buildChrome(first).ports, { ...CLASSIC_PORTS, auth: 9100, firestore: 8081, hosting: 5003, website: 4001 }, 'the browser is handed the map of the stack that is ACTUALLY running, over the classic floor');
 
     // Emulator restart between builds: the next build writes the new numbers,
     // because the ports file is read on the way in and not once at boot
@@ -236,7 +236,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(buildChrome(second).ports, { ...CLASSIC_PORTS, auth: 9200, firestore: 8181, hosting: 5103, website: 4001 });
   });
 
-  test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between (#346)', async (t) => {
+  test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between', async (t) => {
     const { CLASSIC_PORTS } = require('../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand(null);
     const port = 42850;
@@ -278,7 +278,7 @@ describe('dev-ports', () => {
     assert.deepStrictEqual(servedChrome(fs.readFileSync(buildJs, 'utf8')).ports, { ...CLASSIC_PORTS, website: port });
   });
 
-  test('the serve-time rewrite is /build.js only: no asset, no page (#346)', async (t) => {
+  test('the serve-time rewrite is /build.js only: no asset, no page', async (t) => {
     const { website } = bumpedBrand({ auth: 9100 });
     const port = 42860;
     const dev = devPortsOption(website, port);
@@ -327,7 +327,7 @@ describe('dev-ports', () => {
     ]);
   });
 
-  test('devAuthEmulator middleware: the proxy target follows the LIVE map, per request (#300)', async (t) => {
+  test('devAuthEmulator middleware: the proxy target follows the LIVE map, per request', async (t) => {
     const { devServerOptions } = require('../dist/commands/dev.js');
     const open = [];
     t.after(() => Promise.all(open.map((server) => new Promise((resolve) => server.close(resolve)))));
@@ -386,10 +386,10 @@ describe('dev-ports', () => {
     assert.strictEqual(rewritten('/updates/v1.0.0'), '/updates/v1.0.0.html', 'dotted slug is a page URL too');
     assert.strictEqual(rewritten('/real.txt'), '/real.txt', 'real files pass through');
     assert.strictEqual(rewritten('/missing'), '/missing', 'no .html candidate: untouched');
-    assert.strictEqual(rewritten('/%E0%A4%A'), '/%E0%A4%A', 'malformed percent-escape falls through instead of throwing URIError (wave-3 W6)');
+    assert.strictEqual(rewritten('/%E0%A4%A'), '/%E0%A4%A', 'malformed percent-escape falls through instead of throwing URIError');
   });
 
-  test('devAuthEmulator middleware: the emulator surface answers on the SITE origin, everything else falls through (#156)', async () => {
+  test('devAuthEmulator middleware: the emulator surface answers on the SITE origin, everything else falls through', async () => {
     const { devServerOptions } = require('../dist/commands/dev.js');
 
     // A real stand-in emulator on a real socket: the proxy is plumbing, and
@@ -416,8 +416,8 @@ describe('dev-ports', () => {
     await new Promise((resolve) => site.listen({ port: 0, host: '127.0.0.1' }, resolve));
     const sitePort = site.address().port;
 
-    // Timeout, because the wrapper regression this pins does not answer wrong:
-    // it kills the response and hangs the request
+    // Timeout, because a broken wrapper does not answer wrong: it kills the
+    // response and hangs the request
     const get = async (url) => {
       const response = await fetch(`http://127.0.0.1:${sitePort}${url}`, { signal: AbortSignal.timeout(5000) });
       return { status: response.status, body: await response.text() };
@@ -457,7 +457,7 @@ describe('dev-ports', () => {
     await new Promise((resolve) => site.close(resolve));
   });
 
-  test('devAuthEmulator middleware: a non-loopback client never reaches the emulator (#156)', () => {
+  test('devAuthEmulator middleware: a non-loopback client never reaches the emulator', () => {
     const { devServerOptions } = require('../dist/commands/dev.js');
     const middleware = devServerOptions('/tmp/site-out', 9099).middleware[0];
 

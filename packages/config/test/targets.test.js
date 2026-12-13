@@ -1,5 +1,5 @@
 /**
- * The targets map keyed by NAME (#886): entry enumeration and its missing-type
+ * The targets map keyed by NAME: entry enumeration and its missing-type
  * throw, the name-IS-the-folder path derivation, the target-dir walk, the
  * public-url resolution, and the dev-port offset among same-type siblings.
  */
@@ -12,7 +12,7 @@ const {
   TARGET_NAME_PATTERN, TARGET_TYPES,
 } = require('../src/index.js');
 
-// Ian's own example (#886): two web targets, a backend, a desktop, a custom one
+// One brand, every case: two web targets, a backend, a desktop, a custom one
 const BRAND = {
   brand: { id: 'somiibo', name: 'Somiibo', url: 'https://somiibo.com' },
   targets: {

@@ -1,5 +1,5 @@
 /**
- * The data-display surface (#72), ported from the workkit tower: the chart
+ * The data-display surface, ported from the workkit tower: the chart
  * helper (`core/js/libs/charts.js`: lazy @tanstack/charts, token colors, the
  * chart slot), the `data/org-chart` component's animated connectors, the
  * categorical tone tokens/utilities, and the `.omega-interactive` card
@@ -137,7 +137,7 @@ describe('dataviz', () => {
 
   // ONE entry draws every chart. A kind compiles the grammar; a page that
   // needs a shape the grammar lacks hands `chart` its own definition instead.
-  test('#828: resolveDefinition compiles a kind exactly as chartDefinition does', async () => {
+  test('resolveDefinition compiles a kind exactly as chartDefinition does', async () => {
     stubTokens({ '--omega-accent': '#3b5bdb', '--omega-chart-1': '#3b5bdb' });
     assert.strictEqual(await charts.loadCharts(), true, 'the library is loaded');
 
@@ -147,7 +147,7 @@ describe('dataviz', () => {
     assert.deepStrictEqual(comparable(resolved), comparable(charts.chartDefinition('bar', data)), 'no escape hatch → the grammar compiles the kind');
   });
 
-  test('#828: a page\'s own definition is mounted as given, and the grammar is never consulted', async () => {
+  test('a page\'s own definition is mounted as given, and the grammar is never consulted', async () => {
     stubTokens({ '--omega-accent': '#3b5bdb', '--omega-chart-1': '#3b5bdb' });
     assert.strictEqual(await charts.loadCharts(), true, 'the library is loaded');
 
@@ -169,14 +169,14 @@ describe('dataviz', () => {
     assert.strictEqual(seen[0].given === data, true, 'and the data the page passed');
   });
 
-  test('#828: an unknown kind with no escape hatch is a programmer error', () => {
+  test('an unknown kind with no escape hatch is a programmer error', () => {
     assert.throws(
       () => charts.resolveDefinition('radar', { labels: [], values: [] }, {}),
       { message: '[charts] chartDefinition: "radar" is not a chart kind' },
     );
   });
 
-  test('#828: the module exports one chart entry and no builder per kind', () => {
+  test('the module exports one chart entry and no builder per kind', () => {
     const exported = Object.keys(charts);
 
     assert.strictEqual(typeof charts.chart, 'function', 'the one entry');
@@ -189,7 +189,7 @@ describe('dataviz', () => {
   // A TanStack definition is renderer-neutral: `createChartScene` turns one
   // into real scales, points and geometry with no DOM at all, so the four
   // kinds are pinned right here instead of only in a real browser.
-  test('#772: all four kinds compile a scene with the geometry their data implies', async () => {
+  test('all four kinds compile a scene with the geometry their data implies', async () => {
     stubTokens({
       '--omega-ink-muted': '#6d6d6c',
       '--omega-line': '#e8e8e6',
@@ -255,7 +255,7 @@ describe('dataviz', () => {
   // on 0.5 on a small domain, printed "0.0"/"1.0" by its own formatter: half a
   // signup is not a reading. The rendered LABEL is what the reader sees, so the
   // labels are the claim, on every shape carrying a value axis.
-  test('#772: a count axis is labelled in whole numbers, never half a signup', async () => {
+  test('a count axis is labelled in whole numbers, never half a signup', async () => {
     stubTokens({ '--omega-accent': '#3b5bdb' });
 
     const { createChartScene } = await import('@tanstack/charts');
@@ -298,7 +298,7 @@ describe('dataviz', () => {
   // ("x", "y"). Every kind formats its own line, and the data carries the unit
   // (`format`) or the whole line (`tooltip`), so a page whose chart data is
   // nothing but JSON still reads correctly.
-  test('#800: a tooltip names the series and the label, in the data\'s own units', async () => {
+  test('a tooltip names the series and the label, in the data\'s own units', async () => {
     stubTokens({ '--omega-accent': '#3b5bdb' });
 
     const { createChartScene } = await import('@tanstack/charts');
@@ -344,7 +344,7 @@ describe('dataviz', () => {
   // chart library that would fold it into the entry every admin visit pays for.
   // It keeps status hues: a plan slice means healthy/attention/trouble, not
   // "category 3".
-  test('#74: the admin dashboard draws through the helper, and never names the library', () => {
+  test('the admin dashboard draws through the helper, and never names the library', () => {
     const source = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'admin', 'index.js'), 'utf8');
 
     assert.ok(!/from ['"]@tanstack\/charts/.test(source), 'the page never imports the library: delivery stays the helper\'s to change');
@@ -361,7 +361,7 @@ describe('dataviz', () => {
     assert.ok(!/colors\.palette/.test(source), 'nothing reaches for the categorical ramp');
   });
 
-  test('#828: the admin dashboard draws through the one chart entry, never a builder', () => {
+  test('the admin dashboard draws through the one chart entry, never a builder', () => {
     const source = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'admin', 'index.js'), 'utf8');
 
     assert.match(source, /import \{[^}]*\bchart\b[^}]*\} from '__main_assets__\/js\/libs\/charts\.js'/, 'it imports chart from the helper');
@@ -370,7 +370,7 @@ describe('dataviz', () => {
     }
   });
 
-  test('#74: the admin chart hosts sit in height-bearing boxes (the helper is told the height)', () => {
+  test('the admin chart hosts sit in height-bearing boxes (the helper is told the height)', () => {
     const layout = fs.readFileSync(path.join(CORE_DIR, '_layouts', 'blueprint', 'admin', 'dashboard', 'index.html'), 'utf8');
     const css = sass.compile(path.join(CORE_DIR, 'css', 'pages', 'admin', 'index.scss'), {
       logger: { warn: () => {}, debug: () => {} },
@@ -430,7 +430,7 @@ describe('dataviz', () => {
   test('data/org-chart: both demo variants render through the real engine', async () => {
     const pages = await buildWith(miniData);
 
-    assert.ok(pages.get('/test/components/data/org-chart'), 'the entry joins the library with zero authoring (spec §9)');
+    assert.ok(pages.get('/test/components/data/org-chart'), 'the entry joins the library with zero authoring');
 
     // Each variant owns its own embedded-frame page.
     const four = pages.get('/test/components/data/org-chart/frames/root-over-four-nodes');
@@ -450,7 +450,7 @@ describe('dataviz', () => {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     });
 
-    assert.deepStrictEqual(warnings, [], 'new css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new css never warns');
 
     // Borders cannot animate a dash: every line is a repeating gradient.
     assert.match(result.css, /repeating-linear-gradient\(180deg/, 'the trunk/stub run down');
@@ -479,7 +479,7 @@ describe('dataviz', () => {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     });
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     for (const slot of [1, 2, 3, 4, 5, 6]) {
       assert.match(result.css, new RegExp(`\\.omega-tone-${slot}\\s*\\{\\s*--omega-tone: var\\(--omega-chart-${slot}\\)`), `slot ${slot} rides its chart token`);

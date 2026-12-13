@@ -8,7 +8,7 @@
  * CLOCK: the second the event arrived (`metadata.created.timestampUNIX`, written
  * by the webhook route) against the second the order was last written. Older
  * loses, and loses SILENTLY — no subscription write, no order write, no
- * transition, no conversion ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * transition, no conversion.
  *
  * The clock only exists when the event resolves an ORDER. Without one the guard
  * cannot run at all, and the pipeline says so out loud rather than pretending it

@@ -1,22 +1,13 @@
 /**
  * The platform cookies riding the POST-AUTH request (`core/js/core/auth.js`'s
- * `sendUserSignupMetadata`) — [#577](https://github.com/Omega-JS-Stack/omega/issues/577).
+ * `sendUserSignupMetadata`): the one moment the backend hears from the browser
+ * that just registered, so the server half of `sign_up` has no other source.
+ * `_fbc`/`_fbp`/`_ttp` are read FRESH at send time through the ONE reader the
+ * checkout uses (`readPlatformCookies`) and never persisted: a stale value would
+ * match the wrong click.
  *
- * The server half of `sign_up` fires from this request, and it is the only
- * moment the backend hears from the browser that just registered: the request
- * carries the IP and user agent by itself, and the platform cookies only if this
- * payload brings them. Without them Meta scored the registration around 4/10 on
- * match quality.
- *
- * `_fbc`/`_fbp`/`_ttp` are written by the platforms' own pixels, so they are
- * read FRESH at send time through the ONE reader the checkout uses
- * (`libs/analytics.js` `readPlatformCookies`) and never persisted — a stale
- * value from an earlier session would match the wrong click.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention checkout-attribution-cookies.test.js set. The assertion is the
- * payload the `/user/signup` route would have received.
+ * The harness drives the REAL file through esbuild; the assertion is the payload
+ * the `/user/signup` route would have received.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

@@ -14,6 +14,7 @@
 
 const path    = require('path');
 const jetpack = require('fs-jetpack');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 const build = require('../../build.js');
 const { assertStoreLogins } = require('./build-config.js');
 
@@ -50,8 +51,7 @@ module.exports = function release(done) {
     return done(new Error(`Could not resolve electron-builder: ${e.message}. Run \`npm i -D electron-builder\` in the consumer.`));
   }
 
-  const relConfig = path.relative(projectRoot, config);
-  logger.log(`Releasing via electron-builder (config=${relConfig}, publish=always)...`);
+  logger.log(`Releasing via electron-builder (config=${shownFile(config)}, publish=always)...`);
 
   // electron-publish reports a skipped upload through THIS logger and nowhere
   // else, and a release that uploaded nothing must never print a success line,
@@ -71,7 +71,7 @@ module.exports = function release(done) {
         return done(skipped);
       }
 
-      const list = (result || []).map((a) => path.relative(projectRoot, a));
+      const list = (result || []).map((a) => shownFile(a));
       logger.log(`Released ${list.length} artifact(s):`);
       list.forEach((a) => logger.log(`  • ${a}`));
       done();

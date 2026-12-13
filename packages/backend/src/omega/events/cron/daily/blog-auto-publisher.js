@@ -36,7 +36,7 @@ export default async ({ ctx, omega, context }) => {
   // External boundary (live feed fetches + AI generation + publishing) — the
   // cron entry gates itself like every other external call. Ungated, a normal
   // test run harvests real feeds from the consumer's blog config, delaying the
-  // serial omega_cronDaily sequence past the usage suite's reset-usage deadline.
+  // serial omega_cronDaily sequence past the usage suite's reset-usage timeout.
   if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) {
     ctx.log('Blog auto-publisher skipped (test mode without TEST_EXTENDED_MODE)');
     return;

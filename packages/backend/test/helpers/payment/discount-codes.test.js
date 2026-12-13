@@ -1,6 +1,5 @@
 /**
- * Test: what validate() hands the rest of the system
- * ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
+ * Test: what validate() hands the rest of the system.
  *
  * A validate() result is not just read — `POST /payments/intent` WRITES it into
  * `payments-intents/{orderId}` (`intent/post.js`, the `discount:` field). Firestore

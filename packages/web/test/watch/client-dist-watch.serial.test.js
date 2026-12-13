@@ -1,5 +1,5 @@
 /**
- * The site must watch @omega.js/client's dist (#378). The client is not a
+ * The site must watch @omega.js/client's dist. The client is not a
  * source layer — it enters the bundle through the `@omega.js/client` esbuild
  * alias, resolved ONCE at boot (paths.js resolveClientEntry) — so the asset
  * lane's watched set (app assets, theme layers, core js/css, sections) never
@@ -14,7 +14,7 @@
  *
  * Real execution: a real fixture client dist, the real asset build behind the
  * real watcher, real esbuild output — the assertion reads the BUILT bundle for
- * bytes only the client could have contributed, polled to a deadline.
+ * bytes only the client could have contributed, polled to a timeout.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,9 +25,9 @@ const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { buildAssets } = require('../../dist/assets.js');
 const { watchAssetSources } = require('../../dist/commands/dev.js');
 
-// The rebuild deadline scales with the lane's load knob (#211) and with this
-// machine's measured contention (#615).
-const { buildRecorder, caseTimeoutMs, waitForRebuild } = require('../lib/deadlines.js');
+// The rebuild timeout scales with the lane's load knob and with this
+// machine's measured contention.
+const { buildRecorder, caseTimeoutMs, waitForRebuild } = require('../lib/timeouts.js');
 // A recursive watcher is not listening the instant it is created (the rescan
 // lane pays the same settle window in live-decisions.serial.test.js).
 const SETTLE_MS = 500;
@@ -42,7 +42,7 @@ const clientEntry = (marker) => [
   '}',
 ].join('\n');
 
-// The one client subpath the boot runtime imports (#619, runtime/icons.js):
+// The one client subpath the boot runtime imports (runtime/icons.js):
 // the icon set's dir and its candidate walk.
 const CLIENT_ICON_CORE = "export const ICONS_DIR = 'icons'; export function candidateRelPaths() { return []; }";
 
@@ -89,7 +89,7 @@ function app() {
  * names, no minify) and arm the asset lane's watchers over it.
  */
 async function startWatch(t, fixture) {
-  // What the watcher actually did, for a timeout's failure message (#615) —
+  // What the watcher actually did, for a timeout's failure message —
   // here the asset build IS the rebuild, so it records itself.
   const builds = buildRecorder();
   const build = async (only) => {

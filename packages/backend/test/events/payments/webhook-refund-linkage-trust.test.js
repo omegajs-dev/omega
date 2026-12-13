@@ -1,29 +1,14 @@
 /**
  * Test: a refund record has to belong to the resource the event named
  *
- * The refund's numbers come from the provider now, looked up by an id the payload
- * carried ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)) — and that
- * id was never checked against the resource the event is about. The event's own
- * resourceId is self-consistent (whatever it names is what gets fetched and
- * written), but the refund id imports numbers ACROSS records: an attacker holding
- * the webhook key could pair a real sale of their own (which passes the #509 uid
- * check) with an UNRELATED refund id from the same merchant account, and another
- * customer's refund amount landed on this order, its email and its refund
- * conversion ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
+ * A refund id from the payload imports numbers ACROSS records, so a holder of the
+ * webhook key could pair a real sale of their own with another customer's refund.
+ * Every refund lookup is linked back to the event's resource through the provider's
+ * own back-pointer, and a record that belongs to something else is REFUSED.
  *
- * So every refund lookup is linked back to the event's resource, and a record that
- * belongs to something else is REFUSED — the #509 pattern: nothing is written, the
- * stamp on the event's own doc is what a human reconciles from. Each provider
- * carries its own back-pointer: a PayPal v1 refund names its `sale_id` and a v2
- * refund links `up` to its capture, a Chargebee credit note names its
- * `subscription_id`/`reference_invoice_id`, and a Stripe charge carries the
- * subscription and the uid it was made under.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js). Each
- * provider's transport is the ONE thing stubbed — Stripe's SDK, PayPal's and
- * Chargebee's HTTP call; everything inward runs for real. `provider=test` is
- * exempt by construction: it is its own API and looks nothing up.
+ * Plain-node control-flow test (no emulator, no network): each provider's transport
+ * is the ONE thing stubbed, over the shared in-memory Firestore stand-in.
+ * `provider=test` is exempt: it is its own API and looks nothing up.
  */
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
@@ -314,7 +299,7 @@ describe('A refund record that belongs to another order is refused, never writte
     assert.ok(!order.unified.payment?.refund, 'with no refund on it');
   });
 
-  test('paypal: a v1 refund of the sale the event names writes as before', async () => {
+  test('paypal: a v1 refund of the sale the event names is written', async () => {
     const { store } = await runPayPalSaleRefund({
       refund: { id: PAYPAL_REFUND_ID, state: 'completed', amount: { total: '42.00', currency: 'USD' }, sale_id: PAYPAL_SALE_ID },
     });
@@ -335,7 +320,7 @@ describe('A refund record that belongs to another order is refused, never writte
     assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).unified.status, 'completed', 'the purchase is untouched');
   });
 
-  test('paypal: a v2 refund linking up to this capture writes as before', async () => {
+  test('paypal: a v2 refund linking up to this capture is written', async () => {
     const { store } = await runPayPalCaptureRefund({ refund: paypalV2Refund(PAYPAL_CAPTURE_ID) });
 
     assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'the refund links back to the capture the event named');
@@ -351,7 +336,7 @@ describe('A refund record that belongs to another order is refused, never writte
     assert.ok(!store.get(`users/${UID}`), 'and nothing is written');
   });
 
-  test('chargebee: a credit note against this subscription writes as before', async () => {
+  test('chargebee: a credit note against this subscription is written', async () => {
     const { store } = await runChargebeeRefund({ creditNote: chargebeeCreditNote(CHARGEBEE_SUBSCRIPTION_ID) });
 
     assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a credit note that names this subscription is this subscription\'s');

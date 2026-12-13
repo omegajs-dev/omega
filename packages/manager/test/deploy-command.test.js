@@ -1,5 +1,5 @@
 /**
- * Brand-root `omega deploy` fan-out (D13 brand layer) — real execution over a
+ * Brand-root `omega deploy` fan-out: real execution over a
  * staged fixture brand: fake framework packages whose `omega` bins record
  * every invocation (cwd + argv) to a log, so ordering (backend FIRST), flag
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
@@ -12,7 +12,7 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stripVTControlCharacters } = require('node:util');
 
-// ─── The delivery lane's boundary (#678) ─────────────────────────────────────
+// ─── The delivery lane's boundary ─────────────────────────────────────
 // The lane deploy runs before it fans out is manage's own runner, stubbed HERE
 // (dev.test.js's pattern) so the ORDER — lane first, then the targets — is
 // observable in the same call log the fake framework bins write to, and no
@@ -28,7 +28,7 @@ stubModule(require.resolve('../src/manage.js'), {
   },
 });
 
-// ─── The root's ONE delivery (#901, #915) ────────────────────────────────────
+// ─── The root's ONE delivery ────────────────────────────────────
 // The lane and its delivery are devkit's, patched HERE the way runManage is
 // above, and only where this run needs them: the LANE is the one every brand
 // takes, and the DELIVERY is devkit's real `deliverLane` driven through its own
@@ -43,26 +43,25 @@ const pushes = [];
 const refWaits = [];
 const composes = [];
 
-// Every brand takes the ONE lane now (#915), so every case here runs a delivery
+// Every brand takes the ONE lane now, so every case here runs a delivery
 // and the delivery resolves a token: the fixture's, never the machine's `gh`
 // session.
 after(applyEnv({ GH_TOKEN: 'fixture-token' }));
 
 // Recorded in the call log too, so WHEN a delivery happened is asserted in the
 // same sequence the spawns are: every target's scaffold composes its workflow
-// into the brand root, and the push is what carries those files to the runner
-// (#901).
+// into the brand root, and the push is what carries those files to the runner.
 function recordStep(name, brandRoot) {
   fs.appendFileSync(path.join(brandRoot, 'calls.log'), `${JSON.stringify({ name, cwd: brandRoot, argv: [] })}\n`);
 }
 
 const laneSteps = {
-  // The registry lane's lockfile gate (#938) runs first in the ONE delivery;
+  // The registry lane's lockfile gate runs first in the ONE delivery;
   // devkit's own tests hold its verdicts, so here it only says WHEN it ran.
   lockfile: (options) => recordStep('lockfile-gate', options.root),
   defaultBranch: async () => 'main',
   behind: (options) => recordStep('behind-check', options.cwd),
-  // The ONE write a deploy makes to the default branch (#915): the composed
+  // The ONE write a deploy makes to the default branch: the composed
   // workflows, and only when they differ.
   workflows: async (options) => {
     composes.push(options);
@@ -76,7 +75,7 @@ const laneSteps = {
     return 'sha1234567890abcdef';
   },
   // The ref the whole run dispatches against has to RESOLVE to that push before
-  // a single target is spawned (#902). The step knows the repo, not the folder,
+  // a single target is spawned. The step knows the repo, not the folder,
   // so the push it follows is what says where this fixture's log lives.
   waitRef: async (options) => {
     refWaits.push(options);
@@ -90,7 +89,7 @@ stubModule(devkitDeployPath, {
     mode: 'snapshot',
     ref: 'omega-deploy',
     // The fixture brand is its OWN repo's toplevel, which is the brand shape
-    // the behind check applies to (#915).
+    // the behind check applies to.
     nested: false,
     linked: false,
     repo: true,
@@ -101,7 +100,7 @@ stubModule(devkitDeployPath, {
 });
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const deployCommand = require('../src/commands/deploy.js');
@@ -114,13 +113,13 @@ const { BOOT_SERVICES } = require('../src/config.js');
  * Fake framework bin: appends { name, phase, cwd, argv } to <brand>/calls.log
  * on the way in and on the way out, holds the process between the two, and
  * exits 1 when this run's sentinel exists (`FAIL-<name>`). The two phases are
- * what makes concurrency observable (#901): the names in a `GROUP` sentinel
+ * what makes concurrency observable: the names in a `GROUP` sentinel
  * wait for one another's START before they END, so a sequential fan-out
  * leaves the first of them waiting alone to its deadline.
  *
  * `SKIP-<name>` is the other sentinel: the verb prints ONE line and exits 0,
  * which is what a framework verb does when it steps aside on purpose (the
- * backend's `cloud.shared` skip, #882).
+ * backend's `cloud.shared` skip).
  */
 function fakeBinSource(name) {
   return `#!/usr/bin/env node
@@ -159,7 +158,7 @@ if (fs.existsSync(path.join(brandRoot, 'FAIL-' + ${JSON.stringify(name)}))) proc
 
 /**
  * Fake framework scaffold: the `ensureTarget` the fan-out calls IN-PROCESS
- * through `@omega.js/<framework>/ensure-target` (#901). It records the same
+ * through `@omega.js/<framework>/ensure-target`. It records the same
  * `{ name, phase, cwd, argv }` row the bins write, so the ordering assertions
  * read a scaffold exactly as they always did, and throws when this run's
  * `FAIL-scaffold-<name>` sentinel exists, so a case can break a target's
@@ -192,7 +191,7 @@ exports.ensureTarget = async ({ projectDir }) => {
  * web dir sorts before backend, proving the order comes from
  * TARGET_ORDER, not the directory listing), plus fake framework packages. The
  * config names a repo owner, because a snapshot-lane run derives its push
- * address from it (#901).
+ * address from it.
  *
  * @param {string[]} [extra] - Further target types to stage ('desktop', …), the
  *   surfaces that deploy TOGETHER after the backend.
@@ -239,10 +238,10 @@ function stageBrand(extra = []) {
  * The spawns of ONE verb from the brand's call log, in the order they STARTED
  * (`deploy` by default, which is what most cases are about). The root's own
  * steps record themselves there too: the delivery lane, which must run before
- * the first spawn (#678), and the snapshot push, which must run after every
- * scaffold (#901). `{ all: true }` is how the ordering assertions see the whole
+ * the first spawn, and the snapshot push, which must run after every
+ * scaffold. `{ all: true }` is how the ordering assertions see the whole
  * run, and `{ phases: true }` keeps each bin's end marker for the concurrency
- * assertion (#901).
+ * assertion.
  */
 function readCalls(brand, { all = false, phases = false, verb = 'deploy' } = {}) {
   const logPath = path.join(brand, 'calls.log');
@@ -269,7 +268,7 @@ async function runDeployCommand(cwd, options = {}) {
   try {
     return await deployCommand({ _: ['deploy'], ...options });
   } finally {
-    // The verb tees to <brandRoot>/logs/<verb>.log (#623) — release the writers
+    // The verb tees to <brandRoot>/logs/<verb>.log — release the writers
     // so the next case starts from an unpatched stdout.
     restoreTee();
     process.chdir(cwd0);
@@ -327,7 +326,7 @@ describe('deploy-command', () => {
     assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web']);
     for (const call of calls) {
       // The only flag a bare run carries is the root's own word about the
-      // delivery it performed for the whole run (#901), never a user flag.
+      // delivery it performed for the whole run, never a user flag.
       assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'bare per-target: the deploy command and the root delivery hand-off');
     }
     assert.strictEqual(calls[0].cwd, path.join(brand, 'targets', 'backend'));
@@ -361,8 +360,8 @@ describe('deploy-command', () => {
     assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web'], 'order stays backend-first regardless of the flag order');
   });
 
-  // The retired pickers (#780) — `--only` is firebase's own flag on the backend
-  // target, so accepting it at the brand root would mean two things at once
+  // `--only` is firebase's own flag on the backend target, so accepting it at the
+  // brand root would mean two things at once
   test('--only and --except are REFUSED, not ignored and not aliased — zero spawns', async () => {
     const { brand } = stageBrand();
 
@@ -402,7 +401,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, 1);
   });
 
-  test('a backend that SKIPS (one line, exit 0) never stops the group, and reads green (#882)', async (t) => {
+  test('a backend that SKIPS (one line, exit 0) never stops the group, and reads green', async (t) => {
     const { brand } = stageBrand();
     // What the backend verb does on a shared cloud project: it prints its skip
     // line and exits 0. The gate ahead of the group stops the run on FAILURE
@@ -489,7 +488,7 @@ describe('deploy-command', () => {
     assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'deploy.js')));
   });
 
-  // ─── The delivery lane (#678) ────────────────────────────────────────────────
+  // ─── The delivery lane ────────────────────────────────────────────────
   test('the delivery lane runs ONCE, before the first target — brand inputs land before anything publishes', async () => {
     const { brand } = stageBrand();
     await runDeployCommand(brand);
@@ -532,8 +531,8 @@ describe('deploy-command', () => {
     }
   });
 
-  // ─── The one push, and the parallel group (#901) ─────────────────────────────
-  test('the ONE lane pushes ONCE at the root, and every target dispatches against that sha (#901, #915)', async () => {
+  // ─── The one push, and the parallel group ─────────────────────────────
+  test('the ONE lane pushes ONCE at the root, and every target dispatches against that sha', async () => {
     const { brand } = stageBrand();
     const code = await runDeployCommand(brand);
 
@@ -542,8 +541,8 @@ describe('deploy-command', () => {
     assert.strictEqual(pushes[0].ref, 'omega-deploy', 'the one branch CI ever builds');
     assert.deepStrictEqual({ owner: pushes[0].owner, repo: pushes[0].repo }, { owner: 'Fixture-Org', repo: 'fixture-brand-omega' }, 'the push address is the brand repo the config names');
 
-    // And the ref has to CARRY that push before a target dispatches against it
-    // (#902): GitHub resolves the branch on its side, so a dispatch sent in the
+    // And the ref has to CARRY that push before a target dispatches against it:
+    // GitHub resolves the branch on its side, so a dispatch sent in the
     // same second can start a run on the snapshot before this one.
     assert.strictEqual(refWaits.length, 1, 'the root waits for the ref once, for the whole run');
     assert.deepStrictEqual({ ref: refWaits[0].ref, sha: refWaits[0].sha }, { ref: 'omega-deploy', sha: 'sha1234567890abcdef' }, 'it waits for the very sha the root just pushed');
@@ -560,7 +559,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
-  test('the snapshot address composes the PRODUCTION config, never the machine\'s (#856, #915)', async () => {
+  test('the snapshot address composes the PRODUCTION config, never the machine\'s', async () => {
     const { brand } = stageBrand();
     // A brand whose production layer names a different repo: the snapshot is a
     // production artifact, and an address read off this machine's ambient
@@ -578,7 +577,7 @@ describe('deploy-command', () => {
     assert.strictEqual(composes[0].owner, 'Prod-Org', 'and the composed workflows to the same repo');
   });
 
-  test('the root checks it is current and composes the workflows ONCE, before the group, and commits nothing (#915)', async () => {
+  test('the root checks it is current and composes the workflows ONCE, before the group, and commits nothing', async () => {
     const { brand } = stageBrand(['desktop']);
 
     await runDeployCommand(brand);
@@ -587,7 +586,7 @@ describe('deploy-command', () => {
     assert.deepStrictEqual({ brandRoot: composes[0].brandRoot, branch: composes[0].branch, repo: composes[0].repo }, { brandRoot: brand, branch: 'main', repo: 'fixture-brand-omega' }, 'the composed files of THIS brand go to its repo\'s default branch');
 
     // Both run before a single target is spawned, and in this order: a refusal
-    // has to land before anything is written anywhere (#915).
+    // has to land before anything is written anywhere.
     const sequence = readSequence(brand);
     const firstDeploy = sequence.findIndex((entry) => entry.endsWith(':deploy'));
     assert.ok(sequence.indexOf('lockfile-gate') !== -1
@@ -598,11 +597,11 @@ describe('deploy-command', () => {
 
     for (const call of readCalls(brand)) {
       assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'the root delivered: no child repeats it');
-      assert.ok(!call.argv.includes('--no-sync'), 'the flag is retired with the push lane (#915)');
+      assert.ok(!call.argv.includes('--no-sync'), 'the flag is retired with the push lane');
     }
   });
 
-  test('a --dry-run and a --direct run deliver NOTHING at the root (#901)', async () => {
+  test('a --dry-run and a --direct run deliver NOTHING at the root', async () => {
     const { brand } = stageBrand();
 
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
@@ -616,7 +615,7 @@ describe('deploy-command', () => {
     }
   });
 
-  test('a --dry-run pushes NOTHING: the run promises to send nothing at all (#901)', async () => {
+  test('a --dry-run pushes NOTHING: the run promises to send nothing at all', async () => {
     const { brand } = stageBrand();
 
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
@@ -627,7 +626,7 @@ describe('deploy-command', () => {
     }
   });
 
-  test('web, desktop and extension deploy CONCURRENTLY, after the backend (#901)', async () => {
+  test('web, desktop and extension deploy CONCURRENTLY, after the backend', async () => {
     const { brand } = stageBrand(['desktop', 'extension']);
     fs.writeFileSync(path.join(brand, 'GROUP'), 'web,desktop,extension');
     const code = await runDeployCommand(brand);
@@ -652,7 +651,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, undefined);
   });
 
-  test('a failing member of the group lets its siblings finish, then exits 1 naming it (#901)', async () => {
+  test('a failing member of the group lets its siblings finish, then exits 1 naming it', async () => {
     const { brand } = stageBrand(['desktop', 'extension']);
     // The FIRST of the group: a run that stopped at a failure would leave
     // extension and desktop unpublished behind it.
@@ -665,7 +664,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, 1);
   });
 
-  test('--target=web,desktop: no backend, and the two run together (#901)', async () => {
+  test('--target=web,desktop: no backend, and the two run together', async () => {
     const { brand } = stageBrand(['desktop', 'extension']);
     fs.writeFileSync(path.join(brand, 'GROUP'), 'web,desktop');
     await runDeployCommand(brand, { target: 'web,desktop' });
@@ -677,8 +676,8 @@ describe('deploy-command', () => {
     assert.strictEqual(calls.slice(0, firstEnd).filter((entry) => entry.phase === 'start').length, 2, 'both started before either finished');
   });
 
-  // ─── The scaffold, before the push (#901) ────────────────────────────────────
-  test('every selected target is SCAFFOLDED first, in order, before the push and before any deploy (#901)', async () => {
+  // ─── The scaffold, before the push ────────────────────────────────────
+  test('every selected target is SCAFFOLDED first, in order, before the push and before any deploy', async () => {
     const { brand } = stageBrand(['desktop']);
     const code = await runDeployCommand(brand);
 
@@ -702,7 +701,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, undefined);
   });
 
-  test('a --dry-run scaffolds too, and still pushes nothing (#901)', async () => {
+  test('a --dry-run scaffolds too, and still pushes nothing', async () => {
     const { brand } = stageBrand();
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
 
@@ -710,7 +709,7 @@ describe('deploy-command', () => {
     assert.strictEqual(pushes.length, 0);
   });
 
-  test('a scaffold failure stops the run BEFORE the push: nothing pushed, nothing deployed (#901)', async () => {
+  test('a scaffold failure stops the run BEFORE the push: nothing pushed, nothing deployed', async () => {
     const { brand } = stageBrand();
     fs.writeFileSync(path.join(brand, 'FAIL-scaffold-backend'), '');
 
@@ -722,7 +721,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, 1);
   });
 
-  test('--target=web scaffolds web ONLY: the picked set is the scaffolded set (#901)', async () => {
+  test('--target=web scaffolds web ONLY: the picked set is the scaffolded set', async () => {
     const { brand } = stageBrand(['desktop']);
     await runDeployCommand(brand, { target: 'web' });
 

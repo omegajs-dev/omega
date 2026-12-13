@@ -26,7 +26,7 @@ const { ensureTargetOffline } = require('../helpers/_ensure-target-offline.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, captureConsole, VERB_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, withEnv, captureConsole, VERB_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb } = require('../runner/_backend-target.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
@@ -124,7 +124,7 @@ function bootOmega(dir, options = {}) {
 const PROCESS_SERVICES = ['utilities', 'email', 'ai'];
 const REQUEST_SERVICES = ['user', 'usage', 'analytics', 'email', 'ai'];
 
-describe("Backend custom-server mode (#584): the config switch, the boot, and the Firebase-only verbs' refusal", () => {
+describe("Backend custom-server mode: the config switch, the boot, and the Firebase-only verbs' refusal", () => {
   test('the project type comes from the brand config, firebase by default', () => {
     const custom = targetDir({ projectType: 'custom' });
     const firebase = targetDir({ projectType: 'firebase' });
@@ -197,13 +197,13 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
     }
   });
 
-  test('omega test runs the discovered suites with no boot', { timeout: VERB_DEADLINE }, async () => {
+  test('omega test runs the discovered suites with no boot', { timeout: VERB_TIMEOUT }, async () => {
     // No emulator, no hosting health check, no seeded accounts: the runner
     // goes straight to the project's suites, which pass or fail on their own
     const dir = backendTarget({
       'test/probe/trivial.test.js': "const { test } = require('@omega.js/backend/test');\ntest('trivial-case', () => {});\n",
     }, { custom: true });
-    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['test/probe'], { timeout: VERB_TIMEOUT });
 
     assert.strictEqual(run.status, 0, run.output);
     assert.match(run.output, /✓ trivial-case/, 'the discovered suite ran and passed');
@@ -211,7 +211,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
     assert.doesNotMatch(run.output, /rules roles/, 'no account setup');
   });
 
-  test('a project _init.js setup runs once, before the first case, with the runner context', { timeout: VERB_DEADLINE }, async () => {
+  test('a project _init.js setup runs once, before the first case, with the runner context', { timeout: VERB_TIMEOUT }, async () => {
     // The setup writes a marker; the case copies what it found to seen.json,
     // so the marker's presence is read at case time, not after the run.
     // Both stay inside the target's own test/ folder.
@@ -242,7 +242,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
         '',
       ].join('\n'),
     }, { custom: true });
-    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['test/probe'], { timeout: VERB_TIMEOUT });
     assert.strictEqual(run.status, 0, run.output);
 
     const seen = JSON.parse(fs.readFileSync(path.join(dir, 'test', 'seen.json'), 'utf8'));
@@ -252,7 +252,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'test', 'init-marker.json'), 'utf8')).count, 1, 'and once in the whole run');
   });
 
-  test('a project _init.js that throws on load fails the run naming it, and no case runs', { timeout: VERB_DEADLINE }, async () => {
+  test('a project _init.js that throws on load fails the run naming it, and no case runs', { timeout: VERB_TIMEOUT }, async () => {
     const dir = backendTarget({
       'test/_init.js': "throw new Error('broken init');\nexport default () => ({});\n",
       'test/probe/never.test.js': [
@@ -265,7 +265,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
         '',
       ].join('\n'),
     }, { custom: true });
-    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['test/probe'], { timeout: VERB_TIMEOUT });
 
     assert.strictEqual(run.status, 1, run.output);
     assert.match(run.output, /_init\.js/, 'the failure names the broken file');
@@ -309,14 +309,14 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
     assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'index.js')), true);
   });
 
-  test('a firebase-mode backend scaffolds every one of them, exactly as before', async () => {
+  test('a firebase-mode backend scaffolds every one of them', async () => {
     const dir = targetDir({});
     const run = await runSetupScaffold(dir);
 
     for (const file of FIREBASE_ONLY_SCAFFOLD) {
-      assert.strictEqual(fs.existsSync(path.join(dir, file)), true, `the default mode is unchanged: ${file} must still be scaffolded: ${run.output}`);
+      assert.strictEqual(fs.existsSync(path.join(dir, file)), true, `the default mode scaffolds ${file}: ${run.output}`);
     }
-    assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'firestore.rules')), true, 'the stage still compiles the artifact firebase.json points at');
+    assert.strictEqual(fs.existsSync(path.join(dir, 'dist', 'firestore.rules')), true, 'the stage compiles the artifact firebase.json points at');
   });
 
   test('the scaffold never rewrites what a custom project authored itself', async () => {

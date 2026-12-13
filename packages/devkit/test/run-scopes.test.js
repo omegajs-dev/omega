@@ -1,25 +1,29 @@
 /**
  * runScopes: the one entry every verb runs its chosen scopes through, brand in
- * the target's root and framework in the framework's own root, a path read
- * against each scope's `test/`: the paths checked, the verb's prepare awaited
- * once, each scope's `test/_init.js` setup, then the runs. Each case calls it in
- * a node of its own, started in a scratch target beside a scratch framework
- * root, and reads the record its steps and cases append to.
+ * the target's root and framework in the framework's own root, a typed path read
+ * from the folder the run starts in: the paths checked, the verb's prepare
+ * awaited once, each scope's `test/_init.js` setup, then the runs. Each case
+ * calls it in a node of its own, started in a scratch target with a scratch
+ * framework in its `node_modules`, and reads the record its steps and cases append to.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, run, mkTmp, writeTree, verbEnv } = require('@omega.js/devkit/test');
+const { describe, test, run, mkTmp, writeTree, writeLinkedTree, verbEnv } = require('@omega.js/devkit/test');
 const { TARGET_ROOT_ENV } = require('@omega.js/devkit/test/run-kit');
 const { RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-facts');
-const { noMatchMessage } = require('@omega.js/devkit/test/scope');
 
 const RUN_KIT = require.resolve('@omega.js/devkit/test/run-kit');
 const KIT_DOOR = require.resolve('workkit-core/test');
 
 // The env var a case's prepare hands every suite, set in no process of this run.
 const HANDED = 'OMEGA_RUN_SCOPES_HANDED';
+
+// The scratch framework's package name, the folder a target holds it at, and the two ways an install puts it there.
+const FRAMEWORK = '@omega.js/framework';
+const INSTALLED = `node_modules/${FRAMEWORK}`;
+const INSTALLS = ['link', 'folder'];
 
 /**
  * A suite whose every case appends `{ scope, name, targetRoot, handed, facts }` to
@@ -59,27 +63,35 @@ export default () => ({
 `;
 
 /**
- * A scratch target and a scratch framework root, each with a top suite and one
- * under `test/area/`, and the record their cases append to.
- * @param {{brandFails?: boolean, frameworkFails?: boolean, init?: boolean, initThrows?: boolean, brandEmpty?: boolean}} [options] - Which scope's
- *   top suite fails, whether each root carries a `test/_init.js` and whether the target's throws, and whether the target's `test/` holds no suite
+ * A scratch target with a scratch framework installed in it, each with a top suite
+ * and one under `test/area/`, and the record their cases append to.
+ * @param {{brandFails?: boolean, frameworkFails?: boolean, init?: boolean, initThrows?: boolean, brandEmpty?: boolean, install?: 'link'|'folder'}} [options] - Which
+ *   scope's top suite fails, whether each root carries a `test/_init.js` and whether the target's throws, whether the target's `test/` holds no suite,
+ *   and whether `node_modules` links the framework or holds it as a real folder
  * @returns {{targetRoot: string, frameworkRoot: string, record: string}}
  */
-function world({ brandFails = false, frameworkFails = false, init = false, initThrows = false, brandEmpty = false } = {}) {
+function world({ brandFails = false, frameworkFails = false, init = false, initThrows = false, brandEmpty = false, install = 'link' } = {}) {
   const record = path.join(mkTmp('omega-run-scopes-record-'), 'record');
-  const targetRoot = writeTree({
+  const targetFiles = {
     ...(brandEmpty ? { 'test/README.md': 'no suites here\n' } : {
       'test/brand.test.js': recordSuite('brand', ['brand alpha', 'brand beta'], record, brandFails),
       'test/area/brand-area.test.js': recordSuite('brand', ['brand area'], record),
     }),
     ...(init || initThrows ? { 'test/_init.js': initHook('brand', record, initThrows) } : {}),
-  }, 'omega-run-scopes-target-');
-  const frameworkRoot = writeTree({
+  };
+  const frameworkFiles = {
     'test/framework.test.js': recordSuite('framework', ['framework alpha', 'framework beta'], record, frameworkFails),
     'test/area/framework-area.test.js': recordSuite('framework', ['framework area'], record),
     ...(init ? { 'test/_init.js': initHook('framework', record) } : {}),
-  }, 'omega-run-scopes-framework-');
-  return { targetRoot, frameworkRoot, record };
+  };
+
+  if (install === 'folder') {
+    const installed = Object.fromEntries(Object.entries(frameworkFiles).map(([file, source]) => [`${INSTALLED}/${file}`, source]));
+    const targetRoot = writeTree({ ...targetFiles, ...installed }, 'omega-run-scopes-target-');
+    return { targetRoot, frameworkRoot: path.join(targetRoot, INSTALLED), record };
+  }
+  const frameworkRoot = writeTree(frameworkFiles, 'omega-run-scopes-framework-');
+  return { targetRoot: writeLinkedTree(targetFiles, 'omega-run-scopes-target-', { [FRAMEWORK]: frameworkRoot }), frameworkRoot, record };
 }
 
 /**
@@ -89,7 +101,7 @@ function world({ brandFails = false, frameworkFails = false, init = false, initT
  * appends to the world's record.
  * @param {{targetRoot: string, frameworkRoot: string, record: string}} at - The world
  * @param {{scope: string, own?: boolean, paths?: string[], filter?: string|null, prepare?: string|null, cwd?: string}} options - What the verb read off its argv, its prepare, and where it runs
- * @returns {{status: number|null, output: string, ran: object[]}}
+ * @returns {{status: number|null, output: string, stderr: string, ran: object[]}}
  */
 function callRunScopes(at, { scope, own = false, paths = [], filter = null, prepare = null, cwd = at.targetRoot }) {
   const handed = { scope, own, targetRoot: at.targetRoot, frameworkRoot: at.frameworkRoot, paths, filter, pool: 1 };
@@ -98,7 +110,7 @@ require(${JSON.stringify(RUN_KIT)}).runScopes({ ...${JSON.stringify(handed)}, en
   .then((code) => { process.exitCode = code; });`;
   const result = run(process.execPath, ['-e', call], { cwd, env: verbEnv() });
   const ran = fs.existsSync(at.record) ? fs.readFileSync(at.record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
-  return { status: result.status, output: stripVTControlCharacters(result.output), ran };
+  return { status: result.status, output: stripVTControlCharacters(result.output), stderr: stripVTControlCharacters(result.stderr), ran };
 }
 
 const names = (ran, scope) => ran.filter((entry) => entry.scope === scope).map((entry) => entry.name).sort();
@@ -152,32 +164,53 @@ describe('runScopes', () => {
     }
   });
 
-  test('the framework scope with a path runs only that framework file or folder', () => {
-    const folder = callRunScopes(world(), { scope: 'framework', paths: ['area'] });
-    assert.strictEqual(folder.status, 0, folder.output);
-    assert.deepStrictEqual(names(folder.ran, 'framework'), ['framework area'], folder.output);
-    assert.deepStrictEqual(names(folder.ran, 'brand'), [], folder.output);
+  test('a framework path typed through node_modules, linked or a real folder, runs that file or folder in the framework scope alone', () => {
+    for (const install of INSTALLS) {
+      const file = callRunScopes(world({ install }), { scope: 'all', paths: [`${INSTALLED}/test/framework.test.js`] });
+      assert.strictEqual(file.status, 0, `${install}\n${file.output}`);
+      assert.deepStrictEqual(names(file.ran, 'framework'), ['framework alpha', 'framework beta'], `${install}\n${file.output}`);
+      assert.deepStrictEqual(names(file.ran, 'brand'), [], `${install}\n${file.output}`);
 
-    const file = callRunScopes(world(), { scope: 'framework', paths: ['framework.test.js'] });
-    assert.strictEqual(file.status, 0, file.output);
-    assert.deepStrictEqual(names(file.ran, 'framework'), ['framework alpha', 'framework beta'], file.output);
-  });
-
-  test('a path that matches nothing in the chosen scopes fails naming it, and no suite runs', () => {
-    for (const scope of ['framework', 'all']) {
-      const { status, output, ran } = callRunScopes(world(), { scope, paths: ['nope.test.js'] });
-      assert.notStrictEqual(status, 0, `${scope}\n${output}`);
-      assert.ok(output.includes(noMatchMessage('nope.test.js')), `${scope}: the run names the path\n${output}`);
-      assert.deepStrictEqual(ran, [], `${scope}: no suite ran`);
+      const folder = callRunScopes(world({ install }), { scope: 'framework', paths: [`${INSTALLED}/test/area`] });
+      assert.strictEqual(folder.status, 0, `${install}\n${folder.output}`);
+      assert.deepStrictEqual(names(folder.ran, 'framework'), ['framework area'], `${install}\n${folder.output}`);
     }
   });
 
-  test('under the all scope, a path only the target carries runs there, and the framework runs nothing', () => {
-    const { status, output, ran } = callRunScopes(world(), { scope: 'all', paths: ['brand.test.js'] });
+  test('a path outside the one chosen scope matches nothing there: the run names it, answers 1, and no suite runs', () => {
+    for (const [scope, typed] of [['brand', `${INSTALLED}/test/framework.test.js`], ['framework', 'test/brand.test.js']]) {
+      for (const install of INSTALLS) {
+        const { status, output, ran } = callRunScopes(world({ install }), { scope, paths: [typed] });
+        assert.strictEqual(status, 1, `${scope}, ${install}\n${output}`);
+        assert.ok(output.includes(`No test file matches "${typed}".`), `${scope}, ${install}\n${output}`);
+        assert.deepStrictEqual(ran, [], `${scope}, ${install}: no suite ran`);
+      }
+    }
+  });
+
+  test('under the all scope, a path only the target carries prepares, sets up and runs there, and the framework does nothing', () => {
+    const { status, output, ran } = callRunScopes(world({ init: true }), { scope: 'all', paths: ['test/brand.test.js'], prepare: recordingPrepare() });
 
     assert.strictEqual(status, 0, output);
+    assert.deepStrictEqual(steps(ran), ['prepare', 'setup brand', 'suite brand'], output);
+    assert.deepStrictEqual(ran[0].scopes, ['brand'], output);
     assert.deepStrictEqual(names(ran, 'brand'), ['brand alpha', 'brand beta'], output);
-    assert.deepStrictEqual(names(ran, 'framework'), [], output);
+  });
+
+  test('a glob, or the target\'s folder itself, never reaches into node_modules, and a glob that spells node_modules does', () => {
+    for (const install of INSTALLS) {
+      for (const typed of ['**/*.test.js', '.']) {
+        const { status, output, ran } = callRunScopes(world({ install }), { scope: 'all', paths: [typed] });
+        assert.strictEqual(status, 0, `${typed}, ${install}\n${output}`);
+        assert.deepStrictEqual(names(ran, 'brand'), ['brand alpha', 'brand area', 'brand beta'], `${typed}, ${install}\n${output}`);
+        assert.deepStrictEqual(names(ran, 'framework'), [], `${typed}, ${install}\n${output}`);
+      }
+
+      const spelled = callRunScopes(world({ install }), { scope: 'all', paths: [`${INSTALLED}/test/**/*-area.test.js`] });
+      assert.strictEqual(spelled.status, 0, `${install}\n${spelled.output}`);
+      assert.deepStrictEqual(names(spelled.ran, 'framework'), ['framework area'], `${install}\n${spelled.output}`);
+      assert.deepStrictEqual(names(spelled.ran, 'brand'), [], `${install}\n${spelled.output}`);
+    }
   });
 
   test('a filter runs only the matching cases, in every chosen scope', () => {
@@ -217,12 +250,14 @@ describe('runScopes: the verb\'s once-per-run work', () => {
     assert.deepStrictEqual(steps(ran), ['prepare', 'setup framework', 'suite framework'], output);
   });
 
-  test('a path that matches nothing ends the run before the prepare', () => {
-    const { status, output, ran } = callRunScopes(world({ init: true }), { scope: 'all', paths: ['nope.test.js'], prepare: recordingPrepare() });
+  test('a path that matches nothing, alone or beside a real one, ends the run before the prepare, on an error line', () => {
+    for (const paths of [['nope.test.js'], ['test/brand.test.js', 'nope.test.js']]) {
+      const { status, output, stderr, ran } = callRunScopes(world({ init: true }), { scope: 'all', paths, prepare: recordingPrepare() });
 
-    assert.strictEqual(status, 1, output);
-    assert.ok(output.includes(noMatchMessage('nope.test.js')), output);
-    assert.deepStrictEqual(ran, [], `nothing prepared, set up or ran\n${output}`);
+      assert.strictEqual(status, 1, output);
+      assert.ok(stderr.includes('No test file matches "nope.test.js".'), output);
+      assert.deepStrictEqual(ran, [], `nothing prepared, set up or ran\n${output}`);
+    }
   });
 
   test('a prepare that answers an exit code ends the run on it: no setup, no suite', () => {

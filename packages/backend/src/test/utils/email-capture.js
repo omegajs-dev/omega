@@ -1,6 +1,6 @@
 /**
  * Testing-mode email capture — the sink `Transactional.send()` writes to instead
- * of handing an email to SendGrid ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+ * of handing an email to SendGrid.
  *
  * Outside extended mode nothing proved an email was sent: every caller gated
  * ITSELF on `ctx.isTesting()`, so a broken welcome email or a broken order

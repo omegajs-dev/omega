@@ -5,12 +5,12 @@
  * Run: npm test -- scripts/release-check.serial.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, SUITE_DEADLINE } = require('@omega.js/devkit/test');
+const { describe, test, SUITE_TIMEOUT } = require('@omega.js/devkit/test');
 
 const { releaseCheck } = require('./release-check.js');
 
 describe('release-check', () => {
-  test('release-check: every publishable packs, installs, resolves and scans clean on one version', { timeout: SUITE_DEADLINE }, () => {
+  test('release-check: every publishable packs, installs, resolves and scans clean on one version', { timeout: SUITE_TIMEOUT }, () => {
     assert.strictEqual(releaseCheck([]), 0, 'release:check passes (its summary above names each failing check)');
   });
 });

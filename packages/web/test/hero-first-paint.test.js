@@ -1,23 +1,12 @@
 /**
- * #763 (Ian's ruling 2026-09-02): the first-paint band animates again, started
- * inline at parse time.
+ * A first-paint band's reveals START AT PARSE TIME instead of at observer time.
+ * The head's inline starter (no module, no fetch) sees each band as the parser
+ * hands it over, waits one frame so the transition really runs, mirrors the
+ * engine's stagger and stamps `data-omega-inview`. The engine's `observeReveal`
+ * skips a stamped element, so the later boot changes nothing inside the band.
  *
- * [#749] answered a 2,588ms mobile LCP by taking the hero copy OUT of the
- * reveal lane: the attributes came off the stack and one CSS rule rendered
- * every reveal inside a `data-omega-first-paint` band at its final state. It
- * bought ~2.0s, and it cost the above-the-fold fade, which is part of the
- * design.
- *
- * So the attributes come back and the meaning of the attribute changes: a
- * first-paint band's reveals START AT PARSE TIME instead of at observer time.
- * The head's inline starter (no module, no fetch) watches the document, sees
- * each band as the parser hands it over, waits one frame so the first frame is
- * opacity 0 and the transition really runs, mirrors the engine's stagger and
- * stamps `data-omega-inview`. The engine's `observeReveal` skips a stamped
- * element, so the later boot changes nothing inside the band.
- *
- * The rotator's first-child rule STAYS: its words share one grid cell, and it
- * is a different gate from the reveal lane.
+ * The rotator's first-child rule is a different gate from the reveal lane: its
+ * words share one grid cell.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,7 +45,7 @@ function makeEngine() {
   return { engine, warnings };
 }
 
-// The shipped `demo:` roster IS the hero's variant list (#463), read from the
+// The shipped `demo:` roster IS the hero's variant list, read from the
 // section's own json5 so a variant added tomorrow is covered the day it lands.
 // The bare defaults (frame and all) ride along as the first entry.
 const heroVariants = () => {
@@ -87,7 +76,7 @@ const noPreferenceBlock = (css) => {
 
 describe('hero-first-paint', () => {
   // ─── The band itself ─────────────────────────────────────────────────────────
-  test('#763: every shipped hero variant renders its copy on the reveal lane, inside a first-paint band', async () => {
+  test('every shipped hero variant renders its copy on the reveal lane, inside a first-paint band', async () => {
     const variants = heroVariants();
     assert.ok(variants.length > 1, 'the hero ships a variant roster to check');
 
@@ -113,7 +102,7 @@ describe('hero-first-paint', () => {
     }
   });
 
-  test('#763: the rest of the copy stack rides the lane too', async () => {
+  test('the rest of the copy stack rides the lane too', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       [
@@ -142,7 +131,7 @@ describe('hero-first-paint', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#763: the headline rotator renders inside the first-paint band', async () => {
+  test('the headline rotator renders inside the first-paint band', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/hero" %}\nheadline: "One stack for"\nrotating:\n  - "your website"\n  - "your backend"\n{% endsection %}',
@@ -160,7 +149,7 @@ describe('hero-first-paint', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#763: a below-the-fold band keeps the reveal lane exactly as it was', async () => {
+  test('a below-the-fold band takes the reveal lane', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "marketing/stats" %}\nitems:\n  - number: "99.98%"\n    label: "Uptime"\n{% endsection %}',
@@ -174,7 +163,7 @@ describe('hero-first-paint', () => {
   });
 
   // ─── The sheet: one lane, and the rotator's own gate ─────────────────────────
-  test('#763: the motion sheet holds ONE reveal lane: no first-paint force rule', () => {
+  test('the motion sheet holds ONE reveal lane: no first-paint force rule', () => {
     const css = sass.compile(MOTION_SCSS, { logger: { warn: () => {}, debug: () => {} } }).css;
 
     // No force rule: a first-paint band's reveals take the SAME
@@ -218,7 +207,7 @@ describe('hero-first-paint', () => {
   });
 
   // ─── The head: the starter that makes the band animate at parse time ─────────
-  test('#763: the head carries the inline starter, and it fetches nothing', async () => {
+  test('the head carries the inline starter, and it fetches nothing', async () => {
     const pages = await buildWith(miniData, {}, 'hero-first-paint-head');
     const home = pages.get('/');
     assert.ok(home, 'the fixture home page builds');
@@ -257,7 +246,7 @@ describe('hero-first-paint', () => {
     assert.strictEqual((starter.match(/requestAnimationFrame/g) || []).length, 2, 'the stamp is two frames after collection, so the fade has a starting state');
   });
 
-  test('#763: the engine skips an element the starter already stamped', () => {
+  test('the engine skips an element the starter already stamped', () => {
     const engine = fs.readFileSync(require.resolve('@omega.js/client/modules/motion.js'), 'utf8');
 
     // observeReveal's early return IS the handover: whatever the head's starter

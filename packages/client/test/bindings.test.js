@@ -62,7 +62,7 @@ describe('bindings', () => {
       await getOmega().initialize(TEST_CONFIG);
     })()));
 
-    test('Bindings condition operators (wave-4 F2) > should evaluate >= and <= (longest-first alternation — > must not shadow >=)', async () => {
+    test('Bindings condition operators > should evaluate >= and <= (longest-first alternation: > must not shadow >=)', async () => {
       await beforeHook2();
       await beforeEachHook();
       const bindings = getOmega().bindings;
@@ -76,7 +76,7 @@ describe('bindings', () => {
     });
   }
 
-  // #945: the account binds under ONE root, `auth.user`, the live User, so the
+  // the account binds under ONE root, `auth.user`, the live User, so the
   // derived facts (plan, active) resolve through its getters on every render.
   {
     let beforeHook3Run;
@@ -97,7 +97,7 @@ describe('bindings', () => {
       };
     }
 
-    test('Bindings on the auth.user root (#945) > should render a getter and evaluate a condition through a real User', async (t) => {
+    test('Bindings on the auth.user root > should render a getter and evaluate a condition through a real User', async (t) => {
       await beforeHook3();
       await beforeEachHook();
       const bindings = getOmega().bindings;

@@ -2,7 +2,7 @@
  * Test: GET /test/redirect
  * The route reflects `settings.url` into ctx.redirect(), so it may only ever
  * take a RELATIVE path: an absolute one would make it an open redirect at
- * whatever URL the backend is served from (#238).
+ * whatever URL the backend is served from.
  */
 
 const assert = require('node:assert/strict');

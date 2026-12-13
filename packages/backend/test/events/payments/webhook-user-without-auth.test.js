@@ -5,8 +5,7 @@
  * provider delivers the resulting webhooks to the DEPLOYED backend (the emulator
  * has no webhook path). `customer.subscription.created` then resolved an
  * emulator-only uid and minted a LIVE users/{uid} carrying nothing but a
- * subscription block — an orphan the users migration later had to clean up
- * ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)).
+ * subscription block — an orphan the users migration later had to clean up.
  *
  * The pipeline now refuses to CREATE a user doc for a uid this project has no auth
  * user for, and stamps the refusal on the event's own doc. A uid that HAS an auth

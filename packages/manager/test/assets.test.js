@@ -8,7 +8,7 @@
  * programmatically-built font (missing-only — never overwritten), the
  * de-ITW'd no-packaged-font behavior, the svg-to-black conversion, and the
  * `--reset-assets` force refresh that clears the cache so a converged brand
- * rebuilds anyway (#214).
+ * rebuilds anyway.
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
@@ -19,7 +19,7 @@ const opentype = require('opentype.js');
 const { recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -151,7 +151,7 @@ function fixturePsd(width, height, { textLayers = [] } = {}) {
 
 /**
  * The company brand, its `company/` tree carrying the shared templates, and
- * the brand's ONE key naming it (#677): the seed resolves through the same
+ * the brand's ONE key naming it: the seed resolves through the same
  * `file('assets/templates')` rule every inherited file does.
  */
 function stageCompany(brandRoot, templates) {
@@ -217,7 +217,7 @@ function startLogoApi() {
   });
 }
 
-// ─── Force refresh (#214) ────────────────────────────────────────────────────
+// ─── Force refresh ────────────────────────────────────────────────────
 
 const { resolveResetKinds, resetAssetsCache } = require('../src/services/assets/lib/reset.js');
 
@@ -730,7 +730,7 @@ describe('assets', () => {
     assert.deepStrictEqual(mtimes(root, files), before);
   });
 
-  // ─── Reconcile: writes delete what the sources no longer derive (#636) ───────
+  // ─── Reconcile: writes delete what the sources no longer derive ───────
   test('reconcile: a stray inside an output dir goes, the derived set stays', async () => {
     const root = stageBrand();
     await runService(root, brandConfig());

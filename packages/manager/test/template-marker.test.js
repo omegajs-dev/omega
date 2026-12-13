@@ -26,23 +26,23 @@ const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 describe('template-marker', () => {
   // ─── The marker ──────────────────────────────────────────────────────────────
-  test('#1023 marker: the README marker is the hidden comment <!-- omega:template -->', () => {
+  test('marker: the README marker is the hidden comment <!-- omega:template -->', () => {
     assert.strictEqual(TEMPLATE_COMMENT, '<!-- omega:template -->');
   });
 
-  test('#1023 marker: a package.json carries it as "omega": { "template": true }, and a hand-written one does not', () => {
+  test('marker: a package.json carries it as "omega": { "template": true }, and a hand-written one does not', () => {
     assert.strictEqual(carriesTemplateMarker('package.json', JSON.stringify(TEMPLATE_PACKAGE, null, 2)), true);
     assert.strictEqual(carriesTemplateMarker('package.json', JSON.stringify({ name: 'mine', private: true })), false);
   });
 
-  test('#1023 marker: a README carries it only as its first line', () => {
+  test('marker: a README carries it only as its first line', () => {
     assert.strictEqual(carriesTemplateMarker('README.md', TEMPLATE_README), true);
     assert.strictEqual(carriesTemplateMarker('README.md', '# My brand\n\nWritten by hand.\n'), false);
     assert.strictEqual(carriesTemplateMarker('README.md', '# My brand\n\n<!-- omega:template -->\n'), false);
   });
 
   // ─── The takeover ────────────────────────────────────────────────────────────
-  test('#1023 case 1: a package.json carrying the marker is replaced by the generated one', () => {
+  test('a package.json carrying the marker is replaced by the generated one', () => {
     const root = stageTemplate(mkTmp('omega-template-marker-'));
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
@@ -57,7 +57,7 @@ describe('template-marker', () => {
     assert.ok(!('omega' in pkg), 'the generated package.json carries no marker');
   });
 
-  test('#1023 case 2: a README whose first line is the marker is replaced by the brand\'s README', () => {
+  test('a README whose first line is the marker is replaced by the brand\'s README', () => {
     const root = stageTemplate(mkTmp('omega-template-marker-'));
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
@@ -68,7 +68,7 @@ describe('template-marker', () => {
     assert.ok(!readme.includes('<!-- omega:template -->'));
   });
 
-  test('#1023 case 3: a hand-written package.json and README are kept byte for byte', () => {
+  test('a hand-written package.json and README are kept byte for byte', () => {
     const root = mkTmp('omega-template-marker-');
     const pkg = '{\n  "name": "hand-written",\n  "private": true\n}\n';
     const readme = '# Hand written\n\nMine.\n';
@@ -84,7 +84,7 @@ describe('template-marker', () => {
     assert.strictEqual(read(root, 'README.md'), readme);
   });
 
-  test('#1023 case 4: a second run on the generated brand replaces nothing and creates nothing', () => {
+  test('a second run on the generated brand replaces nothing and creates nothing', () => {
     const root = stageTemplate(mkTmp('omega-template-marker-'));
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
     const before = [read(root, 'package.json'), read(root, 'README.md')];

@@ -62,8 +62,8 @@ describe('emulator orphan sweep ownership matcher', () => {
   });
 
   test('an-emulator-that-names-no-project-is-not-proven-ours', async () => {
-    // The firebase parent names no project: unrecorded, it is a stranger.
-    // This is the row the old sweep signaled on port evidence alone.
+    // The firebase parent names no project: unrecorded, it is a stranger,
+    // whatever port it holds.
     assert.strictEqual(isOwnedEmulatorProcess({ pid: 34965, command: FIREBASE_PARENT }, { pids: [], projectId: OURS }), false);
     // ...and recorded, it is ours.
     assert.strictEqual(isOwnedEmulatorProcess({ pid: 34965, command: FIREBASE_PARENT }, { pids: [34965], projectId: OURS }), true);
@@ -93,7 +93,7 @@ describe('emulator orphan sweep ownership matcher', () => {
     assert.deepStrictEqual(ownershipFromRecord(record), { pids: [37088, 37360], projectId: OURS, rootPid: 34965, ports: { firestore: 8080 } });
   });
 
-  test('a-stale-records-pids-are-not-evidence-anymore', async () => {
+  test('a-stale-records-pids-are-no-evidence', async () => {
     // The record is never deleted, so a run days later reads the last one.
     // Pids get RECYCLED: those numbers now name whatever the OS handed them
     // to, and the sweep SIGKILLs a recorded pid without looking further. The

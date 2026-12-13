@@ -42,10 +42,10 @@ function runBundleFile(file, options = {}) {
   return scope;
 }
 
-describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle (#743)', () => {
+describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle', () => {
   const step = steps();
 
-  test('the build writes ONE dist/build.js, and the bundles carry no copy (#743)', step(async () => {
+  test('the build writes ONE dist/build.js, and the bundles carry no copy', step(async () => {
     const tmp = stageProject({
       config: `{
             brand: { id: 'staged', name: 'Staged' },
@@ -96,7 +96,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
   // The boot lane proves a BROWSER resolves the snapshot against the checked-in
   // fixture, so the fixture must stay shaped like a real artifact: one build.js at
   // its root, loaded by both contexts, and neither bundle carrying its own copy.
-  test('the boot fixture is a real artifact: one build.js, loaded by both contexts (#743)', step(async () => {
+  test('the boot fixture is a real artifact: one build.js, loaded by both contexts', step(async () => {
     const loader = path.join(FIXTURE, 'build.js');
     const source = fs.readFileSync(loader, 'utf8');
 
@@ -115,7 +115,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
     }
   }));
 
-  test('the snapshot carries cloud from config/omega.json5 (#46)', step(async () => {
+  test('the snapshot carries cloud from config/omega.json5', step(async () => {
     const tmp = stageProject({
       config: `{
             brand: { id: 'staged', name: 'Staged' },
@@ -139,7 +139,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
     }
   }));
 
-  test('the snapshot records the build\'s license verdict, outside the client config (#320)', step(async () => {
+  test('the snapshot records the build\'s license verdict, outside the client config', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' } } }`,
     });
@@ -148,7 +148,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
         const buildJson = await task.composeBuildJson();
 
         // A test run is not a production build, so it never phones home:
-        // keyless is what an unlicensed artifact records (spec call 5).
+        // keyless is what an unlicensed artifact records.
         assert.deepStrictEqual(buildJson.license, { status: 'keyless', payments: 'gated', attribution: 'shown' });
         // A fact about the BUILD: the client contract is untouched.
         assert.strictEqual(buildJson.config.license, undefined);
@@ -175,7 +175,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
 
   // The wrapper and the subset are the SAME on every browser surface: one
   // declaration decides what goes public, never a per-surface allow list.
-  test('the wrapper is { config, package, mode, license, builtAt }, desktop\'s shape (#894)', step(async () => {
+  test('the wrapper is { config, package, mode, license, builtAt }, desktop\'s shape', step(async () => {
     const tmp = stageProject({
       config: `{ brand: { id: 'staged', name: 'Staged' }, targets: { extension: { type: 'extension' } } }`,
     });
@@ -194,7 +194,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
     }
   }));
 
-  test('the snapshot carries the client sections and NO credential section (#894)', step(async () => {
+  test('the snapshot carries the client sections and NO credential section', step(async () => {
     const tmp = stageProject({
       config: `{
             brand: { id: 'staged', name: 'Staged' },
@@ -235,7 +235,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
     }
   }));
 
-  test('the Measurement Protocol secret is baked AFTER the subset gate, the one sanctioned .env value (#626)', step(async () => {
+  test('the Measurement Protocol secret is baked AFTER the subset gate, the one sanctioned .env value', step(async () => {
     const tmp = stageProject({
       config: `{
             brand: { id: 'staged', name: 'Staged' },
@@ -259,7 +259,7 @@ describe('OMEGA_BUILD_JSON bake: composed once, carried by every emitted bundle 
     }
   }));
 
-  test('the bake carries the sibling backend\'s resolved emulator ports, and never in production (#300)', step(async () => {
+  test('the bake carries the sibling backend\'s resolved emulator ports, and never in production', step(async () => {
     // An extension context has no env and no filesystem: the bake is its
     // ONLY channel to a bumped emulator. Stage the target inside a real brand
     // with a live backend ports file beside it.

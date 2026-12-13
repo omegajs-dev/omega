@@ -1,6 +1,5 @@
 /**
- * Test: PayPal fetchResource('capture')
- * ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
+ * Test: PayPal fetchResource('capture').
  *
  * One-time purchases this framework creates go through v2 Orders
  * (`POST /v2/checkout/orders/{id}/capture`), and a v2 capture refunds as
@@ -16,8 +15,7 @@
  *
  * The fixture is PayPal's v2 `Capture` shape, as GET /v2/payments/captures/{id}
  * answers with. What the refund itself moved is a lookup of its own —
- * [refund-details.test.js](refund-details.test.js)
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+ * [refund-details.test.js](refund-details.test.js).
  */
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 

@@ -1,6 +1,5 @@
 /**
- * Test: POST /payments/webhook — a ONE-TIME refund reaches the pipeline
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: POST /payments/webhook — a ONE-TIME refund reaches the pipeline.
  *
  * `charge.refunded` for a charge that belongs to no subscription and no invoice
  * is the refund of a one-time purchase. The parser answered that shape with

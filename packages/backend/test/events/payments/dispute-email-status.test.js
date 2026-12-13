@@ -2,14 +2,12 @@
  * Test: dispute alert email outcome
  *
  * The dispute doc's actions.email is an operator's record of whether the brand was
- * told about a chargeback. It used to be written 'success' unconditionally while the
- * send was fire-and-forget — including when the send never happened at all, because
- * the brand has no contact email configured.
+ * told about a chargeback, so sendDisputeEmail() resolves the outcome the caller
+ * records: never 'success' for a send that did not happen.
  *
- * sendDisputeEmail() now resolves the outcome the caller records. This proves the
- * skipped outcome, which is the one a config gap produces (an actual send needs
- * TEST_EXTENDED_MODE and a real provider, so the delivered outcomes are not
- * exercised here).
+ * This proves the skipped outcome, which a config gap produces (no contact email
+ * configured). An actual send needs TEST_EXTENDED_MODE and a real provider, so the
+ * delivered outcomes are not exercised here.
  */
 const { sendDisputeEmail } = require('../../../dist/omega/events/firestore/payments-disputes/send-dispute-email.js');
 const assert = require('node:assert/strict');

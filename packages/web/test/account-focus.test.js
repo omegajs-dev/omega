@@ -1,11 +1,9 @@
 /**
- * #243 — the account page's accordion triggers keep a visible focus ring.
+ * The account page's accordion triggers keep a visible focus ring.
  *
  * The data-request / delete / refund sections turn a <button> into plain text
- * (background, border and padding stripped), and the reset took the focus
- * outline with it: keyboard users lost the ring entirely on those triggers
- * (accessibility checklist item 6 — never remove an outline without shipping a
- * replacement). The replacement is the page's own ring recipe, on
+ * (background, border and padding stripped), and the reset takes the focus
+ * outline with it. The replacement is the page's own ring recipe, on
  * `:focus-visible` so a mouse click never paints it.
  */
 const path = require('node:path');
@@ -25,7 +23,7 @@ function rulesFor(css, needle) {
 }
 
 describe('account-focus', () => {
-  test('#243: the accordion trigger rings on :focus-visible, and nothing kills an outline bare', () => {
+  test('the accordion trigger rings on :focus-visible, and nothing kills an outline bare', () => {
     const css = sass.compile(ACCOUNT_STYLES, { logger: { warn: () => {}, debug: () => {} } }).css;
 
     const rings = rulesFor(css, '.accordion-trigger:focus-visible');

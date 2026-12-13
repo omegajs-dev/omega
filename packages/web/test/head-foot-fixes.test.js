@@ -1,13 +1,10 @@
 /**
- * Wave-3 head/foot fixes — built-page pins for the shared Liquid:
- *   W8  — og:locale + the language hreflang carry the translation default
- *         (the interpolated variable was never assigned; every page shipped
- *         content="" and an invalid hreflang="").
- *   W11 — config strings interpolated into ld+json are JSON-escaped: a brand
- *         description carrying a double quote still yields parseable schema.
- *   W13 — the Giscus embed is gated on comments.giscus.repo: unconfigured
- *         brands (every scaffold) never inject the client script with an
- *         empty data-repo.
+ * Built-page pins for the shared head/foot Liquid:
+ *   - og:locale + the language hreflang carry the translation default.
+ *   - config strings interpolated into ld+json are JSON-escaped: a brand
+ *     description carrying a double quote still yields parseable schema.
+ *   - the Giscus embed is gated on comments.giscus.repo: unconfigured brands
+ *     (every scaffold) never inject the client script with an empty data-repo.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -24,7 +21,7 @@ function brandSchema(html) {
 }
 
 describe('head-foot-fixes', () => {
-  test('W8 + W11: og:locale/hreflang carry the default language; quoted brand strings keep JSON-LD parseable', async () => {
+  test('og:locale/hreflang carry the default language; quoted brand strings keep JSON-LD parseable', async () => {
     const pages = await buildWith({
       ...miniData,
       brand: { ...miniData.brand, description: 'Mini "quoted" \\ brand' },
@@ -41,7 +38,7 @@ describe('head-foot-fixes', () => {
     assert.strictEqual(schema.description, 'Mini "quoted" \\ brand', 'quote and backslash survive escaping intact');
   });
 
-  test('W16 (Ian 2026-07-23): synthesized aggregateRating count is seeded into 10k-30k', async () => {
+  test('the synthesized aggregateRating count is seeded into 10k-30k', async () => {
     // `schema` is page MACHINERY, not config: the /download blueprint is
     // the framework surface that switches SoftwareApplication on.
     const pages = await buildWith(miniData, {}, 'head-foot-schema');
@@ -55,7 +52,7 @@ describe('head-foot-fixes', () => {
     assert.ok(['4.8', '4.9'].includes(schema.aggregateRating.ratingValue), 'rating value stays 4.8/4.9');
   });
 
-  test('#606: an unconfigured provider gets NO inline stub: the transport guards every call', async () => {
+  test('an unconfigured provider gets NO inline stub: the transport guards every call', async () => {
     // An empty `gtag`/`fbq`/`ttq` stub for a provider with no id would read as
     // "present" to the guarded wrappers. The transport checks `typeof` per
     // provider (@omega.js/analytics/transports/browser) and silently no-ops on a
@@ -68,7 +65,7 @@ describe('head-foot-fixes', () => {
     assert.ok(!/window\.ttq\s*=/.test(html), 'no ttq stub');
   });
 
-  test('W13: unconfigured comments never inject the Giscus client script', async () => {
+  test('unconfigured comments never inject the Giscus client script', async () => {
     const pages = await buildWith(miniData);
     const postUrl = [...pages.keys()].find((url) => /^\/blog\/.+/.test(url) && !url.includes('categories'));
     assert.ok(postUrl, 'fixture has a blog post page');
@@ -79,7 +76,7 @@ describe('head-foot-fixes', () => {
   // (the head's OMEGA_BUILD_JSON snapshot and @omega.js/client's loader both read it),
   // never on `resolved.client.chatsy.enabled`, a key nothing writes, which left the
   // hint unfired for every chatsy-enabled brand.
-  test('#251: the chatsy preconnect follows the inbound.chat SSOT', async () => {
+  test('the chatsy preconnect follows the inbound.chat SSOT', async () => {
     const chatsy = (enabled) => ({
       ...miniData,
       inbound: { chat: { providers: { chatsy: { enabled, agentId: 'agent-1' } } } },
@@ -94,15 +91,13 @@ describe('head-foot-fixes', () => {
     assert.ok(!off.get('/blog').includes('chatsy.ai'), 'a disabled brand emits neither hint');
   });
 
-  // Two retired web sections had readers in this shared Liquid: `favicon.path`
-  // overrode the favicon set's folder, `favicon.theme-color` fed the chrome meta.
   // The shipped set is the ONE favicon source, and the chrome paints
   // `brand.color`, the one place a brand states its hex.
-  test('#850: theme-color paints brand.color, and no favicon path override survives', async () => {
+  test('theme-color paints brand.color, and no page value overrides the favicon path', async () => {
     const branded = {
       ...miniData,
       brand: { ...miniData.brand, color: '#3366ff' },
-      // The retired shapes, authored: neither may reach the page.
+      // Two keys nothing reads, authored: neither may reach the page.
       favicon: { path: 'https://cdn.retired.test/favicon', 'theme-color': '#ff0000' },
     };
 
@@ -113,7 +108,7 @@ describe('head-foot-fixes', () => {
     assert.ok(!html.includes('cdn.retired.test'), 'and the retired favicon.path overrides no favicon link');
   });
 
-  test('#850: a brand with no color emits no theme-color meta at all', async () => {
+  test('a brand with no color emits no theme-color meta at all', async () => {
     // An empty `content=""` paints nothing and is invalid metadata: the meta is
     // gated on the ramp the brand color produced (mini declares no color).
     const html = (await buildWith(miniData, {}, 'head-foot-theme-color-none')).get('/');
@@ -148,7 +143,7 @@ describe('head-foot-fixes', () => {
   // declares, so it needs the framework default: empty-type JSON-LD is invalid
   // structured data, and the empty value would flow into every `#<type>` @id
   // anchor the other blocks cross-reference.
-  test('#271: no built page carries an empty-@type JSON-LD block; the brand block stays valid', async () => {
+  test('no built page carries an empty-@type JSON-LD block; the brand block stays valid', async () => {
     const pages = await buildWith(miniData, {}, 'head-foot-schema-type');
 
     for (const [url, html] of pages) {
@@ -170,7 +165,7 @@ describe('head-foot-fixes', () => {
   // `site.time` is READ by both modified-date surfaces, so it must be set: unset,
   // `article:modified_time` and the JSON-LD `dateModified` ship empty on every
   // page, and a search engine reading either gets a blank value.
-  test('#613: site.time is a build fact: both dateModified surfaces render a real xmlschema date', async () => {
+  test('site.time is a build fact: both dateModified surfaces render a real xmlschema date', async () => {
     const pages = await buildWith(miniData, {}, 'head-foot-time');
     // Both readers sit inside the POST gate: a post is the page that has a
     // modified date to declare.

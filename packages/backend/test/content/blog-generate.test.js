@@ -16,9 +16,9 @@ const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const assert = require('node:assert/strict');
-const { test, emulator, SUITE_DEADLINE } = require('@omega.js/backend/test');
+const { test, emulator, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 
-test('Generate a blog article (config check by default, full AI pipeline with TEST_EXTENDED_MODE)', { timeout: SUITE_DEADLINE }, async (t) => {
+test('Generate a blog article (config check by default, full AI pipeline with TEST_EXTENDED_MODE)', { timeout: SUITE_TIMEOUT }, async (t) => {
   const { omega, ctx, config } = await emulator();
   const env = process.env;
   const blogConfig = omega.config.blog;

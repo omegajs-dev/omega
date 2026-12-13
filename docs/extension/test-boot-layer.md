@@ -52,7 +52,7 @@ describe('extension boots end to end', () => {
 | `callPage(tab, fn, ...args)` | function, from the door | Runs `fn` in `tab` with its arguments and answers its value, the page holding its promise until the value has arrived ([test-framework.md](test-framework.md#boot-cases-in-node-extension)) |
 
 - One Chrome serves every case of a file; each page and worker session is the running case's own.
-- **Timeouts.** A Node case gets the kit's `CASE_DEADLINE` unless its `timeout` option says otherwise. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/Omega-JS-Stack/omega/issues/262)), so a wait on it sizes its own `timeout`.
+- **Timeouts.** A Node case gets the kit's `CASE_TIMEOUT` unless its `timeout` option says otherwise. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/Omega-JS-Stack/omega/issues/262)), so a wait on it sizes its own `timeout`.
 
 ## Cases that run inside a built view
 

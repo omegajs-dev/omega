@@ -21,7 +21,7 @@ const {
 } = require('@modelcontextprotocol/sdk/types.js');
 
 // Long-lived and quiet: it holds its own loop open and never writes anywhere.
-// The timer is also its own deadline — a run that goes red before the router
+// The timer is also its own timeout: a run that goes red before the router
 // reaps this tree must not leave a process on the machine.
 const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 30000)'], { stdio: 'ignore' });
 grandchild.unref();

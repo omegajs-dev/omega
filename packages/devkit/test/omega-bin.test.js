@@ -15,7 +15,7 @@ const FIXTURES = path.join(__dirname, 'fixtures', 'local');
 const BRAND = path.join(FIXTURES, 'brand');
 const DISPATCH = path.join(__dirname, 'fixtures', 'dispatch');
 
-// ─── TARGET_SUBDIRS: functions/ and dist/ are target VIEWS, never roots (#307) ───
+// ─── TARGET_SUBDIRS: functions/ and dist/ are target VIEWS, never roots ───
 
 /**
  * A backend target staged by `omega build`: the target root declares the framework,
@@ -61,7 +61,7 @@ function installManager(root, body) {
 /**
  * A targetless cwd with a fake @omega.js/manager installed above it: the fresh
  * brand-template clone after `npm i --save-dev @omega.js/manager`, where the
- * backend won npm's .bin/omega link because the manager depends on it (#908).
+ * backend won npm's .bin/omega link because the manager depends on it.
  * @returns {{ workDir: string, marker: string }}
  */
 function stageInstalledManager() {
@@ -76,7 +76,7 @@ function stageInstalledManager() {
   return { workDir, marker };
 }
 
-// ─── Contextless-verb guard (#699) ───────────────────────────────────────────
+// ─── Contextless-verb guard ───────────────────────────────────────────
 
 /**
  * A targetless cwd with the dispatcher wired to a host that only ANNOUNCES
@@ -103,6 +103,10 @@ function stageTargetless() {
 // ─── A verb runs wherever one of its owners is; brand-wide verbs refuse below the root ───
 
 const BIN = path.join(__dirname, '..', 'src', 'omega-bin.js');
+
+// The suite each testing package of the staged monorepo holds, as typed at its root.
+const BACKEND_SUITE = 'packages/backend/test/rules/notes.test.js';
+const EXTENSION_SUITE = 'packages/extension/test/build/cli.test.js';
 
 /**
  * Run the dispatcher as a real process (a refusal exits it), wired to a host
@@ -136,8 +140,8 @@ function stageBrandTarget() {
  * A monorepo checkout as the dispatcher sees it: a root named "omega" with a
  * packages/devkit workspace, three framework packages that ship the `omega` bin and
  * a `./cli` (extension devDepends on web, the shape that misread as a target), two
- * of them testing through that `./cli` and web on the kit's runner, the manager,
- * and a package with neither.
+ * of them testing through that `./cli`, one suite each, and web on the kit's
+ * runner, the manager, and a package with neither.
  * @returns {{ root: string, marker: string }}
  */
 function stageMonorepo() {
@@ -164,13 +168,43 @@ function stageMonorepo() {
   write('config', { name: '@omega.js/config' });
   // Ships the bin, but its CLI's `test` is the brand fan-out: never a monorepo pick
   write('manager', framework('@omega.js/manager'));
+  for (const suite of [BACKEND_SUITE, EXTENSION_SUITE]) {
+    fs.mkdirSync(path.dirname(path.join(root, suite)), { recursive: true });
+    fs.writeFileSync(path.join(root, suite), "const { test } = require('node:test');\ntest('a case', () => {});\n");
+  }
   return { root, marker };
+}
+
+/**
+ * Run the dispatcher in process at <root>, its child runs recorded, none started.
+ * @param {object} t - The case
+ * @param {string} root - The monorepo root it runs in
+ * @param {string[]} argv - What was typed after `omega`
+ * @param {number} [status] - The exit code each recorded child answers
+ * @returns {Promise<{code: number|undefined, calls: object[], errors: string}>} The dispatcher's answer, each child's command, args and options, and its error lines
+ */
+async function dispatchAt(t, root, argv, status = 0) {
+  const calls = [];
+  const errors = captureConsole(t, ['error']);
+  const cwd0 = process.cwd();
+  process.chdir(root);
+  try {
+    const code = await run({
+      hostName: '@omega.js/web',
+      hostRun: () => { throw new Error('the host never runs at the monorepo root'); },
+      argv,
+      spawn: (command, args, options) => { calls.push({ command, args, options }); return { status }; },
+    });
+    return { code, calls, errors: errors.join('\n') };
+  } finally {
+    process.chdir(cwd0);
+  }
 }
 
 // The signing box's verbs with NO target context: a box is a machine, not a
 // project, so `omega runner` / `omega sign-windows` run from any directory
 // through @omega.js/desktop — the host when it is desktop, else desktop
-// resolved from the cwd, else a refusal naming the install (#337).
+// resolved from the cwd, else a refusal naming the install.
 function stageBox({ hostName, installDesktop }) {
   const scratch = mkTmp('omega-bin-box-');
   const workDir = path.join(scratch, 'work');
@@ -260,7 +294,7 @@ describe('omega-bin', () => {
     assert.strictEqual(findTarget(scratch), null);
   });
 
-  // ─── Brand-root detection (cp94b) ────────────────────────────────────────────
+  // ─── Brand-root detection ────────────────────────────────────────────
   test('findTarget: a brand root (config/omega.json5, no framework dep) → brand kind', () => {
     const hit = findTarget(path.join(DISPATCH, 'brand'));
     assert.deepStrictEqual(hit, { kind: 'brand', dir: path.join(DISPATCH, 'brand') });
@@ -297,7 +331,7 @@ describe('omega-bin', () => {
     assert.strictEqual(isBrandRoot(path.join(DISPATCH, 'brand', 'targets', 'site')), false);
   });
 
-  test('findTarget: inside a staged backend\'s dist/ walks up to the target root (#307)', () => {
+  test('findTarget: inside a staged backend\'s dist/ walks up to the target root', () => {
     const { targetDir, distDir } = makeStagedBackend();
 
     assert.deepStrictEqual(findTarget(distDir), {
@@ -307,7 +341,7 @@ describe('omega-bin', () => {
     });
   });
 
-  test('isBrandRoot: an TARGET_SUBDIR view (functions/, dist/) is never a brand root, config or not (#307)', () => {
+  test('isBrandRoot: an TARGET_SUBDIR view (functions/, dist/) is never a brand root, config or not', () => {
     const { distDir } = makeStagedBackend();
     assert.strictEqual(isBrandRoot(distDir), false, 'a staged dist/ carries a composed config but is output, not a root');
 
@@ -318,14 +352,14 @@ describe('omega-bin', () => {
     assert.strictEqual(isBrandRoot(path.join(scratch, 'functions')), false);
   });
 
-  test('TARGET_SUBDIRS: the stdlib twin mirrors @omega.js/config\'s canonical list (#307)', () => {
+  test('TARGET_SUBDIRS: the stdlib twin mirrors @omega.js/config\'s canonical list', () => {
     // The dispatcher cannot REQUIRE @omega.js/config (it is vendored into every
     // framework dist), so the list is copied — this pins the copy to the
     // canonical one so the twin can never drift again.
     assert.deepStrictEqual(TARGET_SUBDIRS, require('@omega.js/config/load').TARGET_SUBDIRS);
   });
 
-  // ─── Repo boundary (#73) ─────────────────────────────────────────────────────
+  // ─── Repo boundary ─────────────────────────────────────────────────────
   test('findTarget: the walk stops at the nearest .git — a context outside the repo is never adopted', () => {
     // Outer dir = a framework target; inner repo = an unconfigured project. An
     // unbounded walk would climb out of the repo and dispatch the outer target.
@@ -366,14 +400,14 @@ describe('omega-bin', () => {
       process.chdir(cwd0);
     }
     assert.strictEqual(ran, 1);
-    // The manager preference (#908) must not swallow this lane: with nothing
+    // The manager preference must not swallow this lane: with nothing
     // installed there is no manager CLI to hand over to.
     const note = notes.join('\n');
     assert.match(note, /no target context found from [\s\S]*running @omega\.js\/web/);
     assert.doesNotMatch(note, /running @omega\.js\/manager/);
   });
 
-  test('run(): no target context dispatches to an INSTALLED manager, never the hoist-winner host (#908)', async (t) => {
+  test('run(): no target context dispatches to an INSTALLED manager, never the hoist-winner host', async (t) => {
     // The reported break: `npx omega onboard` in a fresh clone that had installed
     // only @omega.js/manager reached the BACKEND's CLI, which knows no such verb.
     const { workDir, marker } = stageInstalledManager();
@@ -396,7 +430,7 @@ describe('omega-bin', () => {
     assert.ok(note.includes(fs.realpathSync(workDir)), `the note names the cwd: ${note}`);
   });
 
-  test('run(): an installed manager never rescues a REFUSED verb with no target context (#699)', async () => {
+  test('run(): an installed manager never rescues a REFUSED verb with no target context', async () => {
     // Order stands: the contextless-verb guard runs ahead of every dispatch, so a
     // mutating verb is still refused before the manager is even resolved.
     const { workDir, marker } = stageInstalledManager();
@@ -474,7 +508,7 @@ describe('omega-bin', () => {
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'dispatched');
   });
 
-  test('run(): a brand-SHAPED dir with no manager installed falls back to the HOST CLI with a note (#194)', async (t) => {
+  test('run(): a brand-SHAPED dir with no manager installed falls back to the HOST CLI with a note', async (t) => {
     // A verb's ensureTarget scaffolds config/omega.json5 into a STANDALONE project before
     // the framework dep lands in its package.json — brand-shaped, but no manager to
     // dispatch to. The dispatcher must not dead-end there.
@@ -505,7 +539,7 @@ describe('omega-bin', () => {
     assert.ok(note.includes(targetDir), `note names the brand-shaped dir: ${note}`);
   });
 
-  test('run(): the MANAGER host in a brand-shaped dir never says to install what it is running (#276)', async (t) => {
+  test('run(): the MANAGER host in a brand-shaped dir never says to install what it is running', async (t) => {
     // The fresh brand-template clone: brand-shaped, nothing installed, and the
     // host IS the manager. "Install @omega.js/manager" would name the thing
     // about to run — that wording is for framework hosts only.
@@ -537,7 +571,7 @@ describe('omega-bin', () => {
   });
 
   test('run(): an unresolvable CROSS-FRAMEWORK target still hard-fails (never falls back to the wrong CLI)', () => {
-    // The brand fallback (#194) must not soften this branch: the target names a
+    // The brand fallback must not soften this branch: the target names a
     // DIFFERENT framework, so running the host's CLI would run the wrong tool.
     // Real execution in a child process — this path calls process.exit(1).
     const scratch = mkTmp('omega-bin-xfail-');
@@ -560,7 +594,7 @@ describe('omega-bin', () => {
     assert.match(out.stderr, /could not resolve '@omega\.js\/web\/cli'/);
   });
 
-  test('run(): a MUTATING verb with no target context is REFUSED, and writes nothing (#699)', () => {
+  test('run(): a MUTATING verb with no target context is REFUSED, and writes nothing', () => {
     // The accident: `omega deploy --yes` outside any target fell back to the
     // hoist-winner CLI, whose deploy scaffolded a whole target into the cwd.
     const { workDir, invoke } = stageTargetless();
@@ -574,7 +608,7 @@ describe('omega-bin', () => {
     assert.deepStrictEqual(fs.readdirSync(workDir), [], 'the cwd is untouched');
   });
 
-  test('run(): the refusal lists every verb that still runs, onboard aliases included (#706)', () => {
+  test('run(): the refusal lists every verb that still runs, onboard aliases included', () => {
     // The message named onboard/help/version/cwd/logs while the allowlist also
     // carried `create` and `new` — a reader following it typed the one spelling
     // it mentioned and never learned the other two work.
@@ -584,7 +618,7 @@ describe('omega-bin', () => {
     assert.deepStrictEqual(['onboard (create, new)', 'help', 'version', 'cwd', 'logs', 'status'].filter((verb) => !(out.stderr.match(/only (.+) run/) || ['', ''])[1].includes(verb)), [], out.stderr);
   });
 
-  test('run(): every mutating verb spelling is refused — positional and flag-style alias (#699)', () => {
+  test('run(): every mutating verb spelling is refused — positional and flag-style alias', () => {
     const { invoke } = stageTargetless();
     for (const args of [['build'], ['package'], ['test'], ['install', 'local'], ['--deploy'], ['-b'], ['update']]) {
       const out = invoke(args);
@@ -593,7 +627,7 @@ describe('omega-bin', () => {
     }
   });
 
-  test('run(): the bootstrap and read-only verbs still dispatch with no target context (#276)', () => {
+  test('run(): the bootstrap and read-only verbs still dispatch with no target context', () => {
     const { invoke } = stageTargetless();
     for (const args of [[], ['onboard'], ['new'], ['status'], ['help'], ['--help'], ['deploy', '--help'], ['version'], ['-v'], ['cwd'], ['logs']]) {
       const out = invoke(args);
@@ -734,21 +768,21 @@ describe('omega-bin', () => {
 
   test('run(): framework source is never a target: every verb inside a framework package refuses with the monorepo root form', () => {
     const { root, marker } = stageMonorepo();
-    const deep = path.join(root, 'packages', 'extension', 'test', 'boot');
-    fs.mkdirSync(deep, { recursive: true });
+    const deep = path.join(root, 'packages', 'extension', 'test');
 
-    // Each refusal prints the one form the monorepo root accepts for that verb
-    const forms = {
-      test: 'npx omega test --target=extension boot/manifest',
-      build: 'npm run build --workspaces --if-present',
-      clean: 'npm run clean --workspaces --if-present',
-    };
-    for (const [verb, ...rest] of [['test', 'boot/manifest'], ['build', '--dry-run'], ['clean']]) {
-      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: deep, args: [verb, ...rest] });
-      assert.strictEqual(out.status, 1, `${verb} must refuse: ${out.stdout}`);
-      assert.strictEqual(fs.existsSync(marker), false, `${verb}: no package CLI started`);
+    // Each refusal prints the one form the monorepo root accepts for that verb, a typed path spelled from there
+    const forms = [
+      [['test', 'build/cli.test.js'], /packages\/extension\/test\/build\/cli\.test\.js/],
+      [['build', '--dry-run'], /npm run build --workspaces --if-present/],
+      [['clean'], /npm run clean --workspaces --if-present/],
+    ];
+    for (const [args, form] of forms) {
+      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: deep, args });
+      assert.strictEqual(out.status, 1, `${args[0]} must refuse: ${out.stdout}`);
+      assert.strictEqual(fs.existsSync(marker), false, `${args[0]}: no package CLI started`);
       assert.match(out.stderr, /this verb runs at the monorepo root/);
-      assert.ok(out.stderr.includes(`Run: cd ${root} && ${forms[verb]}`), out.stderr);
+      const command = out.stderr.split('\n').find((line) => line.includes(`Run: cd ${root} && `));
+      assert.ok(command !== undefined && form.test(command), out.stderr);
     }
   });
 
@@ -815,29 +849,74 @@ describe('omega-bin', () => {
 
   test('run(): monorepo `test --target=` spawns each picked package\'s CLI file in its dir, in registry order', async (t) => {
     const { root } = stageMonorepo();
-    const calls = [];
-    const cwd0 = process.cwd();
-    captureConsole(t, ['error']);
-    process.chdir(root);
-    try {
-      await run({
-        hostName: '@omega.js/web',
-        hostRun: () => { throw new Error('the host never runs at the monorepo root'); },
-        argv: ['test', '--target=extension,backend', 'test/build'],
-        spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; },
-      });
-    } finally {
-      process.chdir(cwd0);
-    }
+    const { calls } = await dispatchAt(t, root, ['test', '--target=extension,backend']);
 
     assert.deepStrictEqual(calls.map((call) => call.args), [
-      [path.join(root, 'packages', 'backend', 'dist', 'cli-run.js'), 'test', 'test/build'],
-      [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test', 'test/build'],
+      [path.join(root, 'packages', 'backend', 'dist', 'cli-run.js'), 'test'],
+      [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test'],
     ], 'backend before extension (the registry order), each through its own CLI file, never the dispatcher');
     assert.strictEqual(calls[0].command, process.execPath);
     assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'backend'));
     assert.strictEqual(calls[0].options.env, undefined, 'the child inherits this process env');
     assert.strictEqual(process.env.OMEGA_ROOT_DISPATCH, undefined, 'no env marker rides into the children');
+  });
+
+  test('run(): a path typed at the monorepo root picks its package, which is handed the path from its own folder', async (t) => {
+    const { root } = stageMonorepo();
+    const cli = (name) => path.join(root, 'packages', name, 'dist', 'cli-run.js');
+
+    const one = await dispatchAt(t, root, ['test', 'packages/backend/test/rules']);
+    assert.deepStrictEqual(one.calls.map((call) => [call.options.cwd, ...call.args]), [[path.join(root, 'packages', 'backend'), cli('backend'), 'test', 'test/rules']], one.errors);
+
+    const two = await dispatchAt(t, root, ['test', EXTENSION_SUITE, BACKEND_SUITE]);
+    assert.deepStrictEqual(two.calls.map((call) => call.args), [[cli('backend'), 'test', 'test/rules/notes.test.js'], [cli('extension'), 'test', 'test/build/cli.test.js']], two.errors);
+  });
+
+  test('run(): a path holding packages the monorepo root does not run names each that holds a suite with the command that runs it, and a narrower one names none', async (t) => {
+    const { root } = stageMonorepo();
+    // Two that run through npm hold a suite, and config holds none.
+    for (const name of ['web', 'manager']) {
+      fs.mkdirSync(path.join(root, 'packages', name, 'test'));
+      fs.writeFileSync(path.join(root, 'packages', name, 'test', 'own.test.js'), '');
+    }
+    const named = (errors) => [...errors.matchAll(/npm test --workspace packages\/(\w+)/g)].map((found) => found[1]).sort();
+
+    const whole = await dispatchAt(t, root, ['test', 'packages']);
+    assert.strictEqual(whole.code, 0, whole.errors);
+    assert.deepStrictEqual(named(whole.errors), ['manager', 'web'], whole.errors);
+    assert.deepStrictEqual(whole.calls.map((call) => path.basename(call.options.cwd)), ['backend', 'extension']);
+
+    for (const args of [['packages/backend/test/rules'], ['--target=backend']]) {
+      const { errors } = await dispatchAt(t, root, ['test', ...args]);
+      assert.deepStrictEqual(named(errors), [], `${args}\n${errors}`);
+    }
+  });
+
+  test('run(): a path into a package the monorepo root does not run refuses with that package\'s own command, the path spelled for it', async (t) => {
+    const { root } = stageMonorepo();
+    fs.mkdirSync(path.join(root, 'packages', 'manager', 'test'));
+    fs.writeFileSync(path.join(root, 'packages', 'manager', 'test', 'own.test.js'), '');
+    const { code, calls, errors } = await dispatchAt(t, root, ['test', 'packages/manager/test/own.test.js', BACKEND_SUITE]);
+
+    assert.strictEqual(code, 1, errors);
+    assert.ok(errors.includes('npm test --workspace packages/manager -- test/own.test.js'), errors);
+    assert.deepStrictEqual(calls, [], 'nothing starts, the path that would run included');
+  });
+
+  test('run(): a path that picks no test file at the monorepo root answers 1 naming it, with the right path when a package\'s test/ holds it, and nothing starts', async (t) => {
+    const { root } = stageMonorepo();
+    const misses = [
+      [['nope.test.js'], 'No test file matches "nope.test.js".'],
+      [['test/rules'], 'No test file matches "test/rules". Did you mean "packages/backend/test/rules"?'],
+      [['--target=extension', BACKEND_SUITE], `No test file matches "${BACKEND_SUITE}".`],
+    ];
+
+    for (const [args, line] of misses) {
+      const { code, calls, errors } = await dispatchAt(t, root, ['test', ...args]);
+      assert.strictEqual(code, 1, `${args.join(' ')}\n${errors}`);
+      assert.ok(errors.split('\n').some((each) => each.endsWith(line)), `${args.join(' ')}\n${errors}`);
+      assert.deepStrictEqual(calls, [], args.join(' '));
+    }
   });
 
   test('run(): the monorepo root really runs the picked package\'s own CLI, which the in-package refusal never sees', () => {
@@ -851,23 +930,11 @@ describe('omega-bin', () => {
 
   test('run(): the monorepo test stops at the first failing package with its exit code', async (t) => {
     const { root } = stageMonorepo();
-    const calls = [];
-    const cwd0 = process.cwd();
-    captureConsole(t, ['error']);
     const before = process.exitCode;
-    process.chdir(root);
-    try {
-      const code = await run({
-        hostName: '@omega.js/web',
-        hostRun: () => {},
-        argv: ['test', '--target', '@omega.js/backend,extension'],
-        spawn: (command, args) => { calls.push(args); return { status: 7 }; },
-      });
-      assert.strictEqual(code, 7);
-      assert.strictEqual(process.exitCode, before, 'run() answers the code; only the bin entry sets it');
-    } finally {
-      process.chdir(cwd0);
-    }
+    const { code, calls } = await dispatchAt(t, root, ['test', '--target', '@omega.js/backend,extension'], 7);
+
+    assert.strictEqual(code, 7);
+    assert.strictEqual(process.exitCode, before, 'run() answers the code; only the bin entry sets it');
     assert.strictEqual(calls.length, 1, 'extension never ran after backend failed');
   });
 
@@ -881,17 +948,13 @@ describe('omega-bin', () => {
 
   test('run(): a monorepo-root refusal answers exit code 1 in process and leaves the exit to the bin', async (t) => {
     const { root } = stageMonorepo();
-    const cwd0 = process.cwd();
-    const errors = captureConsole(t, ['error']);
     const before = process.exitCode;
-    process.chdir(root);
-    t.after(() => process.chdir(cwd0));
-
-    const code = await run({ hostName: '@omega.js/web', hostRun: () => {}, argv: ['test', '--target=wbe'], spawn: () => { throw new Error('nothing spawns on a refusal'); } });
+    const { code, calls, errors } = await dispatchAt(t, root, ['test', '--target=wbe']);
 
     assert.strictEqual(code, 1);
     assert.strictEqual(process.exitCode, before, 'run() answers the code; only the bin entry sets it');
-    assert.match(errors.join('\n'), /unknown --target "wbe"/);
+    assert.deepStrictEqual(calls, [], 'nothing spawns on a refusal');
+    assert.match(errors, /unknown --target "wbe"/);
   });
 
   test('run(): a framework on the kit\'s runner is no pick: --target=web at the monorepo root refuses naming its npm test, and so does a verb inside it', () => {
@@ -910,12 +973,13 @@ describe('omega-bin', () => {
     assert.ok(inside.stderr.includes(`Run: cd ${root} && ${form}`), inside.stderr);
   });
 
-  test('run(): no --target at the monorepo root refuses and prints the picker', () => {
+  test('run(): no --target and no path at the monorepo root refuses and prints the picker', () => {
     const { root } = stageMonorepo();
-    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', 'test/rules'] });
+    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test'] });
 
     assert.strictEqual(out.status, 1);
-    assert.match(out.stderr, /npx omega test --target=backend test\/rules/);
+    assert.match(out.stderr, /npx omega test packages\/backend\/test/);
+    assert.match(out.stderr, /--target=/);
     assert.match(out.stderr, /The packages are backend, extension; the whole battery is npm test/);
   });
 
@@ -931,7 +995,7 @@ describe('omega-bin', () => {
     assert.strictEqual(fs.existsSync(marker), false);
   });
 
-  test('isBoxVerbArgv: a box verb answers to its bare token AND its -- flag spelling (#337)', () => {
+  test('isBoxVerbArgv: a box verb answers to its bare token AND its -- flag spelling', () => {
     // The desktop CLI's alias table takes `--runner` and `--sign-windows`, so both
     // spellings reach the same command — and both must be recognised HERE, or the
     // flag form loads a project's .env cascade onto the box.
@@ -946,7 +1010,7 @@ describe('omega-bin', () => {
     }
   });
 
-  test('run(): the signing-box verbs run with no target when desktop IS the host (a bare global install) (#337)', () => {
+  test('run(): the signing-box verbs run with no target when desktop IS the host (a bare global install)', () => {
     const { workDir, invoke } = stageBox({ hostName: '@omega.js/desktop', installDesktop: false });
     for (const args of [['runner', 'status'], ['runner', 'install'], ['sign-windows', '--smoke'], ['--runner', 'status'], ['--sign-windows', '--smoke']]) {
       const out = invoke(args);
@@ -956,7 +1020,7 @@ describe('omega-bin', () => {
     assert.deepStrictEqual(fs.readdirSync(workDir), [], 'nothing was scaffolded into the cwd');
   });
 
-  test('run(): the signing-box verbs dispatch to an installed desktop when another framework won the bin link (#337)', () => {
+  test('run(): the signing-box verbs dispatch to an installed desktop when another framework won the bin link', () => {
     const { workDir, marker, invoke } = stageBox({ hostName: '@omega.js/backend', installDesktop: true });
     const out = invoke(['runner', 'status']);
     assert.strictEqual(out.status, 0, describeRun(out));
@@ -966,7 +1030,7 @@ describe('omega-bin', () => {
     assert.deepStrictEqual(fs.readdirSync(workDir), []);
   });
 
-  test('run(): the signing-box verbs refuse, naming the install, when desktop is nowhere (#337)', () => {
+  test('run(): the signing-box verbs refuse, naming the install, when desktop is nowhere', () => {
     const { workDir, invoke } = stageBox({ hostName: '@omega.js/backend', installDesktop: false });
     const out = invoke(['sign-windows', '--smoke']);
     assert.strictEqual(out.status, 1);

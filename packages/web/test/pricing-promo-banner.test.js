@@ -1,12 +1,9 @@
 /**
- * The PRICING promo banner's push
- * ([#764](https://github.com/Omega-JS-Stack/omega/issues/764)).
+ * The PRICING promo banner's push.
  *
- * The banner is fixed chrome above the nav, and it used to move the whole page
- * when it arrived: the script pushed the fixed nav down by the banner height
- * AND added that height to the first section's top padding, so a visitor a
- * second into /pricing watched the masthead jump. Ian's ruling (2026-09-02):
- * the banner joins the NAV chrome — the nav moves, the page does not.
+ * The banner is fixed chrome above the nav and joins the NAV chrome: when it
+ * arrives the fixed nav moves down by its height and the page does not, so a
+ * visitor a second into /pricing never watches the masthead jump.
  *
  * Same harness convention as the other browser suites (pricing-switch-cta,
  * consent-banner): the REAL module through esbuild behind its bundler aliases,
@@ -190,7 +187,7 @@ describe('pricing-promo-banner', () => {
     pricingHtml = pages.get('/pricing');
   });
 
-  test('the promo banner pushes the NAV down and leaves the page where it is (#764)', async () => {
+  test('the promo banner pushes the NAV down and leaves the page where it is', async () => {
     const page = await loadPricingPage(renderedDocument(pricingHtml));
 
     assert.strictEqual(page.isHidden(), false, 'the banner is shown');

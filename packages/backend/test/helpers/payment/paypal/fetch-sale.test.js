@@ -1,6 +1,5 @@
 /**
- * Test: PayPal fetchResource('sale')
- * ([#224](https://github.com/Omega-JS-Stack/omega/issues/224)).
+ * Test: PayPal fetchResource('sale').
  *
  * A PayPal one-time refund (`PAYMENT.SALE.REFUNDED` with no billing agreement)
  * resolves to the SALE it reversed. The library knew subscriptions and orders

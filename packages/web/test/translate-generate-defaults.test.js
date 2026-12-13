@@ -1,5 +1,5 @@
 /**
- * The generator behind the packaged default-page translations (#621) —
+ * The generator behind the packaged default-page translations —
  * `npm run translate:defaults`. Everything here is REAL except the provider
  * call: the defaults tree is rendered by the real build, harvested by the real
  * collector, and written through the real cache writer, with a fake `send` in

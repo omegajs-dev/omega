@@ -10,6 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const chalk = require('chalk').default;
 const { isCI } = require('@omega.js/devkit/ci');
+const { caseLimit } = require('@omega.js/devkit/test/app-engine');
 
 // Every kit event line starts with it: workkit-core's EVENT_PREFIX, spelled here
 // so an Electron process that requires this file (an e2e app) never loads the kit.
@@ -261,14 +262,15 @@ function driveApp({ bin, entry, cwd, env, onLine, label, cases, idleMs = DEFAULT
 
 /**
  * The idle budget of one launch: OMEGA_TEST_BOOT_TIMEOUT_MS when set, else 60s,
- * and never less than the longest case limit the launch runs.
+ * on top of the longest case limit (the app's default for a case that states none),
+ * since the app prints nothing while it starts and while its first case runs.
  * @param {Array<{timeout?: number}>} [cases] - The cases the launch runs.
  * @returns {number} Milliseconds.
  */
 function idleBudget(cases = []) {
   const override = Number(process.env.OMEGA_TEST_BOOT_TIMEOUT_MS);
   const base = Number.isFinite(override) && override > 0 ? override : DEFAULT_IDLE_MS;
-  return Math.max(base, ...cases.map((item) => item.timeout || 0));
+  return base + Math.max(0, ...cases.map(caseLimit));
 }
 
 module.exports = {

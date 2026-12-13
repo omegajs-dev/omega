@@ -32,7 +32,7 @@ function runHook(hookPath, job) {
   });
 }
 
-describe('runner job guard (#875): the box refuses any job that is not a trusted dispatch', () => {
+describe('runner job guard: the box refuses any job that is not a trusted dispatch', () => {
   const step = steps();
 
   test('a dispatch from a listed repo by a listed actor is allowed, and every other job is refused with one line naming the check and the value', step(() => {

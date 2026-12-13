@@ -1,5 +1,5 @@
 // Unit tests for src/brand-tokens.js: the ONE accent-ramp home every target
-// derives `brand.color` through ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)).
+// derives `brand.color` through.
 //
 // Two halves: the ramp math (parse, ink pick, hover direction, the dark
 // variant), which moved here from @omega.js/web when desktop and the extension

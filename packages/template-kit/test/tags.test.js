@@ -127,7 +127,7 @@ describe('tags', () => {
     assert.strictEqual(TAGS.omega_social.render(makeCtx({ page: {} }), '"twitter"'), '');
   });
 
-  test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form (#429)', () => {
+  test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form', () => {
     // @omega.js/web's data cascade puts `resolved` beside `page`, not inside it
     // (its migrate rule 1 is literally `page.resolved.` → `resolved.`), so the
     // page-only lookup resolved nothing on every omega build — an empty href on
@@ -158,7 +158,7 @@ describe('tags', () => {
     assert.strictEqual(TAGS.omega_language.render(context, '"xx"'), 'xx');
   });
 
-  // #858: the tag prefixes, and that is all it does. Exclusion left with
+  // the tag prefixes, and that is all it does. Exclusion left with
   // `translation.exclude`: the include list that replaced it is glob-matched
   // against the framework's derived exclusions and each page's own stamp, which
   // only the build's link rewriter can see.
@@ -316,7 +316,7 @@ describe('tags', () => {
     assert.strictEqual(TAGS.omega_post.render(context, '"ghost"'), '');
   });
 
-  test('omega_post media contract: explicit post.image wins, image:false renders nothing (cp189)', () => {
+  test('omega_post media contract: explicit post.image wins, image:false renders nothing', () => {
     // The classy includes honored post.image at the include level while
     // postImagePath ignored it — every omega_post image-tag consumer (newsflash
     // layouts) 404'd on remote-hero sample posts. The contract now lives in
@@ -360,8 +360,8 @@ describe('tags', () => {
     assert.strictEqual(TAGS.omega_post.render(context, '"conventional", "image"'), '/assets/images/blog/post-9000003/conventional.jpg');
   });
 
-  // ─── wave-4 regressions (F13, F14, F17) ───
-  test('omega_image: bare literal options resolve to values — max_width=640 and webp=false work unquoted (F13)', () => {
+  // ─── Option parsing and escaping ───
+  test('omega_image: bare literal options resolve to values, so max_width=640 and webp=false work unquoted', () => {
     const context = makeCtx({});
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", max_width=640, webp=false');
 
@@ -372,13 +372,13 @@ describe('tags', () => {
     assert.ok(!html.includes('hero-1024px.png'), '1024px source should be capped away');
   });
 
-  test('option parsers are unified: unresolvable unquoted values keep their literal text (F14)', () => {
+  test('option parsers are unified: unresolvable unquoted values keep their literal text', () => {
     const context = makeCtx({});
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", class=hero-img');
     assert.ok(html.includes('class="hero-img"'), 'unresolvable bare value should fall back to its literal text');
   });
 
-  test('caller-supplied attribute values are escaped (F17)', () => {
+  test('caller-supplied attribute values are escaped', () => {
     const context = makeCtx({ title: 'He said "hi" & left' });
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", alt=title');
     assert.ok(html.includes('alt="He said &quot;hi&quot; &amp; left"'), `alt should be attribute-escaped, got: ${html}`);

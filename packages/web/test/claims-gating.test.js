@@ -1,9 +1,6 @@
 /**
- * #273, two clicks on from the pricing page: the SAME invented promises the
- * pricing defaults dropped were still hardcoded on the pages beside it — the
- * checkout page's "7-day money-back guarantee" (the subscription note and the
- * trust foot) and the alternative page's "full 14-day free trial" +
- * "30-day money-back guarantee" FAQ answers.
+ * The checkout page and the alternative page invent no promise: no hardcoded
+ * money-back guarantee, no hardcoded free trial.
  *
  * A refund window is BRAND copy (`pricing.guarantee`), a trial is CATALOG data
  * (`resolved.pricing.trialDays`): the framework defaults state neither on its
@@ -58,7 +55,7 @@ async function buildPages({ payment, guarantee, name }) {
 }
 
 describe('claims-gating', () => {
-  test('#273: the framework defaults invent no refund window and no trial: checkout + alternative', async () => {
+  test('the framework defaults invent no refund window and no trial: checkout + alternative', async () => {
     const pages = await buildPages({ payment: NO_TRIAL, name: 'claims-default' });
 
     const checkout = pages.get('/payment/checkout');
@@ -76,7 +73,7 @@ describe('claims-gating', () => {
     assert.ok(checkout.includes('SSL encrypted'), 'the trust foot keeps its real facts');
   });
 
-  test('#273: a brand that states a guarantee gets the checkout line back, in its own words', async () => {
+  test('a brand that states a guarantee gets the checkout line back, in its own words', async () => {
     const pages = await buildPages({
       payment: TRIAL,
       guarantee: 'Backed by our 30-day promise',
@@ -94,7 +91,7 @@ describe('claims-gating', () => {
     assert.ok(alternative.includes('Start free trial'), 'and the closing CTA speaks the trial again');
   });
 
-  test('#273: the alternatives INDEX page states a trial only when the catalog sells one', async () => {
+  test('the alternatives INDEX page states a trial only when the catalog sells one', async () => {
     // Two clicks on again: the index page listing the comparisons carried the
     // same hardcoded "Start your free trial today" / "Start free trial" CTA the
     // detail page dropped.

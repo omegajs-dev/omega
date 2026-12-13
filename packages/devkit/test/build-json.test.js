@@ -1,5 +1,5 @@
 // Unit tests for src/build-json.js: the one OMEGA_BUILD_JSON composer and the
-// one build.js writer every browser surface goes through (#743).
+// one build.js writer every browser surface goes through.
 //
 // The file text is proven the way a browser proves it: run it in a scope whose
 // only global is `self`, which is what a service worker importScripts() gives
@@ -79,7 +79,7 @@ describe('build-json', () => {
     const source = buildJsSource(buildJson);
 
     // Two statements, the dev map on the second one: that is the line `omega
-    // dev` rewrites per request (#346).
+    // dev` rewrites per request.
     assert.strictEqual(source.split('\n').filter(Boolean).length, 2);
     assert.ok(source.startsWith('self.OMEGA_BUILD_JSON = {'), 'one plain assignment, no IIFE');
     assert.match(source, /\nself\.OMEGA_BUILD_JSON\.config\.dev = \{"ports"/);

@@ -1,6 +1,5 @@
 /**
- * Test: a brand TIGHTENS a framework rule by writing an ordinary match block
- * ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)).
+ * Test: a brand TIGHTENS a framework rule by writing an ordinary match block.
  *
  * Firestore ORs `allow` across sibling match blocks, so a brand's own
  * `match /users/{uid}` can only ever WIDEN access. Merge-by-match is the

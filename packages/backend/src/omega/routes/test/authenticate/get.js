@@ -3,7 +3,7 @@ import { projectUserForLog } from '../../../helpers/log-redaction.js';
 export default async ({ ctx, user }) => {
 
   // Log user info — the allow-listed projection, never the document: it carries
-  // api.privateKey ([#632](https://github.com/Omega-JS-Stack/omega/issues/632))
+  // api.privateKey
   ctx.log('User:', projectUserForLog(user));
 
   // Return user info: the stored document, plus the verdict it cannot carry

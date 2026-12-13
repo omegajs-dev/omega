@@ -4,11 +4,9 @@
  *
  * Tests the pure function directly — no emulator, no Firestore, no HTTP.
  *
- * Regression coverage for the bug that scrambled consumers' `.env` files: an
- * older positional implementation zipped comment lines and value lines by index,
- * so any drift in key order shifted every value under the wrong header. The
- * canonical impl merges BY KEY, so headers always re-anchor to the template and
- * values follow their key across sections.
+ * The merge is BY KEY, never by position: headers always re-anchor to the
+ * template and values follow their key across sections, so a drift in key order
+ * never shifts a value under the wrong header of a consumer's `.env`.
  */
 const {
   mergeLineBasedFiles,
@@ -102,8 +100,8 @@ describe('mergeLineBasedFiles() line-based .env / .gitignore merge', () => {
   });
 
   test('keys-stay-under-correct-header-when-order-drifts', async () => {
-    // Existing file has keys in a DIFFERENT order than the template. The old
-    // positional merge would shift values under the wrong header here.
+    // Existing file has keys in a DIFFERENT order than the template: a merge by
+    // position would shift values under the wrong header here.
     const existing = [
       DEFAULT_MARKER,
       '# Misc (old grouping)',

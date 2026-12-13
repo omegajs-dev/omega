@@ -1,6 +1,5 @@
 /**
- * Test: the "missing analyticsId" notice is a debug-level line
- * ([#230](https://github.com/Omega-JS-Stack/omega/issues/230)).
+ * Test: the "missing analyticsId" notice is a debug-level line.
  *
  * A brand with no GA4 id constructs Analytics() on every request (and on every
  * seeded user), and the answer never changes — so the notice sits at debug: silent

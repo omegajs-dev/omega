@@ -1,5 +1,5 @@
 /**
- * #242 — the chip is CORE vocabulary, not a classy component.
+ * the chip is CORE vocabulary, not a classy component.
  *
  * `.omega-chip` is emitted by BASE-layer markup (the app sidebar, the billing
  * modal's current-plan badge, the legal hub links), so its structure may not
@@ -34,13 +34,13 @@ function compileMain(themeRoot) {
 }
 
 describe('chips', () => {
-  test('#242: the core component sheet carries the chip, painted only through tokens', () => {
+  test('the core component sheet carries the chip, painted only through tokens', () => {
     const warnings = [];
     const css = sass.compile(COMPONENTS_SHEET, {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     }).css;
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const chip = css.match(/\.omega-chip \{[^}]*\}/);
     assert.ok(chip, 'the structural chip rule lives here');
@@ -60,7 +60,7 @@ describe('chips', () => {
     assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(css), 'zero hardcoded hex: a skin re-values the tokens');
   });
 
-  test('#242: main.scss wires the component vocabulary after tokens and before the theme', () => {
+  test('main.scss wires the component vocabulary after tokens and before the theme', () => {
     const main = fs.readFileSync(path.join(CORE_DIR, 'css', 'main.scss'), 'utf8');
     const tokensAt = main.indexOf("@use 'tokens/index'");
     const componentsAt = main.indexOf("@use 'components/index'");
@@ -71,7 +71,7 @@ describe('chips', () => {
     assert.ok(componentsAt < themeAt, 'the vocabulary emits before the theme, so a skin overrides it');
   });
 
-  test('#242: a theme that inherits NEITHER classy lane still gets the chip', () => {
+  test('a theme that inherits NEITHER classy lane still gets the chip', () => {
     // The floorless fixture is a full sibling theme with its own Bootstrap and
     // none of classy's floor partials: exactly the newsflash/neobrutalism shape,
     // minus a floor import that could hide a gap.

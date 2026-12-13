@@ -5,8 +5,7 @@
  * door and write `payments-webhooks/{eventId}` themselves — which makes them the
  * only writers of that document besides the webhook route, and the only ones
  * nothing verifies against it. The Stage 1 review found them spelling the metadata
- * block `received`/`processed` where the route spells it `created`/`completed`
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * block `received`/`processed` where the route spells it `created`/`completed`.
  *
  * `metadata.created.timestampUNIX` is not decoration: it is the pipeline's
  * STALENESS CLOCK — the number `processPaymentEvent()` compares against the order's

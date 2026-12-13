@@ -4,7 +4,7 @@
  * A trial that ends without converting should leave the user on basic. The providers
  * say so with a webhook, and when that webhook is missed the user keeps a paid product
  * they never paid for — invisibly, because `trial.claimed` means "this subscription HAD
- * a trial", never "it converted" ([#212]).
+ * a trial", never "it converted".
  *
  * The sweep is a BACKSTOP, so what it must NOT do matters as much as what it does: it
  * never infers a lapse from dates alone (every candidate is confirmed against live
@@ -18,7 +18,7 @@
 const { resolveTrialOutcomeConversion } = require('../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
 const analytics = require('../../../dist/omega/events/firestore/payments-webhooks/analytics.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, CASE_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, CASE_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
 
@@ -187,14 +187,14 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     assert.strictEqual(seeded.subscription.status, 'active', 'Every candidate starts active on a paid product');
   }));
 
-  test('the-sweep-lapses-what-the-provider-no-longer-has', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+  test('the-sweep-lapses-what-the-provider-no-longer-has', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     const { firestore, pubsub } = await emulator();
     await pubsub.trigger('omega_cronDaily');
 
     await t.waitFor(async () => {
       const doc = await firestore.get(`users/${GONE_UID}`);
       assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: CASE_DEADLINE, interval: 1000 });
+    }, { timeout: CASE_TIMEOUT, interval: 1000 });
 
     const gone = await firestore.get(`users/${GONE_UID}`);
 
@@ -249,7 +249,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     assert.strictEqual(aged.subscription.status, 'active', 'The aged candidate is untouched');
   }));
 
-  test('a-second-run-changes-nothing', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+  test('a-second-run-changes-nothing', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     const { firestore, pubsub } = await emulator();
     // A run that skips every stamped candidate produces no signal of its own, so
     // the grace candidate becomes the marker: aged past the grace window, the
@@ -264,7 +264,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     await t.waitFor(async () => {
       const doc = await firestore.get(`users/${GRACE_UID}`);
       assert.ok(!!doc?.subscription?.trial?.outcome);
-    }, { timeout: CASE_DEADLINE, interval: 1000 });
+    }, { timeout: CASE_TIMEOUT, interval: 1000 });
 
     const grace = await firestore.get(`users/${GRACE_UID}`);
     const gone = await firestore.get(`users/${GONE_UID}`);

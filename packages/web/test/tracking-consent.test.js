@@ -1,5 +1,5 @@
 /**
- * The TRACKING consent record (`core/js/libs/tracking-consent.js`, #383) — what
+ * The TRACKING consent record (`core/js/libs/tracking-consent.js`) — what
  * the banner writes and every gate reads.
  *
  * Three promises hold here: the region default when nobody has answered yet

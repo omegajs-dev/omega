@@ -13,7 +13,7 @@ const path = require('node:path');
 const { recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677). Tests that need their own
+// temp home, never the developer's ~/.omega. Tests that need their own
 // home still override it per test.
 require('@omega.js/devkit/test/temp-home');
 
@@ -141,7 +141,7 @@ describe('devlog', () => {
   // ─── Config default ──────────────────────────────────────────────────────────
   test('devlog: DEFAULTS carry the devlog block, disabled with website destination', () => {
     assert.strictEqual(DEFAULTS.devlog.enabled, false);
-    // The writer is a KEY under providers (#425); its settings live inside it
+    // The writer is a KEY under providers; its settings live inside it
     assert.deepStrictEqual(Object.keys(DEFAULTS.devlog.providers), ['ghostii']);
     assert.deepStrictEqual(DEFAULTS.devlog.providers.ghostii.destinations, ['website']);
     assert.strictEqual(DEFAULTS.devlog.providers.ghostii.overrides.research, false);
@@ -149,7 +149,7 @@ describe('devlog', () => {
   });
 
   // ─── Project map ─────────────────────────────────────────────────────────────
-  test('devlog: the project map addresses the SOURCE repo the one derivation names (#883)', () => {
+  test('devlog: the project map addresses the SOURCE repo the one derivation names', () => {
     const brands = [
       fakeBrand('alpha'),
       fakeBrand('beta'),
@@ -332,7 +332,7 @@ describe('devlog', () => {
   test('devlog: renderPostFile emits blueprint front matter with the brand author', () => {
     const file = renderPostFile(brandConfigFor('alpha'), POST);
 
-    assert.ok(file.startsWith('---\nlayout: blueprint/blog/post\n'), 'plain frontmatter — no dispersal-era section markers (C2)');
+    assert.ok(file.startsWith('---\nlayout: blueprint/blog/post\n'), 'plain frontmatter, with no `### X ###` section markers');
     assert.ok(!file.includes('###'), 'marker convention retired');
     assert.ok(file.includes('post:\n  title: "Auth Round Trips"'));
     assert.ok(file.includes('  author: alpha'));
@@ -411,7 +411,7 @@ describe('devlog', () => {
     assert.deepStrictEqual(report, { published: false, commits: 0 });
   });
 
-  // #586 — devlog talks to REAL GitHub and a real writer account, so its secrets
+  // devlog talks to REAL GitHub and a real writer account, so its secrets
   // chain is pinned to the `production` overlay: the shell's incidental
   // environment never decides which token the run publishes with.
   test('devlog: the secrets chain reads the brand .env.production overlay, whatever the shell says', async () => {
@@ -457,7 +457,7 @@ describe('devlog', () => {
     assert.ok(fs.readFileSync(report.previewPath, 'utf8').includes('layout: blueprint/blog/post'));
   });
 
-  // #677: the company layer is a layer likeany other: the shared `.env` inside
+  // the company layer is a layer likeany other: the shared `.env` inside
   // the company brand's `company/` tree loads UNDER the brand's own.
   test('devlog: the company .env resolves through the ONE resolver and loads under the brand\'s', async () => {
     const tmp = mkTmp('omega-devlog-co-');

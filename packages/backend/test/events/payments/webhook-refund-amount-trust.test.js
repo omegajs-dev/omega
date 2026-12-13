@@ -1,23 +1,14 @@
 /**
  * Test: what a refund moved is the PROVIDER's number, never the payload's
  *
- * `getRefundDetails()` read the amount, the currency and the reason straight out
- * of the webhook envelope and wrote them onto the order record, into the
- * customer's refund email and into the refund conversion — so an event claiming
- * an inflated refund booked that number as money returned
- * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
- *
- * The numbers come from a lookup now. Stripe is the provider under test: the
+ * The amount, the currency and the reason come from a lookup: on Stripe the
  * one-time path's fetched resource IS the charge, and the subscription path reads
- * the charge back by the id the payload names — an identifier, the same trust
- * level as the resourceId every lookup starts from. A lookup that misses is
- * refused by the #506 seam rather than filled in from the envelope.
+ * the charge back by the id the payload names. A lookup that misses is refused,
+ * never filled in from the envelope.
  *
- * The SDK is the ONE thing stubbed — it is the transport boundary. Everything
- * inward runs for real: the library, the trigger, the transformers, the writes.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
+ * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
+ * thing stubbed, and the real trigger module runs against the shared in-memory
+ * Firestore stand-in (_webhook-harness.js).
  */
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
@@ -160,7 +151,7 @@ describe('A refund is recorded with the amount the provider says came back, neve
     assert.strictEqual(refund.reason, 'requested_by_customer', 'and so does the reason');
   });
 
-  test('the refund still marks the purchase refunded, exactly as before', async () => {
+  test('the refund marks the purchase refunded, its product and resource kept', async () => {
     const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
     const order = store.get(`payments-orders/${ORDER_ID}`);
 
@@ -190,7 +181,7 @@ describe('A refund is recorded with the amount the provider says came back, neve
 
     const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-    assert.strictEqual(event.refusal?.reason, 'resource-not-found', 'the #506 seam classifies the miss: the refund lookup is a lookup like any other');
+    assert.strictEqual(event.refusal?.reason, 'resource-not-found', 'a missed refund lookup is refused like any other missed lookup');
     assert.strictEqual(event.refusal?.resourceType, 'charge', 'the stamp names the lookup that actually missed');
     assert.strictEqual(event.refusal?.resourceId, CHARGE_ID, 'and the id it missed on');
     assert.strictEqual(event.status, 'completed', 'a resource the provider does not have is a decision, not a retry');

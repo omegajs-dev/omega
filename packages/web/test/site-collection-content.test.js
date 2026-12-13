@@ -1,23 +1,12 @@
 /**
- * `site.<collection>` docs carry the document's REAL body (#711).
+ * `site.<collection>` docs carry the document's REAL body: a `site.posts` loop
+ * reads the post's rendered body at RENDER time, so a readtime printed from
+ * `post.content` matches the post's own page.
  *
- * The engine flattened collection documents twice: `jekyllDoc` (lazy
- * non-enumerable `content`, feeding `paginator.posts` — #598) and a second,
- * content-less literal at the `site.<name>` push. Every layout that reads a
- * post's body off `site.posts` therefore counted an empty string: the
- * newsflash homepage prints the readtime of its cover story and of every
- * story tile from `featured.content` / `post.content`, and printed
- * "1 min read" for all of them while the post's own page printed the truth.
- *
- * Two things are proven here, and the second is the reason the first is
- * allowed to exist:
- *  1. a `site.posts` loop reads the post's rendered body at RENDER time
- *  2. the premature-templateContent hazard `jekyllDoc`'s docstring names is
- *     NOT triggered by publishing that getter on the site arrays — the site
- *     object is captured into the data cascade at data-init, so a getter that
- *     read eagerly (or enumerably) would throw Eleventy's premature-use error
- *     on every `resolved` walk. A green build of a fixture whose pages loop
- *     `site.posts` IS that proof.
+ * `content` is a lazy, non-enumerable getter (`jekyllDoc`): the site object is
+ * captured into the data cascade at data-init, so an eager read would throw
+ * Eleventy's premature-use error on every `resolved` walk. A green build of a
+ * fixture whose pages loop `site.posts` IS that proof.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -96,7 +85,7 @@ describe('site-collection-content', () => {
     fs.rmSync(CONSUMER, { recursive: true, force: true });
   });
 
-  test('#711: a site.posts loop reads each post\'s rendered body at render time', () => {
+  test('a site.posts loop reads each post\'s rendered body at render time', () => {
     const docs = probed();
     const urls = Object.keys(docs);
 
@@ -110,7 +99,7 @@ describe('site-collection-content', () => {
     assert.ok(long.len > 1000, `the long post's body is real (${long.len} chars)`);
   });
 
-  test('#711: the newsflash homepage cover story prints the post\'s OWN readtime, not "1 min read"', () => {
+  test('the newsflash homepage cover story prints the post\'s OWN readtime, not "1 min read"', () => {
     // The four homepage slots (cover story, top stories, the desk feed, more
     // stories) all capture `{% omega_readtime post.content %}` off site.posts.
     const home = pages.get('/about'); // the fixture page that rides the index layout
@@ -126,7 +115,7 @@ describe('site-collection-content', () => {
     assert.strictEqual(Number(cover[1]), truth, 'the card and the post agree: one body, one count');
   });
 
-  test('#711: every posts-driven tile on the homepage counts a real body', () => {
+  test('every posts-driven tile on the homepage counts a real body', () => {
     const home = pages.get('/about');
     const tiles = [...home.matchAll(/· (\d+) min read/g)].map((m) => Number(m[1]));
 

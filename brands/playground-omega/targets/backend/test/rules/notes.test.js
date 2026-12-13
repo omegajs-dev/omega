@@ -93,9 +93,9 @@ describe('Firestore rules for notes and the user notes counter', () => {
     await rules.expectSuccess(rules.asAccount('notes-owner').doc(userPath).update({ 'personal.name.first': 'Noted' }));
   }));
 
-  test('notes-stats-is-gone-from-the-compiled-rules', step(async () => {
+  test('the-compiled-rules-hold-no-notes-stats-match', step(async () => {
     const compiled = fs.readFileSync(COMPILED_RULES, 'utf8');
 
-    assert.strictEqual(/match\s+\/notes-stats\//.test(compiled), false, 'the sibling counter collection still has a rule');
+    assert.strictEqual(/match\s+\/notes-stats\//.test(compiled), false, 'the sibling counter collection has a rule');
   }));
 });

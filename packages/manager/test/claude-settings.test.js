@@ -131,7 +131,7 @@ describe('claude-settings', () => {
   });
 
   // ─── The committed file ──────────────────────────────────────────────────────
-  test('case 1: a brand with no settings file gets the published copy from GitHub', () => {
+  test('a brand with no settings file gets the published copy from GitHub', () => {
     const dir = liveBrand();
 
     assert.deepStrictEqual(ensureClaudeSettings(dir), { committed: 'created', local: 'absent' });
@@ -139,14 +139,14 @@ describe('claude-settings', () => {
     assert.strictEqual(fs.existsSync(path.join(dir, PRIVATE)), false, 'a live brand gets no private file');
   });
 
-  test('case 1: a brand with no install at all still gets the committed file', () => {
+  test('a brand with no install at all still gets the committed settings file', () => {
     const dir = mkTmp('omega-claude-settings-');
 
     assert.strictEqual(ensureClaudeSettings(dir).committed, 'created');
     assertPublishedOn(read(dir, COMMITTED));
   });
 
-  test('case 2: the old node_modules folder source is healed to GitHub, every other key kept', () => {
+  test('the old node_modules folder source is healed to GitHub, every other key kept', () => {
     const dir = liveBrand();
     writeJson(path.join(dir, COMMITTED), {
       permissions: { allow: ['Bash(npm test)'] },
@@ -166,7 +166,7 @@ describe('claude-settings', () => {
     assert.strictEqual(settings.enabledPlugins['other@other'], true);
   });
 
-  test('case 2: a published copy left disabled by hand is turned back on', () => {
+  test('a published copy left disabled by hand is turned back on', () => {
     const dir = liveBrand();
     writeJson(path.join(dir, COMMITTED), { model: 'x', enabledPlugins: { 'omega@omega': false } });
 
@@ -176,7 +176,7 @@ describe('claude-settings', () => {
   });
 
   // ─── The private file of a linked brand ──────────────────────────────────────
-  test('case 3: a linked brand gets the local copy in its private file, the committed file unchanged in shape', () => {
+  test('a linked brand gets the local copy in its private file, the committed file unchanged in shape', () => {
     const dir = linkedBrand();
 
     assert.deepStrictEqual(ensureClaudeSettings(dir), { committed: 'created', local: 'written' });
@@ -184,7 +184,7 @@ describe('claude-settings', () => {
     assertLocalOn(dir, read(dir, PRIVATE));
   });
 
-  test('case 3: the private file keeps every key that is not the omega keys', () => {
+  test('a linked brand\'s private settings file keeps every key that is not the omega keys', () => {
     const dir = linkedBrand();
     writeJson(path.join(dir, PRIVATE), {
       permissions: { allow: ['Bash(ls)'] },
@@ -201,7 +201,7 @@ describe('claude-settings', () => {
     assert.strictEqual(settings.enabledPlugins['mine@mine'], true);
   });
 
-  test('case 4: a linked brand that goes live loses the omega keys, and its other keys stay', () => {
+  test('a linked brand that goes live loses the omega keys, and its other keys stay', () => {
     const dir = linkedBrand();
     writeJson(path.join(dir, PRIVATE), { permissions: { allow: ['Bash(ls)'] }, enabledPlugins: { 'mine@mine': true } });
     ensureClaudeSettings(dir);
@@ -217,7 +217,7 @@ describe('claude-settings', () => {
     assert.strictEqual('omega@omega' in settings.enabledPlugins, false, 'the committed file decides for a live brand');
   });
 
-  test('case 4: a private file that held only the omega keys is removed when the brand goes live', () => {
+  test('a private settings file that held only the omega keys is removed when the brand goes live', () => {
     const dir = linkedBrand();
     ensureClaudeSettings(dir);
     assert.ok(fs.existsSync(path.join(dir, PRIVATE)), 'fixture sanity: the linked run wrote the file');
@@ -228,7 +228,7 @@ describe('claude-settings', () => {
     assertPublishedOn(read(dir, COMMITTED));
   });
 
-  test('case 4: a live brand whose private file has no omega keys leaves it untouched', () => {
+  test('a live brand whose private settings file has no omega keys leaves it untouched', () => {
     const dir = liveBrand();
     jetpack.write(path.join(dir, PRIVATE), '{ "permissions": { "allow": [] } }\n');
 
@@ -237,7 +237,7 @@ describe('claude-settings', () => {
   });
 
   // ─── Unreadable files ────────────────────────────────────────────────────────
-  test('case 5: a committed file that is not JSON is reported invalid and never written', () => {
+  test('a committed settings file that is not JSON is reported invalid and never written', () => {
     const dir = liveBrand();
     jetpack.write(path.join(dir, COMMITTED), '{ not json');
 
@@ -245,7 +245,7 @@ describe('claude-settings', () => {
     assert.strictEqual(fs.readFileSync(path.join(dir, COMMITTED), 'utf8'), '{ not json');
   });
 
-  test('case 5: a private file that is not JSON is reported invalid and never written', () => {
+  test('a private settings file that is not JSON is reported invalid and never written', () => {
     const dir = linkedBrand();
     jetpack.write(path.join(dir, PRIVATE), 'nope');
 
@@ -258,7 +258,7 @@ describe('claude-settings', () => {
   });
 
   // ─── Idempotence and the dry run ─────────────────────────────────────────────
-  test('case 6: a second run with nothing changed writes no file', () => {
+  test('a second run with nothing changed writes no file', () => {
     const past = new Date('2020-01-01T00:00:00Z');
 
     for (const [dir, local] of [[liveBrand(), 'absent'], [linkedBrand(), 'present']]) {
@@ -306,7 +306,7 @@ describe('claude-settings', () => {
     assert.strictEqual(fs.readFileSync(path.join(dir, COMMITTED), 'utf8'), 'nope');
   });
 
-  test('#971: the op under --dry-run plans the writes and writes nothing', async () => {
+  test('the op under --dry-run plans the writes and writes nothing', async () => {
     const dir = linkedBrand();
     const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
 
@@ -314,7 +314,7 @@ describe('claude-settings', () => {
     assert.strictEqual(fs.existsSync(path.join(dir, '.claude')), false);
   });
 
-  test('case 10: manage runs the two update commands when the installed plugin is older than the brand\'s OMEGA', async (t) => {
+  test('manage runs the two update commands when the installed plugin is older than the brand\'s OMEGA', async (t) => {
     const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
 
     const mutations = machine.mutations();
@@ -323,7 +323,7 @@ describe('claude-settings', () => {
     assert.ok(mutations.some((argv) => !argv.includes('marketplace') && argv.includes('update') && argv.includes('omega@omega')));
   });
 
-  test('case 10: manage runs no command when the installed plugin is equal or newer', async (t) => {
+  test('manage runs no command when the installed plugin is equal or newer', async (t) => {
     const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
     assert.deepStrictEqual(machine.mutations(), []);
   });
@@ -346,21 +346,21 @@ describe('claude-settings', () => {
   });
 
   // ─── The machine check is the full walk's, and one walk reads it once ───────
-  test('#1042 the boot lane writes the settings files and never runs claude', async (t) => {
+  test('the boot lane writes the settings files and never runs claude', async (t) => {
     const { machine, dir } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { lane: 'boot' });
 
     assertPublishedOn(read(dir, COMMITTED));
     assert.deepStrictEqual(machine.calls(), [], 'npm start spawns no claude at all');
   });
 
-  test('#1042 a full walk on a current plugin reads the machine once: three calls, no mutation', async (t) => {
+  test('a full walk on a current plugin reads the machine once: three calls, no mutation', async (t) => {
     const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
 
     assert.deepStrictEqual(sortedCalls(machine.calls()), [...MACHINE_READS].sort());
     assert.deepStrictEqual(machine.mutations(), []);
   });
 
-  test('#1042 a full walk on a plugin behind the family version reads once, then runs the two updates', async (t) => {
+  test('a full walk on a plugin behind the family version reads once, then runs the two updates', async (t) => {
     const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
 
     const calls = machine.calls();
@@ -371,14 +371,14 @@ describe('claude-settings', () => {
     assert.ok(updates.some((line) => !line.includes('marketplace') && line.includes('update') && line.includes('omega@omega')), updates.join(' | '));
   });
 
-  test('#1042 a full walk with no plugin installed prints the install hint off one read of the machine', async (t) => {
+  test('a full walk with no plugin installed prints the install hint off one read of the machine', async (t) => {
     const { machine, lines } = await opOnMachine(t, {});
 
     assert.ok(lines.includes('Claude plugin not installed on this machine. Run: claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega'), lines);
     assert.deepStrictEqual(sortedCalls(machine.calls()), [...MACHINE_READS].sort());
   });
 
-  test('#1042 a dry run never runs claude', async (t) => {
+  test('a dry run never runs claude', async (t) => {
     const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { dryRun: true });
 
     assert.deepStrictEqual(machine.calls(), []);

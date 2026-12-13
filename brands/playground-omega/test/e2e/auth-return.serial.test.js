@@ -2,7 +2,7 @@
  * OMEGA Playground's own browser suite, run by the brand-root `omega test` walk
  * before every target.
  *
- * Infrastructure is the shared harness from @omega.js/devkit: the classic-port
+ * Infrastructure is the shared harness from @omega.js/manager/test: the classic-port
  * hold, the backend emulator with its seeded personas, the web target's real dev
  * server, and the browser (resolved from this brand root, which is why nothing
  * here installs puppeteer). This file is only the brand-specific cases.
@@ -10,8 +10,9 @@
  */
 const assert = require('node:assert/strict');
 const path = require('path');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-const { E2eHarness, e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const {
+  describe, test, before, after, E2eHarness, e2eSkipReason, E2E_CASE_TIMEOUT,
+} = require('@omega.js/manager/test');
 
 const BRAND_ROOT = path.join(__dirname, '..', '..');
 const REDIRECT_TIMEOUT = 30000;
@@ -34,7 +35,7 @@ describe('OMEGA Playground e2e', { skip: e2eSkipReason(process.env) }, () => {
     if (harness) await harness.teardown();
   });
 
-  test('a signed-out visit to /notes lands on /signup, carrying /notes back', { timeout: CASE_TIMEOUT }, async (t) => {
+  test('a signed-out visit to /notes lands on /signup, carrying /notes back', { timeout: E2E_CASE_TIMEOUT }, async (t) => {
     // The build suite reads the policy off the page; only a browser runs it:
     // the client boots, asks the auth emulator, finds nobody, and redirects.
     await page.goto(`${harness.siteUrl}/notes`, { waitUntil: 'load' });

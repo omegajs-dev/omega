@@ -2,10 +2,9 @@
  * Email.send() log-privacy test — a log line names its recipient, never the document.
  *
  * A caller may hand `to` a whole user document (the order and welcome senders do),
- * and that document carries api.privateKey, consent, IP and attribution. The
- * `Email.send():` line used to JSON.stringify whatever it was handed straight into
- * Cloud Logging, where it stays for the retention window
- * ([#632](https://github.com/Omega-JS-Stack/omega/issues/632)).
+ * and that document carries api.privateKey, consent, IP and attribution. Cloud
+ * Logging keeps a line for the whole retention window, so the `Email.send():` line
+ * never JSON.stringifies what it was handed.
  *
  * Plain-node unit test (no emulator, no network): the line is written before send()
  * reaches SendGrid, so the send is allowed to reject at that seam and the assertions

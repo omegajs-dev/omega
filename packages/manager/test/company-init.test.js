@@ -1,6 +1,6 @@
 /**
- * `omega company init`: the one command that creates a company's shared tree
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)). Real files in
+ * `omega company init`: the one command that creates a company's shared tree.
+ * Real files in
  * temp dirs, no mocks: it refuses a brand that is not the company, it
  * scaffolds `company/` INSIDE the company brand with the shape the ONE
  * resolver reads (config layer, `.env`, gitignore, signing tree, templates),
@@ -19,7 +19,7 @@ const jetpack = require('fs-jetpack');
 const { loadConfig, recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677). Tests that need their own
+// temp home, never the developer's ~/.omega. Tests that need their own
 // home still override it per test.
 require('@omega.js/devkit/test/temp-home');
 

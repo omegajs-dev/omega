@@ -37,8 +37,8 @@ const KIND_MAP = { text: 'string', number: 'integer', date: 'datetime' };
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-// `company` is the RESOLVED section (#677): a brand with no company of its own
-// resolves to its OWN url, which is what the retired `parent: 'self'` said.
+// `company` is the RESOLVED section: a brand with no company of its own
+// resolves to its OWN url.
 function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, images: {} }, webhooks = true, publicationId = null, newsletter = {} } = {}) {
   return {
     brand: { id: 'fixture-brand', name: BRAND_NAME, url, description: 'A fixture brand' },
@@ -173,7 +173,7 @@ describe('newsletter', () => {
     assert.match(result.reason, /marketing\.newsletter\.providers\.other/);
   });
 
-  test('newsletter: an empty providers block means none chosen — the service skips (#425)', async (t) => {
+  test('newsletter: an empty providers block means none chosen — the service skips', async (t) => {
     const result = await runService(t, brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no marketing\.newsletter\.providers entry/);
@@ -426,7 +426,7 @@ describe('newsletter', () => {
     assert.strictEqual(result.output.webhook.created, true);
   });
 
-  test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async (t) => {
+  test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async (t) => {
     const api = fakeBeehiiv({ ...convergedResponses(), updateWebhook: {} });
 
     await runService(t, brandConfig({ publicationId: PUB_ID }), { beehiiv: api, webhookKey: false });
@@ -478,7 +478,7 @@ describe('newsletter', () => {
     assert.strictEqual(result.output.webhook, undefined);
   });
 
-  test('newsletter: company.webhooks = false is the deliberate account opt-out (#677)', async (t) => {
+  test('newsletter: company.webhooks = false is the deliberate account opt-out', async (t) => {
     const api = fakeBeehiiv(convergedResponses());
 
     const result = await runService(t, brandConfig({ publicationId: PUB_ID, webhooks: false }), { beehiiv: api });

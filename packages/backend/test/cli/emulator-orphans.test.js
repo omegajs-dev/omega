@@ -42,23 +42,21 @@ const DRILL_MARKER = 'omega-orphan-drill-';
 const OUR_BOOT = 34965;
 const A_TERMINAL = 51900;
 
-// ─── REAL rows (2026-09-03, ppid varies per case) ───
+// ─── REAL rows, as ps prints them (ppid varies per case) ───
 
 // The hub, both shapes: the bin on PATH, and (BUILT) firebase-tools' own entry
 // file, the form an `emulators:exec` lane runs.
 const HUB = 'node /Users/ian/.nvm/versions/node/v24.15.0/bin/firebase emulators:start --only functions,firestore,auth,database,hosting,pubsub';
 const HUB_TOOLS_ENTRY = 'node /Users/ian/.nvm/versions/node/v22.22.1/lib/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-other-brand npm test';
 
-// The functions worker — the shape that piled up ~100 deep, from the LEGACY
-// node v22 install, which is why no path or version can be part of the match.
+// The functions worker. Any node install on the machine can have started one, so
+// no path or version can be part of the match.
 const WORKER = '/Users/ian/.nvm/versions/node/v22.22.1/bin/node /Users/ian/.nvm/versions/node/v22.22.1/lib/node_modules/firebase-tools/lib/emulator/functionsEmulatorRuntime';
 
 // The functions DISCOVERY server: firebase-tools spawns the functions source's
 // own `firebase-functions` bin with a random 8000-8999 PORT, reads the manifest
-// off it, then asks it to quit. A hub killed inside that window leaves it with
-// no parent and no timer. Real row, found on switchboard 2026-09-06: started
-// two days earlier, ppid 1, still holding port 8615
-// ([#805](https://github.com/Omega-JS-Stack/omega/issues/805)).
+// off it, then asks it to quit. A hub killed inside that window leaves it with no
+// parent and no timer: ppid 1, holding its port for days.
 const DISCOVERY = 'node targets/backend/node_modules/.bin/firebase-functions targets/backend/dist';
 // BUILT: the file that bin is a symlink to, the form a run through the entry
 // file itself prints.
@@ -96,8 +94,7 @@ const OMEGA_CLI = 'node /Users/ian/Developer/Repositories/Omega/omega/node_modul
 const MGR_CLI = 'node /Users/ian/Developer/Repositories/Omega/omega/node_modules/.bin/mgr dev';
 const FIREBASE_DEPLOY = 'node /Users/ian/.nvm/versions/node/v24.15.0/bin/firebase deploy --only functions --project omegajs';
 // The reload watcher: it runs with PPID 1 while its session is very much alive,
-// and its argv names firebase paths — the row the loose name regex killed
-// ([#293](https://github.com/Omega-JS-Stack/omega/issues/293)).
+// and its argv names firebase paths — the row the loose name regex killed.
 const RELOAD_WATCHER = 'node /Users/ian/.nvm/versions/node/v22.22.1/bin/nodemon --on-change-only --delay 1 --watch /Users/ian/Developer/Repositories/Omega/omega/packages/backend/src --ext js,json --exec node -e "fs.writeFileSync(\'/Users/ian/Developer/Repositories/Omega/omega/brands/sandbox-brand/targets/backend/.temp/emulator.log.reset\',\'\')"';
 
 /**
@@ -176,7 +173,7 @@ function livePidsRunning(needle) {
     .map((entry) => entry.pid);
 }
 
-describe('machine-wide reap of orphaned emulator-family processes (#781)', () => {
+describe('machine-wide reap of orphaned emulator-family processes', () => {
   // ─── the snapshot ───
   test('a-real-ps-snapshot-parses-into-rows', async () => {
     const text = [
@@ -222,9 +219,9 @@ describe('machine-wide reap of orphaned emulator-family processes (#781)', () =>
     assert.strictEqual(isOrphanedEmulatorFamily(row(73529, ORPHANED, FIRESTORE_JAR), undefined), false, 'no uid of our own proves nothing');
   });
 
-  test('a-legacy-workers-orphan-is-reaped-whatever-node-installed-it', async () => {
-    // A firebase-tools from a node version this machine does not even run
-    // any more. No path and no version is part of the match.
+  test('a-functions-workers-orphan-is-reaped-whatever-node-installed-it', async () => {
+    // A firebase-tools from a node version this run is not on: no path and no
+    // version is part of the match.
     assert.strictEqual(isOrphanedEmulatorFamily(row(38483, ORPHANED, WORKER), UID), true);
   });
 
@@ -392,6 +389,28 @@ describe('machine-wide reap of orphaned emulator-family processes (#781)', () =>
     assert.deepStrictEqual(table.signalled(73529), ['SIGTERM'], 'the number came back as a stranger: no SIGKILL');
     assert.deepStrictEqual(result.killed, []);
     assert.deepStrictEqual(result.reaped, [], 'nothing of ours went down, so nothing is reported reaped');
+  });
+
+  test('a-survivor-whose-row-cannot-be-read-is-said-and-spared-and-the-rest-are-forced', async () => {
+    const table = processTable({
+      73529: { ppid: ORPHANED, command: FIRESTORE_JAR },
+      74155: { ppid: ORPHANED, command: PUBSUB_JAR },
+    }, { afterTerm: () => {} });
+    const lines = [];
+
+    const result = await reapMachineOrphans({
+      ...table.seams,
+      readProcess: (pid) => {
+        if (pid === 73529) throw new Error('process 73529 could not be read: spawn ps EAGAIN');
+        return table.seams.readProcess(pid);
+      },
+      log: (message) => lines.push(message),
+    });
+
+    assert.deepStrictEqual(table.signalled(73529), ['SIGTERM']);
+    assert.deepStrictEqual(table.signalled(74155), ['SIGTERM', 'SIGKILL']);
+    assert.deepStrictEqual(result.reaped.map((entry) => entry.pid), [74155]);
+    assert.strictEqual(lines.filter((line) => line.includes('process 73529 could not be read')).length, 1, lines.join('\n'));
   });
 
   test('the-ports-the-orphans-held-are-waited-on-before-the-boot-continues', async () => {
@@ -562,6 +581,38 @@ describe('machine-wide reap of orphaned emulator-family processes (#781)', () =>
     await command.reapMachineOrphans(table.seams);
 
     assert.deepStrictEqual(lines, [], 'a clean machine says nothing at all');
+  });
+
+  test('a-table-that-cannot-be-read-is-said-and-nothing-is-signalled', async () => {
+    const table = processTable({ 73529: { ppid: ORPHANED, command: FIRESTORE_JAR } });
+    const lines = [];
+
+    const result = await reapMachineOrphans({
+      ...table.seams,
+      readTable: () => { throw new Error('the process table could not be read: ps is out of order'); },
+      log: (message) => lines.push(message),
+    });
+
+    assert.deepStrictEqual(result, { reaped: [], killed: [] });
+    assert.deepStrictEqual(table.signals, []);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /ps is out of order/);
+  });
+
+  test('a-table-lost-during-the-grace-never-reads-as-gone', async () => {
+    // It ignores SIGTERM, and every read after the signal fails.
+    const table = processTable({ 73529: { ppid: ORPHANED, command: FIRESTORE_JAR } }, { afterTerm: () => {} });
+
+    const result = await reapMachineOrphans({
+      ...table.seams,
+      readTable: () => {
+        if (table.signals.length > 0) throw new Error('ps is out of order');
+        return table.seams.readTable();
+      },
+    });
+
+    assert.deepStrictEqual(table.signalled(73529), ['SIGTERM', 'SIGKILL'], 'still standing for all the sweep knows, so its own row decides the force');
+    assert.deepStrictEqual(result.killed, [73529]);
   });
 
   test('a-single-reap-and-a-sigkill-read-in-plain-english', async () => {

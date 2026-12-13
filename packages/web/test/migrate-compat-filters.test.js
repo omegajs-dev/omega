@@ -26,7 +26,7 @@ function errorText(error) {
 }
 
 describe('migrate-compat-filters', () => {
-  test('#830: compatFilters rewrites a Jekyll filter to its omega_* name in one edit, and a rerun makes none', () => {
+  test('compatFilters rewrites a Jekyll filter to its omega_* name in one edit, and a rerun makes none', () => {
     const first = applyRules('{{ page.date | date_to_xmlschema }}', 'unit.html');
     assert.strictEqual(first.text, '{{ page.date | omega_date_xmlschema }}');
     assert.strictEqual(first.edits.length, 1, `one edit: ${JSON.stringify(first.edits)}`);
@@ -37,7 +37,7 @@ describe('migrate-compat-filters', () => {
     assert.strictEqual(again.edits.length, 0, 'the rewrite is a fixed point');
   });
 
-  test('#830: compatFilters rewrites only a Liquid call, never a markdown table cell or a shell pipe', () => {
+  test('compatFilters rewrites only a Liquid call, never a markdown table cell or a shell pipe', () => {
     const input = [
       '| Filter | Does |',
       '| --- | --- |',
@@ -54,7 +54,7 @@ describe('migrate-compat-filters', () => {
     assert.strictEqual(edits.filter((edit) => edit.rule === 'compat-filters').length, 1, `one edit, the Liquid call: ${JSON.stringify(edits)}`);
   });
 
-  test('#830: the lint names a leftover Jekyll filter as an error with its replacement', () => {
+  test('the lint names a leftover Jekyll filter as an error with its replacement', () => {
     const findings = lintText('{% assign drafts = site.posts | where_exp: "post", "post.draft" %}', 'lint.html');
     const leftovers = findings.filter((finding) => finding.check === 'jekyll-filter');
     assert.strictEqual(leftovers.length, 1, `one jekyll-filter finding: ${JSON.stringify(findings)}`);
@@ -65,7 +65,7 @@ describe('migrate-compat-filters', () => {
     assert.deepStrictEqual(migrated, [], 'the successor is a known filter');
   });
 
-  test('#830: a consumer build whose page still calls `| slugify` fails naming omega_slugify and the migrate fix', async () => {
+  test('a consumer build whose page still calls `| slugify` fails naming omega_slugify and the migrate fix', async () => {
     const consumerDir = mkTmp('omega-compat-filters-');
     const out = mkTmp('omega-compat-filters-out-');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });

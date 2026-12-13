@@ -3,13 +3,11 @@
  * by the real MCP client, against an upstream whose child handshakes and then
  * FAILS the tools/list read.
  *
- * The connect deadline already terminates a child that never handshakes
- * (refresh-deadline.test.js). This is the other half: past connect, the
- * tools/list read is the last thing that can fail, and a failure there used to
- * jump straight to the outer catch with nothing closing the transport, and the
- * one-shot child then ran for the rest of the session. The failure is also the
- * only news the caller gets, so it has to land in last_error the way a failed
- * spawn's does.
+ * The connect timeout terminates a child that never handshakes
+ * (refresh-connect-timeout.test.js). This is the other half: past connect, a failed
+ * tools/list read still closes the transport, or the one-shot child runs for the
+ * rest of the session. The failure is also the only news the caller gets, so it
+ * lands in last_error the way a failed spawn's does.
  */
 
 const assert = require('node:assert/strict');

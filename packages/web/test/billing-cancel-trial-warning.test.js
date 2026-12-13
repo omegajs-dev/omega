@@ -1,26 +1,13 @@
 /**
  * The billing card's TRIAL-CANCEL WARNING (`core/js/pages/dashboard/account/
- * sections/billing.js`) — cancelling a free trial ends access IMMEDIATELY
- * (Ian's ruling, 2026-08-15: we do not keep serving a trial we know will not
- * convert), so the customer is told that BEFORE the questionnaire, not after
- * the fact ([#267](https://github.com/Omega-JS-Stack/omega/issues/267)).
+ * sections/billing.js`). Cancelling a free trial ends access IMMEDIATELY, and the
+ * accordion's own copy ("active until the end of your current billing period") is the
+ * PAID story, so the customer is told BEFORE the questionnaire. A TRIALING
+ * subscription is gated (`billing.cancelWarning.show`); a PAID one is not at all.
  *
- * The flow used to open the cancellation questionnaire straight from the
- * "Cancel subscription" link, with the consequence spelled out nowhere: the
- * accordion's own copy promises "your subscription will remain active until the
- * end of your current billing period", which is the PAID story and the exact
- * opposite of what a trial cancel does.
- *
- * Two things have to hold, and this suite pins both:
- *  - a TRIALING subscription is gated: `billing.cancelWarning.show` is what the
- *    page reads to know a warning is owed before the questionnaire;
- *  - a PAID subscription is not gated at all — its behavior is unchanged.
- *
- * The module is browser code behind two bundler aliases, so the harness drives
- * the REAL file through esbuild over a document that answers nothing — the
- * convention billing-actions.test.js sets. Subscription resolution is NOT
- * stubbed: the stub client delegates to @omega.js/account, the same resolver the
- * real client calls, so "trialing" here means what it means in production.
+ * The REAL file runs through esbuild (billing-actions.test.js's convention).
+ * Subscription resolution is NOT stubbed: the stub client delegates to
+ * @omega.js/account, so "trialing" here means what it means in production.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -56,7 +43,7 @@ function trialingAccount(subscription) {
   }, { uid: 'u1' });
 }
 
-/** A paid subscription — the half of the ruling that must not change. */
+/** A paid subscription: the half the warning must not touch. */
 function paidAccount(subscription) {
   return new User({
     subscription: {
@@ -265,7 +252,7 @@ async function wireCancelFlow(account, { analyticsBlocked = false } = {}) {
 }
 
 describe('billing-cancel-trial-warning', () => {
-  test('#267: the trial gate stops the questionnaire and opens the warning instead', async () => {
+  test('the trial gate stops the questionnaire and opens the warning instead', async () => {
     const { opened, clickTrigger } = await wireCancelFlow(trialingAccount());
 
     const event = clickTrigger();
@@ -277,7 +264,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.deepStrictEqual(opened, ['modal:cancel-trial-warning-modal'], 'the warning is what opened');
   });
 
-  test('#267: the questionnaire does not move while the warning is up', async () => {
+  test('the questionnaire does not move while the warning is up', async () => {
     // The accordion must not slide open BEHIND the dialog. Bootstrap's collapse
     // data-api is a CAPTURE-phase delegate on `document`, so stopping the event at
     // the button is too late: only taking `data-bs-toggle` off it holds the
@@ -291,7 +278,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(attributesOf('cancel-subscription-trigger-btn')['data-bs-toggle'], undefined, 'a gated trigger is not a Bootstrap toggle at all');
   });
 
-  test('#267: an open questionnaire closes on the next click, with no second warning', async () => {
+  test('an open questionnaire closes on the next click, with no second warning', async () => {
     // With the accordion open, the next click must just CLOSE it, never re-open
     // the dialog: the gate asks whether the thing it guards is already open.
     const { opened, clickTrigger, clickById, isAccordionOpen, attributesOf } = await wireCancelFlow(trialingAccount());
@@ -307,11 +294,11 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(opened.filter((entry) => entry === 'modal:cancel-trial-warning-modal').length, 1, 'closing never re-opens the warning');
 
     // Bootstrap tracks `aria-expanded` for the triggers it owns; a gated trigger
-    // is not one of them any more, so the page owes the state itself.
+    // is not one of them, so the page owes the state itself.
     assert.strictEqual(attributesOf('cancel-subscription-trigger-btn')['aria-expanded'], 'false', 'and the trigger reports itself closed');
   });
 
-  test('#267: a paid cancel still opens the questionnaire declaratively', async () => {
+  test('a paid cancel still opens the questionnaire declaratively', async () => {
     // The gate works by taking the declarative toggle OFF a trial's trigger, so
     // the paid trigger keeping it (and Bootstrap alone opening the accordion)
     // is what "unchanged" means here.
@@ -324,7 +311,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.deepStrictEqual(opened, [], 'with nothing asked of Bootstrap by the page');
   });
 
-  test('#267: the gate is registered in the CAPTURE phase', async () => {
+  test('the gate is registered in the CAPTURE phase', async () => {
     // Bootstrap delegates from `document`, so a bubble-phase listener on the
     // button would fire too late to stop it in some orderings. This is the one
     // detail the interception depends on.
@@ -334,7 +321,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(click.capture, true, 'the gate listens in the capture phase');
   });
 
-  test('#267: confirming proceeds to the questionnaire, keeping the trial does not', async () => {
+  test('confirming proceeds to the questionnaire, keeping the trial does not', async () => {
     const { opened, clickTrigger, clickById } = await wireCancelFlow(trialingAccount());
 
     clickTrigger();
@@ -351,7 +338,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.deepStrictEqual(back.opened, ['modal:cancel-trial-warning-modal'], 'keeping the trial opens no questionnaire');
   });
 
-  test('#267: blocked analytics cannot leave the cancel button doing nothing', async () => {
+  test('blocked analytics cannot leave the cancel button doing nothing', async () => {
     // The gate stops the declarative collapse before it opens anything, so if the
     // warning failed to open the customer would be left with a dead button and no
     // way to cancel. trackBilling() reaches for `gtag`/`fbq`/`ttq` as bare
@@ -367,7 +354,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.deepStrictEqual(opened, ['modal:cancel-trial-warning-modal'], 'the warning opened before anything was counted');
   });
 
-  test('#267: a paid cancel is never intercepted: the flow is untouched', async () => {
+  test('a paid cancel is never intercepted: the flow is untouched', async () => {
     const { opened, clickTrigger } = await wireCancelFlow(paidAccount());
 
     const event = clickTrigger();
@@ -377,7 +364,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.deepStrictEqual(opened, [], 'and no warning dialog is opened');
   });
 
-  test('#267: the built account page carries the dialog the gate opens', async () => {
+  test('the built account page carries the dialog the gate opens', async () => {
     // The gate opens `#cancel-trial-warning-modal` by id, so markup that lost it
     // would leave a dead trial cancel button: the ids the JS reaches for are
     // pinned against the real build.
@@ -412,7 +399,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.ok(modal.includes('data-omega-bind="@text billing.cancelWarning.trialEndDate"'), 'the trial end date is bound from the same state the card renders');
   });
 
-  test('#267: a trial cancel is gated behind a warning, a paid cancel is not', async () => {
+  test('a trial cancel is gated behind a warning, a paid cancel is not', async () => {
     const trialing = await billingStateFor(trialingAccount());
 
     assert.strictEqual(trialing.buttons.cancel, true, 'a trialing subscription can still be cancelled');
@@ -424,7 +411,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(paid.cancelWarning.show, false, 'and goes straight to the questionnaire, exactly as before');
   });
 
-  test('#267: the warning names the date the trial would otherwise run to', async () => {
+  test('the warning names the date the trial would otherwise run to', async () => {
     // "You would keep it until X" is the whole decision: a warning that cannot
     // say when the trial ends is not worth showing a date slot for.
     const trialing = await billingStateFor(trialingAccount());
@@ -434,7 +421,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(trialing.cancelWarning.trialEndDate, trialing.alerts.trialEndDate, 'and it is the SAME date the billing card already shows: one formatting, one answer');
   });
 
-  test('#267: the questionnaire behind the warning tells a trial the same story', async () => {
+  test('the questionnaire behind the warning tells a trial the same story', async () => {
     // The dialog says "immediately" and then hands the customer a form whose own
     // copy promised access "until the end of your current billing period", with a
     // REQUIRED checkbox attesting to it. One flag decides both, so the form can
@@ -448,7 +435,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.strictEqual(paid.cancelForm.trial, false, 'a paid cancel keeps the period-end copy it always had');
   });
 
-  test('#267: the built questionnaire carries both the trial and the paid wording', async () => {
+  test('the built questionnaire carries both the trial and the paid wording', async () => {
     for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
       delete globalThis[name];
     }
@@ -489,7 +476,7 @@ describe('billing-cancel-trial-warning', () => {
     assert.match(form.slice(form.indexOf('id="cancel-confirm-checkbox"') - 200, form.indexOf('id="cancel-confirm-checkbox"') + 200), /required/, 'still required');
   });
 
-  test('#267: a state that cannot cancel is never gated', async () => {
+  test('a state that cannot cancel is never gated', async () => {
     // The warning is a gate in FRONT of the cancel button. Where there is no
     // button there is nothing to gate, and a stray warning flag would be a dialog
     // that can never be dismissed by completing the flow.
@@ -507,7 +494,7 @@ describe('billing-cancel-trial-warning', () => {
     }
   });
 
-  test('#267: the gate never disagrees with the button it guards', async () => {
+  test('the gate never disagrees with the button it guards', async () => {
     // A TRIALING subscription carrying a scheduled cancellation still offers the
     // cancel button: the `cancelling` getter is `pending && !trialing`, and the
     // provider's own portal can schedule one. Cancelling from there still

@@ -7,8 +7,7 @@
  * `invoice.payment_succeeded` one second apart for the same checkout: both runs
  * read `users/{uid}` while it still said `basic` (the first run's write landed 11
  * seconds later), both detected `subscription/new-subscription`, and both
- * dispatched it — two order emails to one customer, two `trial_start` fires
- * ([#665](https://github.com/Omega-JS-Stack/omega/issues/665)).
+ * dispatched it — two order emails to one customer, two `trial_start` fires.
  *
  * The fix is a CLAIM on the order, taken in a transaction before the dispatch:
  * `payments-orders/{orderId}.transitions.<name>`. Per order per transition NAME,

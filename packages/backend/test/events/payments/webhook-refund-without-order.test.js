@@ -5,10 +5,10 @@
  * exist, the refund event was read as a fresh purchase definition: the order was
  * created with `unified.status: 'completed'` and the REFUND's id as the resource,
  * so a reversal was booked as revenue while the transition trail said
- * one-time/purchase-refunded ([#335]). The pipeline now refuses and stamps the
+ * one-time/purchase-refunded. The pipeline now refuses and stamps the
  * refusal on the event's own doc instead.
  *
- * The same file covers the fetched-resource log line ([#347]): the live sighting
+ * The same file covers the fetched-resource log line: the live sighting
  * was a v1 sale refund, whose resource spells its state `state`, not `status` —
  * the same lane, one payload away.
  *

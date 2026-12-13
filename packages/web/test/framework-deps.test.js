@@ -1,5 +1,5 @@
 /**
- * Framework-provided dependencies (#2): a CONSUMER page module imports any
+ * Framework-provided dependencies: a CONSUMER page module imports any
  * library `@omega.js/web` declares by BARE specifier and it resolves from the
  * framework's own installation — one copy, shared with the core bundles that
  * use it. The consumer layer lives in a temp dir OUTSIDE this monorepo, so
@@ -57,7 +57,7 @@ function readGraph(outDir, manifestUrls) {
       if (fs.existsSync(next)) visit(next);
     }
   };
-  // A manifest key holds every layer's bundle for that page (#624) — the graph
+  // A manifest key holds every layer's bundle for that page — the graph
   // is the union of theirs.
   for (const url of manifestUrls) visit(path.join(outDir, url.slice(1)));
   return [...seen.values()].join('\n');

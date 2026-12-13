@@ -1,7 +1,7 @@
 ---
 ### ALL PAGES ###
-# (real doc uses layout: blueprint/team/member — the member layout is outside
-# the A1/A2 slice, so the fixture renders the doc bare at a real permalink)
+# (a real doc uses layout: blueprint/team/member; this fixture carries no member
+# layout, so it renders the doc bare at a real permalink)
 permalink: /team/alex-raeburn
 ### TEAM MEMBER PAGES ###
 member:

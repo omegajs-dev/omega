@@ -1,14 +1,12 @@
 /**
- * resolved parity repair — COLLECTIONS lane (found by content pass A, cp225;
- * rescoped 2026-07-19 when consumer PAGE frontmatter went meta-only): a
- * content ENTRY (_alternatives/_posts/_team doc) owns its keys against its
- * layout's defaults, and Eleventy's cascade merge breaks that contract — it
+ * A content ENTRY (_alternatives/_posts/_team doc) owns its keys against its
+ * layout's defaults, and Eleventy's cascade merge breaks that contract: it
  * CONCATS a doc array onto a layout-default array and lets a layout-default
  * object beat a doc scalar. The engine re-applies the doc's own frontmatter
  * over the cascade with the shared deepMerge. Pinned against the real classy
  * alternative layout (arrays, object kill switch, partial-object override)
  * through a real build. The PAGE side of frontmatter is enforcement, not
- * merge — frontmatter-guard.test.js owns that.
+ * merge: frontmatter-guard.test.js owns that.
  */
 const fs = require('node:fs');
 const path = require('node:path');

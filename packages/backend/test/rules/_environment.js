@@ -1,6 +1,5 @@
 /**
- * Shared plumbing for the rules suites that compile their OWN ruleset
- * ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)).
+ * Shared plumbing for the rules suites that compile their OWN ruleset.
  *
  * Everything else in test/rules/ runs against the fixture project's compiled
  * artifact (the shipped seed, no brand rules). These suites prove what a BRAND

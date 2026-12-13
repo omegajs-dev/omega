@@ -102,7 +102,7 @@ async function home(brandmarkSvg, name, siteData = rasterData) {
 
 describe('brandmark-svg', () => {
   // ─── The build-time fact ─────────────────────────────────────────────────────
-  test("#467: a consumer's own src/assets svg counts: it wins the same collision", async () => {
+  test("a consumer's own src/assets svg counts: it wins the same collision", async () => {
     const root = writeTree({ 'src/assets/images/brand/brandmark.svg': '<svg/>' }, 'omega-web-brandmark-');
 
     const dirs = await resolveStaticDirs({ brandRoot: null, assetsDir: path.join(root, 'src', 'assets') });
@@ -111,21 +111,21 @@ describe('brandmark-svg', () => {
   });
 
   // ─── The read ────────────────────────────────────────────────────────────────
-  test('#467: nav and footer take the shipped svg when the build ships one', async () => {
+  test('nav and footer take the shipped svg when the build ships one', async () => {
     const html = await home(SVG_URL, 'brandmark-svg-present');
 
     assert.strictEqual(navLogo(html), SVG_URL, 'nav logo is the vector');
     assert.strictEqual(footerLogo(html), SVG_URL, 'footer logo is the vector');
   });
 
-  test('#467: no shipped svg → both fall back to the configured raster', async () => {
+  test('no shipped svg → both fall back to the configured raster', async () => {
     const html = await home(null, 'brandmark-svg-absent');
 
     assert.strictEqual(navLogo(html), PNG_URL, 'nav logo is the configured raster');
     assert.strictEqual(footerLogo(html), PNG_URL, 'footer logo is the configured raster');
   });
 
-  test('#467: the config value stays the raster: OG and payment still read it', async () => {
+  test('the config value stays the raster: OG and payment still read it', async () => {
     const html = await home(SVG_URL, 'brandmark-svg-og');
 
     const og = html.match(/<meta property="og:image" content="([^"?]+)/);
@@ -133,7 +133,7 @@ describe('brandmark-svg', () => {
     assert.strictEqual(og[1], `${miniData.url}${PNG_URL}`, 'social cards keep the raster');
   });
 
-  test('#467: a section-data logo.src still outranks both', async (t) => {
+  test('a section-data logo.src still outranks both', async (t) => {
     // The fixture copy lives UNDER cwd: Eleventy matches its `**/_layouts/**`
     // ignores against cwd-relative paths, and a `../../`-relative input dir
     // slips past them (the farm gotcha engine.js documents).
@@ -189,7 +189,7 @@ describe('brandmark-svg', () => {
   });
 
   // ─── The rest of the visible lockups ─────────────────────────────────────────
-  test('#467: the other visible lockups take the shipped svg too', async () => {
+  test('the other visible lockups take the shipped svg too', async () => {
     const pages = await sitePages(SVG_URL, 'brandmark-svg-lockups');
 
     assert.strictEqual(authLogo(pages.get('/signin')), SVG_URL, 'the auth card is the vector');
@@ -198,7 +198,7 @@ describe('brandmark-svg', () => {
     assert.strictEqual(redirectLogo(pages.get('/careers')), SVG_URL, 'the redirect chrome mark is the vector');
   });
 
-  test('#467: and every one of them falls back to the configured raster', async () => {
+  test('and every one of them falls back to the configured raster', async () => {
     const pages = await sitePages(null, 'brandmark-svg-lockups-absent');
 
     assert.strictEqual(authLogo(pages.get('/signin')), PNG_URL, 'the auth card is the configured raster');

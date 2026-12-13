@@ -1,10 +1,10 @@
-// Tests for src/lib/service-input.js (#608) — the ONE setup contract every
+// Tests for src/lib/service-input.js — the ONE setup contract every
 // service asks its inputs through: present → proceed; missing +
 // non-interactive → a LOUD skip line with the machine-readable missingEnv
 // list; missing + interactive → the uniform Provide / Skip this run / Disable
 // permanently gate, whose Disable lands the service's `enabled: false` in
 // omega.json5 so it never asks again. Plus the sweep: every credential the env
-// schema (#581) says a service acquires is declared in the registry, every
+// schema says a service acquires is declared in the registry, every
 // service with declared inputs routes through this helper, and the gate's
 // wording has exactly one home.
 
@@ -84,7 +84,7 @@ function sourceFiles(dir) {
 
 /**
  * The service INPUTS, derived — not hand-kept: an acquired credential the env
- * schema (#581) assigns to a manage service AND the manager's own source
+ * schema assigns to a manage service AND the manager's own source
  * actually reads. A key it never reads (a backend-runtime key whose `owner`
  * only names the provisioning domain, a build-time path) is nobody's prompt.
  */
@@ -478,7 +478,7 @@ describe('service-input', () => {
     assert.deepStrictEqual(homes, ['lib/env-secret.js'], 'the mint is mintGeneratedKey — never a second copy');
   });
 
-  test('sweep: every pasted key says what it is and where to get it (#867)', () => {
+  test('sweep: every pasted key says what it is and where to get it', () => {
     // The walk opens a gate with the label and walks to the url; a pasted key
     // with neither is a prompt that says "paste CHROME_REFRESH_TOKEN" and stops.
     // `url: null` is a legitimate answer (no page mints this value), and it owes
@@ -495,7 +495,7 @@ describe('service-input', () => {
     assert.deepStrictEqual(homeless, [], 'give each one a `url` (the page that mints it), or `url: null` plus a hint saying where it comes from');
   });
 
-  test('sweep: every ship credential a format needs is askable (#867)', () => {
+  test('sweep: every ship credential a format needs is askable', () => {
     // The format table names the keys a platform cannot ship without. Each one
     // needs its mint page in the schema, or the publish that refuses on it has
     // nowhere to send the developer.

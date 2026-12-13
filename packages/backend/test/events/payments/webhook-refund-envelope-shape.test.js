@@ -1,23 +1,14 @@
 /**
  * Test: a refund envelope that names no charge fails loudly, not slowly
  *
- * The subscription refund path reads its charge back by the id the envelope
- * carries at `data.object.id` ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
- * An envelope that carries no id there handed `undefined` to
- * `stripe.charges.retrieve()`, whose throw is not a 404 — so the #506 seam
- * classified it as UNREACHABLE and the event deferred, burning the retry ladder
- * ten minutes at a time until the dead-letter ceiling. Nothing about a malformed
- * envelope gets better on the sixth attempt: it is a programmer/parser error
- * wearing a transient failure's clothes
- * ([#536](https://github.com/Omega-JS-Stack/omega/issues/536)).
+ * The id at `data.object.id` is guarded BEFORE the charge lookup. Stripe answers an
+ * undefined id with an error that is not a 404, which the trigger would read as
+ * UNREACHABLE and retry; instead the event is dead-lettered on the first attempt,
+ * with the envelope's actual shape in the log.
  *
- * So the id is guarded BEFORE the call: the event fails terminally on the first
- * attempt, dead-lettered where it stands, with the envelope's actual shape in the
- * log so whoever reads it can see what arrived instead of a charge.
- *
- * Plain-node control-flow test (no emulator, no network): the real trigger module
- * runs against the shared in-memory Firestore stand-in (_webhook-harness.js), with
- * the Stripe SDK — the transport boundary — as the one thing stubbed.
+ * Plain-node control-flow test (no emulator, no network): the Stripe SDK is the ONE
+ * thing stubbed, and the real trigger module runs against the shared in-memory
+ * Firestore stand-in (_webhook-harness.js).
  */
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
@@ -41,8 +32,8 @@ async function withStripeAnswering(calls, fn) {
       retrieve: async (id) => {
         calls.push(`charge:${id}`);
 
-        // Stripe's own shape for a malformed request: NOT a 404, so the #506 seam
-        // reads it as "could not be reached" — which is the whole bug
+        // Stripe's own shape for a malformed request: NOT a 404, so the trigger
+        // would read it as "could not be reached" and retry
         const error = new Error(`Invalid charge id: ${id}`);
 
         error.type = 'StripeInvalidRequestError';

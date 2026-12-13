@@ -68,6 +68,34 @@ describe('portabilityBreaks', () => {
     ]);
   });
 
+  test('each form that loads a package declared only for development is a break in an .mjs and a .cjs suite', () => {
+    for (const ext of ['mjs', 'cjs']) {
+      for (const load of ["import sharp from 'sharp';", "import 'sharp';", "export { a } from 'sharp';", "await import('sharp');", "require('sharp');"]) {
+        const root = fixturePackage({ [`test/a.test.${ext}`]: `${load}\n` });
+
+        assert.deepStrictEqual(portabilityBreaks(root), [`test/a.test.${ext}:1 requires 'sharp', which is no builtin or runtime dependency`], load);
+      }
+    }
+  });
+
+  test('an import written over several lines is a break at its first', () => {
+    const root = fixturePackage({ 'test/a.test.mjs': "import fs from 'node:fs';\n\nimport {\n  resize,\n  rotate,\n} from 'sharp';\n" });
+
+    assert.deepStrictEqual(portabilityBreaks(root), ["test/a.test.mjs:3 requires 'sharp', which is no builtin or runtime dependency"]);
+  });
+
+  test('a regex literal holding an import is no load', () => {
+    const root = fixturePackage({
+      'test/a.test.mjs': [
+        "assert.match(out, /import sharp from 'sharp\\/lib\\.js'/);",
+        "assert.match(out, /import 'sharp'/);",
+        'assert.match(out, /\\bimport\\b/);',
+      ].join('\n'),
+    });
+
+    assert.deepStrictEqual(portabilityBreaks(root), []);
+  });
+
   test('a relative require into an unshipped folder, one that resolves nowhere, and a template one out of an unshipped folder are breaks', () => {
     const root = fixturePackage({ 'test/build/a.test.js': "require('../../src/index.js');\nrequire('./missing');\nrequire(`../../src/${name}.js`);\n" });
 

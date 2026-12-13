@@ -1,5 +1,5 @@
 /**
- * #319 — the sidebar's project selector opened INSIDE the rail's own scroll
+ * the sidebar's project selector opened INSIDE the rail's own scroll
  * box: `.omega-shell__sidebar` carried `overflow-y: auto`, so the absolutely
  * positioned `.dropdown-menu` was cut at the rail's edges — long `owner/name`
  * entries truncated where the sidebar meets the content column, the bottom of
@@ -40,7 +40,7 @@ async function sidebarOn(theme) {
 
 describe('app-selector', () => {
   for (const theme of ['classy', 'newsflash']) {
-    test(`#319: the ${theme} rail opens its selector OUTSIDE the scroll region`, async () => {
+    test(`the ${theme} rail opens its selector OUTSIDE the scroll region`, async () => {
       const sidebar = await sidebarOn(theme);
 
       const selectorAt = sidebar.indexOf('omega-side__selector');
@@ -59,7 +59,7 @@ describe('app-selector', () => {
     });
   }
 
-  test('#319: the whole repro menu ships: 14 entries, none of them trimmed', async () => {
+  test('the whole repro menu ships: 14 entries, none of them trimmed', async () => {
     const sidebar = await sidebarOn('classy');
 
     const items = sidebar.match(/class="dropdown-item"/g) || [];
@@ -69,13 +69,13 @@ describe('app-selector', () => {
   });
 
   // ─── CSS: the rail is the non-clipping, explicitly stacked ancestor ──────────
-  test('#319: the shell sheet moves the scroll off the rail and stacks it over content', () => {
+  test('the shell sheet moves the scroll off the rail and stacks it over content', () => {
     const warnings = [];
     const css = sass.compile(path.join(CORE_DIR, 'css', 'shell', '_index.scss'), {
       logger: { warn: (message) => warnings.push(message), debug: () => {} },
     }).css;
 
-    assert.deepStrictEqual(warnings, [], 'new core css never warns: the #16 bar');
+    assert.deepStrictEqual(warnings, [], 'new core css never warns');
 
     const rail = css.match(/\n\.omega-shell__sidebar \{[^}]*\}/);
     assert.ok(rail, 'the rail rule is still the shell\'s own');

@@ -1,7 +1,7 @@
 /**
- * #686 (Ian 2026-08-29): classy hover never LIFTS. Buttons, cards, tiles —
- * nothing travels upward under the pointer. Every OTHER hover effect stays:
- * the highlight, the ring, the shadow, the press, the hero tilt.
+ * Classy hover never LIFTS: no button, card or tile travels upward under the
+ * pointer. Every OTHER hover effect stays: the highlight, the ring, the shadow,
+ * the press, the hero tilt.
  *
  * The raise itself is shared css (core's motion library, and the classy
  * partials newsflash/neobrutalism import as their floor), so this is an
@@ -41,7 +41,7 @@ const cssRules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match)
   decls: match[2],
 }));
 
-// The reduced-motion park is its own deal (#184) — a raise the park flattens
+// The reduced-motion park is its own deal — a raise the park flattens
 // still raises for everyone else, so it never counts as cancelled here.
 const withoutReducedMotion = (css) => css.replace(/@media \(prefers-reduced-motion: reduce\) \{.*?\n\}/gs, '');
 
@@ -80,13 +80,13 @@ const declsFor = (css, selector) => cssRules(css)
   .map((rule) => rule.decls.replace(/\s+/g, ' ').trim());
 
 describe('hover-raise', () => {
-  test('#686: nothing in the classy bundle raises on hover', () => {
+  test('nothing in the classy bundle raises on hover', () => {
     const css = compileBundle('classy');
 
     assert.deepStrictEqual(hoverRaises(css), [], 'the whole raise family lands flat in classy: buttons, tiles, cards, the store badge, the hero frame, the legacy utilities');
   });
 
-  test('#686: the raise is classy\'s alone to drop: a sibling theme still lifts', () => {
+  test('the raise is classy\'s alone to drop: a sibling theme still lifts', () => {
     const raises = hoverRaises(compileBundle('newsflash'));
 
     for (const selector of [
@@ -104,7 +104,7 @@ describe('hover-raise', () => {
     }
   });
 
-  test('#686: only the raise goes: highlight, ring, shadow and press all stay', () => {
+  test('only the raise goes: highlight, ring, shadow and press all stay', () => {
     const css = compileBundle('classy');
 
     // The core idiom keeps everything but the travel.
@@ -129,7 +129,7 @@ describe('hover-raise', () => {
     assert.match(reduced, /\.omega-interactive/, 'the reduced-motion park is intact');
   });
 
-  test('#686: the classy PAGE sheets land flat too: they load after core\'s own', () => {
+  test('the classy PAGE sheets land flat too: they load after core\'s own', () => {
     // Page css is its own lane (core → base → theme, per page), so the two
     // classy page sheets that raised are pinned where they compile.
     const timeline = compileSheet(path.join(CLASSY, 'css', 'pages', 'updates', 'index.scss'));

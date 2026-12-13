@@ -23,6 +23,7 @@ const path     = require('path');
 const attachLogFile = require('../utils/attach-log-file.js');
 const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
 const { followRun } = require('@omega.js/devkit/deploy-follow');
+const { shownFile } = require('@omega.js/devkit/typed-path');
 const { targetNameFromDir } = require('@omega.js/config');
 const build = require('../build.js');
 
@@ -127,7 +128,7 @@ module.exports = async function release(options = {}) {
     logger,
   });
 
-  logger.log(`Logs: ${path.relative(projectRoot, logPath)}`);
+  logger.log(`Logs: ${shownFile(logPath)}`);
 
   return conclusion;
 };

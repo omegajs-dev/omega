@@ -7,7 +7,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, run, writeTree, alive, pidIn, trackedFiles, VERB_DEADLINE, LANE_ENV } = require('@omega.js/backend/test');
+const { describe, test, run, writeTree, alive, pidIn, trackedFiles, VERB_TIMEOUT, LANE_ENV } = require('@omega.js/backend/test');
+const { resolvePackageDir } = require('../../dist/vendor/devkit/local.js');
 const { backendTarget, runVerb, MARK_SUITE } = require('./_backend-target.js');
 
 // The backend package, and the parts of it an install carries but `test/`.
@@ -33,9 +34,10 @@ exec sleep 600
 
 /**
  * A custom-server target in its own git work tree that ignores `node_modules`,
- * holding a copy of this package where the linked one was, its lane folder the
- * mark suite alone, the lane's test key, and a catalogue of the free plan
- * alone, so the lane's fixture step asks Stripe for nothing.
+ * holding a copy of this package where the linked one was, each dependency it
+ * declares beside it, its lane folder the mark suite alone, the lane's test key,
+ * and a catalogue of the free plan alone, so the lane's fixture step asks Stripe
+ * for nothing.
  * @param {object} [files] - More `{ relativePath: content }` files of the target
  * @returns {{dir: string, installed: string}} The target, and the installed package's root
  */
@@ -48,6 +50,11 @@ function consumerTarget(files = {}) {
   const installed = path.join(dir, 'node_modules', '@omega.js', 'backend');
   fs.rmSync(installed);
   for (const part of INSTALLED_PARTS) fs.cpSync(path.join(BACKEND, part), path.join(installed, part), { recursive: true });
+  for (const name of Object.keys(require(path.join(BACKEND, 'package.json')).dependencies)) {
+    const link = path.join(dir, 'node_modules', name);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(resolvePackageDir(name, BACKEND), link, 'dir');
+  }
   fs.mkdirSync(path.join(installed, 'test', 'stripe-live'), { recursive: true });
   fs.writeFileSync(path.join(installed, 'test', 'stripe-live', 'mark.test.js'), LANE_MARK_SUITE);
   const init = run('git', ['init', '-q'], { cwd: dir });
@@ -72,16 +79,11 @@ function targetFiles(dir) {
 function laneEnv() {
   const bin = writeTree({ stripe: STRIPE_STAND_IN }, 'omega-lane-bin-');
   fs.chmodSync(path.join(bin, 'stripe'), 0o755);
-  const env = {
-    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    // The copy's own dependencies resolve from the monorepo's install, as a brand's resolve from its own.
-    NODE_PATH: path.join(BACKEND, '..', '..', 'node_modules'),
-  };
-  return { env, pidFile: path.join(bin, 'listen.pid') };
+  return { env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` }, pidFile: path.join(bin, 'listen.pid') };
 }
 
 describe('omega test --lane on a consumer backend target', { skip: process.platform === 'win32' && 'the stand-in stripe is a shell script' }, () => {
-  test('the lane comes up on a custom-server backend: its suites run with the lane var, and its forwarder stops with the run', { timeout: VERB_DEADLINE }, async (t) => {
+  test('the lane comes up on a custom-server backend: its suites run with the lane var, and its forwarder stops with the run', { timeout: VERB_TIMEOUT }, async (t) => {
     const { dir, installed } = consumerTarget();
     const { env, pidFile } = laneEnv();
     // A run that never stopped its forwarder leaves this case's own stand-in holding
@@ -90,7 +92,7 @@ describe('omega test --lane on a consumer backend target', { skip: process.platf
       if (alive(forwarder)) process.kill(forwarder, 'SIGKILL');
     });
 
-    const result = await runVerb(dir, ['--lane=stripe-live'], { env, deadline: VERB_DEADLINE, cli: path.join(installed, 'dist', 'cli', 'run.js') });
+    const result = await runVerb(dir, ['--lane=stripe-live'], { env, timeout: VERB_TIMEOUT, cli: path.join(installed, 'dist', 'cli', 'run.js') });
 
     assert.strictEqual(result.timedOut, false, result.output);
     assert.strictEqual(result.status, 0, result.output);
@@ -100,16 +102,16 @@ describe('omega test --lane on a consumer backend target', { skip: process.platf
     await t.waitFor(() => assert.strictEqual(alive(forwarder), false, `the forwarder stopped with the run, pid ${forwarder}`));
   });
 
-  test('a path into the target\'s own suites is refused in one line naming its own run, and the target is left untouched', { timeout: VERB_DEADLINE }, async () => {
+  test('a path into the target\'s own suites is refused in one line naming its own run, and the target is left untouched', { timeout: VERB_TIMEOUT }, async () => {
     const { dir, installed } = consumerTarget({ 'test/mark.test.js': MARK_SUITE });
     const { env } = laneEnv();
     const before = targetFiles(dir);
 
-    const result = await runVerb(dir, ['--lane=stripe-live', 'mark.test.js'], { env, deadline: VERB_DEADLINE, cli: path.join(installed, 'dist', 'cli', 'run.js') });
+    const result = await runVerb(dir, ['--lane=stripe-live', 'test/mark.test.js'], { env, timeout: VERB_TIMEOUT, cli: path.join(installed, 'dist', 'cli', 'run.js') });
 
     assert.strictEqual(result.timedOut, false, result.output);
     assert.strictEqual(result.status, 1, result.output);
-    assert.ok(result.output.includes('run mark.test.js in its own omega test'), `the refusal names the fix\n${result.output}`);
+    assert.ok(result.output.includes('run test/mark.test.js in its own omega test'), `the refusal names the fix\n${result.output}`);
     assert.deepStrictEqual(targetFiles(dir), before, `the target was neither scaffolded nor healed\n${result.output}`);
     assert.ok(!fs.existsSync(path.join(dir, 'suite-ran.txt')), 'no target suite ran');
     assert.ok(!fs.existsSync(path.join(dir, 'lane-ran.txt')), 'no lane suite ran');

@@ -188,7 +188,7 @@ describe('agent-plugins-guard', () => {
     assert.strictEqual(refused.status, 2, 'a brand-new shadow include was let through');
     assert.ok(refused.stderr.includes('@omega.js/web/core/_includes/core/head.html'));
 
-    const allowed = guard(file, { content: '{% comment %}\n  omega:consumer-override: materialized by omega customize _includes/core/head.html\n{% endcomment %}\n' });
+    const allowed = guard(file, { content: '{% comment %}\n  omega:consumer-override: materialized by omega customize src/_includes/core/head.html\n{% endcomment %}\n' });
     assert.strictEqual(allowed.status, 0, `the marker in the written content did not let it through: ${describeRun(allowed)}`);
   });
 
@@ -204,7 +204,7 @@ describe('agent-plugins-guard', () => {
     }
   });
 
-  test('case 15: a brand whose installed framework lacks the layout the guard reads is let through', () => {
+  test('a brand whose installed framework lacks the layout the guard reads is let through', () => {
     // An older OMEGA: the packages are installed, but with none of the core/,
     // themes/, templates/ or dist/omega/ trees the shadow lookup reads.
     const dir = brand({
@@ -296,7 +296,7 @@ describe('agent-plugins-guard', () => {
         tool_input: { file_path: 'targets/web/src/_includes/core/head.html' },
       }),
       cwd: dir,
-      deadline: 10000,
+      timeout: 10000,
     });
     assert.strictEqual(result.timedOut, false, 'the hook spun forever on a relative path');
     assert.strictEqual(result.status, 0, `a relative path did not fail open: ${describeRun(result)}`);

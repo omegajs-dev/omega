@@ -1,12 +1,10 @@
 /**
- * Test: `ensureTarget()` — the local, idempotent scaffold every verb runs
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * Test: `ensureTarget()` — the local, idempotent scaffold every verb runs.
  *
- * `omega setup` is retired: the "write it if missing" half it owned (the
- * config artifacts, the engines pin, the defaults tree) moved into one
- * function that `ensureStaged()` calls, so nobody has to remember a command
- * per target. It must heal a fresh target on the first run and go completely
- * quiet on the second.
+ * The "write it if missing" half (the config artifacts, the engines pin, the
+ * defaults tree) is one function that `ensureStaged()` calls, so nobody has to
+ * remember a setup command per target. It must heal a fresh target on the first
+ * run and go completely quiet on the second.
  *
  * Run (from packages/backend): npm test -- test/cli/ensure-target.test.js
  */

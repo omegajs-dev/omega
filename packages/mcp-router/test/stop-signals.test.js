@@ -8,7 +8,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after, SPAWN_DEADLINE, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, before, after, SPAWN_TIMEOUT, mkTmp } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -79,11 +79,11 @@ async function signalRouter(t, signal) {
   })}\n`);
 
   // Ready is the answer to initialize; a router that died loading answers nothing.
-  await t.waitFor(() => assert.ok(stdout.includes('"id":1') || exit, 'the router neither answered initialize nor exited'), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => assert.ok(stdout.includes('"id":1') || exit, 'the router neither answered initialize nor exited'), { timeout: SPAWN_TIMEOUT });
   assert.strictEqual(exit, null, `the published router did not start: ${stderr}`);
 
   router.kill(signal);
-  await t.waitFor(() => assert.ok(exit, `the router never exited on ${signal}`), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => assert.ok(exit, `the router never exited on ${signal}`), { timeout: SPAWN_TIMEOUT });
   return exit;
 }
 

@@ -1,6 +1,5 @@
 /**
- * Test: GET /user/orders — the account page's read path into payments-orders
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * Test: GET /user/orders — the account page's read path into payments-orders.
  *
  * `payments-orders` is admin-only to clients and a one-time purchase writes
  * nothing to users/{uid}, so no browser could see a one-time purchase at all —

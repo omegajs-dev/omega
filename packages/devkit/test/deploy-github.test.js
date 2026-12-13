@@ -32,7 +32,7 @@ describe('deploy-github', () => {
     assert.strictEqual(seen[0].authorization, `Bearer ${TOKEN}`);
   });
 
-  test('healDefaultBranch: a gh-pages DEFAULT branch moves back to main (#922)', async () => {
+  test('healDefaultBranch: a gh-pages DEFAULT branch moves back to main', async () => {
     // GitHub registers a workflow from the DEFAULT branch, so a repo whose first
     // web deploy created gh-pages points every listing and every dispatch at the
     // published site, where the next web deploy's force-push wipes whatever the
@@ -65,7 +65,7 @@ describe('deploy-github', () => {
     assert.strictEqual(lines.filter((line) => line.includes('default branch')).length, 1, 'one line says so');
   });
 
-  test('healDefaultBranch: no main at all, so it is created from gh-pages first (#922)', async () => {
+  test('healDefaultBranch: no main at all, so it is created from gh-pages first', async () => {
     // The live shape: an empty repo whose FIRST web deploy created gh-pages, so
     // the branch the default moves to does not exist yet.
     const calls = [];
@@ -104,7 +104,7 @@ describe('deploy-github', () => {
     assert.strictEqual(branch, 'main');
   });
 
-  test('healDefaultBranch: an ordinary default branch is not touched at all (#922)', async () => {
+  test('healDefaultBranch: an ordinary default branch is not touched at all', async () => {
     const calls = [];
 
     const branch = await healDefaultBranch({
@@ -122,7 +122,7 @@ describe('deploy-github', () => {
     assert.strictEqual(branch, 'main', 'and the lane keeps the branch it read');
   });
 
-  test('healDefaultBranch: a flip that FAILS refuses instead of composing onto gh-pages (#922)', async () => {
+  test('healDefaultBranch: a flip that FAILS refuses instead of composing onto gh-pages', async () => {
     await assert.rejects((() => healDefaultBranch({
         owner: 'acme',
         repo: 'acme-omega',
@@ -149,7 +149,7 @@ describe('deploy-github', () => {
       }))(), { message: /Resource not accessible by personal access token/ });
   });
 
-  test('waitForWorkflow: the wait heals nothing, and never reads the repo (#922)', async () => {
+  test('waitForWorkflow: the wait heals nothing, and never reads the repo', async () => {
     const calls = [];
 
     await assert.rejects((() => waitForWorkflow({
@@ -188,7 +188,7 @@ describe('deploy-github', () => {
     assert.strictEqual(attempts, 3, 'the whole budget was spent');
   });
 
-  test('waitForRef polls until the ref RESOLVES to the pushed sha (#902)', async () => {
+  test('waitForRef polls until the ref RESOLVES to the pushed sha', async () => {
     // The live shape: the force-push is accepted, GitHub keeps answering the
     // PREVIOUS snapshot for a moment, and a dispatch sent in that moment starts a
     // run on the wrong tree.
@@ -218,7 +218,7 @@ describe('deploy-github', () => {
     assert.match(lines[0], /Omega-JS-Stack\/playground-omega#main still resolves to cf6718c, waiting for d09a588/);
   });
 
-  test('waitForRef gives up loudly, naming the ref, the pushed sha and what GitHub reported (#902)', async () => {
+  test('waitForRef gives up loudly, naming the ref, the pushed sha and what GitHub reported', async () => {
     let attempts = 0;
 
     await assert.rejects((() => waitForRef({
@@ -242,7 +242,7 @@ describe('deploy-github', () => {
     assert.strictEqual(attempts, 2, 'the whole budget was spent');
   });
 
-  test('waitForRef: a ref GitHub has not created yet counts as a miss, never a throw (#902)', async () => {
+  test('waitForRef: a ref GitHub has not created yet counts as a miss, never a throw', async () => {
     // A brand's FIRST snapshot: the branch does not exist until the push lands,
     // so the 404 is the ordinary case rather than a failure.
     const statuses = [];

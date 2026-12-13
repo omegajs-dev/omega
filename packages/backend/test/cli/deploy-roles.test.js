@@ -108,7 +108,7 @@ function recordingLogger() {
   };
 }
 
-describe('deploy roles (#878): the precheck names the actAs grant a runner deploy needs', () => {
+describe('deploy roles: the precheck names the actAs grant a runner deploy needs', () => {
   test('both runtime accounts carry the grant: the step reads both policies and says so', async () => {
     const { root, targetDir } = seedBrand();
     const recorder = shellRecorder({

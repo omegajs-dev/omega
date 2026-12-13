@@ -56,8 +56,8 @@ describe('a later group', () => {
     assert.ok(!output.includes('a later body ran'), output);
   });
 
-  test('a before or beforeEach hook throwing it does not fail, and the cases it serves skip', () => {
-    for (const hook of ['before', 'beforeEach']) {
+  test('a before or beforeEach hook throwing it does not fail, taken off the door or off test or it, and the cases it serves skip', () => {
+    for (const hook of ['before', 'beforeEach', 'test.before', 'test.beforeEach', 'it.before', 'it.beforeEach']) {
       const { status, output } = runSuite(`
 describe('served', () => {
   ${hook}(() => { throw missingApp(REASON); });

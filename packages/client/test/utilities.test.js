@@ -235,7 +235,7 @@ describe('utilities', () => {
     });
 
     {
-        // The whole contract is FAILURE ([#726](https://github.com/Omega-JS-Stack/omega/issues/726)):
+        // The whole contract is FAILURE:
         // every caller shows a confirmation off this promise, so a refused clipboard
         // that resolves tells the visitor their key is in the buffer when it is not.
         // The two browser seams are swapped per test and put back.

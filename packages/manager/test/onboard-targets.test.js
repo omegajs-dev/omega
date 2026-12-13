@@ -45,7 +45,7 @@ function snapshot(dir) {
 const targetFolders = (root) => (fs.existsSync(path.join(root, 'targets')) ? fs.readdirSync(path.join(root, 'targets')) : []);
 
 describe('onboard-targets', () => {
-  test('#1030 case 1: Enter at every question gives a brand whose targets hold only web', async (t) => {
+  test('Enter at every question gives a brand whose targets hold only web', async (t) => {
     const root = folder('enter-brand');
     const tty = openTtyPrompt();
     captureConsole(t, CONSOLE_METHODS);
@@ -57,7 +57,7 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(Object.keys(readConfig(root).targets), ['web']);
   });
 
-  test('#1030 case 2: --targets=none, or an empty pick, gives an empty targets object, a valid config and no target folder', async (t) => {
+  test('--targets=none, or an empty pick, gives an empty targets object, a valid config and no target folder', async (t) => {
     const flagged = folder('none-brand');
     const { report } = await quietly(t, () => runOnboard(flagged, { id: 'none-brand', ...FLAGS, targets: 'none' }));
 
@@ -76,7 +76,7 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(targetFolders(picked), []);
   });
 
-  test('#1030 case 3: a rerun on a brand with zero targets creates no target file', async (t) => {
+  test('a rerun on a brand with zero targets creates no target file', async (t) => {
     const root = folder('zero-brand');
     await quietly(t, () => runOnboard(root, { id: 'zero-brand', ...FLAGS, targets: 'none' }));
 
@@ -87,7 +87,7 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(readConfig(root).targets, {});
   });
 
-  test('#1030 case 5: a rerun with --targets=web,backend adds backend (and the cloud block a backend needs) and changes nothing else', async (t) => {
+  test('a rerun with --targets=web,backend adds backend (and the cloud block a backend needs) and changes nothing else', async (t) => {
     const root = folder('site-brand');
     await quietly(t, () => runOnboard(root, { id: 'site-brand', ...FLAGS, targets: 'web' }));
     const configPath = path.join(root, 'config', 'omega.json5');
@@ -114,7 +114,7 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'the website files are untouched');
   });
 
-  test('#1030 a rerun seeds what a fresh scaffold writes: desktop added to a company brand gets the fresh scaffold\'s bundleIdPrefix', async (t) => {
+  test('a rerun seeds what a fresh scaffold writes: desktop added to a company brand gets the fresh scaffold\'s bundleIdPrefix', async (t) => {
     const parent = folder('fixture-co');
     fs.mkdirSync(path.join(parent, 'config'));
     fs.writeFileSync(path.join(parent, 'config', 'omega.json5'), `{
@@ -143,7 +143,7 @@ describe('onboard-targets', () => {
     assert.strictEqual(prefixOf(grown), prefixOf(fresh), 'the rerun seeded the same prefix');
   });
 
-  test('#1030 case 6:a rerun in a terminal shows web checked; checking backend adds it, unchecking web removes nothing', async (t) => {
+  test('a rerun in a terminal shows web checked; checking backend adds it, unchecking web removes nothing', async (t) => {
     const root = folder('checked-brand');
     await quietly(t, () => runOnboard(root, { id: 'checked-brand', ...FLAGS, targets: 'web' }));
     const web = snapshot(path.join(root, 'targets', 'web'));
@@ -166,7 +166,7 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'and its files are untouched');
   });
 
-  test('#1032 case 7: picking a backend with Java missing prints the line once and still writes the backend target', async (t) => {
+  test('picking a backend with Java missing prints the line once and still writes the backend target', async (t) => {
     const root = folder('java-brand');
     const execFn = toolProbe('java');
     const line = machineToolLine(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform, execFn })[0]);

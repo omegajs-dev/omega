@@ -116,8 +116,8 @@ describe('features', () => {
     assert.ok(errors.some((e) => e.includes('features.saves.name')), `expected a name error, got ${JSON.stringify(errors)}`);
   });
 
-  // ─── the retired shapes (#647) ───
-  test('the product `features` ARRAY is retired — it is a map of values now', () => {
+  // ─── the shapes the validator refuses ───
+  test('a product `features` ARRAY is refused: it is a map of values', () => {
     const { errors } = validate({
       payment: { products: [{ id: 'basic', name: 'Basic', features: [{ id: 'saves', name: 'Saves', value: 100 }] }] },
     });

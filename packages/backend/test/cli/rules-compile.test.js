@@ -459,10 +459,10 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     assert.match(seed, /TOP-LEVEL: protecting `xp\.total` means listing `'xp'`/, 'the seed must warn that the field list is top-level');
   });
 
-  // No retired name survives on a RULES surface: the shipped halves, their
-  // artifact and the CLI code that writes them. Not a whole-tree grep: the old
-  // names are ordinary words elsewhere, and the compiler migrates them.
-  test('no-retired-name-survives-the-rename-sweep', async () => {
+  // Only the compiler spells a name it migrates: no other RULES surface (the
+  // shipped halves, their artifact, the CLI code that writes them) may. Not a
+  // whole-tree grep: those names are ordinary words elsewhere.
+  test('no-rules-surface-spells-a-name-the-compiler-migrates', async () => {
     const exempt = [path.join(PACKAGE_DIR, 'dist', 'cli', 'utils', 'compile-rules.js')];
     const files = [
       ...jetpack.find(TEMPLATES_DIR, { matching: '*.rules' }).map((file) => path.resolve(file)),

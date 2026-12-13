@@ -3,7 +3,7 @@
  *
  * The check reads the @omega.js/backend the target RESOLVES (walking up
  * node_modules, so workspace hoisting and file: links both count), never the
- * manifest pin ([#965](https://github.com/Omega-JS-Stack/omega/issues/965)).
+ * manifest pin.
  * A resolved monorepo checkout passes whatever the manifest says; a registry
  * copy behind latest WARNS naming `npx omega update`. The check never installs
  * and never exits: `omega update` is the one updater.
@@ -33,8 +33,7 @@ function makeInstance(targetDir, pinned, latest) {
   return instance;
 }
 
-// Run the check with process.exit armed to throw: a check that exits mid-run
-// is exactly the #965 bug.
+// Run the check with process.exit armed to throw: a check must never exit mid-run.
 async function runGuarded(instance) {
   const realExit = process.exit;
   process.exit = (code) => {

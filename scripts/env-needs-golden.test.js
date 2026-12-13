@@ -379,9 +379,8 @@ const NO_BACKEND_TARGET = [
 // The desktop ship, publish, deploy and manage callers, and the format table
 const DEFAULT_FORMAT_CALLERS = /^(desktop\.assertShipKeys|devkit\.missingShipKeys|devkit\.missingRequiredSecrets|config\.formatKeys)@desktop$|^manager\.(publishing\.keys|runPreflight)$/;
 
-// The answers the move changes, and nothing else may. Where the two old lists
-// disagreed (reCAPTCHA, Sentry, Apple, ship keys) no caller's answer moved: each
-// key states both facts now. `change` is the direction a key moves.
+// The answers that may differ from the recorded fixture, and nothing else may:
+// `why`, the callers and configs it covers, and the direction a key moves.
 const DISAGREEMENTS = [
   {
     why: 'the deploy check compared the brand name of a GA secret with its delivery name and dropped the miss; it compares by delivery name now',
@@ -390,7 +389,7 @@ const DISAGREEMENTS = [
     change: 'added',
   },
   {
-    why: 'Contract case 1: a brand with no backend target is never asked for a key only the backend reads',
+    why: 'a brand with no backend target is never asked for a key only the backend reads',
     configs: NO_BACKEND_TARGET,
     callers: /^manager\.runPreflight$/,
     keys: BACKEND_ONLY,
@@ -496,7 +495,7 @@ describe('env-needs-golden', () => {
       'synthetic:real-project: removed /devkit.missingRequiredSecrets@backend/empty OMEGA_ADMIN_KEY',
     ]);
 
-    // Case 1's removal holds only for a brand with no backend target
+    // Dropping a backend-only key holds only for a brand with no backend target
     const preflight = (keys) => ({ 'manager.runPreflight': { empty: { captcha: keys } } });
     assert.deepStrictEqual(unexplainedChanges('synthetic:no-backend', preflight(['RECAPTCHA_SECRET_KEY']), preflight([])), []);
     assert.deepStrictEqual(unexplainedChanges('synthetic:real-project', preflight(['SENDGRID_API_KEY']), preflight([])), [

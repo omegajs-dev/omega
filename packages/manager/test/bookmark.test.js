@@ -81,7 +81,7 @@ describe('bookmark', () => {
     assert.deepStrictEqual(partial.Live.map((l) => l.title), ['Website']);
   });
 
-  test('bookmark: the links address the SOURCE repo the one derivation names (#883)', () => {
+  test('bookmark: the links address the SOURCE repo the one derivation names', () => {
     // No repo name is configurable anywhere: the owner plus `<brand.id>-omega` IS
     // the address, so a link can never point at a repo that does not exist.
     const links = generateLinks(

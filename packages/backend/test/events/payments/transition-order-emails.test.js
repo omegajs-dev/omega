@@ -1,7 +1,6 @@
 /**
  * Test: every payments transition that owes the customer an email actually sends
- * one, and it names what they bought
- * ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+ * one, and it names what they bought.
  *
  * Until the mailer grew its testing-mode capture there was no way to assert this
  * offline: the webhook pipeline gates its whole handler dispatch on
@@ -9,7 +8,7 @@
  * covers payment analytics and the marketing sync, so it is NOT the email seam and
  * stays), and the webhook suites could only count the `handler skipped (testing
  * mode)` log line. The product name a receipt exists to state
- * ([#668](https://github.com/Omega-JS-Stack/omega/issues/668)) was proved by
+ * was proved by
  * nothing.
  *
  * So the transition is driven the way the framework already drives one in a test:
@@ -40,7 +39,7 @@ const USER_DOC = {
 // so a case waits for the record to land, the way the pipeline's own caller sees it.
 const CAPTURE_WAIT = { timeout: 10000, interval: 50 };
 
-describe('Payment transitions send the order email their customer is owed (#774)', () => {
+describe('Payment transitions send the order email their customer is owed', () => {
   test('a-new-subscription-emails-the-receipt-that-names-the-plan', async (t) => {
     const { omega, ctx } = await emulator();
     capture.clearCaptured(omega);

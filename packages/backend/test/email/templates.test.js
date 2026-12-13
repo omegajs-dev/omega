@@ -25,7 +25,7 @@ const TEST_BRAND = {
   },
 };
 
-// The RESOLVED company (#677), deliberately different from brand.name so the
+// The RESOLVED company, deliberately different from brand.name so the
 // footer assertions prove the parent identity is read from the resolved
 // section rather than defaulted.
 const TEST_COMPANY = {

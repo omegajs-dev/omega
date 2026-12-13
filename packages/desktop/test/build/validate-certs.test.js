@@ -148,7 +148,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     }
   }));
 
-  test('CSC_LINK naming a missing file is still the error it always was', step(() => {
+  test('CSC_LINK naming a missing file is an error', step(() => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-csc-'));
 
     try {
@@ -268,7 +268,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
     }
   }));
 
-  test('APPLE_API_KEY naming a missing file is still the error it always was', step(() => {
+  test('APPLE_API_KEY naming a missing file is an error', step(() => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-key-'));
 
     try {
@@ -307,7 +307,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // here means the TREE has none. The line names where it looked and the
   // walk that fills it, and there is no `config/certs/` scan left to
   // contradict the build beside it.
-  test('an unset CSC_LINK names the signing tree it looked in, never a certs-dir scan (#891)', step(async () => {
+  test('an unset CSC_LINK names the signing tree it looked in, never a certs-dir scan', step(async () => {
     const brand = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-brand-'));
     fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), '{ brand: { id: "b" } }');
@@ -341,7 +341,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // so the login keychain answers nothing about that build: reading it would
   // fail a runner whose file rungs both passed. The Keychain rung belongs to
   // the no-CSC_LINK path alone.
-  test('a CSC_LINK cert never consults the Keychain, and an unset one still does (#891)', step(async () => {
+  test('a CSC_LINK cert never consults the Keychain, and an unset one still does', step(async () => {
     const { dir, p12Path, password } = stageSigningCert();
     const apple = { certificates: { providers: { apple: { teamId: 'TEAMTEST12' } } } };
     // A machine with no Developer ID identity at all.
@@ -377,7 +377,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // The gate the env schema already uses for the whole mac set: a brand
   // that declares no Apple signing owes no credential, so the finding is a
   // note rather than the rung that stops a deploy.
-  test('the unsigned findings are ERRORS only when the config declares Apple signing (#891)', step(async () => {
+  test('the unsigned findings are ERRORS only when the config declares Apple signing', step(async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-gate-'));
     // The checker reads the config from the process' one cwd, with no seam to hand it a root.
     const cwd = process.cwd();
@@ -407,7 +407,7 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
   // credentials on purpose (they cannot sign for mac), so running the mac
   // rungs there only prints two warnings about material nobody put on that
   // leg. The rungs belong to the leg that ships mac, and to no other.
-  test('off darwin the mac rungs do not run at all (#891)', step(async () => {
+  test('off darwin the mac rungs do not run at all', step(async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-leg-'));
     // The checker reads the config from the process' one cwd, with no seam to hand it a root.
     const cwd = process.cwd();

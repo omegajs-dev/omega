@@ -1,5 +1,5 @@
-// Tests for the workspace `translation-sdk` ensure op
-// ([#168](https://github.com/Omega-JS-Stack/omega/issues/168)): a web target whose
+// Tests for the workspace `translation-sdk` ensure op:
+// a web target whose
 // resolved config translates with the `claude` provider declares
 // @anthropic-ai/claude-agent-sdk and gets it installed, the same converge-to-
 // config way the other workspace ops reconcile brand files. Converged = zero

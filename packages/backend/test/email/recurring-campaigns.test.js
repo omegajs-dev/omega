@@ -9,7 +9,7 @@
  * either way). The five recurring ids are global, so the first step deletes them.
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, SUITE_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { GENERATOR_MAX_ATTEMPTS } = require('../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const { stagedOmegaWith } = require('../helpers/_staged-omega.js');
@@ -231,7 +231,7 @@ describe('The frequent cron runs a newsletter generator campaign', () => {
     assert.match(doc.error, /yielded no content after \d+ attempts/, 'the error names the attempts cap');
   });
 
-  test('an-extended-run-sends-advances-and-writes-a-history-doc', { timeout: SUITE_DEADLINE }, async (t) => {
+  test('an-extended-run-sends-advances-and-writes-a-history-doc', { timeout: SUITE_TIMEOUT }, async (t) => {
     const { firestore, config, omega } = await emulator();
 
     // runCron turns the switch on; the real pipeline still needs the brand's content config and AI key

@@ -1,5 +1,5 @@
 /**
- * The framework never translates its OWN functional pages (#605). The skip
+ * The framework never translates its OWN functional pages. The skip
  * list is DERIVED from the packaged defaults tree — every default page's
  * layout says whether it is marketing copy or plumbing, and its permalink says
  * where it lands — so a default page that moves, arrives, or is renamed can
@@ -13,8 +13,8 @@ const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { defaultExcludedRoutes, legalRoutes } = require('../dist/translate/default-routes.js');
 
-// The list every brand had to hand-write before the framework owned it — the
-// playground's old `translation.exclude`, verbatim (#605 deletes it there).
+// The plumbing routes no brand should have to exclude by hand, listed here so the
+// framework's own default is held to a list it did not produce.
 const HAND_WRITTEN = [
   'account', 'app', 'dashboard', 'signin', 'signup', 'login', 'register',
   'forgot', 'recover', 'reset', 'reset-password', 'change-password',
@@ -22,7 +22,7 @@ const HAND_WRITTEN = [
 ];
 
 describe('translate-default-routes', () => {
-  test('#605: every route a brand used to hand-write is framework-owned now', () => {
+  test('every plumbing route is framework-owned, so no brand writes one by hand', () => {
     const routes = defaultExcludedRoutes();
 
     for (const route of HAND_WRITTEN) {
@@ -30,18 +30,17 @@ describe('translate-default-routes', () => {
     }
   });
 
-  test('#605: the derived list reaches the flows no hand-written list covered', () => {
+  test('the derived list reaches the flows no hand-written list covered', () => {
     const routes = defaultExcludedRoutes();
 
-    // The payment + portal pages moved under folders after the legacy list was
-    // written (/checkout became /payment/checkout), so every brand kept paying
-    // to translate a card form. Derivation cannot miss them.
+    // Derived from the pages themselves, so a page under a folder
+    // (/payment/checkout) is never missed and no brand pays to translate a card form.
     for (const route of ['payment/checkout', 'payment/confirmation', 'portal/email-preferences', 'dashboard/account', 'connections/callback', '404']) {
       assert.ok(routes.has(route), `/${route} is framework plumbing`);
     }
   });
 
-  test('#605: the brand-facing default pages are still translated', () => {
+  test('the brand-facing default pages are still translated', () => {
     const routes = defaultExcludedRoutes();
 
     // Marketing surface: the whole point of translating a site.
@@ -50,7 +49,7 @@ describe('translate-default-routes', () => {
     }
   });
 
-  test('#621: the legal routes are derived from the same scan, not typed out twice', () => {
+  test('the legal routes are derived from the same scan, not typed out twice', () => {
     // The generator harvests nothing for them (legally binding copy ships in ONE
     // language, docs/shared/translation.md), and it reads them from HERE.
     assert.deepStrictEqual([...legalRoutes()].sort(), ['cookies', 'privacy', 'terms']);
@@ -66,7 +65,7 @@ describe('translate-default-routes', () => {
     assert.deepStrictEqual([...defaultExcludedRoutes(tmp)].sort(), ['dpa', 'signin'], 'both are still never translated');
   });
 
-  test('#605: the list is derived from the defaults tree, not typed out', () => {
+  test('the list is derived from the defaults tree, not typed out', () => {
     // A brand-new auth page dropped into a defaults tree is skipped with no
     // edit anywhere else, which is exactly what "derived" has to mean.
     const tmp = mkTmp('omega-defaults-');

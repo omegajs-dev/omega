@@ -8,7 +8,7 @@
  * for it (`notes-owner`, `notes-other`) and never as a shared one.
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError, steps, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, assertError, steps, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const ROUTE = 'notes';
 const WELCOME_TEXT = 'Welcome to the playground';
@@ -52,7 +52,7 @@ describe('Notes routes: create, list, delete, and their gates', () => {
     // The list orders by metadata.created.timestampUNIX, which has one-second
     // resolution: a note in the welcome note's second ties, and the tie breaks
     // by id. Creating once the clock is past that second makes this note newest.
-    await t.waitFor(() => assert.ok(Math.floor(Date.now() / 1000) > welcomeSecond, `the clock is past the welcome note's second ${welcomeSecond}`), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.ok(Math.floor(Date.now() / 1000) > welcomeSecond, `the clock is past the welcome note's second ${welcomeSecond}`), { timeout: SPAWN_TIMEOUT });
 
     const response = await http.as('notes-owner').post(ROUTE, { text: '  First note  ', id: 'caller-picked-id' });
 

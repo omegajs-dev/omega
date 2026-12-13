@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 
 /**
- * Test: the seeded personas' billing data ([#263](https://github.com/Omega-JS-Stack/omega/issues/263))
+ * Test: the seeded personas' billing data
  *
  * A persona that HOLDS a paid plan is a persona that BOUGHT one, and a purchase
  * leaves three marks: a price and a cadence the brand actually sells, a term that
@@ -13,12 +13,12 @@ const { describe, test, emulator } = require('@omega.js/backend/test');
  * was never written) renders as an empty billing panel and answers a cancel with a
  * plan nobody sells.
  *
- * And every persona is a FULL account ([#327](https://github.com/Omega-JS-Stack/omega/issues/327)),
+ * And every persona is a FULL account,
  * journey ones included: identical in shape AND in substance to a real user, so QA
  * signed in as one sees exactly what a customer sees. The completeness cases below
  * are what stops a persona added tomorrow from arriving half-built — the referrals
- * and the active sessions an established account carries included
- * ([#343](https://github.com/Omega-JS-Stack/omega/issues/343)), because those two
+ * and the active sessions an established account carries included,
+ * because those two
  * lists were the last ones a persona could not fill.
  *
  * PURE: reads the seeder's own definitions against the brand catalog — no emulator,

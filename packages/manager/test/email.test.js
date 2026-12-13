@@ -206,7 +206,7 @@ describe('email', () => {
     assert.match(result.reason, /no backend target/);
   });
 
-  // The gate is by TYPE (#886): a brand may name its backend target anything
+  // The gate is by TYPE: a brand may name its backend target anything
   test('email: a backend target named `api` runs the service, key spelling is not the gate', async () => {
     const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
     const result = await runService(config, { db: fakeDb(convergedResponses(config)) });

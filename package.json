@@ -13,12 +13,12 @@
   },
   "scripts": {
     "start": "node scripts/watch-all.js",
-    "test": "TEST_DEADLINE=1200 workkit test --pool=1",
+    "test": "workkit test --pool=1",
     "release:check": "node scripts/release-check.js"
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
     "acorn": "^8.18.0",
-    "workkit-core": "^0.112.0"
+    "workkit-core": "^0.119.0"
   }
 }

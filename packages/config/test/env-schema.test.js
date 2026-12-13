@@ -1,6 +1,6 @@
 /**
  * Unit tests for @omega.js/config's env schema — the ONE inventory of the
- * env keys OMEGA needs (#581): who owns each, which targets read it, whether
+ * env keys OMEGA needs: who owns each, which targets read it, whether
  * a default function mints it, whether it is required, and what it does.
  *
  * The manager's three lanes (the generated-key mint, the canonical .env
@@ -21,17 +21,14 @@ const {
   envSchemaEntry, envKeysForTarget, envKeysByGroup, envFileGroups, generatedEnvKeys, baseMissingKeys,
 } = configIndex;
 
-// The union of the three manager lanes as they stood before the schema
-// (lib/env-generated.js, lib/env-order.js's groups, the retired disperse
-// service's ENV_MAP) — a
-// floor, not a ceiling: the schema may grow, never silently shrink.
+// What the manager's lanes read: a floor, not a ceiling. The schema may grow,
+// never silently shrink.
 const MANAGER_LANE_KEYS = [
   'OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY',
   'GH_TOKEN', 'CLOUDFLARE_TOKEN',
   'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY',
   'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  // #893 retired RECAPTCHA_SITE_KEY outright: a public site key is config
-  // (captcha.providers.recaptcha.siteKey), so the floor drops it with the schema
+  // No RECAPTCHA_SITE_KEY: a public site key is config (captcha.providers.recaptcha.siteKey)
   'RECAPTCHA_SECRET_KEY',
   'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN',
   'SENTRY_AUTH_TOKEN',
@@ -44,11 +41,8 @@ const MANAGER_LANE_KEYS = [
   'GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND',
   'GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION',
   'GOOGLE_ANALYTICS_SECRET_MOBILE',
-  // #639 retired the OMEGA_-prefixed AI twins outright — a DELIBERATE shrink
-  // (one key per provider), so the floor drops them with it
+  // One key per AI provider: no OMEGA_-prefixed twins
   'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
-  // #636 removed COINBASE_API_KEY and APOLLO_API_KEY outright — a dead pair
-  // no reader ever existed for, so the floor drops them with the schema
   'NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY',
 ];
 
@@ -170,8 +164,8 @@ describe('env-schema', () => {
   // A key with no reader is no inventory entry, and a public value lives in
   // config (docs/shared/config.md "Config or env?"): the six public ids are rows
   // in @omega.js/manager's migrate table, never schema entries.
-  test('the public identifiers are gone from the env schema (#893)', () => {
-    const moved = {
+  test('a public identifier is config, never an env schema entry', () => {
+    const inConfig = {
       CHROME_EXTENSION_ID: 'extension',
       FIREFOX_EXTENSION_ID: 'extension',
       EDGE_PRODUCT_ID: 'extension',
@@ -180,22 +174,22 @@ describe('env-schema', () => {
       CHARGEBEE_SITE: 'backend',
     };
 
-    for (const [name, target] of Object.entries(moved)) {
-      assert.strictEqual(envSchemaEntry(name), undefined, `${name} lives in config now, not the env schema`);
+    for (const [name, target] of Object.entries(inConfig)) {
+      assert.strictEqual(envSchemaEntry(name), undefined, `${name} lives in config, not the env schema`);
       assert.ok(!envKeysForTarget(target).includes(name), `${name} must not compose into the ${target} env`);
     }
   });
 
-  test('the dead keys are gone — no reader, no entry (#636)', () => {
+  test('a key nothing reads has no entry', () => {
     for (const name of ['COINBASE_API_KEY', 'APOLLO_API_KEY']) {
       assert.strictEqual(envSchemaEntry(name), undefined, `${name} has no reader anywhere — it must not be declared`);
       assert.ok(!envKeysForTarget('backend').includes(name), `${name} must not compose into targets/backend/.env`);
     }
   });
 
-  // #642 — the Coinbase Commerce provider's one credential. Secret, backend-only,
+  // the Coinbase Commerce provider's one credential. Secret, backend-only,
   // optional: a brand that sells no crypto never owes it.
-  test('COINBASE_COMMERCE_API_KEY is declared like its payment siblings (#642)', () => {
+  test('COINBASE_COMMERCE_API_KEY is declared like its payment siblings', () => {
     const entry = envSchemaEntry('COINBASE_COMMERCE_API_KEY');
 
     assert.ok(entry, 'the Coinbase Commerce key must be declared — the backend reads it');
@@ -237,12 +231,12 @@ describe('env-schema', () => {
     assert.deepStrictEqual(owed('web'), []);
   });
 
-  test('requiredEnvKeys is gone: no second list of what every brand owes', () => {
+  test('what every brand owes has no second list: there is no requiredEnvKeys', () => {
     assert.strictEqual('requiredEnvKeys' in configIndex, false);
     assert.strictEqual('requiredEnvKeys' in require('../src/env-schema.js'), false);
   });
 
-  test('GH_TOKEN names every target that consumes it, the extension included (#883)', () => {
+  test('GH_TOKEN names every target that consumes it, the extension included', () => {
     // The extension publish uploads its zips to `<brand.id>-releases`, a repo the
     // run does not own, so the extension is a first-class consumer: declared here
     // and delivered `ci`, never borrowed from a sibling target's secret push.
@@ -259,16 +253,14 @@ describe('env-schema', () => {
     assert.strictEqual(connections.secret, true);
   });
 
-  test('the payment secrets carry no dev twin and no live shape — the environment overlay replaced them (#586)', () => {
-    // Ruled 2026-08-26: the `<KEY>_DEV` twin system is replaced, before it
-    // shipped, by `.env.<environment>` files overlaying the base `.env` — the
-    // widespread standard. Every key is equal there, and the values are TRUSTED:
-    // no live-shape guard, no payment-specific rule, no key with special
-    // treatment. Both entry fields are gone with the mechanism.
+  test('the payment secrets carry no dev twin and no live shape: the environment overlay varies a value', () => {
+    // `.env.<environment>` files overlay the base `.env`, so no key has a
+    // `<KEY>_DEV` twin. Every key is equal there, and the values are TRUSTED: no
+    // live-shape guard, no payment-specific rule, no key with special treatment.
     assert.deepStrictEqual(ENV_SCHEMA.filter((entry) => 'devOf' in entry || 'liveShape' in entry), []);
 
     for (const base of ['STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY']) {
-      assert.ok(envSchemaEntry(base), `${base} is still the one declared key`);
+      assert.ok(envSchemaEntry(base), `${base} is the one declared key`);
       assert.strictEqual(envSchemaEntry(`${base}_DEV`), undefined, `${base}_DEV must not be declared`);
       assert.ok(!envKeysForTarget('backend').includes(`${base}_DEV`), `${base}_DEV must not compose into targets/backend/.env`);
       assert.ok(!envKeysByGroup().payment.includes(`${base}_DEV`), `${base}_DEV must not render into a brand .env`);
@@ -289,10 +281,9 @@ describe('env-schema', () => {
     assert.ok(!envKeysForTarget('backend').includes('GOOGLE_ANALYTICS_SECRET'));
   });
 
-  test('one AI key per provider — the OMEGA_-prefixed twins are gone', () => {
-    // #639: the legacy split (a company-wide OMEGA_* fallback beside the
-    // brand's bare key) is retired. The company-wide value lives in the COMPANY
-    // layer of the .env cascade under the SAME name, never a second key.
+  test('one AI key per provider, with no OMEGA_-prefixed twin', () => {
+    // A company-wide value lives in the COMPANY layer of the .env cascade under
+    // the SAME name as the brand's, never in a second key.
     assert.strictEqual(envSchemaEntry('OMEGA_OPENAI_API_KEY'), undefined);
     assert.strictEqual(envSchemaEntry('OMEGA_ANTHROPIC_API_KEY'), undefined);
 
@@ -305,7 +296,7 @@ describe('env-schema', () => {
     }
   });
 
-  test('OMEGA_LICENSE_KEY travels CLI → server at deploy, and never into an artifact (#320)', () => {
+  test('OMEGA_LICENSE_KEY travels CLI → server at deploy, and never into an artifact', () => {
     const entry = envSchemaEntry('OMEGA_LICENSE_KEY');
 
     assert.ok(entry, 'the deploy-time license check reads it, so the schema declares it');
@@ -314,8 +305,8 @@ describe('env-schema', () => {
     assert.strictEqual(entry.required, false, 'keyless is a supported state — attribution shown, payments gated');
     assert.strictEqual('generated' in entry, false, 'omegajs.dev issues it; OMEGA cannot mint it');
 
-    // Every delivery is 'ci': ALL FOUR targets deploy from an Actions runner now
-    // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)), so the check
+    // Every delivery is 'ci': ALL FOUR targets deploy from an Actions runner now,
+    // so the check
     // runs where the deploy runs and the key is in that runner's env, nothing else.
     assert.deepStrictEqual(entry.targets, ['web', 'backend', 'desktop', 'extension']);
     assert.deepStrictEqual(entry.delivery, { web: 'ci', backend: 'ci', desktop: 'ci', extension: 'ci' });
@@ -330,7 +321,7 @@ describe('env-schema', () => {
     assert.strictEqual('publicAtRest' in entry, false, 'nothing bakes it — a baked license key is a license key anyone can copy');
   });
 
-  test('OMEGA_LICENSE_STATUS is the deploy-written verdict, never a brand-written key (#320)', () => {
+  test('OMEGA_LICENSE_STATUS is the deploy-written verdict, never a brand-written key', () => {
     const entry = envSchemaEntry('OMEGA_LICENSE_STATUS');
 
     assert.ok(entry, 'the backend payment gate reads it, so the env reader must know it');
@@ -345,7 +336,7 @@ describe('env-schema', () => {
     assert.ok(!envKeysForTarget('backend').includes('OMEGA_LICENSE_STATUS'));
   });
 
-  // ─── Delivery: the composer's filter (#678) ───
+  // ─── Delivery: the composer's filter ───
   test('deliverAs: the per-target GA4 secrets rename on delivery, and only there', () => {
     const renamed = ENV_SCHEMA.filter((entry) => entry.deliverAs);
 
@@ -364,7 +355,7 @@ describe('env-schema', () => {
     }
   });
 
-  test('the connection client family is a FILE key: a human writes it into the brand .env (#678)', () => {
+  test('the connection client family is a FILE key: a human writes it into the brand .env', () => {
     const entry = envSchemaEntry('CONNECTIONS_GOOGLE_CLIENT_ID');
 
     assert.ok(entry, 'the family resolves through its pattern');
@@ -374,7 +365,7 @@ describe('env-schema', () => {
     assert.doesNotMatch(entry.description, /runtime/i, 'nothing resolves it at runtime any more');
   });
 
-  // ─── Delivery + the presence rules (#627 / #626) ───
+  // ─── Delivery + the presence rules ───
   test('every declared delivery is a known mode, for a target the entry names', () => {
     for (const entry of ENV_SCHEMA) {
       const where = entry.name || String(entry.match);
@@ -411,7 +402,7 @@ describe('env-schema', () => {
   test('every live target declares how each key reaches it', () => {
     const fileGroups = new Set(envFileGroups().map((group) => group.id));
     // Mobile is PARKED (no packages/mobile, no delivery lane to declare), so it
-    // is the one target name excluded here (#819).
+    // is the one target name excluded here.
     const liveTargets = TARGETS.filter((target) => target !== 'mobile');
 
     for (const entry of ENV_SCHEMA) {
@@ -426,15 +417,15 @@ describe('env-schema', () => {
 
     // The backend is the one target that ships an .env with its artifact, so
     // `env` is how a brand key reaches it. Its `ci` deliveries are the two keys
-    // the RUNNER needs and the artifact never does
-    // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): the deploy
+    // the RUNNER needs and the artifact never does:
+    // the deploy
     // credential, and the license key the deploy checks before it stages.
     const backendModes = new Set(ENV_SCHEMA.filter((entry) => entry.delivery?.backend).map((entry) => entry.delivery.backend));
     assert.deepStrictEqual([...backendModes].sort(), ['ci', 'env']);
     assert.deepStrictEqual(ENV_SCHEMA.filter((entry) => entry.delivery?.backend === 'ci').map((entry) => entry.name), ['OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
   });
 
-  test('the nine Windows cloud-signing keys the desktop workflow injects are declared (#627)', () => {
+  test('the nine Windows cloud-signing keys the desktop workflow injects are declared', () => {
     const added = [
       'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT',
       'SSLCOM_USERNAME', 'SSLCOM_PASSWORD', 'SSLCOM_CREDENTIAL_ID',
@@ -487,22 +478,22 @@ describe('env-schema', () => {
     }
   });
 
-  test('cloud signing case 1: a desktop target on the cloud strategy with Azure owes the four Azure keys and no other provider\'s', () => {
+  test('cloud signing: a desktop target on the cloud strategy with Azure owes the four Azure keys and no other provider\'s', () => {
     assert.deepStrictEqual(owed(desktopCloud('azure'), CLOUD_KEYS), AZURE_KEYS);
   });
 
-  test('cloud signing case 2: the installer turned off owes no cloud key', () => {
+  test('cloud signing: the installer turned off owes no cloud key', () => {
     const config = { ...DESKTOP, platforms: { windows: { formats: { nsis: false }, signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } };
     assert.deepStrictEqual(owed(config, CLOUD_KEYS), []);
   });
 
-  test('cloud signing case 3: Windows turned off owes no cloud key', () => {
+  test('cloud signing: Windows turned off owes no cloud key', () => {
     // The provider stays written in the shared block; the target turns Windows off
     const config = { ...cloudSigning('azure'), targets: { desktop: { type: 'desktop', platforms: { windows: false } } } };
     assert.deepStrictEqual(owed(config, CLOUD_KEYS), []);
   });
 
-  test('cloud signing case 4: a provider written without the cloud strategy owes no cloud key, and the self-hosted pair instead', () => {
+  test('cloud signing: a provider written without the cloud strategy owes no cloud key, and the self-hosted pair instead', () => {
     for (const strategy of [undefined, 'self-hosted']) {
       const config = { ...DESKTOP, ...signing({ ...(strategy ? { strategy } : {}), cloud: { provider: 'azure' } }) };
       assert.deepStrictEqual(owed(config, CLOUD_KEYS), [], `strategy ${strategy}`);
@@ -510,12 +501,12 @@ describe('env-schema', () => {
     }
   });
 
-  test('cloud signing case 5: the cloud strategy and a provider with no desktop target owe no cloud key', () => {
+  test('cloud signing: the cloud strategy and a provider with no desktop target owe no cloud key', () => {
     assert.deepStrictEqual(owed(cloudSigning('azure'), CLOUD_KEYS), []);
     assert.deepStrictEqual(owed({ ...cloudSigning('azure'), targets: { web: { type: 'web' } } }, CLOUD_KEYS), []);
   });
 
-  test('cloud signing case 6: of two desktop targets, the one on the cloud strategy with SSL.com owes the three SSL.com keys', () => {
+  test('cloud signing: of two desktop targets, the one on the cloud strategy with SSL.com owes the three SSL.com keys', () => {
     const config = {
       targets: {
         app: { type: 'desktop' },
@@ -525,7 +516,7 @@ describe('env-schema', () => {
     assert.deepStrictEqual(owed(config, CLOUD_KEYS), SSLCOM_KEYS);
   });
 
-  test('cloud signing case 8: no rule in the env schema reads the cloud provider path with chosen', () => {
+  test('cloud signing: no rule in the env schema reads the cloud provider path with `chosen`', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'env-schema.js'), 'utf8');
     const PROVIDER_PATH = 'platforms.windows.signing.cloud.provider';
     // A name the path is bound to counts as the path itself
@@ -535,7 +526,7 @@ describe('env-schema', () => {
     assert.deepStrictEqual(firstArgs.filter((arg) => arg === PROVIDER_PATH || aliases.includes(arg)), []);
   });
 
-  test('askedWhen: exactly the keys manage asks a person for, moved in from the manager', () => {
+  test('askedWhen: exactly the keys manage asks a person for', () => {
     const asked = ENV_SCHEMA.filter((entry) => entry.askedWhen).map((entry) => entry.name);
 
     // The ship-format keys are not here: their one home is the format table

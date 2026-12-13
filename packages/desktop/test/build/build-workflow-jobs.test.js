@@ -19,7 +19,7 @@ const { describe, test, steps, mkTmp } = require('@omega.js/desktop/test');
 // GitHub takes `needs` as a string or as a list; the graph question is the same.
 const needsOf = (job) => [].concat(job.needs || []);
 
-describe('release workflow job graph (#802): a build-only workflow, no test job', () => {
+describe('release workflow job graph: a build-only workflow, no test job', () => {
   const step = steps();
 
   test('there is no Test job, and nothing waits on one', step(async () => {
@@ -48,7 +48,7 @@ describe('release workflow job graph (#802): a build-only workflow, no test job'
   // extension-less `sfw` Socket's action caches on Windows. devkit renders the
   // shim that copies it to `sfw.exe` beside the action step, so the check is on
   // the WRITTEN file, standalone and composed alike.
-  test('every job that runs sfw carries the Windows cmd shim, standalone and composed (#872)', step(async () => {
+  test('every job that runs sfw carries the Windows cmd shim, standalone and composed', step(async () => {
     const tmp = mkTmp('desktop-workflow-firewall-');
     await copyDefaults(tmp);
     const scaffolded = jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'));
@@ -82,7 +82,7 @@ describe('release workflow job graph (#802): a build-only workflow, no test job'
   // the mac job decodes them to disk. A leg that never signs for mac must not
   // hold them: electron-builder would sign with the cert, and the precheck would
   // be handed a .p8 no filesystem can answer for.
-  test('the mac credentials are blanked on the linux and windows legs, and gated on mac (#872)', step(async () => {
+  test('the mac credentials are blanked on the linux and windows legs, and gated on mac', step(async () => {
     const tmp = mkTmp('desktop-workflow-creds-');
     await copyDefaults(tmp);
     const { jobs } = yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml')));
@@ -122,7 +122,7 @@ describe('release workflow job graph (#802): a build-only workflow, no test job'
   // The firewall spawns the command it is given LITERALLY on Windows, with no
   // PATHEXT resolution, and the only `npm` on a Windows runner's PATH is
   // `npm.cmd`: under cmd, bare `npm` is "Command 'npm' not found in PATH".
-  test('every cmd-shelled install names npm.cmd, every other one stays bare npm (#872)', step(async () => {
+  test('every cmd-shelled install names npm.cmd, every other one stays bare npm', step(async () => {
     const tmp = mkTmp('desktop-workflow-npmcmd-');
     await copyDefaults(tmp);
     const { jobs } = yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml')));
@@ -157,7 +157,7 @@ describe('release workflow job graph (#802): a build-only workflow, no test job'
   // The trigger half of the signer guard: the box that holds the EV token is
   // reachable by a DISPATCH and nothing else, so a `push` or `pull_request`
   // trigger added to this file has to SKIP the sign job, never sign with it.
-  test('the sign job runs on a dispatch only, and a skipped sign job still reaches finalize (#875)', step(async () => {
+  test('the sign job runs on a dispatch only, and a skipped sign job still reaches finalize', step(async () => {
     const tmp = mkTmp('desktop-workflow-signer-guard-');
     await copyDefaults(tmp);
     const { jobs } = yaml.load(jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml')));
@@ -182,7 +182,7 @@ describe('release workflow job graph (#802): a build-only workflow, no test job'
   // The template matches its three siblings in shape: the same header, the
   // same one dispatch trigger, a version log, and a bound on every job. Read
   // off the scaffolded render, like every case above.
-  test('the scaffolded workflow carries the sibling header, the one dispatch trigger, a version log and a timeout per job (#880)', step(async () => {
+  test('the scaffolded workflow carries the sibling header, the one dispatch trigger, a version log and a timeout per job', step(async () => {
     const tmp = mkTmp('desktop-workflow-shape-');
     await copyDefaults(tmp);
     const scaffolded = jetpack.read(path.join(tmp, '.github', 'workflows', 'build.yml'));

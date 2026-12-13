@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, verbEnv, startTestVerb, VERB_DEADLINE } = require('@omega.js/extension/test');
+const { describe, test, steps, verbEnv, startTestVerb, VERB_TIMEOUT } = require('@omega.js/extension/test');
 const { runTestVerbUnderOuterTee } = require('../../dist/vendor/devkit/test/run-verb-under-tee.js');
 const { extensionTarget, CLI_RUN } = require('./_extension-target.js');
 
@@ -16,12 +16,12 @@ const PREFIX = 'extension-test-verb-';
 const MARKER_CASE = 'verb-log marker';
 
 describe('verb logs: a target run tees to logs/test.log', () => {
-  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_DEADLINE }, async () => {
+  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_TIMEOUT }, async () => {
     const dir = extensionTarget({
       'test/build/marker.test.js': `const { test } = require('@omega.js/extension/test');\n\ntest(${JSON.stringify(MARKER_CASE)}, () => {});\n`,
     });
     // verbEnv drops CI, under which the tee declines; NO_COLOR goes too, since the colour is what the file must strip.
-    const verb = startTestVerb(CLI_RUN, dir, ['build/marker.test.js'], { env: verbEnv({ FORCE_COLOR: '1' }, (key) => key === 'NO_COLOR'), deadline: VERB_DEADLINE });
+    const verb = startTestVerb(CLI_RUN, dir, ['test/build/marker.test.js'], { env: verbEnv({ FORCE_COLOR: '1' }, (key) => key === 'NO_COLOR'), timeout: VERB_TIMEOUT });
     const { status, timedOut } = await verb.done;
     const terminal = verb.output();
     const logPath = path.join(dir, 'logs', 'test.log');

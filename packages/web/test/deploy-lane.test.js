@@ -1,13 +1,10 @@
 /**
- * `omega deploy` takes ONE lane, and a LINKED brand no longer takes a
- * different one ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+ * `omega deploy` takes ONE lane, and a LINKED brand takes the same one.
  *
- * The mirrored rule (2026-07-20) had every verb auto-switch to its local
- * artifact lane the moment the brand tree carried a `file:` @omega.js spec, so
- * the brands that most needed CI (the linked ones, the nested ones) were the
- * only ones that never reached it. The lane is the executor's now: a linked or
- * nested brand PACKS its local frameworks and pushes a snapshot, and CI builds
- * from that. `--direct` is how a human asks for the local lane instead.
+ * A `file:` @omega.js spec in the brand tree never switches a verb to its local
+ * artifact lane. The lane is the executor's: a linked or nested brand PACKS its local
+ * frameworks and pushes a snapshot, and CI builds from that. `--direct` is how a
+ * human asks for the local lane instead.
  *
  * Offline by construction: a dry run builds the plan and sends nothing, so no
  * lane step runs at all (the temp brand's repo has no remote to push to either).
@@ -24,10 +21,10 @@ const deploy = require('../dist/commands/deploy.js');
 
 /**
  * A brand root with a web target whose framework dep is LINKED, or REGISTRY
- * clean (`linked: false`), which since #915 takes the very same lane.
+ * clean (`linked: false`), which takes the very same lane.
  *
  * @param {object} [options] - `{ version }` for the brand root; the target
- *   stays at 1.0.0, so a different number here is a DRIFTED brand (#869).
+ *   stays at 1.0.0, so a different number here is a DRIFTED brand.
  * @returns {{ brandRoot: string, target: string }} The staged tree.
  */
 function linkedBrand({ version = '1.0.0', linked = true } = {}) {
@@ -40,7 +37,7 @@ function linkedBrand({ version = '1.0.0', linked = true } = {}) {
     repo: { provider: 'github', owner: 'Fixture-Org' },
     targets: { web: { type: 'web' } },
   }));
-  // The brand root's version is the one every target follows (#869): a deploy
+  // The brand root's version is the one every target follows: a deploy
   // reads it before anything else, so the fixture carries one like a real brand.
   fs.writeFileSync(path.join(brandRoot, 'package.json'), JSON.stringify({
     name: 'fixture-brand',
@@ -58,7 +55,7 @@ function linkedBrand({ version = '1.0.0', linked = true } = {}) {
   }, null, 2));
 
   // A registry brand ships its OWN lockfile, and the lane refuses one that is
-  // missing or disagrees with the manifests before anything is pushed (#938),
+  // missing or disagrees with the manifests before anything is pushed,
   // so the plain fixture carries a registry entry satisfying its spec.
   if (!linked) {
     fs.writeFileSync(path.join(brandRoot, 'package-lock.json'), JSON.stringify({
@@ -71,8 +68,8 @@ function linkedBrand({ version = '1.0.0', linked = true } = {}) {
   }
 
   // A real (empty) repo: a linked brand SNAPSHOTS, and a snapshot is built out
-  // of a git index, so the lane refuses a tree with no repo by name
-  // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)). Nothing here
+  // of a git index, so the lane refuses a tree with no repo by name.
+  // Nothing here
   // ever pushes: a dry run resolves the lane and stops.
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: brandRoot });
 
@@ -94,18 +91,18 @@ async function runDeploy(t, dir, options) {
 }
 
 describe('deploy-lane', () => {
-  test('#872: a LINKED brand dispatches CI; the auto-switch to the direct lane is gone', async (t) => {
+  test('a LINKED brand dispatches CI, and never switches itself to the direct lane', async (t) => {
     const { target } = linkedBrand();
     const output = await runDeploy(t, target, { dryRun: true });
 
     assert.match(output, /would send:/, 'the plan is a workflow_dispatch, not a local build');
     assert.match(output, /\(snapshot lane, ref omega-deploy\)/, 'a linked brand that owns its repo snapshots to its own branch');
-    assert.match(output, /actions\/workflows\/web-build\.yml\/dispatches/, 'the composed workflow name (#265) is what a brand dispatches');
-    assert.ok(!output.includes('direct deploy would'), 'a linked tree no longer switches itself to the direct lane');
-    assert.ok(!output.includes('Linked local packages detected'), 'and no longer announces that it did');
+    assert.match(output, /actions\/workflows\/web-build\.yml\/dispatches/, 'the composed workflow name is what a brand dispatches');
+    assert.ok(!output.includes('direct deploy would'), 'a linked tree never switches itself to the direct lane');
+    assert.ok(!output.includes('Linked local packages detected'), 'and announces no switch');
   });
 
-  test('#915: a PLAIN brand takes the SAME lane, on the same branch: there is no push lane left', async (t) => {
+  test('a PLAIN brand takes the SAME lane, on the same branch: there is no push lane', async (t) => {
     const { target } = linkedBrand({ linked: false });
     const output = await runDeploy(t, target, { dryRun: true });
 
@@ -118,7 +115,7 @@ describe('deploy-lane', () => {
     assert.ok(!output.includes('push lane'), 'nothing still calls it a push lane');
   });
 
-  test('#872: --direct is how a human asks for the local lane', async (t) => {
+  test('--direct is how a human asks for the local lane', async (t) => {
     const { target } = linkedBrand();
     const output = await runDeploy(t, target, { dryRun: true, direct: true });
 
@@ -126,7 +123,7 @@ describe('deploy-lane', () => {
     assert.match(output, /gh-pages/, 'and it is the gh-pages push, built here');
   });
 
-  test('#869: a target whose version drifted from the brand root is refused before the precheck', async (t) => {
+  test('a target whose version drifted from the brand root is refused before the precheck', async (t) => {
     const { target } = linkedBrand({ version: '1.0.1' });
 
     // Every lane is refused, the dry run included: the check is a READ, and a

@@ -15,13 +15,13 @@ const { execSync } = require('child_process');
 const fetch = require('wonderful-fetch');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { test, emulator, SUITE_DEADLINE } = require('@omega.js/backend/test');
+const { test, emulator, SUITE_TIMEOUT } = require('@omega.js/backend/test');
 
-// The whole file's deadline: AI structure + image generation + GitHub upload + Beehiiv draft. The
+// The whole file's timeout: AI structure + image generation + GitHub upload + Beehiiv draft. The
 // test ALWAYS runs: the fixture render by default (fast, free, deterministic),
 // the full AI pipeline under TEST_EXTENDED_MODE=1, and the other modes
 // (FIXTURE, THEME_ONLY, RELEASE, PEEK) opt-in via env.
-test('Generate a newsletter preview (fixture by default, full AI pipeline with TEST_EXTENDED_MODE)', { timeout: SUITE_DEADLINE }, async (t) => {
+test('Generate a newsletter preview (fixture by default, full AI pipeline with TEST_EXTENDED_MODE)', { timeout: SUITE_TIMEOUT }, async (t) => {
   const { omega, ctx, config } = await emulator();
   const env = process.env;
 

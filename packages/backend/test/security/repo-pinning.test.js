@@ -1,10 +1,9 @@
 /**
- * Test: admin post/repo routes never take the target repo from the caller (wave-2 B4)
+ * Test: admin post/repo routes never take the target repo from the caller
  *
- * The GitHub owner/repo is always derived from brand config. Caller-supplied
- * `githubUser`/`githubRepo` were removed from the schemas, so they cannot reach
- * a handler even if a client still sends them — a blogger-role account must not
- * be able to redirect a commit at another repo the shared token can write.
+ * The GitHub owner/repo is always derived from brand config. The schemas do not
+ * accept `githubUser`/`githubRepo`, so they cannot reach a handler even if a
+ * client sends them: a blogger-role account must not be able to redirect a commit at another repo the shared token can write.
  *
  * Schemas are pure functions with no I/O, so they are asserted directly: a
  * declaration's keys are the fields it accepts.
@@ -32,7 +31,7 @@ describe('Admin repo targets come from brand config, never the caller', () => {
 
   test('caller-supplied-repo-is-ignored-not-honored', async () => {
     const http = (await emulator()).http.as('admin');
-    // Sending the retired keys must not change the outcome: the request is
+    // Sending a repo of the caller's own must not change the outcome: the request is
     // resolved against brand config exactly as if they were never sent. A
     // unique URL is never-created, so both calls fetch-404 before any push.
     const url = `https://example.com/blog/never-created-${Date.now()}`;
@@ -49,7 +48,7 @@ describe('Admin repo targets come from brand config, never the caller', () => {
     });
 
     // The invariant is equality, not a particular code: whether the fetch
-    // 404s or the environment cannot reach GitHub at all, the retired keys
+    // 404s or the environment cannot reach GitHub at all, the caller's keys
     // must make no difference. Asserting a fixed status would couple this
     // to GH_TOKEN and the network.
     if (withKeys.status !== withoutKeys.status) {

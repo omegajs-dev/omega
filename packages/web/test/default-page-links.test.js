@@ -1,6 +1,6 @@
 /**
  * Every internal link the DEFAULT pages emit lands on a page the same build
- * wrote ([#427](https://github.com/Omega-JS-Stack/omega/issues/427)).
+ * wrote.
  *
  * kirue's dist-side resolver found ten framework-owned links that 404 in a
  * standard brand build — the page, the link and the missing route all belong
@@ -21,7 +21,7 @@
  * walk is where asset paths get checked; this is the pages half.
  *
  * The resolver itself is `src/link-resolver.js`, the ONE home it shares with
- * the native `omega test` check ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)).
+ * the native `omega test` check.
  * This file supplies the half that is its own: the emitted URL set as the
  * resolution table, with assets excused.
  */
@@ -56,7 +56,7 @@ function scanDefaults() {
 }
 
 describe('default-page-links', () => {
-  test('#427: the default pages emit no link to a route the build never wrote', async () => {
+  test('the default pages emit no link to a route the build never wrote', async () => {
     const { pages, unresolved } = await scanDefaults();
 
     // The defaults really did build: an empty build would pass vacuously.

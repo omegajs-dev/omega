@@ -107,7 +107,7 @@ describe('service-worker', () => {
     });
   }
 
-  // #360 — a site served under a URL path (#355) hosts its worker script at
+  // a site served under a URL path hosts its worker script at
   // /<prefix>/service-worker.js, which can only claim /<prefix>/. The page reads
   // the stamp the build wrote on <html> and hands the value to the worker on the
   // script URL's query string (a worker has no document to read it from).
@@ -165,7 +165,7 @@ describe('service-worker', () => {
     });
   }
 
-  // #817: the worker payload's `environment` is read through the ONE
+  // the worker payload's `environment` is read through the ONE
   // environment surface, the same module every OMEGA target answers from, never
   // off `config.environment` by hand: an artifact that baked no environment fails
   // the registration by name instead of handing the worker `undefined`.

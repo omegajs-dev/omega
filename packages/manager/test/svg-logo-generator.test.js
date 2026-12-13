@@ -2,11 +2,11 @@
  * SVG logo generator tests. The service renders its own path data instead
  * of calling opentype.js's `Path.prototype.toPathData`, whose rounding
  * helper turns a coordinate sitting within float noise of an integer into
- * NaN and poisons the whole wordmark (#916). The regression case pins
- * the exact command that breaks upstream (the synthetic font in
- * assets.test.js has integer coordinates, so it can never hit it), the
- * refusal proves a non-finite path is never written, and the integration
- * case renders the real font that found the bug when it is installed.
+ * NaN and poisons the whole wordmark. One case pins the exact command that
+ * breaks upstream (the synthetic font in assets.test.js has integer
+ * coordinates, so it can never hit it), the refusal proves a non-finite path is
+ * never written, and the integration case renders a real font that holds such a
+ * command when it is installed.
  */
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
@@ -67,7 +67,7 @@ describe('svg-logo-generator', () => {
     assert.throws(() => generateWordmark('Notifly', font, '/Library/Fonts/Broken-Font.otf'), (error) => /Broken-Font\.otf/.test(error.message) && /Notifly/.test(error.message));
   });
 
-  test('svg-logo-generator: the wordmark that found the bug renders clean', semiboldOptions, () => {
+  test('svg-logo-generator: a real font\'s wordmark holding such a command renders clean', semiboldOptions, () => {
     const loaded = loadFont('SourceSansPro-Semibold', mkTmp('omega-svg-logo-'));
     assert.ok(loaded, 'the installed font resolves');
 

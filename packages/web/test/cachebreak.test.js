@@ -48,7 +48,7 @@ describe('cachebreak', () => {
     assert.ok(out.includes('href="/pricing"'), 'links out of scope');
   });
 
-  test('cachebreakHtml: a comma INSIDE a candidate URL is not a candidate boundary (#362)', () => {
+  test('cachebreakHtml: a comma INSIDE a candidate URL is not a candidate boundary', () => {
     const out = cachebreakHtml(
       [
         '<img srcset="data:image/gif;base64,R0lGODlhAQABAAAAACw= 1x, /c-2048.png 2x"/>',

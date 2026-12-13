@@ -1,6 +1,6 @@
 /**
  * The page-loading state's LAST step: who is allowed to keep a finished page in
- * it ([#803](https://github.com/Omega-JS-Stack/omega/issues/803)).
+ * it.
  *
  * `core/js/core/complete.js` decides the page is done four ways (readyState,
  * the load event, a poll, a 3s timeout) and then dropped `data-page-loading`
@@ -125,7 +125,7 @@ function openingTag(html, name) {
 }
 
 describe('page-loading-complete', () => {
-  test('#803: the page-loading state clears even when no frame ever fires', async () => {
+  test('the page-loading state clears even when no frame ever fires', async () => {
     const { documentElement, body, frames } = await runCompletion({ framesFire: false });
 
     assert.strictEqual(frames.length, 1, 'the frame was still asked for, so the paint boundary is unchanged');
@@ -137,7 +137,7 @@ describe('page-loading-complete', () => {
     assertBusyCleared(documentElement, body, 'the page tells assistive tech it is done, too');
   });
 
-  test('#803: on a drawing renderer the FRAME clears the state, well before the timer', async () => {
+  test('on a drawing renderer the FRAME clears the state, well before the timer', async () => {
     const { documentElement, body, frames } = await runCompletion({ framesFire: true });
 
     assert.strictEqual(frames.length, 1, 'one frame requested');
@@ -149,7 +149,7 @@ describe('page-loading-complete', () => {
     assert.deepStrictEqual(documentElement.removed, ['data-page-loading'], 'the timer behind it is a no-op');
   });
 
-  test('#803: a frame that arrives after the timer is a no-op, not a second clear', async () => {
+  test('a frame that arrives after the timer is a no-op, not a second clear', async () => {
     const { documentElement, body, frames } = await runCompletion({ framesFire: false });
 
     await delay(PAST_DELAY);
@@ -165,7 +165,7 @@ describe('page-loading-complete', () => {
 
   // The root layout's two tags as a build renders them: the loading state on the
   // <html>, the busy flag on the <body> only.
-  test('#1063: the root layout renders the busy flag on the body, the loading state on the html', async () => {
+  test('the root layout renders the busy flag on the body, the loading state on the html', async () => {
     const pages = await buildWith(miniData, {}, 'page-loading-test');
 
     for (const url of ['/', '/signup']) {

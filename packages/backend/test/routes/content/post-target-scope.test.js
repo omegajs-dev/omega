@@ -1,6 +1,5 @@
 /**
- * Test: GET /content/post reads INSIDE one web target
- * ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)).
+ * Test: GET /content/post reads INSIDE one web target.
  *
  * The read is what the editor loads and what PUT /admin/post writes back over,
  * so a search that can answer with another website's file is how an edit lands

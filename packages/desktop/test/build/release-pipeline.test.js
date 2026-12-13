@@ -41,7 +41,7 @@ function stageBrand(config) {
 describe('release pipeline: package / release / sign-windows / notarize hook', () => {
   const step = steps();
 
-  test('deploy-precheck: provisions <owner>/<brand.id>-releases PUBLIC through the devkit ensureRepo (#799, #883)', step(async () => {
+  test('deploy-precheck: provisions <owner>/<brand.id>-releases PUBLIC through the devkit ensureRepo', step(async () => {
     const { provisionReleaseRepos } = require(path.join(__dirname, '..', '..', 'dist', 'commands', 'lib', 'deploy-precheck.js'));
     const calls = [];
     const lines = [];
@@ -69,7 +69,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     assert.ok(said.includes('Omega-JS-Stack/omega-playground-releases'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Omega-JS-Stack/omega-playground-releases')}`);
   }));
 
-  test('deploy-precheck: a config that names no owner warns and creates nothing (#883)', step(async () => {
+  test('deploy-precheck: a config that names no owner warns and creates nothing', step(async () => {
     const { provisionReleaseRepos } = require(path.join(__dirname, '..', '..', 'dist', 'commands', 'lib', 'deploy-precheck.js'));
     const lines = [];
 
@@ -85,7 +85,7 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     assert.ok(said.includes('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('Set repo.owner and brand.id in config/omega.json5: the releases repo is <brand.id>-releases under that owner.')}`);
   }));
 
-  test('finalize-release: --publish flips the release in the config\'s releases repo (#799)', step(async () => {
+  test('finalize-release: --publish flips the release in the config\'s releases repo', step(async () => {
     const finalizeRelease = require(path.join(__dirname, '..', '..', 'dist', 'commands', 'finalize-release.js'));
     const { brandRoot, targetDir } = stageBrand({
       brand: { id: 'acme' },
@@ -314,17 +314,15 @@ describe('release pipeline: package / release / sign-windows / notarize hook', (
     assert.strictEqual(result, undefined);
   }));
 
-  test('notarize hook: invokes consumer hook at hooks/notarize/post (not legacy hooks/notarize.js)', step(() => {
-    // Source-text guard for the rename. We can't easily exercise the live call
-    // without staging a fake API key + .app bundle, so this asserts the call site
-    // points at the new path. If someone reverts to runConsumerHook('notarize', ...)
-    // this fires.
+  test('notarize hook: invokes consumer hook at hooks/notarize/post (not hooks/notarize.js)', step(() => {
+    // A source-text guard: the live call needs a fake API key and an .app bundle,
+    // so this asserts the path at the call site.
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'dist', 'hooks', 'notarize.js'), 'utf8');
     assert.ok(src.includes("runConsumerHook('notarize/post'"), `expected ${JSON.stringify(src)} to include ${JSON.stringify("runConsumerHook('notarize/post'")}`);
     assert.doesNotMatch(src, /runConsumerHook\(['"]notarize['"]/);
   }));
 
-  test('default scaffold ships hooks/notarize/post.js (not legacy hooks/notarize.js)', step(() => {
+  test('default scaffold ships hooks/notarize/post.js (not hooks/notarize.js)', step(() => {
     const defaultsHooks = path.join(__dirname, '..', '..', 'dist', 'defaults', 'hooks');
     assert.strictEqual(fs.existsSync(path.join(defaultsHooks, 'notarize', 'post.js')), true);
     assert.strictEqual(fs.existsSync(path.join(defaultsHooks, 'notarize.js')), false);

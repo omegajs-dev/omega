@@ -1,6 +1,5 @@
 /**
- * The fresh brand-template clone, end to end
- * ([#908](https://github.com/Omega-JS-Stack/omega/issues/908)).
+ * The fresh brand-template clone, end to end.
  *
  * The report: clone `Omega-JS-Stack/brand-template` (a README and nothing
  * else), `npm i --save-dev @omega.js/manager`, run the template's own
@@ -42,7 +41,7 @@ function stageFreshClone() {
 }
 
 describe('omega-bin-fresh-clone', () => {
-  test('bin: `omega onboard` in a fresh clone reaches the MANAGER, even when the backend won the bin link (#908)', () => {
+  test('bin: `omega onboard` in a fresh clone reaches the MANAGER, even when the backend won the bin link', () => {
     const clone = stageFreshClone();
 
     // --help keeps the run print-only: the wizard itself prompts and writes.

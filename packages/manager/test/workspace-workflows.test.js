@@ -1,5 +1,5 @@
 // Tests for the workspace `workflows` ensure op — the reconcile half of the
-// brand root's composed CI ([#636](https://github.com/Omega-JS-Stack/omega/issues/636)):
+// brand root's composed CI:
 // a target the brand's config no longer enables loses the
 // `.github/workflows/<target>-*.yml` files a previous manage composed for it.
 //

@@ -1,6 +1,5 @@
 /**
- * Test: Stripe fetchResource('charge')
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: Stripe fetchResource('charge').
  *
  * The refund of a one-time purchase carries the CHARGE that moved the money back
  * and nothing else, so the pipeline asks the library for a charge. The library

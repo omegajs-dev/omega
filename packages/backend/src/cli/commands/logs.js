@@ -6,6 +6,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { resolveProjectId } = require('./firebase-init');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 
 const SEVERITY_COLORS = {
   DEFAULT: 'gray',
@@ -37,7 +38,7 @@ class LogsCommand extends BaseCommand {
     const projectId = this.resolveProject();
     if (!projectId) {
       this.logError('Could not resolve project ID.');
-      this.log(chalk.gray('  Ensure functions/service-account.json, .firebaserc, or GCLOUD_PROJECT exists.'));
+      this.log(chalk.gray(`  Ensure ${shownPath('service-account.json')}, ${shownPath('.firebaserc')}, or GCLOUD_PROJECT exists.`));
       return;
     }
 
@@ -178,7 +179,7 @@ class LogsCommand extends BaseCommand {
           seenIds.add(entryId);
 
           // Write to log file
-          logStream.write(JSON.stringify(entry) + '\n');
+          logStream.write(`${JSON.stringify(entry)}\n`);
 
           // Display
           if (argv.raw) {

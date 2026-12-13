@@ -5,9 +5,9 @@
  * single-target command (`fanout: 'none'`) runs the picked target's framework
  * CLI with the argv as typed. A real fixture brand on disk; only
  * child_process.spawn is replaced (before run-command.js binds it), so nothing
- * real starts.
+ * real starts. The last block runs the real CLIs, for the paths they print.
  */
-const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, run, verbEnv, captureConsole, stubModule, escapeRegex } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -107,6 +107,22 @@ describe('verb-passthrough', () => {
     assert.strictEqual(spawned[0].cwd, path.join(root, 'targets', 'backend'));
   });
 
+  test('a file path typed at the brand root reaches a single-target command spelled from the target\'s folder, and a page URL as typed', async (t) => {
+    const root = stageBrand();
+    const typed = [
+      ['web', ['customize', 'targets/web/src/_includes/core/head.html'], ['customize', 'src/_includes/core/head.html']],
+      ['web', ['customize', '/pricing'], ['customize', '/pricing']],
+      ['desktop', ['launch', 'targets/desktop/release/Acme.app'], ['launch', 'release/Acme.app']],
+      ['desktop', ['sign-windows', '--in=targets/desktop/release', '--out=signed'], ['sign-windows', '--in=release', '--out=../../signed']],
+      ['desktop', ['finalize-release', '--signed-dir=targets/desktop/release/signed'], ['finalize-release', '--signed-dir=release/signed']],
+    ];
+
+    for (const [target, [verb, ...rest], handed] of typed) {
+      await atRoot(t, root, () => runPassThrough(verb, [verb, `--target=${target}`, ...rest]));
+      assert.deepStrictEqual(spawned.map((call) => [call.cwd, ...call.args]), [[path.join(root, 'targets', target), binOf(root, target), ...handed]]);
+    }
+  });
+
   test('a single-target command on a custom target steps aside loudly, and nothing fails', async (t) => {
     const root = stageBrand();
     const { lines, exitCode } = await atRoot(t, root, () => runPassThrough('emulators', ['emulators', '--target=api']));
@@ -190,4 +206,46 @@ describe('verb-passthrough', () => {
     assert.strictEqual(exitCode, 1);
     assert.strictEqual(spawned.length, 0);
   });
+});
+
+describe('the paths customize prints are pasteable where it was typed', () => {
+  const WEB_PACKAGE = path.resolve(__dirname, '..', '..', 'web');
+  const MANAGER_CLI = path.resolve(__dirname, '..', 'src', 'cli-run.js');
+  const WEB_CLI = path.join(WEB_PACKAGE, 'dist', 'cli-run.js');
+
+  /** A brand of one web target with the real web framework installed. */
+  const webBrand = () => writeLinkedTree({
+    'config/omega.json5': "{ brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' }, targets: { web: { type: 'web' } } }",
+    'package.json': JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }),
+    'targets/web/package.json': JSON.stringify({ name: 'web', private: true, dependencies: { '@omega.js/web': '*' } }),
+    'targets/web/src/pages/.keep': '',
+  }, 'mgr-customize-', { '@omega.js/web': WEB_PACKAGE });
+
+  // Where it is typed, the CLI that answers there with its picker, and what stands before each of the target's paths.
+  for (const [where, folder, command, prefix] of [
+    ['at the brand root', '.', [MANAGER_CLI, 'customize', '--target=web'], 'targets/web/'],
+    ['inside the target', 'targets/web', [WEB_CLI, 'customize'], ''],
+  ]) {
+    test(`${where}, a --list row, the refusal's hint and the written line all start at that folder`, () => {
+      const brand = webBrand();
+      const cwd = path.join(brand, folder);
+      const file = `${prefix}src/_includes/core/head.html`;
+      const customize = (arg) => run(process.execPath, [...command, arg], { cwd, env: verbEnv({ NO_COLOR: '1', OMEGA_SKIP_FRESHNESS: '1' }) });
+
+      const listed = customize('--list');
+      const rows = [...listed.output.matchAll(/ {2,}(\S+) +from (?:framework|theme:)/g)].map((found) => found[1]).filter((row) => !row.startsWith('/'));
+      assert.ok(rows.includes(file), listed.output);
+      assert.deepStrictEqual(rows.filter((row) => !row.startsWith(`${prefix}src/`)), []);
+
+      const refused = customize(`${prefix}_includes/core/head.html`);
+      assert.strictEqual(refused.status, 1, refused.output);
+      assert.ok(refused.output.includes(`"${prefix}_includes/core/head.html"`) && refused.output.includes(`Did you mean "${file}"?`), refused.output);
+      assert.strictEqual(jetpack.exists(path.join(cwd, file)), false, 'a refusal writes nothing');
+
+      const written = customize(file);
+      assert.strictEqual(written.status, 0, written.output);
+      assert.match(written.output, new RegExp(`Materialized ${escapeRegex(file)}(?![\\w/.-])`));
+      assert.strictEqual(jetpack.exists(path.join(brand, 'targets', 'web', 'src', '_includes', 'core', 'head.html')), 'file');
+    });
+  }
 });

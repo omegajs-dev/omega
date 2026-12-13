@@ -24,7 +24,8 @@
     "./service-runner": "./dist/lib/service-runner.js",
     "./run-summary": "./dist/lib/run-summary.js",
     "./brand": "./dist/lib/brand.js",
-    "./manage": "./dist/manage.js"
+    "./manage": "./dist/manage.js",
+    "./test": "./dist/test/index.mjs"
   },
   "scripts": {
     "start": "npm run prepare:watch",
@@ -63,7 +64,7 @@
     "puppeteer": "^24.43.1",
     "sharp": "^0.35.3",
     "stripe": "^22.3.0",
-    "workkit-core": "^0.112.0",
+    "workkit-core": "^0.119.0",
     "ws": "^8.21.0"
   },
   "peerDependencies": {

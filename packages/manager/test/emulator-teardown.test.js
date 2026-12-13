@@ -1,5 +1,5 @@
 /**
- * The emulator teardown contract (#440) — the reason test/lib/emulator.js
+ * The emulator teardown contract — the reason test/lib/emulator.js
  * exists at all.
  *
  * A lane's emulator is a process TREE, and a signal aimed at the leader's pid
@@ -67,7 +67,7 @@ const SLEEPER = `
 setTimeout(() => {}, 60000);
 `;
 
-// The CLI that LEAKS (#460): firebase-tools spawns the java emulator DETACHED,
+// The CLI that LEAKS: firebase-tools spawns the java emulator DETACHED,
 // in its own process group, so a signal aimed at this stub's group can never
 // reach it — and this stub dies before its graceful shutdown ever runs.
 const STRAY_STUB = `
@@ -104,11 +104,11 @@ function groupGone(t, pid, why) {
   return t.waitFor(() => assert.ok(!groupLives(pid), why), { timeout: GROUP_GONE_WINDOW_MS });
 }
 
-// ─── The collection pass (#460) ──────────────────────────────────────────────
+// ─── The collection pass ──────────────────────────────────────────────
 
 // Every process THIS file spawned, so nothing here can ever outlive the lane —
 // and so the cleanup can only ever reach pids of its own making. Real strays on
-// this machine (other lanes, Ian's) are never touched by anything below.
+// this machine (other lanes, the developer's) are never touched by anything below.
 const spawned = new Set();
 const laneDirs = new Set();
 

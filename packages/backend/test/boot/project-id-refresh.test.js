@@ -4,9 +4,8 @@
  * self.projectId is snapshotted from .firebaserc at setup boot; when the
  * consistency fix rewrites .firebaserc FROM config (demo → real swap), it must
  * ALSO refresh self.projectId/projectUrl/firebaseRC — otherwise every later
- * check's isDemoProject gate keeps demo semantics for the rest of the run
- * (caught live on omegajs-playground: check 39 skipped real campaign seeding
- * because self still said demo-omega).
+ * check's isDemoProject gate keeps demo semantics for the rest of the run (the
+ * campaign check would skip real seeding because self still said demo-omega).
  */
 
 const fs = require('fs');

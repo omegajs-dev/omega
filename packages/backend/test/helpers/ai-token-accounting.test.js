@@ -1,11 +1,9 @@
 /**
  * Test: AI token accounting (libraries/ai/tokens.js + libraries/ai/index.js)
  *
- * Usage must be computed from the response of the call that asked for it. The
- * old accounting handed every caller the provider's running counter object and
- * reconstructed per-call numbers from a `_lastTokens` delta on the shared AI
- * instance — two overlapping calls interleaved their deltas and each caller
- * read the other's tokens (#287).
+ * Usage must be computed from the response of the call that asked for it: a
+ * running counter on the shared AI instance would interleave two overlapping
+ * calls, and each caller would read the other's tokens.
  *
  * The parallel cases drive the real `test` provider (a first-class provider,
  * not a mock) whose `[[delay:ms]]` directive makes the calls resolve out of

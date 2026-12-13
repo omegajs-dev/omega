@@ -1,4 +1,4 @@
-// Unit tests for src/ci-workflows.js — brand-monorepo CI composition (#265).
+// Unit tests for src/ci-workflows.js — brand-monorepo CI composition.
 //
 // GitHub only executes workflows from the REPO ROOT's .github/workflows/, so a
 // per-target `targets/<dir>/.github/workflows/*.yml` scaffolded into a brand monorepo
@@ -84,7 +84,7 @@ function frameworkTemplates() {
 }
 
 // The job blocks of a composed workflow (job keys sit at two spaces).
-// The one command shape a template may run a framework verb with (#877): the
+// The one command shape a template may run a framework verb with: the
 // framework's own bin FILE, under the workspace root npm hoists it to.
 function frameworkBin(framework) {
   return `node "${'${{ github.workspace }}'}/node_modules/@omega.js/${framework}/bin/omega"`;
@@ -181,11 +181,9 @@ describe('ci-workflows', () => {
   });
 
   // `repository_dispatch` names an event TYPE, never a ref, so such a run checks
-  // out the DEFAULT branch, which since #915 never carries the deploy tree.
-  // Nothing in OMEGA ever sent one (devkit's `dispatchWorkflow` posts
-  // `workflow_dispatch` only), so the trigger is gone from every template and
-  // `workflow_dispatch` at ref `omega-deploy` is the one way in (#923).
-  test('the REAL framework templates: workflow_dispatch is the only dispatch trigger (#923)', () => {
+  // out the DEFAULT branch, which never carries the deploy tree. The one way in is
+  // `workflow_dispatch` at ref `omega-deploy`, what devkit's `dispatchWorkflow` posts.
+  test('the REAL framework templates: workflow_dispatch is the only dispatch trigger', () => {
     const templates = frameworkTemplates();
     assert.ok(templates.length > 0, 'no framework workflow templates found, so the pin would be vacuous');
 
@@ -205,12 +203,12 @@ describe('ci-workflows', () => {
     assert.match(composed, / {6}- name: Setup git config\n {8}run: \|\n/);
 
     // Post-checkout `run:` steps carry the scope, in both YAML shapes, and the
-    // install is scoped a second way, to this target's workspace alone (#898).
+    // install is scoped a second way, to this target's workspace alone.
     assert.match(composed, / {6}- name: Install dependencies\n {8}working-directory: targets\/extension\n {8}run: sfw npm ci --workspace \.\n/);
     assert.match(composed, / {6}- name: Build and publish extension\n {8}working-directory: targets\/extension\n {8}run: \|\n/);
 
     // `uses:` steps are never scoped: checkout and friends want the repo root.
-    // The version is left open here: the pin itself is one test's job (#880).
+    // The version is left open here: the pin itself is one test's job.
     assert.match(composed, / {6}- name: Checkout repository\n {8}uses: actions\/checkout@\S+\n/);
     assert.match(composed, / {6}- name: Setup Node\.js\n {8}uses: actions\/setup-node@\S+\n/);
   });
@@ -242,7 +240,7 @@ describe('ci-workflows', () => {
     // key's hash still has to name the target's images itself
     assert.match(composed, /hashFiles\('targets\/web\/src\/assets\/images\/\*\*'\)/);
 
-    // The publish is the framework's own verb since #883, a plain `run:` step
+    // The publish is the framework's own verb, a plain `run:` step
     // that `working-directory:` scopes like any other: no third-party action, so
     // no `publish_dir` for the table to rewrite.
     assert.doesNotMatch(composed, /peaceiris|publish_dir/);
@@ -269,12 +267,10 @@ describe('ci-workflows', () => {
     assert.match(composed, /^ {10}path: targets\/desktop\/release$/m);
     assert.match(composed, /^ {10}name: windows-unsigned$/m);
 
-    // the unsigned upload is an in-run intermediate: kept one day, not GitHub's 90 (#939)
+    // the unsigned upload is an in-run intermediate: kept one day, not GitHub's 90
     assert.match(composed, /^ {10}retention-days: 1$/m);
 
-    // checkout's own inputs are never rewritten — they are not paths in the tree
-    // (the depth itself went shallow in #880; the point here is that composition
-    // leaves it alone)
+    // checkout's own inputs are never rewritten: they are not paths in the tree
     assert.match(composed, /^ {10}fetch-depth: 1$/m);
   });
 
@@ -406,9 +402,8 @@ describe('ci-workflows', () => {
   });
 
   test('sweeps a copy left by a superseded template, keeps one that changed a line', () => {
-    // What #189 did to the shipped web template: it GAINED a generated block, so
-    // every copy a prior setup wrote is now a strict subset of what the template
-    // renders today ([#334](https://github.com/Omega-JS-Stack/omega/issues/334)).
+    // The template GAINS a generated block, so every copy written before it is a
+    // strict subset of what the template renders.
     const current = TEMPLATE.replace(
       `  NODE_VERSION: '22'\n`,
       `  NODE_VERSION: '22'\n  # Generated from the brand's .env cascade by \`omega setup\`.\n  API_KEY: \${{ secrets.API_KEY }}\n`,
@@ -460,7 +455,7 @@ describe('ci-workflows', () => {
     // The TARGET DIR prefixes the name, not the framework: a `web` target and
     // desktop's `desktop` both ship a `build.yml`, and the two composed files sit
     // side by side at the brand root. Desktop's release/deploy verbs read this
-    // name too (#799).
+    // name too.
     assert.strictEqual(composedWorkflowName({
       targetDir: '/brand/targets/desktop',
       brandRoot: '/brand',
@@ -480,10 +475,9 @@ describe('ci-workflows', () => {
     }), 'build.yml');
   });
 
-  // P4: a caller that holds a target NAME and no path (the backend's CMS deploy
-  // dispatch reads the target off a request, on a machine with no checkout) used
-  // to pass the bare name as a `targetDir` with a fake `brandRoot: '.'` and rely
-  // on `path.basename` handing it back. The rule is one function either way.
+  // A caller may hold a target NAME and no path: the backend's CMS deploy
+  // dispatch reads the target off a request, on a machine with no checkout.
+  // The rule is one function either way.
   test('composedWorkflowNameFor: the same name from a bare target name, and the path form is built on it', () => {
     assert.strictEqual(composedWorkflowNameFor('web', 'build.yml'), 'web-build.yml');
     assert.strictEqual(composedWorkflowNameFor('community', 'build.yml'), 'community-build.yml');
@@ -509,7 +503,7 @@ describe('ci-workflows', () => {
     assert.strictEqual(composed.includes('[versions.node]'), false);
   });
 
-  // ─── Reconcile: a dropped target's composed files go (#636) ──────────────────
+  // ─── Reconcile: a dropped target's composed files go ──────────────────
   test('reconcile: a target the config no longer enables loses its composed files', () => {
     const { brandRoot, targets } = stageBrand({
       extension: { 'publish.yml': TEMPLATE },
@@ -570,9 +564,8 @@ describe('ci-workflows', () => {
   test('reconcile: a composed file carrying the LEGACY header is still recognised', () => {
     const { brandRoot } = stageBrand({});
 
-    // What a target dropped BEFORE this wave left behind: composed by the old
-    // `omega setup` wording, never rewritten since — the exact case the reconcile
-    // exists for
+    // What a dropped target left behind, composed under the old `omega setup`
+    // wording and never rewritten: the exact case the reconcile exists for
     const legacy = `# GENERATED by \`omega setup\` for targets/extension \u2014 do not edit.\n${TEMPLATE}`;
     jetpack.write(rootWorkflow(brandRoot, 'extension-publish.yml'), legacy);
     // …and a human file in the same dir, which no header lock ever opens
@@ -592,7 +585,7 @@ describe('ci-workflows', () => {
     assert.deepStrictEqual(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }), { removed: [] });
   });
 
-  test('the {{ installFirewall }} token renders the pinned action and its cmd shim, at the token\'s own indentation (#872)', () => {
+  test('the {{ installFirewall }} token renders the pinned action and its cmd shim, at the token\'s own indentation', () => {
     const template = [
       'name: Build',
       '',
@@ -612,7 +605,7 @@ describe('ci-workflows', () => {
 
     // Both steps land where the token stood, spelled as list items at its indent.
     // The shim is the Windows half: the action caches an EXTENSION-LESS `sfw` and
-    // cmd.exe cannot run one, so a copy named `sfw.exe` goes beside it (#872).
+    // cmd.exe cannot run one, so a copy named `sfw.exe` goes beside it.
     assert.match(composed, new RegExp([
       '      - uses: actions/checkout@v4\\n',
       '(?:      #[^\\n]*\\n)*',
@@ -642,13 +635,13 @@ describe('ci-workflows', () => {
     assert.match(composed, /working-directory: targets\/web\n\s+run: sfw npm ci/);
   });
 
-  test('a template carrying no token is left exactly as it was (#872)', () => {
+  test('a template carrying no token is left exactly as it was', () => {
     const template = 'name: Build\n\njobs:\n  build:\n    steps:\n      - run: echo hi\n';
 
     assert.strictEqual(composeWorkflow(template, { targetPath: 'targets/web', targetName: 'web' }).includes('SocketDev'), false);
   });
 
-  test('the REAL templates: every firewalled install job gets its binary from the pinned official action (#871)', () => {
+  test('the REAL templates: every firewalled install job gets its binary from the pinned official action', () => {
     const templates = frameworkTemplates();
     assert.ok(templates.length, 'no framework template found');
 
@@ -661,7 +654,7 @@ describe('ci-workflows', () => {
 
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/extension', targetName: 'extension' });
       for (const job of jobBlocks(composed)) {
-        // `npm.cmd` is the Windows spelling (#872): the firewall resolves the command
+        // `npm.cmd` is the Windows spelling: the firewall resolves the command
         // literally, with no PATHEXT, so a cmd-shelled leg names the file it wants.
         const install = job.search(/\bsfw npm(?:\.cmd)? (ci|install)\b/);
         if (install === -1) {
@@ -674,7 +667,7 @@ describe('ci-workflows', () => {
         // A `uses:` step is never scoped to the target: the action runs at the root
         assert.doesNotMatch(job, /uses: SocketDev\/action@[^\n]*\n\s+working-directory:/, `${template.label}: the action step was scoped`);
 
-        // And the Windows shim rides along on EVERY template (#872): a job that
+        // And the Windows shim rides along on EVERY template: a job that
         // forces `shell: cmd` (the desktop build does) cannot execute the
         // extension-less `sfw` the action caches on Windows. The `if` makes the
         // step a no-op on the other runners.
@@ -685,7 +678,7 @@ describe('ci-workflows', () => {
     }
   });
 
-  test('the REAL templates: a framework verb runs THIS framework\'s own bin file by path, and no step runs npx ([#877](https://github.com/Omega-JS-Stack/omega/issues/877))', () => {
+  test('the REAL templates: a framework verb runs THIS framework\'s own bin file by path, and no step runs npx', () => {
     const templates = frameworkTemplates();
     assert.ok(templates.length, 'no framework template found');
 
@@ -696,11 +689,10 @@ describe('ci-workflows', () => {
       const lines = template.contents.split('\n').filter((line) => !/^\s*#/.test(line));
       const steps = lines.join('\n');
 
-      // npx is gone entirely (#877): `npx omega` on a runner that linked no
-      // shared bin falls through to the npm REGISTRY (the playground's first
-      // backend deploy ran a stranger's package with every secret in the job
-      // env), and `npx --no-install omega-<framework>` needed a per-framework bin
-      // that no longer exists.
+      // No step runs npx: on a runner that linked no shared bin, `npx omega` falls
+      // through to the npm REGISTRY and runs a stranger's package with every secret
+      // in the job env, and `npx --no-install omega-<framework>` names a
+      // per-framework bin nothing ships.
       assert.doesNotMatch(steps, /\bnpx\b/, `${template.label}: a step runs npx, which can reach the registry`);
       assert.doesNotMatch(steps, /\bomega-(backend|web|desktop|extension)\b/, `${template.label}: names a removed per-framework bin`);
 
@@ -708,7 +700,7 @@ describe('ci-workflows', () => {
       // npm's shared-bin link is an install-order accident, so nothing here
       // resolves a name, and the path is anchored at the workspace root because
       // npm hoists a workspace's dependencies there, out of reach of the
-      // `./node_modules` a target-scoped step would see (#877, #898).
+      // `./node_modules` a target-scoped step would see.
       const invocations = lines.filter((line) => line.includes('bin/omega'));
       assert.ok(invocations.length, `${template.label}: runs no framework verb at all`);
 
@@ -718,21 +710,21 @@ describe('ci-workflows', () => {
     }
   });
 
-  test('the REAL templates: every install names the ONE workspace token, and composition installs only this target ([#898](https://github.com/Omega-JS-Stack/omega/issues/898))', () => {
+  test('the REAL templates: every install names the ONE workspace token, and composition installs only this target', () => {
     const templates = frameworkTemplates();
     assert.ok(templates.length, 'no framework template found');
 
     for (const template of templates) {
       for (const line of installLines(template.contents)) {
         // One token, rendered from ONE devkit constant, so no template hand-types
-        // a target path (a brand names its targets what it likes, #886).
+        // a target path (a brand names its targets what it likes).
         assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_TOKEN), `${template.label}: \`${line.trim()}\` installs without the ${INSTALL_WORKSPACE_TOKEN} token`);
       }
 
       // Composed into a brand root, every install is scoped to the target the job
       // belongs to: at the brand root npm installs EVERY target's workspace, and
       // the desktop job on Electron's node then installed the backend workspace
-      // whose engines.node is the Firebase pin (#898). `.` is the target dir
+      // whose engines.node is the Firebase pin. `.` is the target dir
       // itself: npm resolves --workspace against the cwd, and every composed run
       // step already carries `working-directory: targets/<name>`.
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/thing', targetName: 'thing' });
@@ -752,12 +744,12 @@ describe('ci-workflows', () => {
     }
   });
 
-  // One install step on every lane
-  // ([#938](https://github.com/Omega-JS-Stack/omega/issues/938)): the runner
+  // One install step on every lane:
+  // the runner
   // installs the brand's lockfile as pushed, `npm ci`, on all four frameworks.
   // `npm install` re-resolves around a stale lock instead of refusing it, which
   // is how web deployed off local-era link entries while desktop refused them.
-  test('the REAL templates: all four install with `npm ci`, composed as `sfw npm ci --workspace .` (#938)', () => {
+  test('the REAL templates: all four install with `npm ci`, composed as `sfw npm ci --workspace .`', () => {
     const templates = frameworkTemplates();
     assert.strictEqual(templates.length, 4, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`);
 
@@ -774,13 +766,13 @@ describe('ci-workflows', () => {
     }
   });
 
-  // One action version across all four templates
-  // ([#880](https://github.com/Omega-JS-Stack/omega/issues/880)): every runner
+  // One action version across all four templates:
+  // every runner
   // checks out and sets up node with the same two actions, so four templates
   // drifting apart is four upgrades to remember instead of one. The majors are
   // hard-coded on purpose: a pin read off the templates themselves would agree
   // with whatever they happen to say.
-  test('the REAL templates: all four pin the SAME actions/checkout and actions/setup-node (#880)', () => {
+  test('the REAL templates: all four pin the SAME actions/checkout and actions/setup-node', () => {
     const EXPECTED = { 'actions/checkout': 'v7', 'actions/setup-node': 'v7' };
     const templates = frameworkTemplates();
     // The four frameworks, and a fifth would join this pin the day it scaffolds one

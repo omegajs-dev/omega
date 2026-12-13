@@ -24,16 +24,15 @@ const { describe, test, emulator } = require('@omega.js/backend/test');
 // What each code is worth, pinned against the discount-codes SSOT below so a
 // repriced code fails here instead of silently changing what the test asserts.
 // Stripe coupons come in two shapes and the seeded set now carries both: a
-// percent_off code and an amount_off one
-// ([#239](https://github.com/Omega-JS-Stack/omega/issues/239)).
+// percent_off code and an amount_off one.
 const PERCENT_CODE = 'WELCOME15';
 const ONE_TIME_CODE = 'FLASH20';
 const AMOUNT_CODE = 'WELCOME10OFF';
 const AMOUNT_OFF = 10;
 
 /**
- * This suite's purchaser for one case, from the seed roster
- * ([#406](https://github.com/Omega-JS-Stack/omega/issues/406)). Every case here
+ * This suite's purchaser for one case, from the seed roster.
+ * Every case here
  * BUYS a subscription and the checkout guard rejects a caller who already holds
  * one, so each case drives its own account: declared up front as
  * `intent-discount-<case>`, never minted mid-test. The caller is built from the

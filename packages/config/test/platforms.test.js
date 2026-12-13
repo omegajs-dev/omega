@@ -1,8 +1,7 @@
 /**
- * platforms: the ONE shipping vocabulary and format table (#867). What each
+ * platforms: the ONE shipping vocabulary and format table. What each
  * target can ship, what each format needs to ship, and the versionless
- * artifact names desktop packages under (#620, inherited from the retired
- * desktop-artifacts.js).
+ * artifact names desktop packages under.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -82,7 +81,7 @@ describe('platforms', () => {
     assert.deepStrictEqual(missing, [], 'a format cannot require a key the env schema does not declare');
   });
 
-  test('every listing id a format needs is a DECLARED config path (#893), never an env key', () => {
+  test('every listing id a format needs is a DECLARED config path, never an env key', () => {
     const paths = new Set([...SHARED_SCHEMA, ...Object.values(TARGET_SCHEMAS).flat()].map((rule) => rule.path));
     const missing = [];
 
@@ -103,12 +102,12 @@ describe('platforms', () => {
 
     // `listing` is what a store needs BEFORE it can accept an upload, so firefox
     // declares none: AMO takes the manifest's gecko id and the first publish
-    // writes the id back (#893). An empty list is what keeps the walk from ever
+    // writes the id back. An empty list is what keeps the walk from ever
     // asking a human for a value nothing but a publish can produce.
     assert.deepStrictEqual(FORMATS.extension.firefox.store.listing, []);
   });
 
-  test('every store says what it is called and where its listing is created (#867)', () => {
+  test('every store says what it is called and where its listing is created', () => {
     // The walk opens that page Enter-gated and the publish prints it in the
     // manual step it leaves behind, so both read ONE home.
     for (const [target, platforms] of Object.entries(FORMATS)) {
@@ -329,7 +328,7 @@ describe('platforms', () => {
     assert.deepStrictEqual(enabledFormats({}, 'web'), []);
   });
 
-  // ─── the artifact names (#620, inherited) ────────────────────────────────────
+  // ─── the artifact names (inherited) ────────────────────────────────────
   test('an artifact name carries the platform, the FORMAT and no version', () => {
     assert.strictEqual(desktopArtifactName('Acme App', 'mac', 'dmg'), 'Acme-App-mac-dmg.dmg');
     assert.strictEqual(desktopArtifactName('Acme App', 'windows', 'nsis'), 'Acme-App-windows-nsis.exe');

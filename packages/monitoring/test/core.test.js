@@ -1,5 +1,5 @@
 /**
- * core tests — the policy every target inherits (#380).
+ * core tests — the policy every target inherits.
  *
  * core.js is deliberately pure: no `process`, no SDK, no DOM. The first test
  * pins that (the browser bundle imports this file, where a `process.env` read
@@ -16,7 +16,7 @@ const core = require('../src/core.js');
 
 const DSN = 'https://key@o1.ingest.sentry.io/1';
 
-// A `monitoring` role section carrying these Sentry settings (#425): the knobs
+// A `monitoring` role section carrying these Sentry settings: the knobs
 // hang off the provider, so every resolveConfig fixture goes through here.
 const section = (settings) => ({ providers: { sentry: settings } });
 
@@ -37,7 +37,7 @@ describe('core', () => {
       undefined,
       {},
       { providers: {} },
-      { providers: { sentry: false } },          // deliberately disabled (#425)
+      { providers: { sentry: false } },          // deliberately disabled
       { providers: { sentry: {} } },
       { providers: { sentry: { dsn: '' } } },
       { providers: { sentry: { dsn: null } } },
@@ -74,7 +74,7 @@ describe('core', () => {
     assert.strictEqual(hinted.reason, 'not a production run (set X=true to override)');
   });
 
-  test('a production run resolves the init options out of the provider block (#425)', () => {
+  test('a production run resolves the init options out of the provider block', () => {
     const result = core.resolveConfig({ enabled: true, providers: { sentry: { dsn: DSN, sampleRate: 0.25 } } }, { isProduction: true });
     assert.strictEqual(result.shouldEnable, true);
     assert.strictEqual(result.reason, null);

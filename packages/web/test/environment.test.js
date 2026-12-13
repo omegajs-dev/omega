@@ -1,6 +1,5 @@
 /**
- * The environment surface (#717), answered by the ONE module since
- * [#817](https://github.com/Omega-JS-Stack/omega/issues/817):
+ * The environment surface, answered by the ONE module:
  * `getEnvironment()` + `isDevelopment()` / `isProduction()` / `isTesting()`,
  * re-exported from the package and called directly, never mixed into a class.
  *

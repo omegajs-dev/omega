@@ -1,5 +1,5 @@
 /**
- * `omega migrate` — the B4 codemod + liquid-lint suite.
+ * `omega migrate`: the codemod + liquid-lint suite.
  *
  * Three layers: rule units (pure text transforms, incl. the false-positive
  * guards), SEMANTIC proofs (the rewrites render identically / correctly
@@ -152,7 +152,7 @@ describe('migrate', () => {
     ].join('\n');
     const { text } = applyRules(input, 'unit.html');
     const lines = text.split('\n');
-    assert.strictEqual(lines[0], '<i class="fa-solid fa-rocket fa-fw"></i>{{ title | omega_title_case }}', 'the icon tag becomes native markup (#619); the filter beside it still renames');
+    assert.strictEqual(lines[0], '<i class="fa-solid fa-rocket fa-fw"></i>{{ title | omega_title_case }}', 'the icon tag becomes native markup; the filter beside it still renames');
     assert.strictEqual(lines[1], '<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ image }}">');
     assert.strictEqual(lines[2], '<span class="omega-password-show"></span>');
     assert.strictEqual(lines[3], 'A path like /assets/uj_legacy.png stays a path', 'only known names rename');
@@ -188,7 +188,7 @@ describe('migrate', () => {
     assert.ok(findings.some((finding) => finding.message.includes('page.next')), 'manual prop flagged');
   });
 
-  test('rules: page.<key> inside a loop binding the same name is skipped, not silently broken (#541)', () => {
+  test('rules: page.<key> inside a loop binding the same name is skipped, not silently broken', () => {
     const input = [
       '{{ page.tag }}',
       '{% for tag in collections.tags %}',
@@ -213,7 +213,7 @@ describe('migrate', () => {
     assert.ok(/`tag`/.test(bound[0].message), 'and the loop variable that shadows it');
   });
 
-  test('rules: the loop-scope skip names the FILE and line through the codemod (#541)', () => {
+  test('rules: the loop-scope skip names the FILE and line through the codemod', () => {
     const root = mkTmp('omega-migrate-541-');
     fs.mkdirSync(path.join(root, 'src', 'pages', 'blog'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'pages', 'blog', 'tag.html'), [
@@ -260,7 +260,7 @@ describe('migrate', () => {
   // Rule units: the WM → @omega.js/client rename surface
   // ---------------------------------------------------------------------------
 
-  test('rules: client markup hooks: data-wm-bind and the signout trigger class (#248)', () => {
+  test('rules: client markup hooks: data-wm-bind and the signout trigger class', () => {
     const input = [
       '<div class="dropdown" data-wm-bind="@show auth.user" hidden>',
       '<button class="btn btn-danger auth-signout-btn">Sign out</button>',
@@ -273,7 +273,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[2], "document.querySelector('.omega-signout')", 'the same rename in JS the codemod also walks');
   });
 
-  test('rules: client markup renames the EXACT tokens: longer names are other names (#248)', () => {
+  test('rules: client markup renames the EXACT tokens: longer names are other names', () => {
     const input = [
       '<button class="auth-signout-btn-large">Bigger</button>',
       '<button class="js-auth-signout-btn">Hooked</button>',
@@ -288,7 +288,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[3], '<button class="omega-signout" data-omega-bind="@show auth.user.authenticated">Sign out</button>', 'the exact tokens still rename');
   });
 
-  test('rules: section descriptors (.json) get the markup rename and NOTHING else (#248)', () => {
+  test('rules: section descriptors (.json) get the markup rename and NOTHING else', () => {
     const input = [
       '{',
       '  "class": "btn auth-signout-btn",',
@@ -306,7 +306,7 @@ describe('migrate', () => {
     assert.strictEqual(edits.length, 2, 'one edit per changed line, client-markup only');
   });
 
-  test('rules: a binding that shows or hides on the bare `auth.user` reads `auth.user.authenticated` (#885)', () => {
+  test('rules: a binding that shows or hides on the bare `auth.user` reads `auth.user.authenticated`', () => {
     // A User is always an object now, so a bare `auth.user` condition is truthy
     // for everyone and the element never hides again.
     const input = [
@@ -328,12 +328,12 @@ describe('migrate', () => {
     assert.strictEqual(again.text, text, 'idempotent');
   });
 
-  test('rules: the client markup rename reaches a CRLF file too (#885)', () => {
+  test('rules: the client markup rename reaches a CRLF file too', () => {
     const { text } = applyRules('<div data-wm-bind="@show auth.user">\r\n<a class="auth-signout-btn">\r\n', 'unit.html');
     assert.strictEqual(text, '<div data-omega-bind="@show auth.user.authenticated">\r\n<a class="omega-signout">\r\n', 'a carriage return is not the end of what the rule may read');
   });
 
-  test('rules: frontmatter `web_manager:` becomes `client:` under `config:`, body prose untouched (#248, #607)', () => {
+  test('rules: frontmatter `web_manager:` becomes `client:` under `config:`, body prose untouched', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -360,7 +360,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[10], 'Prose about a web_manager: key stays prose.', 'the body is not frontmatter');
   });
 
-  test('rules: theme-prefixed include paths flatten to the layered path (#248)', () => {
+  test('rules: theme-prefixed include paths flatten to the layered path', () => {
     const input = [
       '{% include themes/classy/global/sections/account.html size="sm" %}',
       '{% include /themes/[ site.theme.id ]/backend/sections/sidebar.html %}',
@@ -375,7 +375,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[3], 'A path like themes/classy/global/sections/account.html in prose stays');
   });
 
-  test('rules: consumer JS: `web-manager` becomes `@omega.js/client`, `webManager` becomes `omega` (#248)', () => {
+  test('rules: consumer JS: `web-manager` becomes `@omega.js/client`, `webManager` becomes `omega`', () => {
     const input = [
       "import webManager from 'web-manager';",
       "import { ready as domReady } from 'web-manager/modules/dom.js';",
@@ -390,7 +390,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[3], "omega.storage().get('attribution', {});");
   });
 
-  test('rules: consumer JS: the __main_assets__ libs move to @omega.js/client (#248)', () => {
+  test('rules: consumer JS: the __main_assets__ libs move to @omega.js/client', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -401,11 +401,11 @@ describe('migrate', () => {
     const lines = text.split('\n');
     assert.strictEqual(lines[0], "import omega from '@omega.js/web/runtime';");
     assert.strictEqual(lines[1], "import { FormManager } from '@omega.js/client/modules/form-manager.js';", 'the authorized-fetch import line is gone: there is no such module');
-    assert.strictEqual(lines[2], "const response = await omega.request(`${omega.getApiUrl()}/backend-manager/payments/intent`, {});", "the wonderful-fetch response option goes with the function (#594)");
+    assert.strictEqual(lines[2], "const response = await omega.request(`${omega.getApiUrl()}/backend-manager/payments/intent`, {});", "the wonderful-fetch response option goes with the function");
     assert.ok(findings.some((finding) => finding.check === 'client-libs' && finding.severity === 'warning' && finding.line === 4), 'the rewritten call is flagged: the options are the client\'s, not wonderful-fetch\'s');
   });
 
-  test('rules: the authorizedFetch rewrite carries the ERROR SHAPE and drops the dead option (#594)', () => {
+  test('rules: the authorizedFetch rewrite carries the ERROR SHAPE and drops the dead option', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -432,7 +432,7 @@ describe('migrate', () => {
     assert.ok(findings.some((finding) => finding.check === 'client-libs' && finding.line === 5 && /backend-manager/.test(finding.message)), `the rewritten call still names the route segment nobody can rewrite for it: ${findings.map((f) => f.message).join(' | ')}`);
   });
 
-  test('rules: what the authorizedFetch rewrite CANNOT do mechanically is named line by line (#594)', () => {
+  test('rules: what the authorizedFetch rewrite CANNOT do mechanically is named line by line', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -451,7 +451,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(named(/`res\.status`/), [6], '…and is named, because only a human knows whose status it is');
   });
 
-  test('rules: the no-paren arrow `.catch(err =>` binds the error too (#594)', () => {
+  test('rules: the no-paren arrow `.catch(err =>` binds the error too', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -467,7 +467,7 @@ describe('migrate', () => {
     assert.ok(!findings.some((finding) => /left `err\.status`/.test(finding.message)), `…so it is rewritten, not handed back as a manual step: ${findings.map((f) => f.message).join(' | ')}`);
   });
 
-  test('rules: a `.status` on something that is not IN the catch block is left alone (#594)', () => {
+  test('rules: a `.status` on something that is not IN the catch block is left alone', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -486,7 +486,7 @@ describe('migrate', () => {
     assert.ok(findings.some((finding) => finding.line === 8 && /`err\.status`/.test(finding.message)), `…and it is named at its line instead: ${findings.map((f) => `${f.line}:${f.message}`).join(' | ')}`);
   });
 
-  test('rules: an unbalanced paren inside a STRING never hands the option strip the rest of the file (#594)', () => {
+  test('rules: an unbalanced paren inside a STRING never hands the option strip the rest of the file', () => {
     const input = [
       "import omega from '@omega.js/web/runtime';",
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
@@ -500,7 +500,7 @@ describe('migrate', () => {
     assert.match(text, /omega\.request\('\/omega\/search\(', \{ method: 'POST' \}\)/, "and the call's own options survive the walk intact");
   });
 
-  test('rules: an authorizedFetch file with no client import is flagged, never silently broken (#248)', () => {
+  test('rules: an authorizedFetch file with no client import is flagged, never silently broken', () => {
     const input = [
       "import authorizedFetch from '__main_assets__/js/libs/authorized-fetch.js';",
       "export default () => authorizedFetch('/omega/user/token');",
@@ -509,7 +509,7 @@ describe('migrate', () => {
     assert.ok(findings.some((finding) => finding.severity === 'error' && finding.message.includes("import omega from '@omega.js/web/runtime'")), '`omega` is not in scope: the rewrite says so instead of emitting a broken module');
   });
 
-  test('rules: the service-worker entry imports @omega.js/web; the bare package import stays (#248)', () => {
+  test('rules: the service-worker entry imports @omega.js/web; the bare package import stays', () => {
     const worker = applyJsRules("import Manager from 'ultimate-jekyll-manager/service-worker';", 'src/service-worker.js');
     assert.strictEqual(worker.text, "import Manager from '@omega.js/web/service-worker';");
 
@@ -521,7 +521,7 @@ describe('migrate', () => {
   // Rule units: Kramdown inline attribute lists
   // ---------------------------------------------------------------------------
 
-  test('rules: a Kramdown attribute list on a link becomes a real anchor (#565)', () => {
+  test('rules: a Kramdown attribute list on a link becomes a real anchor', () => {
     const input = [
       '[Get your API key](/account#apiKeys){: .btn .btn-primary .btn-lg }',
       '[Read the docs](/docs){:.btn}',
@@ -541,7 +541,7 @@ describe('migrate', () => {
     assert.strictEqual(again.text, text, 'the rewrite is idempotent');
   });
 
-  test('rules: an attribute list the rewrite cannot claim is loud, never left as page text (#565)', () => {
+  test('rules: an attribute list the rewrite cannot claim is loud, never left as page text', () => {
     const input = [
       '## Pricing',
       '{: .text-center }',
@@ -562,7 +562,7 @@ describe('migrate', () => {
   // Rule units: the retired adunits/* includes
   // ---------------------------------------------------------------------------
 
-  test('rules: the retired adsense adunit include becomes the verts/unit section (#559)', () => {
+  test('rules: the retired adsense adunit include becomes the verts/unit section', () => {
     const input = [
       '{% include /modules/adunits/adsense.html type="in-article" vert-size="banner" %}',
       '{% include modules/adunits/adsense.html %}',
@@ -582,7 +582,7 @@ describe('migrate', () => {
     assert.strictEqual(again.text, text, 'the rewrite is idempotent');
   });
 
-  test('rules: an adunit include the section cannot carry is loud, never silently dropped (#559)', () => {
+  test('rules: an adunit include the section cannot carry is loud, never silently dropped', () => {
     const input = [
       '{% include modules/adunits/adsense.html type="display" slot="1234567890" style="margin:0" %}',
       '{% include /modules/adunits/promo-server.html vert-id="/verts/units/test/google" vert-size="banner" %}',
@@ -604,7 +604,7 @@ describe('migrate', () => {
   // Rule units: the UJM library accessor
   // ---------------------------------------------------------------------------
 
-  test('rules: consumer JS: a `uj()` accessor is left in place with a hand-port note (#885)', () => {
+  test('rules: consumer JS: a `uj()` accessor is left in place with a hand-port note', () => {
     // The UJM library bag has no OMEGA successor: its helpers are properties of
     // the web runtime instance now, so no mechanical rewrite is right.
     const input = [
@@ -631,7 +631,7 @@ describe('migrate', () => {
   // Rule units: bare config sections move under `config:`
   // ---------------------------------------------------------------------------
 
-  test('rules: a UJM page\'s bare config sections move under `config:`, and the run is idempotent (#607)', () => {
+  test('rules: a UJM page\'s bare config sections move under `config:`, and the run is idempotent', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -678,7 +678,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(second.findings.filter((finding) => finding.check === 'config-parent'), []);
   });
 
-  test('rules: a page that already has a `config:` block gains the moved sections inside it (#607)', () => {
+  test('rules: a page that already has a `config:` block gains the moved sections inside it', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -706,7 +706,7 @@ describe('migrate', () => {
   // Rule unit: the retired `append` flag
   // ---------------------------------------------------------------------------
 
-  test('rules: a page\'s `append:` flag is DROPPED, with a finding, idempotently (#607)', () => {
+  test('rules: a page\'s `append:` flag is DROPPED, with a finding, idempotently', () => {
     const input = [
       '---',
       'layout: blueprint/index',
@@ -731,7 +731,7 @@ describe('migrate', () => {
 
     const findings = first.findings.filter((finding) => finding.check === 'append-flag');
     assert.strictEqual(findings.length, 1, 'one finding naming the page');
-    assert.match(findings[0].message, /composition/, 'the finding says what the flag used to do');
+    assert.match(findings[0].message, /composition/, 'the finding says what the flag did');
 
     const second = applyRules(first.text, 'index.md');
     assert.strictEqual(second.text, first.text, 'a migrated page is a fixed point');
@@ -742,7 +742,7 @@ describe('migrate', () => {
   // Rule units: config READS move to resolved.config
   // ---------------------------------------------------------------------------
 
-  test('rules: `site.<section>` reads become `resolved.config.<section>`, body and frontmatter alike, idempotently (#611)', () => {
+  test('rules: `site.<section>` reads become `resolved.config.<section>`, body and frontmatter alike, idempotently', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -765,7 +765,7 @@ describe('migrate', () => {
     // Frontmatter values are reads like any other: that is where the
     // playground's own pages hid theirs.
     assert.ok(lines.includes('  title: "{{ resolved.config.brand.name }} · Pricing"'), 'a frontmatter read moves');
-    assert.ok(!lines.some((line) => line.includes('description:')), 'a `site.meta` read inside the page\'s OWN meta block is DROPPED: it fed itself (#671)');
+    assert.ok(!lines.some((line) => line.includes('description:')), 'a `site.meta` read inside the page\'s OWN meta block is DROPPED: it fed itself');
     assert.ok(lines.includes('<h1>{{ resolved.config.brand.name | upcase }}</h1>'), 'a body read moves, filters intact');
     assert.match(first.text, /\{\{ resolved\.config\.theme\.id \}\}/, 'every config section moves, not just brand');
     assert.match(first.text, /\{\{ resolved\.config\.inbound\.chat/, 'the OLD FLAT `resolved.<section>` path moves too: rule 1 manufactures it');
@@ -790,7 +790,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(second.findings.filter((finding) => finding.check === 'config-reads'), []);
   });
 
-  test('rules: a page\'s own `meta:` block may not read the walk it feeds: the read is DROPPED (#671)', () => {
+  test('rules: a page\'s own `meta:` block may not read the walk it feeds: the read is DROPPED', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -810,10 +810,10 @@ describe('migrate', () => {
     assert.ok(findings.some((finding) => finding.check === 'config-reads' && /meta/.test(finding.message) && finding.line === 4), `the drop is named at its line, never silent: ${findings.map((f) => f.message).join(' | ')}`);
   });
 
-  test('rules: an ALREADY-rewritten self-reference is repaired, and an emptied `meta:` block goes with it (#671)', () => {
-    // What 0.46.0 shipped on itw-creative-works: rule 24 had rewritten the read
-    // to `resolved.meta.title`, which is the same self-reference wearing the new
-    // spelling. Re-running migrate has to fix it, not call the page migrated.
+  test('rules: an ALREADY-rewritten self-reference is repaired, and an emptied `meta:` block goes with it', () => {
+    // A read rule 24 rewrote to `resolved.meta.title` is the same self-reference
+    // wearing the new spelling. Re-running migrate has to fix it, not call the page
+    // migrated.
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -834,7 +834,7 @@ describe('migrate', () => {
     assert.strictEqual(applyRules(text, 'src/pages/index.html').text, text, 'and the repaired page is a fixed point');
   });
 
-  test('rules: a self-reference drop is an EDIT, so the repair reaches the disk (#671)', () => {
+  test('rules: a self-reference drop is an EDIT, so the repair reaches the disk', () => {
     // The repair page: nothing else on it moves, so the drop is the whole change.
     // Reported as a finding alone it never reached codemod.js's write: the run
     // printed "dropped title" over a byte-identical file.
@@ -862,7 +862,7 @@ describe('migrate', () => {
     assert.ok(result.totalEdits > 0, '…and counted');
   });
 
-  test('rules: an emptied NESTED key goes too: a childless `og:` is a null that REPLACES (#671)', () => {
+  test('rules: an emptied NESTED key goes too: a childless `og:` is a null that REPLACES', () => {
     const input = [
       '---',
       'meta:',
@@ -884,7 +884,7 @@ describe('migrate', () => {
     assert.ok(lines.includes('permalink: /'), 'and the rest of the frontmatter is untouched');
   });
 
-  test('rules: the MULTI-LINE flow spelling of `meta:` is read like the block form (#671)', () => {
+  test('rules: the MULTI-LINE flow spelling of `meta:` is read like the block form', () => {
     const input = [
       '---',
       'meta: {',
@@ -905,7 +905,7 @@ describe('migrate', () => {
     assert.strictEqual(applyRules(text, 'src/pages/index.html').text, text, 'and the result is a fixed point');
   });
 
-  test('rules: the one-line flow spelling drops the self-read and keeps the rest (#671)', () => {
+  test('rules: the one-line flow spelling drops the self-read and keeps the rest', () => {
     const input = [
       '---',
       'meta: { title: "{{ site.meta.title }}", description: "A real description" }',
@@ -918,14 +918,14 @@ describe('migrate', () => {
     assert.match(text, /^meta: \{ description: "A real description" \}$/m, 'the surviving pair keeps the mapping: only the self-read leaves it');
   });
 
-  test('rules: the analytics spelling normalizes BEFORE the read moves (#611)', () => {
+  test('rules: the analytics spelling normalizes BEFORE the read moves', () => {
     // Rule 9 answers to `site.analytics.<provider>`; running the read move first
     // would rename the root out from under it and leave the flat spelling.
     const { text } = applyRules('{{ site.analytics.google }}', 'unit.html');
     assert.strictEqual(text, '{{ resolved.config.analytics.providers.google.id }}');
   });
 
-  test('rules: code DISPLAY is not markup: fences and {% raw %} keep the old spelling (#611 F3)', () => {
+  test('rules: code DISPLAY is not markup: fences and {% raw %} keep the old spelling', () => {
     // The code-display doctrine, on the migrate side: a page that DOCUMENTS the
     // legacy form is showing text, not calling it. Rewriting inside the fence would
     // make the documentation say something the reader's own file does not.
@@ -956,7 +956,7 @@ describe('migrate', () => {
     assert.strictEqual(edits.filter((edit) => edit.rule === 'config-reads').length, 1, 'one edit: the one real read');
   });
 
-  test('rules: a read is a LIQUID read: a hostname is left alone (#611 F4)', () => {
+  test('rules: a read is a LIQUID read: a hostname is left alone', () => {
     const input = [
       'Read more at https://site.company.com/x and at site.marketing.example.com.',
       '<img src="/site.webmanifest" alt="{{ site.brand.name }}">',
@@ -972,7 +972,7 @@ describe('migrate', () => {
     assert.strictEqual(lines[2], 'Visit https://site.company.com \u2014 {{ resolved.config.company.name }} runs it.', 'both on ONE line: the hostname stays, the read moves');
   });
 
-  test('rules: a section descriptor\'s reads move too: the bindings are DATA (#611)', () => {
+  test('rules: a section descriptor\'s reads move too: the bindings are DATA', () => {
     const { text, edits } = applyJsonRules('{ logo: { text: \'{{ site.brand.name }}\' } }', 'src/_includes/frontend/sections/nav.json');
     assert.strictEqual(text, '{ logo: { text: \'{{ resolved.config.brand.name }}\' } }', 'a descriptor emits the same empty string a template would');
     assert.strictEqual(edits.length, 1);
@@ -982,7 +982,7 @@ describe('migrate', () => {
   // Rule units: the UJM `random_id` global
   // ---------------------------------------------------------------------------
 
-  test('rules: a bare `random_id` read gets the assign UJM handed it for free (#595)', () => {
+  test('rules: a bare `random_id` read gets the assign UJM handed it for free', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -1005,7 +1005,7 @@ describe('migrate', () => {
     assert.strictEqual(second.text, first.text, 'a migrated file is a fixed point: the assign is the marker');
   });
 
-  test('rules: an include has no frontmatter, and a dotted `random_id` is not the global (#595)', () => {
+  test('rules: an include has no frontmatter, and a dotted `random_id` is not the global', () => {
     const include = applyRules('<div id="faq-{{ random_id }}"></div>\n', 'src/_includes/tool-faq.html');
     assert.strictEqual(include.text.split('\n')[0], '{% assign random_id = 100 | omega_random %}', 'with no fence to clear, the assign is line 1: an include renders per call, which is what the UJM global meant');
 
@@ -1013,14 +1013,14 @@ describe('migrate', () => {
     assert.strictEqual(property.text, '<div id="{{ block.random_id }}"></div>\n', 'a property of somebody else\'s object is not the global');
 
     const prose = applyRules('The UJM global was called random_id.\n', 'src/pages/notes.md');
-    assert.strictEqual(prose.text, 'The UJM global was called random_id.\n', 'and prose about it is not a read (#521)');
+    assert.strictEqual(prose.text, 'The UJM global was called random_id.\n', 'and prose about it is not a read');
   });
 
   // ---------------------------------------------------------------------------
   // Rule units: the legacy classy gradient utilities
   // ---------------------------------------------------------------------------
 
-  test('rules: the legacy gradient utilities become the v2 dotgrid hero (#296)', () => {
+  test('rules: the legacy gradient utilities become the v2 dotgrid hero', () => {
     const input = [
       '<section class="bg-gradient-rainbow gradient-animated gradient-grain text-light min-vh-80">',
       '<div class="gradient-grain p-4">',
@@ -1038,7 +1038,7 @@ describe('migrate', () => {
     assert.strictEqual(edits.length, 4, 'one edit recorded per changed line');
   });
 
-  test('rules: a real UJM hero converts to a treatment classy v2 actually ships (#296)', () => {
+  test('rules: a real UJM hero converts to a treatment classy v2 actually ships', () => {
     const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'ports-site', 'pages', 'index.html'), 'utf8');
     assert.match(fixture, /gradient-animated/, 'the fixture hero carries the legacy pair');
     assert.match(fixture, /gradient-grain/, 'both of them');
@@ -1056,14 +1056,14 @@ describe('migrate', () => {
       logger: { warn: () => {}, debug: () => {} },
     }).css;
     assert.match(css, /\.omega-dotgrid::before/, 'classy v2 ships the masked dot backdrop the hero now wears');
-    assert.ok(!/gradient-animated|gradient-grain/.test(css), 'and ships neither legacy utility: the reason they convert (#296)');
+    assert.ok(!/gradient-animated|gradient-grain/.test(css), 'and ships neither legacy utility: the reason they convert');
   });
 
   // ---------------------------------------------------------------------------
   // Rule units: the UJM → OMEGA section-arg renames
   // ---------------------------------------------------------------------------
 
-  test('rules: the renamed section args migrate to their OMEGA spellings (#545)', () => {
+  test('rules: the renamed section args migrate to their OMEGA spellings', () => {
     const input = [
       '---',
       'layout: frontend/core/base',
@@ -1090,7 +1090,7 @@ describe('migrate', () => {
       'hero:',
       '  badge:',
       '    text: "Introducing {{ resolved.config.brand.name }}"',
-    ], 'the eyebrow becomes the badge object OMEGA renders, its read moved with it (#611)');
+    ], 'the eyebrow becomes the badge object OMEGA renders, its read moved with it');
     assert.strictEqual(lines[5], '  headline: "The #1 platform"', 'the rest of the block is untouched');
     assert.ok(lines.includes('      button:'), 'the demo\'s own button is a DIFFERENT arg, three levels down');
     assert.ok(lines.includes('    - tagline: "best for individuals"'), 'a pricing plan\'s tagline is not the hero\'s');
@@ -1104,7 +1104,7 @@ describe('migrate', () => {
     assert.strictEqual(edits.filter((edit) => edit.rule === 'section-args').length, 3, 'one edit per renamed key');
   });
 
-  test('rules: a hero already carrying the legacy badge object is reported, never given two (#545)', () => {
+  test('rules: a hero already carrying the legacy badge object is reported, never given two', () => {
     const input = [
       '---',
       'hero:',
@@ -1129,7 +1129,7 @@ describe('migrate', () => {
   // Rule units: the hero's silently-dropped secondary button
   // ---------------------------------------------------------------------------
 
-  test('rules: a migrated hero secondary button is switched ON, and the report says so (#579)', () => {
+  test('rules: a migrated hero secondary button is switched ON, and the report says so', () => {
     const input = [
       '---',
       'layout: frontend/pages/index',
@@ -1173,7 +1173,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(again.findings.filter((finding) => finding.check === 'hero-secondary-button'), [], 'and reports nothing the second time');
   });
 
-  test('rules: a hero that already answered the enabled question keeps its answer (#579)', () => {
+  test('rules: a hero that already answered the enabled question keeps its answer', () => {
     const input = [
       '---',
       'hero:',
@@ -1187,7 +1187,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(findings.filter((finding) => finding.check === 'hero-secondary-button'), []);
   });
 
-  test('rules: a sibling block\'s `enabled` is not the button\'s answer (#579)', () => {
+  test('rules: a sibling block\'s `enabled` is not the button\'s answer', () => {
     const input = [
       '---',
       'hero:',
@@ -1259,7 +1259,7 @@ describe('migrate', () => {
     assert.ok(/asset_path/.test(found[0].message), 'the message names the key');
     assert.ok(/\[slug\]\.js/.test(found[0].message), 'the message names the [name] wildcard family file');
     assert.ok(/index\.js/.test(found[0].message) && /@use/.test(found[0].message), 'the message points at the re-export + @use idiom');
-    assert.ok(found[0].message.indexOf('[slug]') < found[0].message.indexOf('export { default }'), 'the wildcard family comes FIRST, the one-off re-export second (#470)');
+    assert.ok(found[0].message.indexOf('[slug]') < found[0].message.indexOf('export { default }'), 'the wildcard family comes FIRST, the one-off re-export second');
   });
 
   // ---------------------------------------------------------------------------
@@ -1278,7 +1278,7 @@ describe('migrate', () => {
     assert.strictEqual(findings.filter((finding) => finding.line >= 3).length, 0, 'template-kit tags/filters + block ends all known');
   });
 
-  test('lint: #489 the framework\'s own tags are known: a converted tree lints clean', () => {
+  test('lint: the framework\'s own tags are known: a converted tree lints clean', () => {
     // `omega migrate`'s report on a fully-converted website had 71 warnings
     // for `{% section %}`: the lint registry was built from template-kit alone,
     // so the target shape the lane converts INTO could never lint clean.
@@ -1313,15 +1313,15 @@ describe('migrate', () => {
     assert.strictEqual(omega.cloud.config.apiKey, 'AIza-TEST', 'firebase app config extracted');
     assert.strictEqual(omega.payment.providers.chargebee.site, 'sample');
     assert.strictEqual(omega.payment.providers.stripe.publishableKey, undefined, 'publishableKey: false dropped');
-    assert.strictEqual(omega.connections.discord.enabled, true, 'the legacy `oauth2` section lands as `connections` (#788)');
+    assert.strictEqual(omega.connections.discord.enabled, true, 'the legacy `oauth2` section lands as `connections`');
     assert.strictEqual(omega.oauth2, undefined, 'and the legacy name never survives');
 
     const web = omega.targets.web;
-    assert.strictEqual(web.web_manager, undefined, 'the legacy key name does not survive the conversion (#1)');
+    assert.strictEqual(web.web_manager, undefined, 'the legacy key name does not survive the conversion');
     assert.strictEqual(web.client.payment, undefined, 'payment moved out of the client blob');
     assert.strictEqual(web.client.firebase.app.config, undefined, 'firebase config moved out');
     assert.strictEqual(web.client.firebase.app.enabled, true, 'client firebase toggles stay');
-    assert.strictEqual(web.client.sentry, undefined, 'sentry moved out of the client blob to its schema home (#485)');
+    assert.strictEqual(web.client.sentry, undefined, 'sentry moved out of the client blob to its schema home');
 
     // cookieConsent → consent. The old NAME fails the retired-key guard, and its
     // settings are keys the rebuilt banner does not read: the panel paints from
@@ -1351,7 +1351,7 @@ describe('migrate', () => {
     assert.ok(notes.some((note) => note.includes('collections')), 'collections drop noted');
   });
 
-  test('config: a legacy Jekyll collection is DROPPED with the manual step named (#589)', () => {
+  test('config: a legacy Jekyll collection is DROPPED with the manual step named', () => {
     const { omega, notes } = convertConfig({ jekyll: structuredClone(LEGACY_JEKYLL), ujm: null });
 
     assert.strictEqual(omega.targets.web.collections, undefined, 'carried verbatim it wrote a config whose FIRST build dies in readCollections: no Jekyll collection has a `field`');
@@ -1361,7 +1361,7 @@ describe('migrate', () => {
     assert.match(note, /field/, '…and the manual step is the `field` the converter cannot derive');
   });
 
-  test('config: the ARRAY form of Jekyll collections names the collection too (#589)', () => {
+  test('config: the ARRAY form of Jekyll collections names the collection too', () => {
     // `collections: [recipes, docs]` is documented Jekyll shorthand for the
     // mapping form: the note has to name what the site called it.
     const jekyll = { ...structuredClone(LEGACY_JEKYLL), collections: ['recipes', 'docs'] };
@@ -1374,7 +1374,7 @@ describe('migrate', () => {
     }
   });
 
-  test('config: the retired adsense gates are DROPPED with the note (#628)', () => {
+  test('config: the retired adsense gates are DROPPED with the note', () => {
     // Adsense is ONE switch, the `client` id. Carried through verbatim, a legacy
     // `enabled: false` emitted a config the manager does not honor: the account it
     // was meant to leave alone starts being managed off the ca-pub- id beside it,
@@ -1400,8 +1400,8 @@ describe('migrate', () => {
     }
   });
 
-  test('config: the four schema-less web sections retire on the way in (#850)', () => {
-    // Three are DROPPED with a note (nothing answers them with config any more)
+  test('config: the four schema-less web sections retire on the way in', () => {
+    // Three are DROPPED with a note (no config answers them)
     // and `currency` MOVES into the payment section, so a converted brand never
     // carries a key its own validator refuses.
     const jekyll = structuredClone(LEGACY_JEKYLL);
@@ -1422,7 +1422,7 @@ describe('migrate', () => {
     assert.strictEqual(omega.payment.currency, 'EUR', 'the currency lands beside the providers that charge in it');
   });
 
-  test('config: a gates-ONLY adsense block converts to no advertising section (#628)', () => {
+  test('config: a gates-ONLY adsense block converts to no advertising section', () => {
     // The note itself says "omit the block to serve no ads": a legacy block whose
     // whole content was the two retired gates converts to nothing at all, not to
     // an empty `adsense: {}` that reads as an authored opt-in to the managed
@@ -1440,7 +1440,7 @@ describe('migrate', () => {
     }
   });
 
-  test('config: an adsense block that arrived EMPTY is kept (#628)', () => {
+  test('config: an adsense block that arrived EMPTY is kept', () => {
     // Nothing was dropped, so nothing is pruned: an authored empty block is the
     // brand opting the provider in and configuring the id later.
     const jekyll = structuredClone(LEGACY_JEKYLL);
@@ -1451,14 +1451,14 @@ describe('migrate', () => {
     assert.deepStrictEqual(omega.advertising, { providers: { adsense: {} } }, 'an authored opt-in carries');
   });
 
-  test('config: socials lands at the ROOT, its schema home (#483)', () => {
+  test('config: socials lands at the ROOT, its schema home', () => {
     const { omega } = convertConfig({ jekyll: structuredClone(LEGACY_JEKYLL), ujm: null });
 
     assert.deepStrictEqual(omega.socials, { twitter: 'sample' }, 'socials is a SHARED_SCHEMA root key: the scaffold emits it there');
     assert.strictEqual(omega.targets.web.socials, undefined, 'and it never rides the web target as well');
   });
 
-  test('config: translation lands at the ROOT, its schema home (#526)', () => {
+  test('config: translation lands at the ROOT, its schema home', () => {
     const { omega, notes } = convertConfig({ jekyll: structuredClone(LEGACY_JEKYLL), ujm: null });
 
     assert.deepStrictEqual(omega.translation, { languages: ['es'], include: ['**', '!account'] }, 'translation is a SHARED_SECTIONS key: disperse copies it from the root to every target');
@@ -1470,7 +1470,7 @@ describe('migrate', () => {
     assert.ok(notes.some((note) => /translation\.exclude/.test(note) && /translation\.include/.test(note)), 'the conversion is a note, not a silent rewrite');
   });
 
-  test('config: web_manager.sentry becomes monitoring.providers.sentry (#485)', () => {
+  test('config: web_manager.sentry becomes monitoring.providers.sentry', () => {
     const { omega, notes } = convertConfig({ jekyll: structuredClone(LEGACY_JEKYLL), ujm: null });
 
     assert.deepStrictEqual(omega.monitoring, {
@@ -1483,7 +1483,7 @@ describe('migrate', () => {
     assert.ok(notes.some((note) => note.includes('monitoring.providers.sentry')), 'the move is announced, not silent');
   });
 
-  test('config: a legacy-disabled sentry block that still carries a DSN is called out (#485)', () => {
+  test('config: a legacy-disabled sentry block that still carries a DSN is called out', () => {
     const jekyll = structuredClone(LEGACY_JEKYLL);
     jekyll.web_manager.sentry.enabled = false;
 
@@ -1561,7 +1561,7 @@ describe('migrate', () => {
     assert.strictEqual(again.codemod.totalEdits, 0, 'rewrites are idempotent');
   });
 
-  test('e2e: a config VALUE reading `site.<section>` is rewritten with the templates (#671)', () => {
+  test('e2e: a config VALUE reading `site.<section>` is rewritten with the templates', () => {
     // The converter carries a section's strings verbatim, and a UJM `_config.yml`
     // routinely spelled one "Sample - {{ site.brand.name }}", which renders the
     // brand name EMPTY wherever it lands, with no error and nothing in the
@@ -1579,7 +1579,7 @@ describe('migrate', () => {
     assert.ok(!again.lint.some((finding) => finding.check === 'config-reads' && finding.file === path.join('config', 'omega.json5')), 'a rerun finds nothing to move: the config rewrite is idempotent too');
   });
 
-  test('e2e: report mode reports the config-value rewrite and writes NOTHING (#671)', () => {
+  test('e2e: report mode reports the config-value rewrite and writes NOTHING', () => {
     const root = mkTmp('omega-migrate-configvalue-');
     fs.mkdirSync(path.join(root, 'config'), { recursive: true });
     fs.mkdirSync(path.join(root, 'src', 'pages'), { recursive: true });
@@ -1601,7 +1601,7 @@ describe('migrate', () => {
     assert.ok(report.codemod.files.some((file) => file.path === path.join('config', 'omega.json5')), `the preview names the config file among the edited files: ${report.codemod.files.map((f) => f.path).join(', ')}`);
   });
 
-  test('e2e: report mode on a LEGACY root previews the config-value rewrite too (#671)', () => {
+  test('e2e: report mode on a LEGACY root previews the config-value rewrite too', () => {
     // The pre-flight case the report exists for: nothing is converted yet, so the
     // config file the scan reads is not on disk, and the preview scanned it
     // anyway and reported a clean bill for a `meta.title` the real run rewrites.
@@ -1616,7 +1616,7 @@ describe('migrate', () => {
     assert.ok(report.lint.some((finding) => finding.check === 'config-reads' && finding.file === rel), 'and the finding names the config file, exactly as the real run reports it');
   });
 
-  test('e2e: the report lists a bare require the consumer package.json never declared (#600)', () => {
+  test('e2e: the report lists a bare require the consumer package.json never declared', () => {
     const root = stageLegacyConsumer();
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
       name: 'legacy-site',
@@ -1648,7 +1648,7 @@ describe('migrate', () => {
     assert.match(jetpack.fix, /npm install fs-jetpack/, '…and the fix is the dependency, never an auto-install');
   });
 
-  test('e2e: a consumer with no package.json to judge against reports no bare requires (#600)', () => {
+  test('e2e: a consumer with no package.json to judge against reports no bare requires', () => {
     const root = stageLegacyConsumer();
     fs.mkdirSync(path.join(root, 'src', 'assets', 'js', 'lib'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'assets', 'js', 'lib', 'io.js'), "const jetpack = require('fs-jetpack');\n");
@@ -1657,7 +1657,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(report.bareRequires, [], 'with no manifest there is no "undeclared": guessing would name every package the file uses');
   });
 
-  test('e2e: a pre-converted app (brand config above, no legacy configs) succeeds and still codemods (#297)', () => {
+  test('e2e: a pre-converted app (brand config above, no legacy configs) succeeds and still codemods', () => {
     const { targetDir } = stagePreConvertedBrandTarget();
     const report = runMigration(targetDir, { execute: true });
 
@@ -1702,7 +1702,7 @@ describe('migrate', () => {
     assert.strictEqual(written.brand.url, 'https://sample.test');
   });
 
-  test('e2e: neither a legacy config nor a resolvable omega.json5 still fails loudly (#297)', () => {
+  test('e2e: neither a legacy config nor a resolvable omega.json5 still fails loudly', () => {
     const root = mkTmp('omega-migrate-broken-');
     fs.mkdirSync(path.join(root, 'src', 'pages'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'pages', 'index.html'), '<h1>{{ page.resolved.meta.title }}</h1>\n');
@@ -1712,13 +1712,13 @@ describe('migrate', () => {
     assert.ok(report.errors.some((error) => error.includes('no legacy configs found')), 'the broken state is an error');
   });
 
-  test('e2e: the client-runtime renames reach templates, consumer JS and the service worker (#248)', () => {
+  test('e2e: the client-runtime renames reach templates, consumer JS and the service worker', () => {
     const root = stageClientRuntimeConsumer();
     const report = runMigration(root, { execute: true });
     assert.deepStrictEqual(report.errors, []);
 
     const page = fs.readFileSync(path.join(root, 'src', 'pages', 'account.html'), 'utf8');
-    assert.ok(page.includes('\nconfig:\n  client:\n'), 'frontmatter key renamed, and moved under the page config parent (#607)');
+    assert.ok(page.includes('\nconfig:\n  client:\n'), 'frontmatter key renamed, and moved under the page config parent');
     assert.ok(page.includes('{% include global/sections/account.html %}'), 'theme-prefixed include flattened');
     assert.ok(page.includes('class="btn omega-signout"'), 'signout trigger class renamed');
     assert.ok(page.includes('data-omega-bind="@show auth.user.authenticated"'), 'binding attribute renamed, the bare user read made the authenticated one');
@@ -1739,7 +1739,7 @@ describe('migrate', () => {
     assert.strictEqual(again.codemod.totalEdits, 0, 'the client-runtime rewrites are idempotent');
   });
 
-  test('e2e: a legacy test harness is reported as undiscoverable, not silently dark (#248)', () => {
+  test('e2e: a legacy test harness is reported as undiscoverable, not silently dark', () => {
     const root = stageClientRuntimeConsumer();
     const report = runMigration(root);
 
@@ -1752,7 +1752,7 @@ describe('migrate', () => {
     assert.deepStrictEqual(report.errors, [], 'an undiscoverable suite is a warning, never a failed migration');
   });
 
-  test('e2e: no legacy gradient utility survives a codemod run (#296)', () => {
+  test('e2e: no legacy gradient utility survives a codemod run', () => {
     const root = mkTmp('omega-migrate-gradients-');
     fs.mkdirSync(path.join(root, 'src', 'pages'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'pages', 'index.html'), [
@@ -1817,7 +1817,7 @@ describe('migrate', () => {
     // The id reaches the browser as CONFIG and nothing else: no loader is
     // emitted anywhere, so the runtime gate decides whether gtag.js is ever
     // fetched. `analytics` is the whole contract now.
-    assert.ok(buildJs.includes('"google":{"id":"G-COMPOSE1"}'), 'the snapshot carries the canonical providers shape (flat bridge dead, cp106a)');
+    assert.ok(buildJs.includes('"google":{"id":"G-COMPOSE1"}'), 'the snapshot carries the canonical providers shape');
     assert.ok(!html.includes('G-COMPOSE1'), 'and the chrome bakes no second copy of the id');
     assert.ok(!html.includes('googletagmanager.com/gtag/js'), 'and no loader ships with the chrome');
     // The canonical homes ride as they are authored: @omega.js/client

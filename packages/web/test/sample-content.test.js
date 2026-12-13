@@ -1,6 +1,5 @@
 /**
- * Sample content generation (spec §8) — rolling dates + the gitignored
- * materialized tree:
+ * Sample content generation: rolling dates + the gitignored materialized tree:
  *  1. anchor resolution: option > OMEGA_SAMPLE_ANCHOR env > today; strict
  *  2. anchor === corpus epoch reproduces the authored corpus exactly (the
  *     determinism pin the harness and goldens ride)

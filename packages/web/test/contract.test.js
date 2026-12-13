@@ -1,6 +1,6 @@
 /**
- * Theme-contract suite (B2): EVERY packaged theme must build the ENTIRE
- * default page set through buildSite() — a bare consumer (a few collection
+ * Theme-contract suite: EVERY packaged theme must build the ENTIRE
+ * default page set through buildSite(). A bare consumer (a few collection
  * docs, no pages) gets the full working site. Pins: page count, key URLs,
  * literal /404.html, taxonomy + collection generators, markdown legal
  * layouts, manifest-injected assets, zero unresolved Liquid, and the
@@ -29,7 +29,7 @@ function page(theme, rel) {
 }
 
 describe('contract', () => {
-  // One process per theme (#179): Eleventy's layout cache is a module singleton
+  // One process per theme: Eleventy's layout cache is a module singleton
   // that outlives the instance, so same-process theme builds share the FIRST
   // theme's layouts. See test/lib/contract-build.js.
   before(async () => {
@@ -61,7 +61,7 @@ describe('contract', () => {
   // to the other two themes. Each homepage carries its own layout's signature
   // markup, so a leak fails here instead of a theme-agnostic suite staying green
   // over CLASSY pages.
-  test('#179: every theme renders its OWN homepage layout (no cross-build layout-cache leak)', () => {
+  test('every theme renders its OWN homepage layout (no cross-build layout-cache leak)', () => {
     const markers = {
       classy: 'omega-hero', // no own index layout: the base marketing/hero section
       neobrutalism: 'neo-hero', // its own index layout
@@ -107,7 +107,7 @@ describe('contract', () => {
   // mangles), and carries headings (without them the page JS hides the TOC rail
   // and the document drops into its 15rem track). The three pages get the SAME
   // document treatment.
-  test('#9: every legal page gets the same document treatment as terms/privacy', () => {
+  test('every legal page gets the same document treatment as terms/privacy', () => {
     for (const theme of THEMES) {
       for (const file of ['terms.html', 'privacy.html', 'cookies.html']) {
         const html = page(theme, file);
@@ -136,7 +136,7 @@ describe('contract', () => {
   // Consumers cannot fix stock-chrome icon misses, so a Pro-only icon name in
   // packaged markup must break the build lane. The build's inlining pass marks
   // every unresolved name on the element it left empty.
-  test('#86: no stock page ships a missing-icon marker', () => {
+  test('no stock page ships a missing-icon marker', () => {
     for (const theme of THEMES) {
       const outDir = themeOutDir(theme);
       const misses = [];
@@ -164,7 +164,7 @@ describe('contract', () => {
   // The ONE place web hands the client its error-reporting config. Parsed,
   // not string-matched, so a Liquid slip that renders an unparseable literal fails
   // HERE rather than as a blank page in a browser.
-  test('#380: omega.json5 `monitoring` reaches the client at its canonical home', () => {
+  test('omega.json5 `monitoring` reaches the client at its canonical home', () => {
     for (const theme of THEMES) {
       const buildJson = readBuildJsFile(path.join(themeOutDir(theme), 'build.js'));
       assert.ok(buildJson, `${theme}: the OMEGA_BUILD_JSON snapshot is present`);
@@ -183,7 +183,7 @@ describe('contract', () => {
     }
   });
 
-  test('dispersal-era section markers are DEAD: no packaged template carries `### X ###` (C2)', () => {
+  test('no packaged template carries a `### X ###` section marker', () => {
     const roots = [
       path.join(WEB, 'defaults'),
       CORE_DIR,
@@ -218,10 +218,9 @@ describe('contract', () => {
     }
   });
 
-  test('#16: no LEGACY click-trigger class survives in built output (html/css/js)', () => {
-    // The three names the unified `omega-*` trigger registry retired. They have
-    // no aliases, so a single surviving spelling in dist means dead markup: a
-    // class with no handler behind it.
+  test('no LEGACY click-trigger class sits in built output (html/css/js)', () => {
+    // The `omega-*` trigger registry has no alias for a legacy name, so a single
+    // one in dist means dead markup: a class with no handler behind it.
     const legacy = ['auth-signout-btn', 'auth-signin-btn', 'uj-password-toggle'];
     for (const theme of THEMES) {
       const outDir = themeOutDir(theme);

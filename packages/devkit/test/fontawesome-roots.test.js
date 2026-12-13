@@ -1,5 +1,5 @@
 /**
- * fontawesome-roots — the brand icon-set supply chain (C4 cp111): a
+ * fontawesome-roots: the brand icon-set supply chain. An
  * OMEGA_FONTAWESOME_ROOT download dir wins, then a Pro npm install, with
  * the free set always last in the chain so partial brand sets never lose
  * icons. Pro isn't installable here (token-gated), so the pro rung is

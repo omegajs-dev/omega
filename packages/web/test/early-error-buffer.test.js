@@ -31,7 +31,7 @@ describe('early-error-buffer', () => {
     assert.ok(main !== -1 && buffer < main, 'and before the main bundle');
   });
 
-  test('a build with Sentry off carries no buffer on any page (case 10)', async () => {
+  test('a build with Sentry off carries no buffer on any page', async () => {
     const pages = await buildWith({ ...miniData }, { environment: 'production' }, 'early-error-buffer-off');
     const carrying = htmlPages(pages).filter(([, html]) => String(html).includes(BUFFER)).map(([url]) => url);
 

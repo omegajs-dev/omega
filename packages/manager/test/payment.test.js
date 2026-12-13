@@ -35,7 +35,7 @@ const PAYPAL_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?provide
 const CHARGEBEE_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?provider=chargebee&brand=${BRAND_ID}&key=${WEBHOOK_KEY}`;
 
 // Legacy twins on the brand's OWN host (omega-manager wrote `?processor=`) and
-// a stranger on another host: only the twins are stale (#570)
+// a stranger on another host: only the twins are stale
 const STRIPE_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?processor=stripe&key=${WEBHOOK_KEY}`;
 const PAYPAL_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?processor=paypal&key=${WEBHOOK_KEY}`;
 const CHARGEBEE_LEGACY_WEBHOOK_URL = `https://api.${DOMAIN}/omega/payments/webhook?processor=chargebee&brand=${BRAND_ID}&key=${WEBHOOK_KEY}`;
@@ -207,7 +207,7 @@ function paypalConverged() {
       home_url: BRAND_URL,
     }),
     // Plus configures trial days, so each interval carries TWIN plans: the
-    // trial twin and the skip-trial twin (#761)
+    // trial twin and the skip-trial twin
     listPlansForProduct: (id) => (id === 'PROD-PLUS'
       ? [
         paypalPlan('P-M', 'MONTH', '10.00', 14),
@@ -257,7 +257,7 @@ function writebackSource(config) {
 }
 
 /**
- * The two Dashboard-only confirmations live in config now (#434), so a
+ * The two Dashboard-only confirmations live in config now, so a
  * fixture brand that has already stamped them says so there.
  * true = both, 'radar' / 'disputes' = just that one.
  */
@@ -298,8 +298,7 @@ function runService(t, rawConfig, { stripe = null, paypal = null, chargebee = nu
   });
 }
 
-// #348 (buyer half) — PayPal mints no sandbox buyer through any API, so the
-// walk reminds instead of precreating: sandbox runs close paypal-products with
+// PayPal mints no sandbox buyer through any API, so the walk reminds instead of precreating: sandbox runs close paypal-products with
 // the buyer note, live runs and unconfigured PayPal stay silent.
 
 const BUYER_REMINDER = 'sandbox BUYER account';
@@ -335,7 +334,7 @@ function providerFlowContext(brandRoot) {
   };
 }
 
-// ─── Coinbase Commerce: the ask with no public half (#642) ──────────────────
+// ─── Coinbase Commerce: the ask with no public half ──────────────────
 
 const COINBASE_FLOW_CONFIG = `{
   // Fixture Brand — provider writeback target
@@ -369,10 +368,8 @@ describe('payment', () => {
     assert.strictEqual(DEFAULTS.payment.providers.stripe.radar.length, 9);
     assert.strictEqual(DEFAULTS.payment.providers.paypal.clientId, null);
     assert.strictEqual(DEFAULTS.payment.providers.chargebee.site, null);
-    // #642: the coinbase provider is real again (Coinbase Commerce, crypto,
-    // one-time purchases), so the default advertises one that exists — and it is
-    // OFF, because its whole credential is a secret the manager cannot detect.
-    // #636 deleted the stub for the opposite reason: back then nothing read it.
+    // Coinbase Commerce is OFF by default: its whole credential is a secret the
+    // manager cannot detect.
     assert.strictEqual(DEFAULTS.payment.providers.coinbase.enabled, false);
     assert.deepStrictEqual(DEFAULTS.payment.products, []);
     // De-ITW pins: no company Stripe org ID; product images come from
@@ -429,7 +426,7 @@ describe('payment', () => {
     assert.match(result.reason, /unknown --provider "venmo"/);
   });
 
-  test('payment: --provider=coinbase asks for the key and then says it reconciles nothing (#642)', async (t) => {
+  test('payment: --provider=coinbase asks for the key and then says it reconciles nothing', async (t) => {
     // Coinbase Commerce is a real provider with ZERO operations: no catalog, no
     // webhook API. Narrowing a run to it must not answer the sibling sentence
     // ("not configured"), which would read as a setup failure on a brand that is
@@ -529,7 +526,7 @@ describe('payment', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'success');
-      // Both confirms stamp their home in omega.json5 (#434) — nothing else
+      // Both confirms stamp their home in omega.json5 — nothing else
       // can re-check them, so the next run believes the file
       const written = readConfigSource(brandRoot);
       assert.match(written, /radarConfirmed: true/);
@@ -820,7 +817,7 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async (t) => {
+  test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async (t) => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = { data: [] };
     responses.createWebhookEndpoint = { id: 'we_new' };
@@ -953,7 +950,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('paypal-products: a trial product mints BOTH twins per interval — trial and skip-trial (#761)', async (t) => {
+  test('paypal-products: a trial product mints BOTH twins per interval — trial and skip-trial', async (t) => {
     // A buyer who is not owed a trial has to land on a plan with no TRIAL cycle
     // to skip, so a trial product carries two active plans per paid interval
     const products = [
@@ -976,7 +973,7 @@ describe('payment', () => {
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan'), []);
   });
 
-  test('paypal-products: converged twins rerun — nothing created, nothing deactivated (#761)', async (t) => {
+  test('paypal-products: converged twins rerun — nothing created, nothing deactivated', async (t) => {
     // Neither twin is a duplicate or a stale copy of the other, so a second walk
     // over an already-twinned product is read-only
     const products = [
@@ -991,7 +988,7 @@ describe('payment', () => {
     assert.deepStrictEqual(paypal.mutations(), []);
   });
 
-  test('paypal-products: a stale plan on a trial product is deactivated and BOTH twins created (#761)', async (t) => {
+  test('paypal-products: a stale plan on a trial product is deactivated and BOTH twins created', async (t) => {
     // The pre-twin world's single plan, at a price config has since moved off:
     // it matches neither twin, so it goes and the pair is minted
     const products = [
@@ -1030,10 +1027,10 @@ describe('payment', () => {
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-LEGACY']]);
   });
 
-  // #348 — `hidden: true` is a PRESENTATION flag the web pricing composer
+  // `hidden: true` is a PRESENTATION flag the web pricing composer
   // honors; the walk must keep reconciling the product, or the QA tier the
   // payments drives buy by id would have no provider objects to buy.
-  test('payment: a hidden product is presentation-only — the walk still ensures its provider objects (#348)', async (t) => {
+  test('payment: a hidden product is presentation-only — the walk still ensures its provider objects', async (t) => {
     const products = [
       { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, prices: { monthly: 5 } },
     ];
@@ -1084,7 +1081,7 @@ describe('payment', () => {
     assert.ok(readConfigSource(stripeRoot).includes(`{ id: 'proof-press', stripe: { productId: "prod_qa" } }, // Proof Press`));
   });
 
-  test('paypal-products: sandbox mode closes with the sandbox-buyer reminder (#348)', async (t) => {
+  test('paypal-products: sandbox mode closes with the sandbox-buyer reminder', async (t) => {
     const responses = paypalConverged();
     responses.getAccountInfo = { appId: 'APP-1', environment: 'sandbox', clientId: 'client-id-fixture' };
     const paypal = fakePaypal(responses);
@@ -1103,7 +1100,7 @@ describe('payment', () => {
     assert.deepStrictEqual(paypal.mutations(), []); // a reminder, never a mutation
   });
 
-  test('paypal-products: live mode prints no buyer reminder (#348)', async (t) => {
+  test('paypal-products: live mode prints no buyer reminder', async (t) => {
     const paypal = fakePaypal(paypalConverged()); // environment: 'live'
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
@@ -1113,7 +1110,7 @@ describe('payment', () => {
     assert.ok(!lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
-  test('paypal-products: unconfigured PayPal prints no buyer reminder (#348)', async (t) => {
+  test('paypal-products: unconfigured PayPal prints no buyer reminder', async (t) => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }); // no paypal client injected
 
@@ -1437,7 +1434,7 @@ describe('payment', () => {
   test('provider-setup: coinbase Disable writes payment.providers.coinbase.enabled: false', async () => {
     // The sibling providers disable at `payment.providers.<name>` because their
     // switch IS the block. Coinbase's switch is `enabled`, so Disable has to land
-    // THERE — the one shape the schema declares and the checkout reads (#642).
+    // THERE — the one shape the schema declares and the checkout reads.
     const brandRoot = makeBrandRoot(COINBASE_FLOW_CONFIG);
     const context = coinbaseFlowContext(brandRoot);
     const tty = openTtyPrompt();

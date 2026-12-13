@@ -34,8 +34,8 @@ const TIKTOK_PHONE_HASH = 'abbf04d6f629b136344993dfb197f1fd9296f712eaf103ebc22b1
 
 // external_id is per provider too: TikTok's Events API REQUIRES the digest and
 // its pixel takes "Unhashed or hashed SHA-256", Meta's spec only RECOMMENDS
-// hashing and its Pixel example sends a bare id
-// ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)). The digest is
+// hashing and its Pixel example sends a bare id.
+// The digest is
 // the shasum of the TRIMMED, case-preserved uid — the server's
 // `identity.tiktokExternalIdHash` for the same person, or the two halves of one
 // conversion stop meeting.
@@ -57,7 +57,7 @@ async function boot() {
 }
 
 describe('analytics-identity', () => {
-  test('#328: identify() leaves GA4 user_id to @omega.js/client and still sets the user properties', async () => {
+  test('identify() leaves GA4 user_id to @omega.js/client and still sets the user properties', async () => {
     const { analytics, calls } = await boot();
 
     await analytics.identify(USER);
@@ -70,7 +70,7 @@ describe('analytics-identity', () => {
     }, 'the properties survive; `user_id` is the client\'s to send, and sending the RAW uid here would clobber the derived one');
   });
 
-  test('#328: reset() leaves GA4 alone too: the client clears the id it set', async () => {
+  test('reset() leaves GA4 alone too: the client clears the id it set', async () => {
     const { analytics, calls } = await boot();
 
     analytics.reset();
@@ -78,7 +78,7 @@ describe('analytics-identity', () => {
     assert.deepStrictEqual(calls.gtag.filter(([command]) => command === 'set'), [], 'a `user_id: null` here would race the client\'s own null on sign-out, for no gain');
   });
 
-  test('#328: Meta takes the raw uid, TikTok the hashed one: each spec\'s own external_id', async () => {
+  test('Meta takes the raw uid, TikTok the hashed one: each spec\'s own external_id', async () => {
     const { analytics, calls } = await boot();
 
     await analytics.identify(USER);
@@ -91,10 +91,10 @@ describe('analytics-identity', () => {
 
     assert.deepStrictEqual(calls.ttq, [[
       { external_id: TIKTOK_EXTERNAL_ID_HASH, email: EMAIL_HASH },
-    ]], '#410: TikTok requires the digest on its Events API half, so the pixel half sends the same one');
+    ]], 'TikTok requires the digest on its Events API half, so the pixel half sends the same one');
   });
 
-  test('#328: an account with a phone gets each platform\'s OWN normalization', async () => {
+  test('an account with a phone gets each platform\'s OWN normalization', async () => {
     const { analytics, calls } = await boot();
 
     await analytics.identify(USER_WITH_PHONE);
@@ -112,7 +112,7 @@ describe('analytics-identity', () => {
     ]]);
   });
 
-  test('#328: no phone on the account sends no phone key at all', async () => {
+  test('no phone on the account sends no phone key at all', async () => {
     const { analytics, calls } = await boot();
 
     await analytics.identify(USER);
@@ -121,7 +121,7 @@ describe('analytics-identity', () => {
     assert.strictEqual('phone_number' in calls.ttq[0][0], false);
   });
 
-  test('#328: a digest that fails still identifies: external_id falls back to the raw uid', async () => {
+  test('a digest that fails still identifies: external_id falls back to the raw uid', async () => {
     const { analytics, calls } = await boot();
     const real = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
 
@@ -144,7 +144,7 @@ describe('analytics-identity', () => {
     assert.deepStrictEqual(calls.ttq, [[{ external_id: USER.uid }]], 'and so does TikTok');
   });
 
-  test('#328: identify(null) is a reset: nothing is attributed to a signed-out visitor', async () => {
+  test('identify(null) is a reset: nothing is attributed to a signed-out visitor', async () => {
     const { analytics, calls } = await boot();
 
     await analytics.identify(null);

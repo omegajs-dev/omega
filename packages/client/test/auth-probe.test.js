@@ -10,7 +10,7 @@ describe('auth-probe', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  // #798: Firebase learns a session died at page load and at the hourly refresh
+  // Firebase learns a session died at page load and at the hourly refresh
   // and at no other moment, so a revoked, disabled or deleted account keeps an
   // open tab signed in. The probe is the forced token refresh at a moment of
   // doubt: an auth error means the session is gone (sign out, and the policy
@@ -22,10 +22,8 @@ describe('auth-probe', () => {
     const USER = { uid: 'user-1', email: 'user@test.com', emailVerified: true, metadata: {}, providerData: [] };
 
     // `getIdToken` and `signOut` both import firebase/auth lazily, so the seam is
-    // the module resolution itself (the #700 firestore stub's pattern): a
-    // synchronous hook swaps that ONE specifier for a stub reading
-    // `globalThis.__omegaAuth`. Scoped to this file, since node's runner gives each
-    // test file its own process.
+    // the module resolution itself: a synchronous hook swaps that ONE specifier for
+    // a stub reading `globalThis.__omegaAuth`, scoped to this file's own process.
     const AUTH_STUB_URL = 'omega-test-stub:firebase-auth';
 
     const stubAuthModule = () => registerHooks({
@@ -50,8 +48,8 @@ describe('auth-probe', () => {
       },
     });
 
-    // Minimal Omega stand-in (the #196 harness's shape), plus the record of
-    // every stubbed firebase/auth call the probe makes.
+    // Minimal Omega stand-in, plus the record of every stubbed firebase/auth
+    // call the probe makes.
     function createHarness({ user = USER, refresh } = {}) {
       const calls = { getIdToken: [], signOut: 0 };
 
@@ -100,7 +98,7 @@ describe('auth-probe', () => {
       delete globalThis.__omegaAuth;
     };
 
-    test('Auth Module: the session probe (#798) > should sign out and report the session gone on an expired token', async () => {
+    test('Auth Module: the session probe > should sign out and report the session gone on an expired token', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -111,7 +109,7 @@ describe('auth-probe', () => {
       assert.strictEqual(calls.getIdToken[0].force, true, 'the probe is a FORCED refresh, since a cached token proves nothing');
     });
 
-    test('Auth Module: the session probe (#798) > should sign out on every other non-network auth error', async () => {
+    test('Auth Module: the session probe > should sign out on every other non-network auth error', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -123,7 +121,7 @@ describe('auth-probe', () => {
       }
     });
 
-    test('Auth Module: the session probe (#798) > should KEEP the user on a network failure, because a bad connection is not a dead session', async () => {
+    test('Auth Module: the session probe > should KEEP the user on a network failure, because a bad connection is not a dead session', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -134,7 +132,7 @@ describe('auth-probe', () => {
       assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'the user survives the "Backend starting" window');
     });
 
-    test('Auth Module: the session probe (#798) > should KEEP the user on auth/too-many-requests, a throttle and not a verdict on the session', async () => {
+    test('Auth Module: the session probe > should KEEP the user on auth/too-many-requests, a throttle and not a verdict on the session', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -145,7 +143,7 @@ describe('auth-probe', () => {
       assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a rate limit clears on its own; the session did not die');
     });
 
-    test('Auth Module: the session probe (#798) > should KEEP the user on auth/internal-error, which is the Auth server failing and not answering', async () => {
+    test('Auth Module: the session probe > should KEEP the user on auth/internal-error, which is the Auth server failing and not answering', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -156,7 +154,7 @@ describe('auth-probe', () => {
       assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a server-side failure is no verdict on this session');
     });
 
-    test('Auth Module: the session probe (#798) > should keep the user on an error carrying no auth code', async () => {
+    test('Auth Module: the session probe > should keep the user on an error carrying no auth code', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -166,7 +164,7 @@ describe('auth-probe', () => {
       assert.strictEqual(calls.signOut, 0);
     });
 
-    test('Auth Module: the session probe (#798) > should report the session alive when the refresh succeeds', async () => {
+    test('Auth Module: the session probe > should report the session alive when the refresh succeeds', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -177,7 +175,7 @@ describe('auth-probe', () => {
       assert.strictEqual(calls.getIdToken.length, 1);
     });
 
-    test('Auth Module: the session probe (#798) > should coalesce concurrent probes into ONE refresh', async () => {
+    test('Auth Module: the session probe > should coalesce concurrent probes into ONE refresh', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
@@ -203,7 +201,7 @@ describe('auth-probe', () => {
       assert.strictEqual(calls.getIdToken.length, 2);
     });
 
-    test('Auth Module: the session probe (#798) > should no-op on a signed-out client', async () => {
+    test('Auth Module: the session probe > should no-op on a signed-out client', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();

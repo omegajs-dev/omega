@@ -1,31 +1,32 @@
 // The desktop test verb's scopes, run for real on the playground's desktop target:
-// `--scope=framework` runs this package's own `test/` against the target, and with
-// no `--scope` only the target's own `test/` runs. CI declines the verb's log tee,
-// so the target's logs/test.log is left as it was. Beside them, the rule that
-// builds the boot app, read over scratch scopes.
+// a path into this package's own `test/` runs there against the target, and one into
+// the target's runs in the target. CI declines the verb's log tee, so the target's
+// logs/test.log is left as it was. Beside them, the rule that builds the boot app,
+// read over scratch scopes.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree, verbEnv, runTestVerb, VERB_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/desktop/test');
+const { describe, test, writeTree, verbEnv, runTestVerb, VERB_TIMEOUT, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
 const { bootsApp } = require('../../dist/commands/test.js');
 
 const PKG = path.join(__dirname, '..', '..');
 const CLI = path.join(PKG, 'dist', 'cli-run.js');
 const PLAYGROUND = path.join(PKG, '..', '..', 'brands', 'playground-omega', 'targets', 'desktop');
-// A suite only the framework holds, and one only the playground target holds.
-const FRAMEWORK_SUITE = 'build/electron-args.test.js';
-const TARGET_SUITE = 'build/config.test.js';
+// A suite only the framework holds, through the linked package's folder, and one only the
+// playground target holds, each as typed in the playground's desktop target.
+const FRAMEWORK_SUITE = '../../../../packages/desktop/test/build/electron-args.test.js';
+const TARGET_SUITE = 'test/build/config.test.js';
 
 /**
  * `omega test` in `cwd` (the playground's desktop target by default), as a plain
  * target run leading its own process group: the self-test's fixture project is not handed down.
  * @param {string[]} args - The verb's flags and paths.
- * @param {{cwd?: string, deadline?: number}} [options] - Where it runs, and its deadline.
+ * @param {{cwd?: string, timeout?: number}} [options] - Where it runs, and its timeout.
  * @returns {Promise<{status: number|null, output: string}>} The run.
  */
-function testVerb(args, { cwd = PLAYGROUND, deadline = VERB_DEADLINE } = {}) {
-  return runTestVerb(CLI, cwd, args, { env: verbEnv({ CI: 'true', NO_COLOR: '1' }), deadline });
+function testVerb(args, { cwd = PLAYGROUND, timeout = VERB_TIMEOUT } = {}) {
+  return runTestVerb(CLI, cwd, args, { env: verbEnv({ CI: 'true', NO_COLOR: '1' }), timeout });
 }
 
 const skip = fs.existsSync(PLAYGROUND) ? false : 'needs the monorepo\'s playground brand, which an installed package has not';
@@ -60,36 +61,48 @@ describe('the boot app the desktop test verb builds', () => {
 });
 
 describe('the desktop test verb refuses what its place does not take', () => {
-  test('the package\'s own run refuses --scope by name, and runs nothing', async () => {
-    const { status, output } = await testVerb(['--scope=brand', 'test/build/electron-args.test.js'], { cwd: PKG, deadline: SPAWN_DEADLINE });
+  test('the package\'s own run refuses --scope, an unknown flag and a second pool width by name, and runs nothing', { timeout: SPAWN_TIMEOUT * 3 }, async () => {
+    for (const [flag, refusal] of [
+      ['--scope=brand', 'refuses --scope in a framework package\'s own run'],
+      ['--fliter=x', 'refuses --fliter'],
+      ['--pool=2', 'the one width is --pool=1'],
+    ]) {
+      const { status, output } = await testVerb([flag, 'test/build/electron-args.test.js'], { cwd: PKG, timeout: SPAWN_TIMEOUT });
 
-    assert.equal(status, 1, output);
-    assert.ok(output.includes('refuses --scope in a framework package\'s own run'), output);
-    assert.ok(!output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
+      assert.equal(status, 1, output);
+      assert.ok(output.includes(refusal), output);
+      assert.ok(!output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
+    }
   });
 
-  test('a target run refuses --target by name, saying it picks targets at the brand root, and runs nothing', { skip }, async () => {
-    const { status, output } = await testVerb(['--target=desktop', TARGET_SUITE], { deadline: SPAWN_DEADLINE });
+  test('a target run refuses --target, an unknown flag and a second pool width by name, with what to type, and runs nothing', { skip, timeout: SPAWN_TIMEOUT * 3 }, async () => {
+    for (const [flag, names] of [
+      ['--target=desktop', ['refuses --target', 'brand root']],
+      ['--fliter=x', ['refuses --fliter', '--filter=<text>']],
+      ['--pool=2', ['--pool=2', 'the one width is --pool=1']],
+    ]) {
+      const { status, output } = await testVerb([flag, TARGET_SUITE], { timeout: SPAWN_TIMEOUT });
 
-    assert.equal(status, 1, output);
-    assert.ok(output.includes('refuses --target') && output.includes('brand root'), output);
-    assert.ok(!output.includes('resolves this brand and the product name the app is built under'), output);
+      assert.equal(status, 1, output);
+      for (const name of names) assert.ok(output.includes(name), output);
+      assert.ok(!output.includes('resolves this brand and the product name the app is built under'), output);
+    }
   });
 });
 
 describe('the desktop test verb\'s scopes on the playground target', { skip }, () => {
-  test('--scope=framework runs the framework\'s own suite against the target', async () => {
-    const { status, output } = await testVerb(['--scope=framework', FRAMEWORK_SUITE]);
+  test('with no --scope, the framework\'s own suite, typed by its path, runs against the target', async () => {
+    const { status, output } = await testVerb([FRAMEWORK_SUITE]);
 
     assert.equal(status, 0, output);
     assert.ok(output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
   });
 
-  test('with no --scope, a framework suite\'s path matches nothing and the run fails naming it', async () => {
-    const { status, output } = await testVerb([FRAMEWORK_SUITE]);
+  test('with --scope=brand, a framework suite\'s path matches nothing and the run fails naming it', async () => {
+    const { status, output } = await testVerb(['--scope=brand', FRAMEWORK_SUITE]);
 
     assert.equal(status, 1, output);
-    assert.ok(output.includes(`No test file matches "${FRAMEWORK_SUITE}"`), output);
+    assert.ok(output.includes(`No test file matches "${FRAMEWORK_SUITE}".`), output);
     assert.ok(!output.includes('GITHUB_ACTIONS=true on linux launches with --no-sandbox'), output);
   });
 

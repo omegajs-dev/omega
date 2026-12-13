@@ -94,7 +94,7 @@ describe('device', () => {
       await getOmega().initialize(TEST_CONFIG);
     })()));
 
-    test('Device Module — malformed stored data (wave-4 F6) > should survive a stored entry missing the session branch', async (t) => {
+    test('Device Module: malformed stored data > should survive a stored entry missing the session branch', async (t) => {
       await beforeHook2();
       await beforeEachHook();
       freshLocalStorage(t);
@@ -123,7 +123,7 @@ describe('device', () => {
       await getOmega().initialize(TEST_CONFIG);
     })()));
 
-    test('Device Module — primitive stored data (wave-4 B3) > should treat a stored primitive as first-time data, not break boot', async (t) => {
+    test('Device Module: primitive stored data > should treat a stored primitive as first-time data, not break boot', async (t) => {
       await beforeHook3();
       await beforeEachHook();
       freshLocalStorage(t);

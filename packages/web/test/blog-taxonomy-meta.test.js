@@ -1,14 +1,14 @@
 /**
- * #294 — the generated blog tag/category pages carry PER-TERM meta. They set
+ * the generated blog tag/category pages carry PER-TERM meta. They set
  * only pagination + permalink before, so all 300+ of a real blog's taxonomy
  * pages shipped the site's default title and description (duplicate-content
  * by the hundred). UJM's blog-taxonomy generator emitted
  * "<Term> - Blog Tags - <Brand>" plus a per-term description, and title-cased
  * the term it displayed.
  *
- * The same pages' heading order (#313): the masthead h1 is followed by the post
+ * The same pages' heading order: the masthead h1 is followed by the post
  * cards' h3s, so the grid needs its own h2 in between. The newsflash fork of
- * the blog index carries its own order (#318), pinned here on a real render.
+ * the blog index carries its own order, pinned here on a real render.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
@@ -63,11 +63,10 @@ describe('blog-taxonomy-meta', () => {
     assert.strictEqual(description, 'Browse all blog posts in the Marketing category.');
   });
 
-  test('a hyphenated term reads as WORDS on its page: title, h1, description (#457)', async () => {
-    // The fixture's `growth-hacks` tag stands in for clockii's
-    // `time-tracking-tools`: legacy UJM titleized the term (hyphens are word
-    // breaks), OMEGA kept the corpus spelling and sentence-cased it, and every
-    // migrating brand's taxonomy SEO titles drifted. The URL never moves.
+  test('a hyphenated term reads as WORDS on its page: title, h1, description', async () => {
+    // The fixture's `growth-hacks` tag: hyphens are word breaks in the titles a
+    // legacy UJM brand migrates with, so its taxonomy SEO titles must not drift.
+    // The URL never moves.
     const all = await pages();
     const html = all.get('/blog/tags/growth-hacks');
     const { title, description } = head(html);
@@ -87,7 +86,7 @@ describe('blog-taxonomy-meta', () => {
     assert.strictEqual(new Set(titles).size, titles.length, `no two term pages share a title: ${titles.join(' | ')}`);
   });
 
-  test('a term page never skips from its h1 to the post cards\' h3 (#313)', async () => {
+  test('a term page never skips from its h1 to the post cards\' h3', async () => {
     const all = await pages();
 
     for (const url of ['/blog/tags/automation', '/blog/categories/marketing']) {
@@ -102,7 +101,7 @@ describe('blog-taxonomy-meta', () => {
     assert.deepStrictEqual(headingLevels(all.get('/blog')).slice(0, 3), [1, 2, 3], 'the blog index order is untouched');
   });
 
-  test('a paginated blog index page never skips from its h1 to the card h3s (#315)', async () => {
+  test('a paginated blog index page never skips from its h1 to the card h3s', async () => {
     const all = await pages();
     const second = all.get('/blog/page/2');
 
@@ -119,7 +118,7 @@ describe('blog-taxonomy-meta', () => {
     assert.deepStrictEqual(headingLevels(all.get('/blog')).slice(0, 8), [1, 2, 3, 3, 3, 3, 3, 2], 'page 1 keeps exactly one h2 above its cards: the featured post');
   });
 
-  test('the newsflash blog index never skips a heading level, on any page (#318)', async () => {
+  test('the newsflash blog index never skips a heading level, on any page', async () => {
     // Newsflash FORKS blog/index.html with a lead-story splash on every page, so
     // its order needs its own pin. The lead headline is an `<h3 class="h1">`
     // whose level above lives in the `heading/rule-head` component, so only a

@@ -1,6 +1,5 @@
 /**
- * Test: PayPal switchPlan(), which TWIN a plan change revises onto
- * ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)).
+ * Test: PayPal switchPlan(), which TWIN a plan change revises onto.
  *
  * The twin is a property of the TARGET product, not of the subscriber: a
  * trialing switcher carries the trial only when the product they move to

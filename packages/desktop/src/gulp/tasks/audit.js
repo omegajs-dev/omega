@@ -20,6 +20,7 @@
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../../build.js');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const { validateConfig, releasesRepo, repoMissing, hasOmegaConfig, loadConfig } = require('@omega.js/config');
 
 const logger = build.logger('audit');
@@ -33,7 +34,7 @@ module.exports = function audit(done) {
   function fileMustExist(rel, label) {
     if (!rel) return;
     const abs = path.isAbsolute(rel) ? rel : path.join(cwd, rel);
-    if (!jetpack.exists(abs)) errors.push(`${label} not found at ${rel}`);
+    if (!jetpack.exists(abs)) errors.push(`${label} not found at ${shownPath(rel)}`);
   }
 
   // 1. Schema-driven config validation. Single source of truth in @omega.js/config

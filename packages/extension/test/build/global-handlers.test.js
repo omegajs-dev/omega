@@ -25,7 +25,7 @@ function globalHandlersBody() {
   return null;
 }
 
-describe('background.js setupGlobalHandlers: no `this` in a bare-called function (#90)', () => {
+describe('background.js setupGlobalHandlers: no `this` in a bare-called function', () => {
   const step = steps();
 
   test('it is called bare at top level, before the Omega class and its instance', step(() => {

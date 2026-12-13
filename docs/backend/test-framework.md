@@ -57,7 +57,7 @@ npx omega test
 - `npm test` in `packages/backend` (the parse audit, then `node dist/cli/run.js test`) is the framework self-test.
 - The package has no `firebase.json`, so the verb points the run at the sandbox brand's backend target ([`brands/sandbox-brand/targets/backend`](../../brands/sandbox-brand/targets/backend)) and boots or adopts that target's emulator.
 - It starts the kit's runner in the package root over every folder of its `test/` but the [lane](#opt-in-lanes---lane) folders, `boot/` included.
-- `npm test -- test/rules` runs that folder alone; at the monorepo root, `npx omega test --target=backend test/rules` runs the same ([testing.md](../shared/testing.md#a-frameworks-own-suite-the-monorepo-root)).
+- `npm test -- test/rules` runs that folder alone; at the monorepo root, `npx omega test packages/backend/test/rules` runs the same ([testing.md](../shared/testing.md#a-frameworks-own-suite-the-monorepo-root)).
 - `OMEGA_TEST_BOOT_PROJECT=<path>` names another backend project to run against: the **bundled fixture project** (`dist/test/fixtures/firebase-project`, from [`src/test/fixtures/firebase-project/`](../../packages/backend/src/test/fixtures/firebase-project)), or a real consumer such as [`brands/playground-omega/targets/backend`](../../brands/playground-omega/targets/backend).
   - **Boot layer reference: [test-boot-layer.md](test-boot-layer.md).**
 - When the project is not on disk (an installed package has no sandbox brand beside it), the run stops before anything boots, naming `OMEGA_TEST_BOOT_PROJECT`.
@@ -75,10 +75,10 @@ npx omega test
 
 `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a backend target ([src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js), with the stack in `test-stack.js`, the seed in `test-seed.js` and the package's own project in `test-self.js` beside it), in order:
 
-1. **It refuses a retired word or flag** by name and runs nothing (`readTestArgs` in `@omega.js/devkit/test/scope`, [testing.md](../shared/testing.md#the-flags)): a prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`) naming `--scope`, `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` or `--seed-campaigns`, an unknown `--scope`, and a `--filter` with no text. A `--lane` with a `--scope` other than `framework` is refused too: a lane's suites are the framework's. The gone value-less flags (`GONE_SWITCHES` in `@omega.js/devkit/test/gone-flags`) stay declared value-less in the parse, so a path after one is never read as its value.
+1. **It refuses a word or flag no run takes** by name and runs nothing (`readTestArgs` in `@omega.js/devkit/test/scope`, [testing.md](../shared/testing.md#the-flags)): a prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`) naming `--scope`, a mistyped or gone flag, an unknown `--scope`, a `--filter` with no text after `=`, and a `--pool` other than 1, since every suite shares the one emulator. A `--lane` with a `--scope` other than `framework` is refused too: a lane's suites are the framework's.
 2. **It names `testing`** for the run and tees it to `logs/test.log` ([Log Files](#log-files)); `--extended` sets `TEST_EXTENDED_MODE` and prints the warning lines.
 3. **The target checks**: `ensureTarget` scaffolds what a fresh target lacks, then the checks run, healing what they can and halting on what they cannot. The bundled fixture skips both.
-4. **The paths are checked before anything boots**, against each chosen scope's `test/` by the kit's own suite walk (`runScopes` in `@omega.js/devkit/test/run-kit`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
+4. **The paths are checked before anything boots**, against each scope's suites by the kit's own suite walk (`runScopes` in `@omega.js/devkit/test/run-kit`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
 5. **It stages `dist/`**, writes the [test-mode file](#extended-mode-test_extended_mode), reads the port map (a running emulator's published map wins) and loads the config.
    - A missing `config/omega.json5`, `cloud.config.projectId`, admin key, webhook key, `brand.id` or `brand.url` is one error line, and the run exits 1.
 6. **Boot or adopt**: it adopts a running emulator only when it proves to be this project's ([Project mismatch detection](#project-mismatch-detection)), else boots its own (Java and the Firebase CLI on the machine), and tears that one down when the run ends. A custom-server backend boots nothing.
@@ -99,7 +99,9 @@ The verb's exit:
 - It exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
 - A pre-flight failure ends the run before any suite with its reason printed once, on one `Pre-flight <step>: …` error line (`Pre-flight health check: …`), and exit 1.
 - A broken `test/_init.js` is one line naming the file and the cause, and exit 1 the same way.
-- **The runner ends with the verb.** A stop signal (SIGINT, SIGTERM, SIGHUP) sends the runner SIGTERM once, tears down an emulator the run booted, and the run answers 130.
+- **The runner ends with the verb.** A stop signal (SIGINT, SIGTERM, SIGHUP) sends the runner one SIGINT, then tears down an emulator the run booted, and the run answers 128 plus the signal's number.
+  - `runScopes` hears it, from before the boot on, so a stop while the emulator boots or the seed runs ends every process too. During the boot it can cut the last port check short; the next boot clears a port left held.
+  - A second one, more than 250 ms later, ends the run at once, killing what is left of that emulator's process tree.
 - A verb that dies with no signal reaching the runner (a SIGKILL) still ends it: the runner starts with an IPC channel to the verb, and a keeper script run before the kit's bin hears the channel close as a SIGTERM.
 
 ### How the files run
@@ -109,7 +111,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - **Each file runs in its own process**, with the runner's folder as its cwd, so one file's module state, env, `require.cache` mocks and connect trap never reach another.
 - **One file at a time** (`--pool=1`): every file shares the one emulator and its seeded accounts.
 - **Each file's output prints whole, in sorted order**, and the run ends on the kit's totals line.
-- **A case's limit is the kit's `CASE_DEADLINE`** (120s) unless its own `timeout` option says otherwise; a file's process lives at most the kit's per-file deadline (`TEST_DEADLINE` seconds overrides it).
+- **A case's limit is the kit's `CASE_TIMEOUT`** (120000 ms) unless its own `timeout` option says otherwise; a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 - **A file that registers no case fails the run**, naming it, as the kit does.
 - **Each file ends what it opened**: `emulator()` hangs an `after` hook on the file, which ends the file's rules context and deletes its firebase-admin apps, pass or fail.
 
@@ -117,23 +119,22 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 ```bash
 npx omega test                                   # every suite under the target's test/
-npx omega test routes/marketing                  # every suite under that folder
-npx omega test rules/user.test.js                # only that file
-npx omega test routes/user routes/admin          # several paths
+npx omega test test/routes/marketing             # every suite under that folder
+npx omega test test/rules/user.test.js           # only that file
+npx omega test test/routes/user test/routes/admin   # several paths
+npx omega test "test/**/*.rules.test.js"         # every suite file the quoted glob matches
 npx omega test --filter=owner-can-read           # only the cases whose name holds the text
-npx omega test --scope=framework rules           # @omega.js/backend's own rules suites, against this target
+npx omega test ../../node_modules/@omega.js/backend/test/rules   # @omega.js/backend's own rules suites, against this target
 
 # OMEGA_DEBUG=1 emits debug-level lines (full records, raw payloads) when diagnosing
 # Combine with extended mode for tests that hit real APIs (--extended sets the shared TEST_EXTENDED_MODE)
-npx omega test --extended routes/marketing/push-send.test.js
+npx omega test --extended test/routes/marketing/push-send.test.js
 ```
 
-- A path is a suite file or a folder, read against each chosen scope's `test/` folder first, then the scope's root, so `routes` and `test/routes` name the same folder. A path naming no suite in any chosen scope stops the run before anything boots: `No test file matches "<path>".`, exit 1 ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
+- A path is a suite file, a folder or a quoted glob, read from the folder the command runs in ([testing.md](../shared/testing.md#the-flags)). One picking no suite stops the run before anything boots: `No test file matches "<path>".`, exit 1 ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
 - A bare run is every suite the kit finds under the target's `test/`; `--scope=framework` runs the package's shipped suites against the target, `--scope=all` both ([testing.md](../shared/testing.md#how-a-scope-runs)).
 - `--filter=<text>` runs only the cases whose name holds the text, and one that matches no case fails with the kit's `No case matches <text>`, exit 1.
-- Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a miss is named to the brand instead of failing here ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)):
-  - the target runs only the forwarded paths it carries and names the rest in the brand's unmatched file;
-  - carrying none, and a filter that matches no case, each answer the no-match exit 3.
+- Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a filter that matches no case answers the no-match exit 3 instead of failing here ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)). The brand root checks the paths itself and hands this target only those that reach it.
 
 ## Project mismatch detection
 
@@ -662,7 +663,7 @@ after(async () => {
 | `src/cli/utils/emulator-hosts.js` | `emulatorHostsEnv()`: one emulator host var per emulated service, from the resolved ports |
 | `src/test/emulator-admin.js` | The [seed guard](#the-seed-guard): `emulatorAdmin()` makes the emulator's firebase-admin app, `assertEmulator()` refuses any other client |
 | `src/test/emulator-database.js` | `emulatorDatabaseUrl()`: the Realtime Database emulator's URL for a project, as the Functions runtime gets it |
-| `src/test/index.js` | The test door, `@omega.js/backend/test` |
+| `src/test/index.mjs` | The test door, `@omega.js/backend/test` |
 | `src/test/emulator.js` | `emulator()`: a suite's helpers, built once per file |
 | devkit's [`src/test/run-facts.js`](../../packages/devkit/src/test/run-facts.js) | The run's facts file (`OMEGA_TEST_RUN`), written by the verb, read by `emulator()` |
 | `src/test/runner-host.js` | firebase-admin and the instance booted as a runner host |

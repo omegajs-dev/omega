@@ -1,47 +1,22 @@
 /**
- * The ONE argv parse behind every OMEGA CLI: node's `util.parseArgs` wearing
- * the yargs conveniences the bins and their commands still read
- * ([#920](https://github.com/Omega-JS-Stack/omega/issues/920)). yargs is gone;
- * this is what replaced it, in one place so the five CLIs can never drift.
- *
- * THE VALUE RULE, which is yargs' own: a flag named in `booleans` never takes a
- * value, and every OTHER flag takes the next token as its value when that token
- * exists and does not start with `-`, else it is `true`. `--flag=value` always
- * wins. So a CLI declares only what is value-LESS, and a flag nobody declared
- * still carries its value: the brand root forwards `omega test --filter foo` to
- * a target whose parse has never heard of `--filter`, and CI really runs
- * `sign-windows --in release --out release/signed`.
- *
- * What the builtin does NOT do, and what this adds back:
- *   1. THE VALUE RULE above. To `parseArgs` an undeclared flag is boolean, so
- *      the value of a space-separated `--only hosting` would fall through to
- *      `_`. The line is PRE-SCANNED to build the options map instead: every
- *      flag whose occurrence takes a value is declared a string, and parseArgs
- *      still does all the tokenizing.
- *   2. CAMEL TWINS. `parseArgs` gives `--dry-run` exactly one key, `dry-run`.
- *      Dozens of reads say `options.dryRun` (the manager alone has ~100) with
- *      no kebab fallback, and the manager's buildForwardedFlags skips a camel
- *      key whose kebab original exists. So every kebab flag lands under BOTH
- *      spellings, exactly as yargs minted them.
- *   3. NEGATION. `parseArgs` reads `--no-secrets` as a flag NAMED `no-secrets`.
- *      Every consumer tests the positive key against false (`argv.https !==
- *      false`, the deploy precheck's `secrets: false`), so `--no-<x>` sets
- *      `<x>` to false, never takes a value, and never survives under its own
- *      name.
- *   4. REPEATS. A repeated flag overwrites unless it is declared `multiple`,
- *      and an array of one is not what a single occurrence meant: the backend's
- *      `--where` accumulates into an array and one clause stays a string.
- *
- * Positionals come back at `_`, the key every consumer already reads. The
- * router owns `--help`/`--version`, so nothing here is reserved.
- *
- * Stdlib-only on purpose: a vendored module must not push a dependency onto
- * its hosts.
+ * The ONE argv parse behind every OMEGA CLI: node's `util.parseArgs` under the
+ * value rule. A value-less flag (one a CLI declares, or a path-taking verb's
+ * `paths.switches`) never takes a value; every other flag takes the next token
+ * that does not start with `-`, else it is `true`. `--flag=value` always wins.
+ * A kebab flag lands under its camel spelling too, `--no-<x>` is `<x>` set
+ * false, and a repeated flag overwrites unless declared a multiple, one
+ * occurrence of which stays a string. Positionals come back at `_`.
+ * Stdlib plus its siblings: a vendored module pushes no dependency onto its hosts.
  */
 
 const { parseArgs } = require('node:util');
+const { VERBS, findVerb } = require('./verbs.js');
 
-/** `signed-dir` becomes `signedDir` (the twin yargs minted beside every kebab key). */
+// The value-less flags of every verb that takes paths, declared for every CLI:
+// one read as taking a value would swallow the path after it.
+const PATH_SWITCHES = VERBS.flatMap((row) => (row.paths === null ? [] : row.paths.switches));
+
+/** `signed-dir` becomes `signedDir`, the spelling most commands read. */
 function camelCase(name) {
   return name.replace(/-([a-z0-9])/g, (match, character) => character.toUpperCase());
 }
@@ -67,8 +42,7 @@ function declarationsFor(args, booleans, multiples) {
     const name = flag[1];
     if (options[name]) continue;
 
-    // A negation is value-LESS (rule 3), so the token behind it is a positional
-    // of its own and never the negation's value.
+    // A negation is value-less, so the token behind it is a positional of its own.
     if (name.startsWith('no-')) {
       options[name] = { type: 'boolean' };
       continue;
@@ -84,27 +58,30 @@ function declarationsFor(args, booleans, multiples) {
 }
 
 /**
- * Parse a CLI argv tail into the yargs-shaped options object the CLIs read.
+ * Parse a CLI argv tail into the options object the CLIs read. A line opening
+ * with the flag spelling of a verb that takes paths (`-t`, `--launch`) reads as
+ * that verb, so a path after it is a positional.
  *
  * @param {string[]} args - The argv tail (`process.argv.slice(2)`).
  * @param {object} [declarations]
- * @param {string[]} [declarations.booleans] - Value-less flags (`--extended`), the only list a CLI owes
+ * @param {string[]} [declarations.booleans] - The CLI's own value-less flags (`--major`), the only list it owes
  * @param {string[]} [declarations.multiples] - Value flags that accumulate when repeated (`--where`).
  * @returns {object} `{ _: positionals, ...flags }`, each kebab flag under both spellings
  */
 function parseArgv(args, declarations = {}) {
   const { booleans = [], multiples = [] } = declarations;
-  const options = declarationsFor(args, booleans, multiples);
+  const row = args.length > 0 && args[0].startsWith('-') ? findVerb(args[0]) : null;
+  const line = row !== null && row.paths !== null ? [row.name, ...args.slice(1)] : args;
+  const options = declarationsFor(line, [...PATH_SWITCHES, ...booleans], multiples);
 
-  const { values, positionals } = parseArgs({ args, options, strict: false, allowPositionals: true });
+  const { values, positionals } = parseArgs({ args: line, options, strict: false, allowPositionals: true });
   const parsed = { _: positionals };
 
   for (const [key, raw] of Object.entries(values)) {
     // A repeated declaration always answers an array; one occurrence is one value.
     const value = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
 
-    // Negation names the POSITIVE flag. Last spelling wins, as it did under
-    // yargs: `--secrets --no-secrets` ends false.
+    // Negation names the POSITIVE flag. Last spelling wins: `--secrets --no-secrets` ends false.
     const negated = key.startsWith('no-');
     const name = negated ? key.slice(3) : key;
 
@@ -115,4 +92,4 @@ function parseArgv(args, declarations = {}) {
   return parsed;
 }
 
-module.exports = { parseArgv };
+module.exports = { parseArgv, declarationsFor };

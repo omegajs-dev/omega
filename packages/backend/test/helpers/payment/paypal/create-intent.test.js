@@ -1,29 +1,13 @@
 /**
- * Test: PayPal createIntent(), what each checkout is created at
- * ([#758](https://github.com/Omega-JS-Stack/omega/issues/758),
- * [#759](https://github.com/Omega-JS-Stack/omega/issues/759)).
+ * Test: PayPal createIntent(), what each checkout is created at.
  *
- * A one-time buy asks PayPal for a v2 Order at a price THIS provider computes,
- * and a v2 Order carries no coupon object for PayPal's hosted page to apply, so
- * a code the route validated has to come off here. It did not, so the buyer was
- * charged the list price while the confirmation page (which discounts in
- * routes/payments/intent/post.js) quoted the cheaper number.
+ * Neither a v2 Order nor a subscription carries a coupon object, so a validated
+ * code comes off the order price here, and a subscription's discounted first
+ * period rides as a setup fee while the plan's own cycles start a period later.
+ * A product with trial days carries TWIN plans per interval, one with the TRIAL
+ * cycle and one without: WHICH PLAN is subscribed to decides the trial.
  *
- * A subscription has no coupon object either: the plan is a fixed-price plan the
- * manager created, so the discounted first period rides on the subscription
- * create call as a setup fee while the plan's own cycles start a period later,
- * which is what keeps the renewal at the list price.
- *
- * A product with trial days carries TWIN plans per interval — one with the TRIAL
- * cycle, one without — so what a buyer is granted is chosen by WHICH PLAN the
- * checkout subscribes to ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)).
- * A returning buyer skipping the trial lands on the no-trial twin and is
- * discounted like everyone else.
- *
- * The HTTP call is the one thing stubbed: creating a real order needs live
- * PayPal credentials (real provider calls are gated behind extended mode, never
- * mocked). Everything under test runs for real: the amount the order is created
- * at is the whole subject.
+ * The HTTP call is the one thing stubbed: a real order needs live credentials.
  */
 const intentProvider = require('../../../../dist/omega/routes/payments/intent/providers/paypal.js');
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');

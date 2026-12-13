@@ -36,7 +36,7 @@ describe('gulp/serve: electron resolution', () => {
     assert.strictEqual(resolveElectron(targetDir), SENTINEL);
   }));
 
-  test('the old app-local path join cannot see the hoisted copy', step(() => {
+  test('an app-local path join cannot see the hoisted copy', step(() => {
     const { targetDir } = stageHoistedBrand();
 
     let error = null;

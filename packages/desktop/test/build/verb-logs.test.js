@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, steps, writeLinkedTree, verbEnv, startTestVerb, VERB_DEADLINE } = require('@omega.js/desktop/test');
+const { describe, test, steps, writeLinkedTree, verbEnv, startTestVerb, VERB_TIMEOUT } = require('@omega.js/desktop/test');
 const { runTestVerbUnderOuterTee } = require('../../dist/vendor/devkit/test/run-verb-under-tee.js');
 
 const PKG = path.join(__dirname, '..', '..');
@@ -34,10 +34,10 @@ function markerTarget() {
 }
 
 describe('verb logs: a target run tees to logs/test.log', () => {
-  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_DEADLINE }, async () => {
+  test('the runner\'s case line lands in logs/test.log, colored on the terminal and ANSI-free in the file', { timeout: VERB_TIMEOUT }, async () => {
     const dir = markerTarget();
     // verbEnv drops CI, under which the tee declines; NO_COLOR goes too, since the colour is what the file must strip.
-    const verb = startTestVerb(CLI, dir, ['build/marker.test.js'], { env: verbEnv({ FORCE_COLOR: '1' }, (key) => key === 'NO_COLOR'), deadline: VERB_DEADLINE });
+    const verb = startTestVerb(CLI, dir, ['test/build/marker.test.js'], { env: verbEnv({ FORCE_COLOR: '1' }, (key) => key === 'NO_COLOR'), timeout: VERB_TIMEOUT });
     const { status, timedOut } = await verb.done;
     const terminal = verb.output();
     const logPath = path.join(dir, 'logs', 'test.log');

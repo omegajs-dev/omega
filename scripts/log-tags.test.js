@@ -1,6 +1,5 @@
 /**
- * log-tags tests — the ONE identity tag guard
- * ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+ * log-tags tests — the ONE identity tag guard.
  *
  * Every OMEGA log line carries exactly one identity tag,
  * `[@omega.js/<package>:<module>]`, emitted by a logger — never hand-written
@@ -51,7 +50,7 @@ const STATIC_TAG = /^[A-Za-z@][\w .:@/-]*$/;
 // Test harnesses and fixtures are stand-ins for consumer code, not OMEGA output.
 const EXEMPT_PATH = /(^|\/)(test|tests|fixtures|harness)(\/|$)/;
 
-// No package is exempt (backend joined the contract in issue #121).
+// No package is exempt.
 const EXEMPT_PACKAGES = new Set();
 
 // The shipped source trees a package can carry: src/, and the MCP servers mcp-router ships beside it.

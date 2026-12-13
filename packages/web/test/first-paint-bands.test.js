@@ -1,32 +1,12 @@
 /**
- * #467 (Phase 2 checklist): the rest of the first-viewport bands join the
- * marketing hero on the first-paint lane.
+ * Every band that opens its page rides the first-paint lane, like the marketing
+ * hero (test/hero-first-paint.test.js): `data-omega-first-paint` on the section,
+ * because the reveal gate is a SCROLL lane.
  *
- * #749 proved the mechanism on one band (test/hero-first-paint.test.js has the
- * long version): the reveal gate is a SCROLL lane, so the band that IS the
- * first viewport must not sit behind it — `data-omega-first-paint` on the
- * section, and no reveal attributes or stagger container on the copy stack
- * inside it. The #749 worker then found five more bands still gated while
- * being the top of their page:
- *
- *   about/hero          the about page's opening band (both layouts)
- *   frontend/core/minimal   the document masthead (legal, plain-markdown pages)
- *   download.html       the `omega-dl-hero` band
- *   contact.html        the contact masthead
- *   pricing.html        the pricing masthead
- *
- * Four of those compose their copy through `heading/masthead`, which emits the
- * reveal attributes itself, so the component took a `first_paint` switch rather
- * than losing them.
- *
- * The follow-up pass walked the REST of that component's callers (status,
- * feedback, blog and its taxonomy pages, team, legal, alternatives, collection
- * and its category/document pages, extension, updates): every one of them is
- * its page's opening band too, so every one is on the switch now. The
- * component keeps the switch because a mid-page caller — a consumer's own
- * composition, the component gallery — still needs the reveal lane.
- *
- * Below-the-fold content on every one of these pages keeps the reveal lane.
+ * Most compose their copy through `heading/masthead`, which emits the reveal
+ * attributes itself, so it takes a `first_paint` switch. The switch stays
+ * because a mid-page caller (a consumer's own composition, the component
+ * gallery) still needs the reveal lane, and so does everything below the fold.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -83,7 +63,7 @@ function makeEngine() {
 const ABOUT_FACTS = 'facts:\n  - number: "2019"\n    label: "Founded"\n  - number: "24"\n    label: "Team members"\n';
 
 describe('first-paint-bands', () => {
-  test('#467: about/hero paints with the document: the split layout', async () => {
+  test('about/hero paints with the document: the split layout', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/hero" %}\nheadline: "We build"\nheadline_accent: "for the long run"\ndescription: "A standfirst under the display headline."\n${ABOUT_FACTS}{% endsection %}`,
@@ -99,7 +79,7 @@ describe('first-paint-bands', () => {
     assert.deepStrictEqual(warnings, [], 'renders warn-free');
   });
 
-  test('#467: about/hero paints with the document: the photo-lead layout', async () => {
+  test('about/hero paints with the document: the photo-lead layout', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       `{% section "about/hero" %}\nheadline: "We build"\nimage: "/assets/images/team.jpg"\nimage_alt: "The team"\ndescription: "A standfirst."\n${ABOUT_FACTS}{% endsection %}`,
@@ -112,7 +92,7 @@ describe('first-paint-bands', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  test('#467: a below-the-fold about band keeps the reveal lane exactly as it was', async () => {
+  test('a below-the-fold about band takes the reveal lane', async () => {
     const { engine, warnings } = makeEngine();
     const html = await engine.parseAndRender(
       '{% section "about/principles" %}\nitems:\n  - headline: "Ship it"\n    description: "Then improve it."\n{% endsection %}',
@@ -125,7 +105,7 @@ describe('first-paint-bands', () => {
   });
 
   // ─── The four layouts, through a real build ──────────────────────────────────
-  test('#467: every first-viewport masthead band paints with the document', async () => {
+  test('every first-viewport masthead band paints with the document', async () => {
     const pages = await buildWith(miniData, {}, 'first-paint-bands');
 
     const bands = [
@@ -151,7 +131,7 @@ describe('first-paint-bands', () => {
     }
   });
 
-  test('#467: below the fold on those same pages, the reveal lane is untouched', async () => {
+  test('below the fold on those same pages, the reveal lane is untouched', async () => {
     const pages = await buildWith(miniData, {}, 'first-paint-bands-below');
 
     for (const url of ['/contact', '/pricing', '/download']) {
@@ -164,7 +144,7 @@ describe('first-paint-bands', () => {
   });
 
   // ─── The rest of the masthead callers ────────────────────────────────────────
-  test('#467: every remaining masthead band is its page\'s opening band, and paints with it', async () => {
+  test('every remaining masthead band is its page\'s opening band, and paints with it', async () => {
     const pages = await buildWith(miniData, {}, 'first-paint-bands-rest');
 
     const bands = [
@@ -194,7 +174,7 @@ describe('first-paint-bands', () => {
     }
   });
 
-  test('#467: below the fold on those pages, the reveal lane is untouched', async () => {
+  test('below the fold on those pages, the reveal lane is untouched', async () => {
     const pages = await buildWith(miniData, {}, 'first-paint-bands-rest-below');
 
     // /terms is not here on purpose: the legal document body never carried a
@@ -208,7 +188,7 @@ describe('first-paint-bands', () => {
     }
   });
 
-  test("#467: a brand collection's three layouts open on the lane too", async () => {
+  test("a brand collection's three layouts open on the lane too", async () => {
     // The collection layouts only render for a brand that DECLARED one, so they
     // build through the collections fixture (dynamic-pages.test.js's site).
     const pages = await buildSite(
@@ -236,7 +216,7 @@ describe('first-paint-bands', () => {
   });
 
   // ─── The shared masthead keeps its lane for every other caller ───────────────
-  test('#467: heading/masthead only drops its reveals when the caller asks', async () => {
+  test('heading/masthead only drops its reveals when the caller asks', async () => {
     const { engine, warnings } = makeEngine();
     const call = (args) => engine.parseAndRender(`{% component "heading/masthead"${args} %}`, SITE);
 

@@ -1,6 +1,5 @@
 /**
- * Test: no request options object ever combines `log: true` with a secret header
- * ([#702](https://github.com/Omega-JS-Stack/omega/issues/702)).
+ * Test: no request options object ever combines `log: true` with a secret header.
  *
  * `wonderful-fetch` prints its WHOLE configuration — headers included — when a
  * caller passes `log: true`, so an options object carrying both a credential
@@ -85,7 +84,7 @@ function enclosingObject(source, index) {
   return null;
 }
 
-describe('No options object logs a secret header (#702)', () => {
+describe('No options object logs a secret header', () => {
   test('no-log-true-alongside-a-secret-header', async () => {
     const offenders = [];
 

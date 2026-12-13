@@ -128,7 +128,7 @@ describe('checkout-discount', () => {
     assert.ok(!JSON.stringify(bindings).includes('undefined'), 'no binding renders the word undefined');
   });
 
-  test('discount: a once code discounts today and leaves the renewal at list price (#254)', async () => {
+  test('discount: a once code discounts today and leaves the renewal at list price', async () => {
     // The receipt must not reduce the recurring row too: a $100 plan with a 15%
     // code would advertise a $85 renewal the backend charges $100 for. The
     // server's own `duration` decides it, in BOTH code shapes.
@@ -144,7 +144,7 @@ describe('checkout-discount', () => {
     assert.match(amount.bindings.order.termsText, /renew on .* for \$100\.00/, 'and its terms line leaves the renewal at list price too');
   });
 
-  test('discount: a trial + a once code quotes the DISCOUNTED first charge (#254)', async () => {
+  test('discount: a trial + a once code quotes the DISCOUNTED first charge', async () => {
     // The trial terms line names the charge that lands when the trial ends: the
     // first invoice, the one the `once` coupon is attached to (stripe sends
     // `discounts: [{ coupon }]` beside `trial_period_days`). List price there
@@ -161,7 +161,7 @@ describe('checkout-discount', () => {
     assert.match(bindings.order.termsText, /renews at \$100\.00/, 'and every renewal after it is list price');
   });
 
-  test('discount: a trial with no code quotes list price, unchanged (#254)', async () => {
+  test('discount: a trial with no code quotes list price, unchanged', async () => {
     const { bindings } = await applyCode('nope', { valid: false }, TRIAL_PRODUCT, { trialEligible: true });
 
     assert.strictEqual(bindings.checkout.discount.hasDiscount, false, 'no discount was applied');
@@ -169,7 +169,7 @@ describe('checkout-discount', () => {
     assert.ok(!/renews at/.test(bindings.order.termsText), 'and there is no second price to explain');
   });
 
-  test('trial: the length is the catalog\'s number, never a framework constant (#273)', async () => {
+  test('trial: the length is the catalog\'s number, never a framework constant', async () => {
     // A trial is CATALOG data, so every sentence that names its length reads the
     // product: the message AND the renewal date the terms line computes. Pinned
     // with a 3-day plan precisely because 3 is no framework constant a fallback

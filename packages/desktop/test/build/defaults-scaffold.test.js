@@ -47,7 +47,7 @@ describe('defaults scaffold (devkit engine)', () => {
   // GitHub runs workflows from the repo ROOT only, so a per-target copy would never
   // fire and its secrets block would render into a dead file. Every framework
   // composes its workflow into the brand root.
-  test('brand target scaffolds NO per-target .github/: its CI composes into the brand root (#265)', async () => {
+  test('brand target scaffolds NO per-target .github/: its CI composes into the brand root', async () => {
     const tmp = mkTmp('desktop-defaults-');
     const brandRoot = path.join(tmp, 'brand');
     jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' } }\n");
@@ -102,7 +102,7 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.ok(!gitignore.includes('user-added-dir/'), `expected ${JSON.stringify(gitignore)} not to include ${JSON.stringify('user-added-dir/')}`);
   });
 
-  test('config/certs/: the target .gitignore hides the material and tracks the README (#913)', async () => {
+  test('config/certs/: the target .gitignore hides the material and tracks the README', async () => {
     const { spawnSync } = require('child_process');
 
     const tmp = mkTmp('desktop-defaults-');
@@ -130,7 +130,7 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(ignored('config/certs/foo.p12'), true);
   });
 
-  test('config/certs/: a target scaffolded before #913 converges on the next verb run', async () => {
+  test('config/certs/: a target whose old scaffold hides the README converges on the next verb run', async () => {
     // Three leftovers each keep the README hidden, so the next verb run heals
     // all three: the old `config/certs/` line (the marker merge DROPS it with
     // the rest of the retired framework block), the sibling `.gitignore` (a
@@ -193,14 +193,14 @@ describe('defaults scaffold (devkit engine)', () => {
     assert.strictEqual(JSON.stringify(jetpack.inspectTree(tmp, { checksum: 'md5' })), JSON.stringify(snapshot));
   });
 
-  test('brand target scaffolds NO config file (cp121c/cp122d: brand targets.* is the home; local file = standalone escape hatch)', async () => {
+  test('brand target scaffolds NO config file (brand targets.* is the home; local file = standalone escape hatch)', async () => {
     const tmp = mkTmp('desktop-defaults-');
     jetpack.write(path.join(tmp, 'brand', 'config', 'omega.json5'), "{ brand: { id: 'acme', name: 'Acme' } }\n");
     const targetDir = path.join(tmp, 'brand', 'targets', 'desktop');
     jetpack.dir(targetDir);
 
-    // Fresh scaffold AND reruns: the local config never appears (the old
-    // targets-only seed kept resurrecting deleted local files)
+    // Fresh scaffold AND reruns: the local config never appears, so a local file
+    // the consumer deleted stays deleted
     await copyDefaults(targetDir);
     assert.strictEqual(jetpack.exists(path.join(targetDir, 'config', 'omega.json5')), false);
 

@@ -26,7 +26,7 @@ const SITEMAP_URL = `https://${DOMAIN}/sitemap.xml`;
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 // `gaLinked` = the brand has already confirmed the Search Console ↔ GA
-// association. It has no read API on either side, so config is its home (#434).
+// association. It has no read API on either side, so config is its home.
 function brandConfig({ url = `https://${DOMAIN}`, targets = { web: { type: 'web' } }, gaProperty = GA_PROPERTY, gaLinked = false } = {}) {
   const config = {
     brand: { id: 'fixture-brand', name: 'Fixture Brand', url },
@@ -318,7 +318,7 @@ describe('search', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'success');
-      // The confirm's ONE home is omega.json5 (#434) — nothing can re-check it
+      // The confirm's ONE home is omega.json5 — nothing can re-check it
       assert.match(readConfigSource(brandRoot), /gaLinked: true/);
       assert.match(opened[0], /search\.google\.com\/search-console\/settings\/associations/);
       assert.strictEqual(gsc.mutations().length, 0);

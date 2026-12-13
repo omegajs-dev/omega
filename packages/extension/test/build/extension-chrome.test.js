@@ -9,8 +9,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, alive, marked, fileBlock, VERB_DEADLINE,
+  describe, test, before, mkTmp, alive, marked, fileBlock, VERB_TIMEOUT,
 } = require('@omega.js/extension/test');
+const { launchChrome } = require('../../dist/test/runners/helpers.js');
 const { extensionTarget, runVerb } = require('./_extension-target.js');
 
 // The env var naming the record each fixture case appends to.
@@ -51,6 +52,15 @@ test(${JSON.stringify(FRONT_CASE)}, async (t) => {
 });
 `;
 
+describe('the Chrome every layer launches', () => {
+  test('has no command limit of puppeteer\'s own, so a case ends at its own limit', async () => {
+    const launches = [];
+    await launchChrome({ launch: async (options) => { launches.push(options); } }, 'no-folder-is-read');
+
+    assert.deepStrictEqual(launches.map((options) => options.protocolTimeout), [0]);
+  });
+});
+
 describe('extension() on a built target', () => {
   let run = null;
   let records = [];
@@ -62,9 +72,9 @@ describe('extension() on a built target', () => {
       'test/chrome-fails.test.js': chromeSuite('fails', ['opens a page and fails'], true),
       'test/chrome-front.test.js': FRONT_SUITE,
     }, { built: true });
-    run = await runVerb(dir, ['chrome-passes.test.js', 'chrome-fails.test.js', 'chrome-front.test.js'], { env: { [RECORD_ENV]: record }, deadline: VERB_DEADLINE });
+    run = await runVerb(dir, ['test/chrome-passes.test.js', 'test/chrome-fails.test.js', 'test/chrome-front.test.js'], { env: { [RECORD_ENV]: record }, timeout: VERB_TIMEOUT });
     records = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
-  }, { timeout: VERB_DEADLINE });
+  }, { timeout: VERB_TIMEOUT });
 
   const pidsOf = (file) => records.filter((entry) => entry.file === file).map((entry) => entry.pid);
 

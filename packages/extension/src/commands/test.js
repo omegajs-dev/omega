@@ -1,12 +1,12 @@
 /**
  * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in an
  * extension target: scaffold the target, then through devkit's one entry check
- * the paths against each chosen scope's `test/`, find the built extension and the
- * harness once for the run's facts, await each chosen scope's `test/_init.js`
- * `setup()` once, then start the kit's runner one suite at a time (each in-app
- * call and each file's `extension()` opens its own Chrome) and exit with its
- * code. In the package itself, its own `test/` runs against the bundled fixture
- * extension, paths read from the cwd.
+ * the paths, read from the cwd, against each scope's suites, find the built
+ * extension and the harness once for the run's facts, await each chosen scope's
+ * `test/_init.js` `setup()` once, then start the kit's runner one suite at a time
+ * (each in-app call and each file's `extension()` opens its own Chrome) and exit
+ * with its code. In the package itself, its own `test/` runs against the bundled
+ * fixture extension.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -39,7 +39,7 @@ module.exports = async function (options) {
   const selfTest = Boolean(manifest) && manifest.name === '@omega.js/extension';
 
   // Extension owns no lane runner, so it declares no lane and every one is refused.
-  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', []);
+  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', [], { pool: POOL });
   if (refused !== null) {
     logger.error(refused);
     return exitFlushed(1);

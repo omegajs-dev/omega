@@ -51,7 +51,7 @@ function runBundleFile(file) {
   return scope;
 }
 
-describe('an ESM-only dependency bundles into an extension context, and RUNS (#906)', () => {
+describe('an ESM-only dependency bundles into an extension context, and RUNS', () => {
   const step = steps();
 
   test('the popup bundle carries the ESM-only dependency and its exports answer at run time', step(async () => {

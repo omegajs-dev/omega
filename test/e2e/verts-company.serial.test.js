@@ -11,7 +11,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, steps } = require('@omega.js/devkit/test');
-const { e2eSkipReason, CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
+const { e2eSkipReason, E2E_CASE_TIMEOUT } = require('@omega.js/devkit/test/e2e-harness');
 const path = require('path');
 const { createRequire } = require('module');
 const { pathToFileURL } = require('url');
@@ -79,7 +79,7 @@ describe('verts company-mode e2e (OMEGA Playground serves, The Daily Build consu
   const state = {};
   const step = steps();
   // Each case is one step of the proof: a failed one skips the rest.
-  const proof = (name, fn) => test(name, { timeout: CASE_TIMEOUT }, step(fn));
+  const proof = (name, fn) => test(name, { timeout: E2E_CASE_TIMEOUT }, step(fn));
   const base = () => `http://127.0.0.1:${state.ports.hosting}`;
 
   after(async () => {

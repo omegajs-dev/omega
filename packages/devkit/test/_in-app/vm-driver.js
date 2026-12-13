@@ -6,20 +6,22 @@
  */
 
 const fs = require('node:fs');
+const { setTimeout: delay } = require('node:timers/promises');
 const { runInRealm } = require('./vm-realm.js');
 
 /**
  * A driver entry for the layer `app`, with the helper `omega` and the option key `view`.
- * @param {{keep?: number, timeout?: number}} [shape] - how many lines reach onLine before the driver
- *   ends early, and the driver's own case limit in Node
- * @returns {{helpers: string[], options: string[], timeout?: number, drive: Function}}
+ * @param {{keep?: number, launch?: number}} [shape] - how many lines reach onLine before the driver
+ *   ends early, and how many milliseconds its app takes to start, stated as its `launch` too
+ * @returns {{helpers: string[], options: string[], launch: number, drive: Function}}
  */
-function vmDriver({ keep = Infinity, timeout } = {}) {
+function vmDriver({ keep = Infinity, launch = 0 } = {}) {
   return {
     helpers: ['omega'],
     options: ['view'],
-    timeout,
+    launch,
     async drive({ source, file, call, options, cases, onLine }) {
+      await delay(launch);
       if (process.env.IN_APP_LISTING) {
         const listed = cases.map(({ id, name, check }) => ({ id, name, check: typeof check }));
         fs.appendFileSync(process.env.IN_APP_LISTING, `${JSON.stringify({ file, call, options, cases: listed })}\n`);

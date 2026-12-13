@@ -1,18 +1,14 @@
 /**
- * Test: the CMS write routes commit INSIDE the web target's folder
- * ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)).
+ * Test: the CMS write routes commit INSIDE the web target's folder.
  *
- * The bug: `src/_posts/<year>/...` was composed relative to the repo ROOT, so
- * in a brand monorepo (where the website lives at `targets/<name>/`) every post
- * landed outside the site and never built. And with two websites sharing one
- * backend, nothing said WHICH one a write belonged to.
+ * In a brand monorepo the website lives at `targets/<name>/`, so a path composed
+ * relative to the repo ROOT lands outside the site and never builds.
  *
  * These run the real handlers and read the request Octokit would have sent: the
  * tree the create route commits, the file the repo-content route writes, and
- * the workflow the D13 publish dispatches. The last case runs a sandbox brand
- * shaped like the monorepo's own (built in a temp dir, so the suite resolves
- * inside a published install too) through the route, which is the fixture an
- * e2e would publish to.
+ * the workflow the publish dispatches. The last case runs a sandbox brand
+ * shaped like the monorepo's own, built in a temp dir so the suite resolves
+ * inside a published install too.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -104,7 +100,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
   });
 
   test('create-publishes-the-target-own-workflow', async () => {
-    // D13: the dispatch has to name the target too, because a brand
+    // The dispatch has to name the target too, because a brand
     // monorepo composes one workflow per target.
     const run = await createAgainst(brandConfig(ONE_WEBSITE));
     const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));

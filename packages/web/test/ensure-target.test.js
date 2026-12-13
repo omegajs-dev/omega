@@ -1,8 +1,7 @@
 /**
- * ensure-target + deploy-precheck — the two halves `omega setup` used to be
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)): the local half
- * runs on every verb and is idempotent, the network half is a deploy precheck
- * with one opt-out flag.
+ * ensure-target + deploy-precheck, the two halves of setting a target up: the
+ * local half runs on every verb and is idempotent, the network half is a deploy
+ * precheck with one opt-out flag.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -75,7 +74,7 @@ describe('ensure-target', () => {
     assert.match(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /VPN/, 'the notes stay');
   });
 
-  test('ensureTarget: refuses a workspace root, loudly, without writing a single file (#699)', () => {
+  test('ensureTarget: refuses a workspace root, loudly, without writing a single file', () => {
     // The accident: `omega deploy` at a workspace root scaffolded a whole website
     // target into it (src/, workflows, rewritten root scripts) before failing
     // anyway. Parity with the same case in @omega.js/desktop's suite.
@@ -111,7 +110,7 @@ describe('ensure-target', () => {
   // FATAL on all four frameworks: the runner builds with what this step
   // sends, so a refused or half publish stops the deploy instead of dispatching
   // a run that cannot succeed.
-  test('deploy precheck: the secrets step is FATAL (#891)', () => {
+  test('deploy precheck: the secrets step is FATAL', () => {
     assert.deepStrictEqual(STEPS.map((step) => step.name), ['push-secrets']);
     assert.strictEqual(STEPS[0].fatal, true);
   });
@@ -119,7 +118,7 @@ describe('ensure-target', () => {
   test('cli: no `setup` command, and a bare invocation resolves to help', () => {
     const { commandsDir, aliases, defaultCommand } = Main.config;
 
-    assert.strictEqual(defaultCommand, 'help', 'bare `omega` prints help (#675)');
+    assert.strictEqual(defaultCommand, 'help', 'bare `omega` prints help');
     assert.ok(!('setup' in aliases), 'the setup alias is gone');
     assert.ok(!fs.existsSync(path.join(commandsDir, 'setup.js')), 'commands/setup.js is deleted');
   });

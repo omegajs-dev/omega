@@ -1,18 +1,14 @@
 /**
- * C2 pricing — payment.products is the ONLY pricing source.
+ * Pricing: payment.products is the ONLY pricing source.
  *
- * Unit half: composePricing's view-model contract (plan/one-time split,
- * free detection, the FEATURES CATALOG supplying row order/name/icon/definition
- * while each product names only its value, -1 → Unlimited, common/extra
- * features, comparison inheritance, billing-toggle availability, honest
- * savings %). A feature is defined ONCE
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)), so there is
- * nothing left to backfill.
+ * Unit half: composePricing's view-model contract (plan/one-time split, free
+ * detection, the FEATURES CATALOG supplying row order/name/icon/definition
+ * while each product names only its value, comparison inheritance, honest
+ * savings %).
  *
- * Integration half: the packaged themes render /pricing from config alone —
- * plans from the catalog, one-time section per type (friction #7), the honest
- * empty state on a bare catalog (friction #6), and zero dispersal-era
- * fiction (Plus/Pro/Max, fake social proof) anywhere in the output.
+ * Integration half: the packaged themes render /pricing from config alone, with
+ * the honest empty state on a bare catalog and no invented plans or fake
+ * social proof anywhere in the output.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -72,13 +68,13 @@ function headingLevels(html) {
   return [...main.matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
 }
 
-// #273 — the defaults shipped a "7-day money-back guarantee" line beside a
+// the defaults shipped a "7-day money-back guarantee" line beside a
 // "14-day free trial" FAQ answer: contradictory, and both invented for any
 // catalog. Trial copy now derives from the catalog (rendered only when it has
 // one), and the refund claims are gone — a refund policy is brand copy.
 const NO_TRIAL = { products: CATALOG.products.map((product) => ({ ...product, trial: undefined })) };
 
-// #273 follow-up — the page speaks ONE trial number ("every paid plan starts
+// The page speaks ONE trial number ("every paid plan starts
 // with a N-day free trial"), so that number only exists when the paid plans
 // agree. A catalog whose paid plans carry different trials (or one without a
 // trial at all) states nothing universal.
@@ -95,9 +91,9 @@ const UNIFORM_TRIALS = {
   ],
 };
 
-// #270 follow-up — the enterprise band is the SHELL's too, and its title is an
-// h3: an enterprise-only catalog renders no plans band, so nothing supplied the
-// h2 between the hero h1 and that h3.
+// The enterprise band is the SHELL's too, and its title is an h3: an
+// enterprise-only catalog renders no plans band, so the enterprise band itself
+// has to supply the h2 between the hero h1 and that h3.
 const ENTERPRISE_ONLY = {
   products: [
     {
@@ -111,7 +107,7 @@ const ENTERPRISE_ONLY = {
   ],
 };
 
-// #348 — the QA tier is a real product: created on every provider and
+// the QA tier is a real product: created on every provider and
 // purchasable by id, but never a card on the pricing page. `hidden: true` is
 // presentation-only, so the composer drops it before any lane reads the
 // catalog (including the numbers the page speaks).
@@ -162,7 +158,7 @@ describe('pricing', () => {
     const pricing = composePricing(CATALOG, FEATURES);
     const [, premium] = pricing.plans;
 
-    // No product carries copy any more, so every plan card (not just the first)
+    // No product carries copy, so every plan card (not just the first)
     // renders the dotted tooltip from the ONE definition the catalog holds
     assert.strictEqual(premium.features[0].definition, 'API requests per month.');
     assert.strictEqual(premium.commonFeatures.find((f) => f.id === 'requests').definition, 'API requests per month.', 'the common/extra split keeps the catalog copy');
@@ -194,7 +190,7 @@ describe('pricing', () => {
     assert.deepStrictEqual(pricing.plans[0].features, []);
   });
 
-  test('composePricing: the pre-#647 features LIST fails loudly, never a silently empty matrix', () => {
+  test('composePricing: a per-product features LIST fails loudly, never a silently empty matrix', () => {
     assert.throws(() => composePricing({
         products: [{ id: 'basic', name: 'Basic', features: [{ id: 'requests', name: 'Requests', value: 100 }] }],
       }, FEATURES), { message: /"basic" carries the pre-#647 features LIST.*define each feature ONCE in the top-level `features` catalog/s }, 'the message names the product and the migration');
@@ -248,11 +244,9 @@ describe('pricing', () => {
     assert.strictEqual(pricing.plans.length, 1);
   });
 
-  // A card's "$N /month" under the annual toggle that ROUNDED where the fleet's
-  // legacy renders floored would price a plan $1 higher than the brand had
-  // shipped for years. The rule is flooring: a monthly equivalent never claims
-  // more than a twelfth of what is charged.
-  test('composePricing: the monthly equivalent FLOORS, never rounds up (#477)', () => {
+  // A card's "$N /month" under the annual toggle FLOORS: a monthly equivalent
+  // never claims more than a twelfth of what is charged.
+  test('composePricing: the monthly equivalent FLOORS, never rounds up', () => {
     const pricing = composePricing({
       products: [
         { id: 'team', name: 'Team', prices: { monthly: 79, annually: 790 } },
@@ -283,7 +277,7 @@ describe('pricing', () => {
       assert.ok(html.includes('Get free trial'), `${theme}: trial CTA from product.trial.days`);
       assert.ok(html.includes('href="/signup"'), `${theme}: free plan anchors to signup`);
 
-      // One-time products get their own presentation (friction #7)
+      // One-time products get their own presentation
       assert.ok(html.includes('Launch Kit'), `${theme}: one-time product rendered`);
       assert.ok(html.includes('data-plan-type="one-time"'), `${theme}: one-time checkout type`);
       assert.ok(html.includes('49.99'), `${theme}: one-time price`);
@@ -296,7 +290,7 @@ describe('pricing', () => {
       assert.ok(html.includes('id="pricing-promo-banner"'), `${theme}: banner markup present`);
     });
 
-    test(`${theme}: bare catalog → honest empty state (friction #6)`, async () => {
+    test(`${theme}: bare catalog → honest empty state`, async () => {
       const pages = await buildWith({ ...miniData, payment: undefined }, { activeTheme: theme });
       const html = pages.get('/pricing');
 
@@ -307,7 +301,7 @@ describe('pricing', () => {
     });
   }
 
-  test('wave-3 W5: out-of-order catalog warns (comparison inherits by catalog order)', (t) => {
+  test('an out-of-order catalog warns (comparison inherits by catalog order)', (t) => {
     // The composer warns through the devkit logger, so the tag arrives as its own
     // argument ahead of the message: each line joins what one call printed.
     const warnings = captureConsole(t, ['warn']);
@@ -354,7 +348,7 @@ describe('pricing', () => {
 
   // The brand-copy lane for the guarantee: the site-wide directory-data layer,
   // which deep-merges over the engine-composed resolved.pricing.
-  test('#273: a brand that states a guarantee gets the line back', async () => {
+  test('a brand that states a guarantee gets the line back', async () => {
     const tmp = mkTmp('omega-guarantee-');
     const consumerDir = path.join(tmp, 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
@@ -376,7 +370,7 @@ describe('pricing', () => {
     assert.ok(/refunded/i.test(html), 'and so does the refund fragment');
   });
 
-  test('composePricing: the enterprise product leaves the grid (issue #44 item 8)', () => {
+  test('composePricing: the enterprise product leaves the grid', () => {
     const pricing = composePricing({
       products: [
         ...CATALOG.products,
@@ -406,7 +400,7 @@ describe('pricing', () => {
     assert.strictEqual(pricing.enterprise.id, 'partnership', 'it renders as the enterprise row, once');
   });
 
-  test('classy: the enterprise row renders only when the catalog declares it (issue #44 item 8)', async () => {
+  test('classy: the enterprise row renders only when the catalog declares it', async () => {
     const withEnterprise = await buildWith({
       ...miniData,
       features: FEATURES,
@@ -438,7 +432,7 @@ describe('pricing', () => {
   });
 
   for (const theme of ['neobrutalism', 'newsflash']) {
-    test(`${theme}: /pricing falls through to the base page; enterprise rides the omega-band idiom (#177)`, async () => {
+    test(`${theme}: /pricing falls through to the base page; enterprise rides the omega-band idiom`, async () => {
       const withEnterprise = await buildWith({
         ...miniData,
         features: FEATURES,
@@ -467,7 +461,7 @@ describe('pricing', () => {
       assert.ok(!html.includes('data-plan-id="enterprise"'), `${theme}: never a card in the grid`);
       assert.ok(html.includes('omega-compare'), `${theme}: the feature-comparison table returns with the base page`);
 
-      // The invented copy the old always-on strip carried is gone
+      // And no copy the brand never wrote
       assert.ok(!html.includes('Custom solutions for large organizations'), `${theme}: no fictional enterprise blurb`);
       assert.ok(!html.includes('Bulk memberships for companies'), `${theme}: no fictional group-access blurb`);
 
@@ -490,7 +484,7 @@ describe('pricing', () => {
   // object), so the inline call must forward headline_accent: else the faqs copy
   // that renders whole through marketing/faq on /contact loses its tail here,
   // and one brand needs two spellings of one thing.
-  test('#471: the pricing FAQ head forwards headline_accent, same data shape as /contact', async () => {
+  test('the pricing FAQ head forwards headline_accent, same data shape as /contact', async () => {
     const tmp = mkTmp('omega-faq-accent-');
     const consumerDir = path.join(tmp, 'src');
     fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
@@ -512,7 +506,7 @@ describe('pricing', () => {
   // The cards band is the SHELL's, not the consumer page's, so a skip there
   // ships on every brand on the blueprint: an h1 followed straight by the h3
   // card names with no h2 between them.
-  test('#270: the pricing shell never skips a heading level (h1 → h3)', async () => {
+  test('the pricing shell never skips a heading level (h1 → h3)', async () => {
     const pages = await buildWith({ ...miniData, payment: CATALOG });
     const levels = headingLevels(pages.get('/pricing'));
 
@@ -527,7 +521,7 @@ describe('pricing', () => {
     assert.ok(/<h2 class="visually-hidden">/.test(html), 'the band heading is visually hidden: the design is unchanged');
   });
 
-  test('#273: the trial FAQ derives from the catalog: a 14-day trial states 14 days', async () => {
+  test('the trial FAQ derives from the catalog: a 14-day trial states 14 days', async () => {
     const pages = await buildWith({ ...miniData, payment: CATALOG });
     const html = pages.get('/pricing');
 
@@ -544,7 +538,7 @@ describe('pricing', () => {
     assert.ok(html.includes('prorated'), 'the proration behavior is real product copy and stays');
   });
 
-  test('#273: a catalog with no trial renders no trial copy at all', async () => {
+  test('a catalog with no trial renders no trial copy at all', async () => {
     const pages = await buildWith({ ...miniData, payment: NO_TRIAL });
     const html = pages.get('/pricing');
 
@@ -563,7 +557,7 @@ describe('pricing', () => {
     assert.strictEqual(composePricing(NO_TRIAL).trialDays, 0, 'no trial anywhere → 0');
   });
 
-  test('#273 follow-up: a mixed-trial catalog claims no universal trial', async () => {
+  test('a mixed-trial catalog claims no universal trial', async () => {
     const pages = await buildWith({ ...miniData, payment: MIXED_TRIALS });
     const html = pages.get('/pricing');
 
@@ -578,7 +572,7 @@ describe('pricing', () => {
     assert.ok(/14-day free trial/.test(uniformHtml), 'and states the shared number');
   });
 
-  test('#270 follow-up: an enterprise-only catalog never skips a heading level', async () => {
+  test('an enterprise-only catalog never skips a heading level', async () => {
     const pages = await buildWith({ ...miniData, payment: ENTERPRISE_ONLY }, {}, 'pricing-enterprise-only');
     const html = pages.get('/pricing');
     const levels = headingLevels(html);
@@ -592,7 +586,7 @@ describe('pricing', () => {
     });
   });
 
-  test('composePricing: a hidden product leaves every rendered lane (#348)', () => {
+  test('composePricing: a hidden product leaves every rendered lane', () => {
     const pricing = composePricing(HIDDEN_QA);
 
     assert.deepStrictEqual(pricing.plans.map((plan) => plan.id), ['basic', 'premium'], 'not a plan card');
@@ -612,7 +606,7 @@ describe('pricing', () => {
     assert.strictEqual(composePricing({ products: [{ id: 'proof-press', name: 'Proof Press', hidden: true, prices: { monthly: 5 } }] }), null, 'a catalog of nothing but hidden products renders the honest empty state');
   });
 
-  test("`omega build`'s empty-catalog warning counts the VISIBLE catalog (#348)", () => {
+  test("`omega build`'s empty-catalog warning counts the VISIBLE catalog", () => {
     assert.strictEqual(catalogWarning(CATALOG), null, 'a catalog with cards warns about nothing');
     assert.strictEqual(catalogWarning(HIDDEN_QA), null, 'nor does one that merely CONTAINS a hidden product');
 
@@ -632,7 +626,7 @@ describe('pricing', () => {
     assert.match(catalogWarning(undefined), /payment\.products is empty/, 'and so does a missing payment section');
   });
 
-  test('classy: a hidden product never reaches the pricing page (#348)', async () => {
+  test('classy: a hidden product never reaches the pricing page', async () => {
     const pages = await buildWith({ ...miniData, payment: HIDDEN_QA });
     const html = pages.get('/pricing');
     // The claim is about what the page RENDERS: the config the browser reads is

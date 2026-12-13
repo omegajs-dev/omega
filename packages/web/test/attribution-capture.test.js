@@ -1,20 +1,13 @@
 /**
- * Landing attribution capture (`core/js/core/query-strings.js`) — the browser-side
- * module that reads the campaign context off every page load and folds it into the
- * `attribution` blob the signup/intent payloads carry to the backend.
+ * Landing attribution capture (`core/js/core/query-strings.js`), the touch model:
+ * `first` is written ONCE on the first visit ever seen (organic and direct
+ * included), `last` moves ONLY for a tagged visit (any utm or click id),
+ * `affiliate` keeps its own top-level slot, and a legacy `{ utm }` blob migrates
+ * into this shape once, idempotently.
  *
- * The contract under test is the touch model (#384, stage C of #302): `first` is
- * written ONCE on the first visit ever seen (organic and direct included, so every
- * user carries a landing url + referrer), `last` moves ONLY for a tagged visit (any
- * utm or click id), `affiliate` keeps its own top-level slot, and a pre-first/last
- * `{ utm }` blob migrates into the new shape once, idempotently.
- *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild — the
- * convention auth-policy.test.js set — with window/document hand-rolled to the
- * minimum the module touches. Storage is NOT stubbed: @omega.js/client's real
- * Storage module runs against a Map-backed `window.localStorage`, so what a test
- * reads back is what a browser would actually have persisted.
+ * The harness drives the REAL file through esbuild with a minimal
+ * window/document. Storage is NOT stubbed: the client's real Storage module runs
+ * against a Map-backed `window.localStorage`.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

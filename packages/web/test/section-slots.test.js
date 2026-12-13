@@ -1,17 +1,13 @@
 /**
- * HTML slots (Ian 2026-07-18): {% slot name %}…{% endslot %} blocks inside a
- * section/component call —
- *  1. slot content renders in the CALLER's scope (site vars, captures, tags)
- *     and reaches the section as a finished-HTML string arg
- *  2. slots compose with inline args AND with a YAML body (the XOR rule
- *     applies to the YAML remainder only)
- *  3. slots merge OUTERMOST (over defaults/data/named) and never re-render —
- *     literal braces via {% raw %} survive
+ * HTML slots: {% slot name %}…{% endslot %} blocks inside a section/component call.
+ *  1. content renders in the CALLER's scope and reaches the section as finished HTML
+ *  2. slots compose with inline args AND a YAML body (the XOR rule applies to the
+ *     YAML remainder only)
+ *  3. slots merge OUTERMOST (over defaults/data/named) and never re-render: literal
+ *     braces via {% raw %} survive
  *  4. empty slot = explicit-empty: '' kills a default (absence spine)
  *  5. loud failures: duplicate slot names, malformed blocks
- *  6. engine integration: hero demo_html replaces the typed demo lane; the
- *     stats after slot renders inside the band container (the alternative.html
- *     composite conversion rides these)
+ *  6. hero demo_html replaces the typed demo lane; stats' after slot sits in the band
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');

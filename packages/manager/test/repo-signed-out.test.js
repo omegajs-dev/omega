@@ -48,7 +48,7 @@ function walk() {
 }
 
 describe('repo-signed-out', () => {
-  test('#1037 a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login', async (t) => {
+  test('a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login', async (t) => {
     await withEnv({ OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, async () => {
       t.after(useGh(null));
 
@@ -60,7 +60,7 @@ describe('repo-signed-out', () => {
     });
   });
 
-  test('#1037 in a terminal, a signed-out gh is still the repo service\'s error, with the sign-in line', async (t) => {
+  test('in a terminal, a signed-out gh is still the repo service\'s error, with the sign-in line', async (t) => {
     await withEnv({ OMEGA_NON_INTERACTIVE: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, async () => {
       t.after(useGh(null));
       const tty = openTtyPrompt();
@@ -73,7 +73,7 @@ describe('repo-signed-out', () => {
     });
   });
 
-  test('#1037 a gh that is not installed is the repo service\'s error, with the install line, headless too', async (t) => {
+  test('a gh that is not installed is the repo service\'s error, with the install line, headless too', async (t) => {
     await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
       t.after(withoutGh());
 
@@ -84,7 +84,7 @@ describe('repo-signed-out', () => {
     });
   });
 
-  test('#1037 the journey lane no longer allows a repo service error', () => {
+  test('the journey lane allows no repo service error', () => {
     const text = jetpack.read(JOURNEY);
     const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(text);
 

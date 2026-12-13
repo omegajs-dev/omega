@@ -1,9 +1,6 @@
 /**
  * `translation.include`, the glob list that says which page routes get
- * translated ([#858](https://github.com/Omega-JS-Stack/omega/issues/858),
- * Ian 2026-09-13). It replaced `translation.exclude`, which named what to
- * skip and defaulted to nothing, so every brand that never thought about it
- * paid a provider for its whole blog.
+ * translated.
  *
  * Two halves, both here:
  *   - the MATCHER (`routeIncluded`): gitignore order, so the LAST pattern that
@@ -140,7 +137,7 @@ describe('translate-include', () => {
     assert.strictEqual(readTranslateStamp('<!doctype html><html lang="en">'), null, 'no stamp is no opinion');
   });
 
-  test('#858: the default list keeps the blog off the provider and translates everything else', async () => {
+  test('the default list keeps the blog off the provider and translates everything else', async () => {
     const { scratch, dist } = stage();
     const stats = await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG(), send, packagedRoot: NO_PACKAGED }));
 
@@ -157,7 +154,7 @@ describe('translate-include', () => {
     assert.ok(es.includes('href="/blog/post-1"'), 'the excluded route link is not rewritten');
   });
 
-  test('#858: a page\'s own `translation.include` wins over the list, both directions', async () => {
+  test('a page\'s own `translation.include` wins over the list, both directions', async () => {
     const { scratch, dist } = stage();
     await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG(), send, packagedRoot: NO_PACKAGED }));
 
@@ -165,7 +162,7 @@ describe('translate-include', () => {
     assert.ok(!fs.existsSync(path.join(dist, 'es', 'docs', 'secret')), 'an opted-OUT docs page is not');
   });
 
-  test('#858: a brand list REPLACES the default, so only what it names is translated', async () => {
+  test('a brand list REPLACES the default, so only what it names is translated', async () => {
     const { scratch, dist } = stage();
     await withoutCI(() => translateSite({ root: scratch, outDir: dist, config: CONFIG({ include: ['blog/**'] }), send, packagedRoot: NO_PACKAGED }));
 
@@ -174,7 +171,7 @@ describe('translate-include', () => {
     assert.ok(!fs.existsSync(path.join(dist, 'es', 'docs', 'api')), 'and so is docs');
   });
 
-  test('#858: a page\'s `translation.include` reaches the built page as the <html> stamp', async () => {
+  test('a page\'s `translation.include` reaches the built page as the <html> stamp', async () => {
     for (const [value, expected] of [['false', false], ['true', true]]) {
       const consumerDir = makePage(['translation:', `  include: ${value}`]);
 
@@ -183,7 +180,7 @@ describe('translate-include', () => {
     }
   });
 
-  test('#858: a page that says nothing carries no stamp, so the list decides', async () => {
+  test('a page that says nothing carries no stamp, so the list decides', async () => {
     const consumerDir = makePage([]);
 
     const built = await buildSite(consumerDir, bareData, {}, 'translate-stamp-absent');
@@ -193,7 +190,7 @@ describe('translate-include', () => {
   // `include` is the ONE key the bare `translation:` opens: the rest of the
   // section is omega.json5 config, and a page restating it bare would reach
   // nothing at all.
-  test('#858: a SCALAR `translation:` fails the build, naming the shape (C8)', async () => {
+  test('a SCALAR `translation:` fails the build, naming the shape it takes', async () => {
     const consumerDir = makePage(['translation: false']);
 
     await assert.rejects((() => buildSite(consumerDir, bareData, {}, 'translate-stamp-scalar'))(), (error) => {
@@ -205,7 +202,7 @@ describe('translate-include', () => {
     });
   });
 
-  test('#858: any other key under a page\'s bare `translation:` fails the build', async () => {
+  test('any other key under a page\'s bare `translation:` fails the build', async () => {
     const consumerDir = makePage(['translation:', '  languages: ["es"]']);
 
     await assert.rejects((() => buildSite(consumerDir, bareData, {}, 'translate-stamp-stray'))(), (error) => {

@@ -11,7 +11,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, steps, emulator, assertError, CASE_DEADLINE, SPAWN_DEADLINE, LANE_ENV } = require('@omega.js/backend/test');
+const { describe, test, steps, emulator, assertError, CASE_TIMEOUT, SPAWN_TIMEOUT, LANE_ENV } = require('@omega.js/backend/test');
 
 const PERSONA = 'basic';
 const LANE_SHUT = 'the stripe-live lane is not open';
@@ -59,7 +59,7 @@ describe('Stripe LIVE lane: real test-mode events through the real webhook door'
     }
   }));
 
-  test('a-real-signed-delivery-is-accepted-and-processed', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+  test('a-real-signed-delivery-is-accepted-and-processed', { timeout: CASE_TIMEOUT + SPAWN_TIMEOUT }, step(async (t) => {
     if (!laneOpen()) {
       t.skip(LANE_SHUT);
       return;

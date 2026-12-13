@@ -1,5 +1,5 @@
 /**
- * markdown-it typographer (#547): Kramdown smartened quotes, apostrophes,
+ * markdown-it typographer: Kramdown smartened quotes, apostrophes,
  * dashes and ellipses at build time, so every brand converted off Jekyll drifts
  * the moment its prose renders straight. `typographer: true` is the hard
  * default on BOTH markdown instances — Eleventy's own (a .md body) and the
@@ -40,7 +40,7 @@ function makeConsumer() {
 }
 
 describe('markdown-typographer', () => {
-  test('#547: a .md body renders straight punctuation as smart (Kramdown parity)', async () => {
+  test('a .md body renders straight punctuation as smart (Kramdown parity)', async () => {
     const consumerDir = makeConsumer();
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-md');
     const html = pages.get('/prose');
@@ -53,7 +53,7 @@ describe('markdown-typographer', () => {
     assert.ok(!html.includes("It's the brand's"), 'no straight apostrophes survive in the body');
   });
 
-  test('#547: the markdownify filter smartens the same way (one markdown contract)', async () => {
+  test('the markdownify filter smartens the same way (one markdown contract)', async () => {
     const consumerDir = makeConsumer();
     const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-filter');
     const html = pages.get('/filtered');

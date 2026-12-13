@@ -58,12 +58,12 @@ function mapWaitFor(target, parents, isExpect, { edit, wrote, uses, waitDone }) 
   for (const r of returns) edit(r, (s) => (r === lastReturn ? `${asserted(r.argument, s)};` : `return ${asserted(r.argument, s)};`));
   wrote('assert', whole);
   if (!ms) {
-    uses.add('SPAWN_DEADLINE');
-    wrote('SPAWN_DEADLINE', whole);
+    uses.add('SPAWN_TIMEOUT');
+    wrote('SPAWN_TIMEOUT', whole);
   }
   edit(whole, (s) => {
     const condition = body.expression ? `${body.async ? 'async ' : asyncWord}() => ${asserted(body.body, s)}` : `${asyncWord}${s(body)}`;
-    const options = [`timeout: ${ms ? s(ms) : 'SPAWN_DEADLINE'}`, ...(interval ? [`interval: ${s(interval)}`] : [])].join(', ');
+    const options = [`timeout: ${ms ? s(ms) : 'SPAWN_TIMEOUT'}`, ...(interval ? [`interval: ${s(interval)}`] : [])].join(', ');
     return `await t.waitFor(${condition}, { ${options} })`;
   });
 }

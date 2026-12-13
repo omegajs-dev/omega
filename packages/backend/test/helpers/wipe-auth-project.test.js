@@ -1,6 +1,5 @@
 /**
- * Test: the wipe's auth bulk-clear names the project it is actually wiping
- * ([#292](https://github.com/Omega-JS-Stack/omega/issues/292)).
+ * Test: the wipe's auth bulk-clear names the project it is actually wiping.
  *
  * `deleteTestUsers` clears the auth store through the emulator's bulk-clear
  * REST API, whose URL names a PROJECT — and the emulator answers 200 for a
@@ -19,8 +18,7 @@ const { TEST_ACCOUNTS, resolveWipeProjectId } = require('../../dist/test/test-ac
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 
-// The project id the wipe fell back to before the fix — the store it cleared
-// every run.
+// A project id the wipe must never fall back to: its store is not this run's.
 const HARDCODED_DEFAULT = 'demo-test';
 
 /**

@@ -1,7 +1,6 @@
 /**
  * Test: Coinbase Commerce parseWebhook()
- * Unit tests for the Coinbase webhook provider's event categorization and routing
- * ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
+ * Unit tests for the Coinbase webhook provider's event categorization and routing.
  *
  * Every Coinbase Commerce event is about a CHARGE, and a charge is one payment —
  * this API has no subscription of any kind — so the whole surface is the one-time

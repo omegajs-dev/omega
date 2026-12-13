@@ -30,6 +30,7 @@ const path     = require('path');
 const fs       = require('fs');
 const jetpack  = require('fs-jetpack');
 const { spawn } = require('child_process');
+const { shownPath, shownFile } = require('@omega.js/devkit/typed-path');
 
 const build = require('../build.js');
 const logger  = build.logger('launch');
@@ -47,9 +48,9 @@ module.exports = async function (options) {
   if (!appPath) {
     appPath = autoDiscoverApp();
     if (!appPath) {
-      throw new Error(`No app path supplied and could not auto-discover a packaged app. Tried release/<platform>-<arch>/. Pass an explicit path: \`npx omega launch ./release/...\``);
+      throw new Error(`No app path supplied and could not auto-discover a packaged app. Tried ${shownPath('release')}/<platform>-<arch>/. Pass an explicit path: \`npx omega launch ${shownPath('release')}/...\``);
     }
-    logger.log(`auto-discovered: ${path.relative(process.cwd(), appPath)}`);
+    logger.log(`auto-discovered: ${shownFile(appPath)}`);
   }
 
   if (!jetpack.exists(appPath)) {

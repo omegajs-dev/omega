@@ -1,8 +1,7 @@
 /**
- * .md composition pages skip the markdown transform (live find 2026-07-19):
- * rendered section HTML pushed through markdown-it grows empty <p> elements
- * at every blank line — REAL grid children that scatter band layouts (both
- * brand homepages' bento/stats broke exactly this way). The engine's
+ * .md composition pages skip the markdown transform: rendered section HTML
+ * pushed through markdown-it grows empty <p> elements at every blank line, REAL
+ * grid children that scatter a band's layout (bento, stats). The engine's
  * omega-composition-liquid preprocessor overrides such pages to liquid;
  * an explicit author templateEngineOverride still wins. Pinned through a
  * real build.

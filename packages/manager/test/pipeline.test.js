@@ -70,9 +70,9 @@ describe('pipeline', () => {
     assert.match(strict.failures[0], /seo: CORE service skipped/);
   });
 
-  test('pipeline: the graduated seeds are core now — a campaigns/search skip fails a full run', () => {
+  test('pipeline: campaigns, search, account and captcha are core, so a campaigns/search skip fails a full run', () => {
     for (const service of ['campaigns', 'search', 'account', 'captcha']) {
-      assert.ok(CORE_SERVICES.includes(service), `${service} graduated into the core spine`);
+      assert.ok(CORE_SERVICES.includes(service), `${service} is in the core spine`);
     }
 
     const record = greenRecord();
@@ -129,7 +129,7 @@ describe('pipeline', () => {
     assert.deepStrictEqual(resolveVerifyTargets({}, []), [], 'no deploy, no --verify → no sweep');
   });
 
-  test('pipeline: the manage child names the verb — a bare CLI walks nothing now (#229)', () => {
+  test('pipeline: the manage child names the verb, since a bare CLI walks nothing', () => {
     assert.deepStrictEqual(buildChildArgs({}), ['manage', '--continue-on-error'], 'the child IS the walk — without the verb it would print help and the pipeline would find no run record');
     assert.deepStrictEqual(buildChildArgs({ service: 'payment', dryRun: true }), ['manage', '--continue-on-error', '--service=payment', '--dry-run'], 'the verb leads; the run flags follow unchanged');
   });

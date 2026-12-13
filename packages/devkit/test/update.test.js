@@ -249,7 +249,7 @@ describe('update', () => {
     assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false })[0].command, 'npm install a@1.1.0');
   });
 
-  test('buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover (#794)', () => {
+  test('buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover', () => {
     const updates = [
       { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
       { name: '@omega.js/web', group: 'prod', from: '0.4.0', to: '0.5.0' },

@@ -16,7 +16,7 @@ The directory is a convention: what a file runs in is decided by the call it mak
 
 `npx omega test` builds the app into `.omega/test-app/` (never your `dist/`) when the run selects a `test/boot/` suite. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 
-A path narrows the run, read against `test/`: `npx omega test build/config.test.js` runs that file alone, `npx omega test boot` that folder. `--filter=<text>` runs only the cases whose name holds the text. `--scope=framework` runs @omega.js/desktop's own suites against this target, `--scope=all` yours, then the framework's.
+A path narrows the run, from the target root: `npx omega test test/build/config.test.js` runs that file alone, `npx omega test test/boot` that folder. `--filter=<text>` runs only the cases whose name holds the text. `--scope=framework` runs @omega.js/desktop's own suites against this target, `--scope=all` yours, then the framework's.
 
 ## Cases that run inside the app
 

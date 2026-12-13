@@ -44,7 +44,7 @@ function tmpBrand(brandEnv) {
   return { brand, target };
 }
 
-describe('env delivery (#627): the workflow block, the bake list, and the secrets publish from ONE schema', () => {
+describe('env delivery: the workflow block, the bake list, and the secrets publish from ONE schema', () => {
   test('the build workflow renders the schema block: every CI key, no hand list, no token left', async () => {
     const tmp = stageConsumer();
 
@@ -86,7 +86,7 @@ describe('env delivery (#627): the workflow block, the bake list, and the secret
     assert.deepStrictEqual(bundleTask.bakeDefinitions({ CSC_KEY_PASSWORD: 'nope' }), {});
   });
 
-  test('the bake REFUSES a configured stream with no secret in build mode, warns in development (#626)', () => {
+  test('the bake REFUSES a configured stream with no secret in build mode, warns in development', () => {
     // A packaged app ships no `.env` and a CI runner has none either, so a
     // GA4 stream id with no Measurement Protocol secret would bundle no
     // replacement at all and ship an app that sends no events, silently.

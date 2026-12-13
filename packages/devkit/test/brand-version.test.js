@@ -1,5 +1,5 @@
 /**
- * The brand's ONE version ([#869](https://github.com/Omega-JS-Stack/omega/issues/869)):
+ * The brand's ONE version:
  * the brand root package.json is the master and every target follows it.
  * `omega bump` is the only writer; every framework's `omega deploy` refuses a
  * target whose number has drifted from the root's.
@@ -87,7 +87,7 @@ function versions(root) {
   };
 }
 
-// ---- The lockfile gate (#938): the registry lane ships the brand's OWN lock,
+// ---- The lockfile gate: the registry lane ships the brand's OWN lock,
 // and the runner's `npm ci` installs exactly what it says.
 
 /**
@@ -275,13 +275,13 @@ describe('brand-version', () => {
     assert.strictEqual(assertBrandVersion({ dir: root }), null);
   });
 
-  test('#938: a lock that matches the manifests at registry versions passes the gate', () => {
+  test('a lock that matches the manifests at registry versions passes the gate', () => {
     const root = makeRegistryBrand(lockWith(REGISTRY_MANAGER, REGISTRY_WEB));
 
     assert.doesNotThrow(() => assertBrandLockfile({ root }));
   });
 
-  test('#938: a copy npm NESTED under the target counts, the hoisted slot is not the only one', () => {
+  test('a copy npm NESTED under the target counts, the hoisted slot is not the only one', () => {
     const lock = lockWith(REGISTRY_MANAGER, { resolved: '../../packages/web', link: true });
     lock.packages['targets/web/node_modules/@omega.js/web'] = REGISTRY_WEB;
     const root = makeRegistryBrand(lock);
@@ -289,7 +289,7 @@ describe('brand-version', () => {
     assert.doesNotThrow(() => assertBrandLockfile({ root }));
   });
 
-  test('#938: a lock still carrying the local era\'s LINK entries is refused, naming each and `omega i live`', () => {
+  test('a lock still carrying the local era\'s LINK entries is refused, naming each and `omega i live`', () => {
     const root = makeRegistryBrand(lockWith(
       { resolved: '../../packages/manager', link: true },
       { resolved: '../../packages/web', link: true },
@@ -304,7 +304,7 @@ describe('brand-version', () => {
       });
   });
 
-  test('#938: a lock at 0.50.0 for a 0.51.0 spec is refused, naming the locked version', () => {
+  test('a lock at 0.50.0 for a 0.51.0 spec is refused, naming the locked version', () => {
     const root = makeRegistryBrand(lockWith(
       REGISTRY_MANAGER,
       { version: '0.50.0', resolved: 'https://registry.npmjs.org/@omega.js/web/-/web-0.50.0.tgz' },
@@ -318,7 +318,7 @@ describe('brand-version', () => {
       });
   });
 
-  test('#938: a PATH resolved entry (a packed tarball) and an ABSENT entry are refused too', () => {
+  test('a PATH resolved entry (a packed tarball) and an ABSENT entry are refused too', () => {
     const lock = lockWith(REGISTRY_MANAGER, { version: '0.51.0', resolved: 'file:omega_modules/omega.js-web-0.51.0.tgz' });
     const root = makeRegistryBrand(lock);
 
@@ -329,7 +329,7 @@ describe('brand-version', () => {
     assert.throws(() => assertBrandLockfile({ root }), { message: /package\.json: @omega\.js\/manager 0\.51\.0 is not in the lock/ });
   });
 
-  test('#938: a brand with NO lockfile is refused the same way', () => {
+  test('a brand with NO lockfile is refused the same way', () => {
     const root = makeRegistryBrand(null);
 
     assert.throws(() => assertBrandLockfile({ root }), (error) => {
@@ -340,7 +340,7 @@ describe('brand-version', () => {
       });
   });
 
-  test('#938: a STALE workspace entry (a folder no longer on disk) declaring an @omega.js file: spec is refused, with or without its link', () => {
+  test('a STALE workspace entry (a folder no longer on disk) declaring an @omega.js file: spec is refused, with or without its link', () => {
     const lock = lockWith(REGISTRY_MANAGER, REGISTRY_WEB);
     lock.packages['targets/website'] = { name: 'fixture-website', extraneous: true, dependencies: { '@omega.js/web': 'file:../../../../packages/web' } };
     const root = makeRegistryBrand(lock);

@@ -285,15 +285,13 @@ describe('lib/messaging: the one lane, and every context\'s own sender', () => {
     }
   });
 
-  // wave-5 (history-lens catch): the sign-in page was the un-flipped half of
-  // the F9 pair: it still built the sign-in URL from authDomain while
-  // background.js watched the brand.url host, so the round trip could never
-  // complete. Both ends speak brand.url.
+  // background.js watches the brand.url host, so a sign-in URL built from
+  // authDomain never completes the round trip. Both ends speak brand.url.
   test('auth.openPage derives the sign-in URL from brand.url, never authDomain (source pin)', () => {
     const source = read('lib', 'extension-auth.js');
     const fnSource = source.slice(source.indexOf('  openPage(options = {}) {'));
     assert.strictEqual(fnSource.includes('config.brand?.url'), true);
-    // The old read, gone (comments may still NAME authDomain to warn it off)
+    // Never authDomain (comments may NAME it to warn it off)
     assert.strictEqual(fnSource.includes('config.authDomain'), false);
   });
 

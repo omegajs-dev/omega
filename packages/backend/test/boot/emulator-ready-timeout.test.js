@@ -1,16 +1,16 @@
 /**
- * The emulator ready deadline ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)):
+ * The emulator ready timeout:
  * a real boot can take past 60s when the port sweep stalls (lsof against a
  * network mount), so the cap is env-tunable with a default that absorbs a slow
  * boot. A junk value fails loudly instead of silently racing an unknown
- * deadline (the #211 junk-multiplier precedent).
+ * timeout.
  */
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-describe('Emulator ready deadline — env-tunable, junk fails loudly (#332)', () => {
+describe('Emulator ready timeout: env-tunable, junk fails loudly', () => {
   test('ready-timeout-defaults-high-enough-to-absorb-a-slow-port-sweep', async () => {
     assert.strictEqual(EmulatorCommand.resolveReadyTimeout(undefined), 180000, 'no override reads the default');
     assert.strictEqual(EmulatorCommand.resolveReadyTimeout(''), 180000, 'an empty override reads the default');
@@ -20,7 +20,7 @@ describe('Emulator ready deadline — env-tunable, junk fails loudly (#332)', ()
     assert.strictEqual(EmulatorCommand.resolveReadyTimeout('240000'), 240000, 'a numeric override wins');
   });
 
-  test('a-junk-override-fails-loudly-instead-of-racing-an-unknown-deadline', async () => {
+  test('a-junk-override-fails-loudly-instead-of-racing-an-unknown-timeout', async () => {
     for (const junk of ['soon', '-5', '0', 'NaN']) {
       let threw = null;
       try {
@@ -28,7 +28,7 @@ describe('Emulator ready deadline — env-tunable, junk fails loudly (#332)', ()
       } catch (error) {
         threw = error;
       }
-      assert.ok(threw, `"${junk}" must throw instead of racing an unknown deadline`);
+      assert.ok(threw, `"${junk}" must throw instead of racing an unknown timeout`);
       assert.match(threw.message, /OMEGA_EMULATOR_READY_TIMEOUT/, 'the error names the knob');
     }
   });

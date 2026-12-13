@@ -11,7 +11,7 @@ const { migrateTarget } = require('../dist/migrate/index.js');
 const { stageLegacyConsumer } = require('./lib/migrate-fixtures.js');
 
 describe('migrate-target', () => {
-  test('migrateTarget: report mode lists every pending legacy shape as a due line and writes nothing (#885)', () => {
+  test('migrateTarget: report mode lists every pending legacy shape as a due line and writes nothing', () => {
     const root = stageLegacyConsumer();
     const result = migrateTarget(root);
 
@@ -28,7 +28,7 @@ describe('migrate-target', () => {
     assert.ok(fs.readFileSync(path.join(root, 'src', 'pages', 'index.html'), 'utf8').includes('page.resolved'), 'templates untouched');
   });
 
-  test('migrateTarget --execute converts and names what it wrote; a second run changes nothing (#885)', () => {
+  test('migrateTarget --execute converts and names what it wrote; a second run changes nothing', () => {
     const root = stageLegacyConsumer();
     const first = migrateTarget(root, { execute: true });
 
@@ -46,7 +46,7 @@ describe('migrate-target', () => {
     assert.deepStrictEqual(second.errors, []);
   });
 
-  test('migrateTarget: the by-hand findings are due lines, each naming its file and fix (#885)', () => {
+  test('migrateTarget: the by-hand findings are due lines, each naming its file and fix', () => {
     const root = stageLegacyConsumer();
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'legacy-site', dependencies: {} }, null, 2));
     fs.mkdirSync(path.join(root, 'src', 'assets', 'js', 'lib'), { recursive: true });
@@ -92,7 +92,7 @@ describe('migrate-target', () => {
     });
   });
 
-  test('migrateTarget: a tree with nothing to convert from is an error line, never a clean report (#885)', () => {
+  test('migrateTarget: a tree with nothing to convert from is an error line, never a clean report', () => {
     const root = mkTmp('omega-migrate-target-empty-');
     fs.mkdirSync(path.join(root, 'src'), { recursive: true });
     const result = migrateTarget(root);

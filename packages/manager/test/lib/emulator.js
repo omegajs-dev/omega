@@ -1,23 +1,13 @@
 /**
- * The throwaway Firestore emulator every manager server-truth lane boots
- * (directory #246, migrations #428) — one free port, one temp project dir, and
- * a teardown that actually lets node exit (#440).
+ * The throwaway Firestore emulator every manager server-truth lane boots (directory,
+ * migrations): one free port, one temp project dir, a teardown that lets node exit.
  *
- * The teardown is why this is shared. `firebase emulators:start` is a CLI
- * wrapped around a java emulator it spawns DETACHED, and a SIGTERM aimed at
- * the CLI's pid alone is not enough to get every holder of these pipes to let
- * go: the lane goes green, the readable never ends, and node sits there
- * instead of exiting (one manager run hung ~25 minutes at teardown, #440). So
- * the child is spawned detached as its own process GROUP, and stopProcessGroup
- * signals the group, backstops with SIGKILL, and destroys the pipes itself.
+ * The child is its own process GROUP: a SIGTERM to the CLI's pid alone leaves a
+ * holder of these pipes open, and node never exits. firebase-tools spawns the java
+ * emulator detached in a group of its own, out of any group signal's reach, so the
+ * stop path ends in collectStrayEmulators.
  *
- * That still does not GUARANTEE the java emulator dies (#460): firebase-tools
- * spawns it detached too, in a group of its own, so no group signal can ever
- * reach it. The stop path therefore ends in a collection pass that proves which
- * JVM is this lane's and terminates it — see collectStrayEmulators.
- *
- * The lanes SKIP (never fail) without the firebase CLI or a JVM, matching how
- * every other emulator-dependent lane in this repo handles a missing tool.
+ * The lanes SKIP (never fail) without the firebase CLI or a JVM.
  */
 const { spawn } = require('node:child_process');
 const { realpathSync } = require('node:fs');
@@ -77,7 +67,7 @@ function signalGroup(child, hardKillAfterMs) {
   });
 }
 
-// ─── Collection (#460) ───────────────────────────────────────────────────────
+// ─── Collection ───────────────────────────────────────────────────────
 
 /**
  * Read a bounded line of process table, or nothing at all.
@@ -93,7 +83,7 @@ function signalGroup(child, hardKillAfterMs) {
  */
 function readProcessTable(file, args) {
   try {
-    const result = run(file, args, { deadline: COLLECT_LOOKUP_TIMEOUT_MS });
+    const result = run(file, args, { timeout: COLLECT_LOOKUP_TIMEOUT_MS });
     return result.status === 0 ? result.stdout.trim() : '';
   } catch {
     return '';
@@ -120,7 +110,7 @@ function dirForms(dir) {
  *
  * firebase-tools spawns the emulator DETACHED, in its own process group, so the
  * group signal above can never reach it: when the CLI dies before its graceful
- * shutdown finishes, the JVM leaks and keeps its port (22 strays proved it, #460).
+ * shutdown finishes, the JVM leaks and keeps its port (22 strays proved it).
  *
  * OWNERSHIP IS PROVEN, NEVER ASSUMED. A pid is this lane's only when its live
  * command line carries BOTH `--project_id <this lane's demo project>` AND this

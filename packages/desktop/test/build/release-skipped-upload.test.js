@@ -26,7 +26,7 @@ function fakeBuilderLog() {
   };
 }
 
-describe('release task (#891): a skipped upload is a failed release, never a "Released N artifact(s)" line', () => {
+describe('release task: a skipped upload is a failed release, never a "Released N artifact(s)" line', () => {
   const step = steps();
 
   test('every skipped publish is recorded off the build logger, with its reason and tag', step(async () => {
@@ -85,7 +85,7 @@ describe('release task (#891): a skipped upload is a failed release, never a "Re
     assert.ok(error.message.includes('Bump the version in package.json'), `expected ${JSON.stringify(error.message)} to include ${JSON.stringify('Bump the version in package.json')}`);
   }));
 
-  test('a build that skipped nothing is the release it always was', step(() => {
+  test('a build that skipped nothing is no error', step(() => {
     const { skippedUploadError } = require(RELEASE_TASK);
     assert.strictEqual(skippedUploadError([]), null);
   }));

@@ -1,17 +1,9 @@
 /**
- * Brand-root `omega build` / `omega clean` fan-outs (#603 addendum) — the two
- * verbs a brand root had for NO target type: every other verb (start, test,
- * deploy) already fanned out, so a brand could not build or clean itself in one
- * command.
- *
- * What the contract promises, and what these tests hold it to:
- *   - every target type runs, framework and custom alike, in DEPENDENCY order
- *     (the deploy order — backend first, custom targets last);
- *   - every target, framework and custom alike, runs its own
- *     `npm run <verb>` in its dir (a framework target's script is `omega <verb>`);
- *   - a target that declares no such script steps aside LOUDLY (naming the
- *     target AND the verb) and is never counted a failure;
- *   - a failing target does not stop the rest, and the run exits 1.
+ * Brand-root `omega build` / `omega clean` fan-outs: every target, framework and
+ * custom alike, runs its own `npm run <verb>` in its dir, in DEPENDENCY order
+ * (backend first, custom targets last). A target that declares no such script
+ * steps aside LOUDLY and is never counted a failure, and a failing target does not
+ * stop the rest: the run exits 1.
  *
  * Nothing here spawns anything: both commands take their runner as a seam
  * (custom-target.test.js's pattern), over a real fixture brand on disk.
@@ -143,8 +135,8 @@ describe('build-clean-command', () => {
     await assert.rejects((() => runFanout(t, buildCommand, stageBrand(), { target: 'web,hosting' }))(), { message: /Unknown --target token "hosting"/ });
   });
 
-  // The retired pickers (#780): both verbs share the one fan-out, so one refusal
-  // serves both — never ignored, never aliased
+  // --target= is the one picker. Both verbs share the one fan-out, so one
+  // refusal of another serves both: never ignored, never aliased
   test('omega build/clean: --only and --except are REFUSED, naming --target=', async (t) => {
     for (const command of [buildCommand, cleanCommand]) {
       await assert.rejects((() => runFanout(t, command, stageBrand(), { only: 'api' }))(), (error) => {

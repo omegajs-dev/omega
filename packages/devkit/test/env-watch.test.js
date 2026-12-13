@@ -1,24 +1,11 @@
 /**
- * env-watch RELOAD tests — what a reload actually delivers
- * ([#681](https://github.com/Omega-JS-Stack/omega/issues/681),
- * [#724](https://github.com/Omega-JS-Stack/omega/issues/724)).
+ * env-watch RELOAD tests: what a fired reload changes in process.env. Which files
+ * are watched is pinned by the per-framework suites (web `dev-env-watch`,
+ * desktop/extension `build/env-watch`).
  *
- * The per-framework suites (web `dev-env-watch`, desktop/extension
- * `build/env-watch`) pin the PATH RESOLUTION — which files are watched. Nobody
- * pinned what a fired reload changes in process.env, which is where the
- * contract's real edge lives:
- *
- *   - a NEW key lands on the next rebuild;
- *   - an EDITED value lands too (#724 — `reloadEnv` drops what a file layer
- *     owns before re-reading the cascade);
- *   - a key DROPPED from the file is dropped from the process;
- *   - a SHELL-set key is never touched by any of the three.
- *
- * The last case is the one the mechanism exists to protect: ownership is
- * REMEMBERED (the key set process.env carried before the first file read),
- * never inferred from presence, so the shell keeps winning over every file.
- * That is why the shell key below is set at module load — before anything here
- * reads a `.env`, which is exactly what a shell export is.
+ * Ownership of a key is REMEMBERED (the key set process.env carried before the
+ * first file read), never inferred from presence, so the shell key below is set at
+ * module load, before anything here reads a `.env`.
  *
  * Offline by construction: temp dirs, and every key it touches is deleted from
  * process.env before the case returns.

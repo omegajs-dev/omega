@@ -1,7 +1,6 @@
 /**
  * Unit tests for src/preludes/: the boot prelude list every verb passes
- * through, right after the freshness guard
- * ([#890](https://github.com/Omega-JS-Stack/omega/issues/890)).
+ * through, right after the freshness guard.
  *
  * Two things are under test, and they are separate on purpose: the RUNNER
  * (which preludes a verb selects, in what order, and what a prelude that stops
@@ -287,7 +286,7 @@ describe('preludes', () => {
     assert.deepStrictEqual(result, { healed: false, reason: 'converged', drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
   });
 
-  test('drift: a RENAME is drift too, the whole slug compared, not the owner alone (#934)', () => {
+  test('drift: a RENAME is drift too, the whole slug compared, not the owner alone', () => {
     // GitHub redirects the old name to the new one under the SAME owner: the
     // heal follows it, and every reader still derives `<brand.id>-omega`.
     const { lines, seams: injected } = seams({

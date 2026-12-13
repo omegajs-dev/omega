@@ -31,9 +31,9 @@ OMEGA Extension (@omega.js/extension) is a comprehensive framework for building 
 4. `npx omega build --target=<name>`: production build (compiles `dist/`, packages per-browser into `packaged/<browser>/raw/` + `.zip`); the target's `build` script is a thin alias of the verb, which owns the pipeline
 5. `OMEGA_IS_PUBLISH=true npx omega build --target=<name>`: also uploads to Chrome / Firefox / Edge stores (see [docs/shared/publishing.md](publishing.md))
 6. `npx omega test --target=<name>`: runs the target's own suites in its `test/`, never the framework's
-   - `npx omega test --target=<name> build/config.test.js`: run the target's suites by path, read against its `test/`, then its root (`test/build/config.test.js` runs the same file)
+   - `npx omega test targets/<name>/test/build/config.test.js`: run suites by path (a file, a folder or a quoted glob), read from the folder the command runs in, so at the brand root a path picks its target
    - `npx omega test --target=<name> --scope=framework`: run @omega.js/extension's shipped suites against the target; `--scope=all` runs the target's, then the framework's
-   - `npx omega test --target=<name> --scope=framework build`: run only the framework suites under that path, read against the framework's `test/`, then its root
+   - `npx omega test --target=<name> node_modules/@omega.js/extension/test/build`: run only the framework suites under that folder, against the target
    - A path selects which test FILES run; `--filter=<text>` selects the cases whose NAME holds the text, in every chosen scope
    - Output is teed (ANSI-stripped) to `<projectRoot>/logs/test.log`, truncated fresh each run — `cat logs/test.log` instead of scrolling scrollback
    - Extended mode (off by default): `npx omega test --target=<name> --extended` or `TEST_EXTENDED_MODE=true npx omega test --target=<name>` opts into tests that hit REAL external services (Firebase via @omega.js/client, push, network). `TEST_EXTENDED_MODE` is the shared, unprefixed name across all OMEGA frameworks; it propagates to every spawned test environment
@@ -203,7 +203,7 @@ An in-app case runs inside Chrome and returns plain JSON, and its check runs in 
 
 The boot layer SKIPS when the consumer has not built: a candidate directory qualifies only when its `manifest.json` is strict JSON, so the intermediate `dist/` (JSON5, and present after any dev run or `omega clean`) is passed over and named in the skip instead of loading and failing every boot test ([#575](https://github.com/Omega-JS-Stack/omega/issues/575)). An explicitly named `OMEGA_TEST_BOOT_DIR` still fails loudly: that one is a decision, not a fallback.
 
-An in-app case gets 30000ms unless its `timeout` option says more; a Node case gets the kit's `CASE_DEADLINE`. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/Omega-JS-Stack/omega/issues/262)), so a boot wait sizes its own `timeout`.
+An in-app case gets 30000ms unless its `timeout` option says more; a Node case gets the kit's `CASE_TIMEOUT`. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/Omega-JS-Stack/omega/issues/262)), so a boot wait sizes its own `timeout`.
 
 **NEVER mock: test against the real harness.** Every layer gives you the real runtime (real MV3 SW, real Chromium tab + DOM, real packaged extension), so never hand-roll a mock `omega`, fake `chrome`/`browser`, or stubbed context. Only pure functions (zero I/O) are called directly. Real external APIs (Firebase, etc.) are GATED behind extended mode (`npx omega test --target=<name> --extended` or `TEST_EXTENDED_MODE=true`): normal mode skips them in-source (`t.skip(reason)` in a Node case), NOT mocked; extended-mode tests must clean up anything they create externally. See [docs/extension/test-framework.md](test-framework.md).
 

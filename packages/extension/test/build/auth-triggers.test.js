@@ -3,7 +3,7 @@
 // `omega.triggers` (the client's shared registry), never a hand-rolled `document`
 // listener, and both open the brand site through `omega.auth.openPage()`. Pinned by
 // SOURCE, like global-handlers / cache-warming / verts-binding: a legacy class name
-// anywhere in the source, or a hand-rolled listener coming back, both fail.
+// anywhere in the source, or a hand-rolled listener, fails.
 
 const path = require('path');
 const fs = require('fs');
@@ -14,7 +14,7 @@ const SRC = path.join(__dirname, '..', '..', 'dist');
 const AUTH_HELPERS = fs.readFileSync(path.join(SRC, 'lib', 'auth-helpers.js'), 'utf8');
 const LEGACY_CLASSES = ['auth-signin-btn', 'auth-signout-btn', 'uj-password-toggle'];
 
-describe('click triggers: omega-signin / omega-account ride the shared registry (#16, #122)', () => {
+describe('click triggers: omega-signin / omega-account ride the shared registry', () => {
   test('setupAuthEventListeners registers the `signin` trigger on omega.triggers, no hand-rolled listener', () => {
     // The instance's registry, never an imported one
     assert.strictEqual(AUTH_HELPERS.includes('registerTrigger'), false);
@@ -40,14 +40,14 @@ describe('click triggers: omega-signin / omega-account ride the shared registry 
     assert.strictEqual(fs.readFileSync(path.join(SRC, 'page-context.js'), 'utf8').includes('setupAuthEventListeners(this);'), true);
   });
 
-  test('no legacy trigger class survives anywhere in the extension source', () => {
+  test('no legacy trigger class sits anywhere in the extension source', () => {
     const offenders = [];
     for (const entry of fs.readdirSync(SRC, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !/\.(js|html)$/.test(entry.name)) { continue; }
       const file = path.join(entry.parentPath, entry.name);
       // The framework's own sources only; `defaults/` is consumer scaffold markup,
       // swept the same way. Skipped: node_modules and the vendored packages (not
-      // ours), and the test tree (it NAMES the retired classes on purpose).
+      // ours), and the test tree (it NAMES the legacy classes on purpose).
       if (file.includes(`${path.sep}node_modules${path.sep}`)) { continue; }
       if (file.startsWith(path.join(SRC, 'vendor') + path.sep)) { continue; }
       if (file.startsWith(path.join(SRC, 'test') + path.sep)) { continue; }

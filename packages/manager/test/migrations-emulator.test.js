@@ -1,5 +1,5 @@
 /**
- * The payment-provider backfill (#428) against a REAL Firestore emulator —
+ * The payment-provider backfill against a REAL Firestore emulator —
  * the verification lane the migration owes before it is ever pointed at a live
  * project. The fake-client suite in migrations.test.js pins the PATCH the
  * migration constructs; this proves the patch, applied by an actual Firestore
@@ -17,7 +17,7 @@
  * runner, the real fix, the real updateMask.
  *
  * The emulator itself — boot, ready-watch, and the teardown that lets node
- * exit (#440) — is test/lib/emulator.js. The lane SKIPS (never fails) without
+ * exit — is test/lib/emulator.js. The lane SKIPS (never fails) without
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
@@ -116,8 +116,8 @@ function emulatorClient(port) {
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-// One document per collection the migration sweeps, in the PRE-#428 shape the
-// live projects hold, plus a dispute whose own `provider` (the alert source)
+// One document per collection the migration sweeps, in the legacy `processor`
+// shape the live projects hold, plus a dispute whose own `provider` (the alert source)
 // must survive untouched beside the payment provider it carries.
 const LEGACY = {
   'users/uid-legacy': { id: 'uid-legacy', subscription: { status: 'active', payment: { processor: 'stripe', resourceId: 'sub_1' } } },

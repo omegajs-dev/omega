@@ -76,7 +76,7 @@ describe('Admin edit post on GitHub', { skip: !process.env.TEST_EXTENDED_MODE ? 
 
   // Test 4: Editing a never-published URL returns 404
   // PUT first calls content/post to fetch the existing post; with a unique URL that was never
-  // created, that fetch 404s before any push. The repo itself is not caller-controllable (B4):
+  // created, that fetch 404s before any push. The repo itself is not caller-controllable:
   // it always comes from brand config.
   test('never-published-url-returns-404', step(async () => {
     const http = (await emulator()).http.as('admin');

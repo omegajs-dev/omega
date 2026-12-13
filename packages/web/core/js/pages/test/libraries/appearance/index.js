@@ -106,7 +106,7 @@ function initDebugPanel() {
 
   // The Clear control refreshes the panel by hand (clearing fires no attribute
   // change when the resolved theme does not move), so the panel hands its
-  // refresh to the module rather than to window (#342).
+  // refresh to the module rather than to window.
   refreshDebugPanel = updateDebug;
 }
 

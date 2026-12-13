@@ -151,12 +151,12 @@ async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTIO
   // The page module must resolve on its own paint, never on the server's
   // answer — a page that only finishes when the backend does is the bug, so it
   // gets a verdict here rather than hanging the run.
-  let deadline;
+  let timer;
   const painted = await Promise.race([
     page.default().then(() => true),
-    new Promise((resolve) => { deadline = setTimeout(() => resolve(false), 2000); }),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(false), 2000); }),
   ]);
-  clearTimeout(deadline);
+  clearTimeout(timer);
   assert.ok(painted, 'the checkout page finished initializing without waiting on trial eligibility');
 
   // One turn for the request, one for the paint that follows it. A caller

@@ -29,12 +29,12 @@ function readPkg(root) {
   return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 }
 
-// ─── Target script sync (#675 cycle break, #689 one policy) ──────────────────
+// ─── Target script sync ──────────────────────────────────────────────────────
 
 const { discoverTargets } = require('../src/lib/brand.js');
 
 /**
- * Plant a target dir AND the brand declaration that types it (#886): the
+ * Plant a target dir AND the brand declaration that types it: the
  * fixture names each target for its own type, so `targets/<dir>` is
  * `targets.<dir>: { type: '<dir>' }` in the brand file.
  */
@@ -82,10 +82,10 @@ const REAL_BACKEND_DIR = path.join(__dirname, '..', '..', 'backend');
 const REAL_BACKEND = require(path.join(REAL_BACKEND_DIR, 'package.json'));
 const { CUSTOM_OWNED_SCRIPTS } = require('@omega.js/backend/ensure-target');
 
-// ─── The retired `npx omega setup` migration (#707) ──────────────────────────
+// ─── The retired `npx omega setup` migration ──────────────────────────
 
-// A pre-#675 backend target verbatim: every framework script chained the
-// command #675 retired, so the dev fan-out dies at `Unknown command "setup"`
+// A legacy backend target verbatim: every framework script chains the retired
+// `setup` command, so the dev fan-out dies at `Unknown command "setup"`
 const STALE_BACKEND_SCRIPTS = {
   start: 'npx omega setup && omega serve',
   deploy: 'npx omega setup && omega deploy',
@@ -130,7 +130,7 @@ describe('workspace-scripts', () => {
     assert.deepStrictEqual(ownManage.changes, [`start: '${START_SCRIPT}'`]);
   });
 
-  test('healPackageScripts: migrates the legacy `manage: omega` to the named verb (#229), idempotently', () => {
+  test('healPackageScripts: migrates the legacy `manage: omega` to the named verb, idempotently', () => {
     const migrated = healPackageScripts({
       scripts: { start: START_SCRIPT, manage: 'omega', deploy: DEPLOY_SCRIPT },
     });
@@ -232,7 +232,7 @@ describe('workspace-scripts', () => {
     assert.ok(OPERATIONS.workspace.some((op) => op.name === 'scripts' && op.ensure === true));
   });
 
-  test('syncTargetScripts: rewrites every standard key to its default, keeps every consumer-added key (#689)', () => {
+  test('syncTargetScripts: rewrites every standard key to its default, keeps every consumer-added key', () => {
     const synced = syncTargetScripts(
       { scripts: { test: 'node --test my-own', lint: 'eslint .' } },
       FRAMEWORK_SCRIPTS,
@@ -250,7 +250,7 @@ describe('workspace-scripts', () => {
     assert.deepStrictEqual(syncTargetScripts({ scripts: synced.scripts }, FRAMEWORK_SCRIPTS).changes, []);
   });
 
-  test('syncTargetScripts: brand-owned keys are never written and never scaffolded — reported as skipped (#689)', () => {
+  test('syncTargetScripts: brand-owned keys are never written and never scaffolded — reported as skipped', () => {
     const synced = syncTargetScripts(
       { scripts: { start: 'node server.js', test: 'node --test my-own' } },
       FRAMEWORK_SCRIPTS,
@@ -291,7 +291,7 @@ describe('workspace-scripts', () => {
     assert.strictEqual(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'), bytes);
   });
 
-  test('scripts op: the walk OVERWRITES a hand-edited standard script back to the default, one policy with the verbs (#689)', async () => {
+  test('scripts op: the walk OVERWRITES a hand-edited standard script back to the default, one policy with the verbs', async () => {
     const root = tmpBrand({ name: 'b', workspaces: ['targets/*'], scripts: ROOT_OK });
     plantTarget(root, 'web',
       { name: 'b-web', scripts: { start: 'node my-own-dev.js', build: 'echo mine', lint: 'eslint .' } },
@@ -323,12 +323,12 @@ describe('workspace-scripts', () => {
     assert.deepStrictEqual(pkg.scripts, verbScripts('@omega.js/web'));
   });
 
-  test('scripts op: a custom TARGET owns every script — no framework maps to it, so it is skipped whole (#603)', async () => {
+  test('scripts op: a custom TARGET owns every script — no framework maps to it, so it is skipped whole', async () => {
     const root = tmpBrand({ name: 'e', workspaces: ['targets/*'], scripts: ROOT_OK });
     const serverPath = plantTarget(root, 'server', { name: 'e-server', scripts: {} });
     const before = fs.readFileSync(path.join(serverPath, 'package.json'), 'utf8');
 
-    // Hand-built entry: a custom target carries target null (#603)
+    // Hand-built entry: a custom target carries target null
     const result = await scriptsOp({
       brandRoot: root,
       targets: [{ name: 'server', dir: 'targets/server', path: serverPath, target: null, custom: true }],
@@ -337,7 +337,7 @@ describe('workspace-scripts', () => {
     assert.strictEqual(fs.readFileSync(path.join(serverPath, 'package.json'), 'utf8'), before);
   });
 
-  test('scripts op: a custom-server backend is PER-KEY: the framework-owned subset syncs, its own verbs are left alone (#689)', async () => {
+  test('scripts op: a custom-server backend is PER-KEY: the framework-owned subset syncs, its own verbs are left alone', async () => {
     const root = tmpBrand({ name: 'e2', workspaces: ['targets/*'], scripts: ROOT_OK });
     const backendPath = plantTarget(root, 'backend',
       { name: 'e2-backend', dependencies: { '@omega.js/backend': '*' }, scripts: { start: 'node server.js', test: 'echo stale', render: 'render deploy' } },
@@ -347,7 +347,7 @@ describe('workspace-scripts', () => {
     const door = path.join(backendPath, 'node_modules', '@omega.js', 'backend', REAL_BACKEND.exports['./ensure-target']);
     jetpack.write(door, `module.exports = require(${JSON.stringify(require.resolve('@omega.js/backend/ensure-target'))});\n`);
 
-    // A custom-server backend carries projectType 'custom' (#584)
+    // A custom-server backend carries projectType 'custom'
     const entries = [{ name: 'backend', dir: 'targets/backend', path: backendPath, target: 'backend', projectType: 'custom' }];
     const result = await scriptsOp({ brandRoot: root, targets: entries });
 
@@ -355,7 +355,7 @@ describe('workspace-scripts', () => {
     assert.deepStrictEqual(result.output.targetScripts.backend.sort(), owned.map(([key, value]) => `${key}: '${value}'`).sort(), 'only the keys whose verbs still work in custom mode are written');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.scripts.start, 'node server.js', 'the brand names its own server command (#584)');
+    assert.strictEqual(pkg.scripts.start, 'node server.js', 'the brand names its own server command');
     assert.deepStrictEqual([...CUSTOM_OWNED_SCRIPTS].sort(), ['deploy', 'start'], 'the keys whose verbs this mode refuses');
     assert.strictEqual(pkg.scripts.deploy, undefined, 'deploy runs a verb this mode refuses: brand-owned, never scaffolded');
     assert.strictEqual(pkg.scripts.test, 'omega test', 'a hand-edited framework-owned key is rewritten to the default: test runs in custom mode');
@@ -393,7 +393,7 @@ describe('workspace-scripts', () => {
     assert.match(result.reason, /targets\/web\/package\.json doesn't parse/);
   });
 
-  test('syncTargetScripts: rewrites pre-#675 `npx omega setup` residue to the manifest value, drops the retired key', () => {
+  test('syncTargetScripts: rewrites retired `npx omega setup` residue to the manifest value, drops the retired key', () => {
     const healed = syncTargetScripts({ scripts: { ...STALE_BACKEND_SCRIPTS } }, BACKEND_PROJECT_SCRIPTS);
 
     assert.deepStrictEqual(healed.scripts, BACKEND_PROJECT_SCRIPTS, 'every stale value takes its manifest value; `setup` (no manifest entry, nothing left to run) goes');
@@ -411,8 +411,8 @@ describe('workspace-scripts', () => {
   });
 
   test('syncTargetScripts: a mid-chain retired leg loses just that leg when the manifest no longer names the key', () => {
-    // The pre-#675 desktop/extension shape — the retired command sat between two
-    // live ones, and the key can outlive the manifest declaration
+    // A legacy desktop/extension script: the retired command sits between two live
+    // ones, and the key can outlive the manifest declaration
     const healed = syncTargetScripts(
       { scripts: { bundle: 'omega clean && npx omega setup && npm run gulp --' } },
       { start: 'omega clean && npm run gulp --' },
@@ -426,7 +426,7 @@ describe('workspace-scripts', () => {
     assert.deepStrictEqual(syncTargetScripts({ scripts: healed.scripts }, { start: 'omega clean && npm run gulp --' }).changes, []);
   });
 
-  test('syncTargetScripts: a value that never named the retired command is not MIGRATED — the standard keys still sync (#689)', () => {
+  test('syncTargetScripts: a value that never named the retired command is not MIGRATED — the standard keys still sync', () => {
     const healed = syncTargetScripts(
       { scripts: { start: 'node my-own-dev.js', emulator: 'npx omega emulator --only firestore', setups: 'npx omega setups' } },
       BACKEND_PROJECT_SCRIPTS,
@@ -437,7 +437,7 @@ describe('workspace-scripts', () => {
     assert.strictEqual(healed.changes.some((c) => c.includes("(was 'npx omega setup')")), false, 'nothing migrated');
   });
 
-  test('scripts op: a pre-#675 target is healed on the walk — the boot leg lives again, idempotently', async () => {
+  test('scripts op: a target still chaining the retired setup command is healed on the walk, idempotently, and its boot leg runs', async () => {
     const root = tmpBrand({ name: 'legacy-brand', workspaces: ['targets/*'], scripts: ROOT_OK });
     plantTarget(root, 'backend',
       { name: 'legacy-brand-backend', version: '0.0.1', private: true, scripts: { ...STALE_BACKEND_SCRIPTS } },

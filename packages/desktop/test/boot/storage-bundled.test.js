@@ -1,7 +1,6 @@
 // Boot-layer proof that electron-store ships INSIDE the esbuild bundle: in a
 // packaged consumer @omega.js/desktop never ships in the asar, so a runtime
-// import of it is a silent no-op store. The bundle-text case is the regression
-// pin. The frame is sent into the booted main process as text: no closures.
+// import of it is a silent no-op store, which the bundle-text case rules out. The frame is sent into the booted main process as text: no closures.
 
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');

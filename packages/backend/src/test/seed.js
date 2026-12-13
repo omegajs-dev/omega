@@ -166,7 +166,7 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   // account that does not live on its user doc — it is a Realtime Database
   // record an app writes while it is signed in — so account creation leaves
   // even a full persona signed in nowhere, and the account page's security
-  // panel shows a customer with a single device forever (#343).
+  // panel shows a customer with a single device forever.
   log(chalk.gray('  Seeding persona session fixtures... '));
   const sessionIds = await testAccounts.seedSessionFixtures(admin, extraAccounts);
   logLn(chalk.green(`✓ (${sessionIds.length} sessions)`));

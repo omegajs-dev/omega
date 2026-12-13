@@ -1,6 +1,6 @@
 /**
  * Test: `resolveWebTarget()`, the one-or-many rule the CMS routes address a
- * website by ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)).
+ * website by.
  *
  * A brand's website lives at `targets/<name>/` and ONE backend serves every
  * website the brand runs, so "which site is this post for?" has to be

@@ -58,7 +58,7 @@ function handlerContext(config, firebase, extra = {}) {
   };
 }
 
-// ─── Hosting: TLS coverage → proxy eligibility (cp114b/cp115) ────────────────
+// ─── Hosting: TLS coverage → proxy eligibility ────────────────
 
 /** Direct-handler context for a subdomain project (api.play.{DOMAIN}). */
 function deepProjectContext(firebase, cloudflare) {
@@ -83,18 +83,18 @@ function verifiedDomainFirebase() {
   });
 }
 
-// ─── The deploy grant: actAs on the two default runtime accounts (#878) ──────
+// ─── The deploy grant: actAs on the two default runtime accounts ──────
 
 /** The act-as binding as the live policy carries it. */
 function actAsPolicy(members) {
   return { bindings: [{ role: ACT_AS_ROLE, members }] };
 }
 
-// ─── OAuth consent: supportEmail must be OWNABLE by the caller (#29) ─────────
+// ─── OAuth consent: supportEmail must be OWNABLE by the caller ─────────
 
 const ensureOAuthConsent = require('../src/services/cloud/ensure/oauth-consent.js');
 
-// ─── OAuth consent: an Internal audience is a manage-time STOPPER (#667) ─────
+// ─── OAuth consent: an Internal audience is a manage-time STOPPER ─────
 
 const INTERNAL_BRAND = { name: `projects/${PROJECT_NUMBER}/brands/b1`, applicationTitle: 'Fixture Brand', supportEmail: 'owner@example.com', orgInternalOnly: true };
 const AUDIENCE_URL = `https://console.cloud.google.com/auth/audience?project=${PROJECT}`;
@@ -107,7 +107,7 @@ const AUDIENCE_CONFIG = `// Fixture Brand — consent audience opt-out target
 }
 `;
 
-// ─── OAuth consent: the branding page is a NAMED manual step (#696) ─────────
+// ─── OAuth consent: the branding page is a NAMED manual step ─────────
 
 const BRANDING_URL = `https://console.cloud.google.com/auth/branding?project=${PROJECT}`;
 
@@ -145,7 +145,7 @@ describe('cloud', () => {
     assert.match(result.reason, /cloud\.config\.projectId/);
   });
 
-  test('cloud: derives projectId from cloud.config — the ONE home (#23)', async () => {
+  test('cloud: derives projectId from cloud.config — the ONE home', async () => {
     const config = brandConfig();
     config.cloud.config.projectId = null;
     config.cloud = { provider: 'firebase', config: { projectId: PROJECT } };
@@ -208,7 +208,7 @@ describe('cloud', () => {
     assert.strictEqual(api.mutations().length, 0);
   });
 
-  test('cloud: brand.url with a path/port derives a hostname-only domain — authDomain never carries them (cp268)', async () => {
+  test('cloud: brand.url with a path/port derives a hostname-only domain, and authDomain never carries them', async () => {
     const config = brandConfig({
       cloud: { shared: true },
       sdkConfig: { ...EXPECTED_SDK },
@@ -346,11 +346,11 @@ describe('cloud', () => {
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(api.mutations().length, 0);
-    // #32: the skip announces itself to the run-summary aggregate
+    // the skip announces itself to the run-summary aggregate
     assert.ok(result.output.billing.needsInteractive.includes('billing account'));
   });
 
-  test('billing: an unreadable billing API says "could not check", never announces Spark (#56)', async (t) => {
+  test('billing: an unreadable billing API says "could not check", never announces Spark', async (t) => {
     const handler = require('../src/services/cloud/ensure/billing.js');
     // getProjectBillingInfo() swallows every read failure into null (the live
     // run's auth attempt timed out), so the step knows nothing about the plan.
@@ -511,7 +511,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.exists(path.join(backendPath, 'service-account.json')), false);
   });
 
-  test('service-account: a missing cloudscheduler.admin is granted on the PROJECT policy (#878)', async () => {
+  test('service-account: a missing cloudscheduler.admin is granted on the PROJECT policy', async () => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const converged = convergedResponses();
     const api = fakeFirebase({
@@ -531,7 +531,7 @@ describe('cloud', () => {
     assert.notStrictEqual(result.status, 'warned');
   });
 
-  test('service-account: a missing actAs binding is granted on BOTH default runtime accounts (#878)', async () => {
+  test('service-account: a missing actAs binding is granted on BOTH default runtime accounts', async () => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -551,7 +551,7 @@ describe('cloud', () => {
     assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL);
   });
 
-  test('service-account: an account that already carries actAs is not written again (#878)', async () => {
+  test('service-account: an account that already carries actAs is not written again', async () => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -569,7 +569,7 @@ describe('cloud', () => {
     assert.notStrictEqual(result.status, 'warned');
   });
 
-  test('service-account: a dry run PLANS the actAs grant and writes nothing (#878)', async (t) => {
+  test('service-account: a dry run PLANS the actAs grant and writes nothing', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -583,7 +583,7 @@ describe('cloud', () => {
     assert.match(lines.join('\n'), /Dry run .{0,3} would grant roles\/iam\.serviceAccountUser on the default service accounts/);
   });
 
-  test('service-account: a refused actAs grant warns LOUDLY with the by-hand command (#878)', async (t) => {
+  test('service-account: a refused actAs grant warns LOUDLY with the by-hand command', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -594,7 +594,7 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
-    // The run summary names the operation by this reason (#643)
+    // The run summary names the operation by this reason
     assert.strictEqual(result.status, 'warned');
     assert.match(result.reason, /roles\/iam\.serviceAccountUser/);
     assert.match(result.reason, new RegExp(escapeRegex(APPSPOT_SA)));
@@ -602,7 +602,7 @@ describe('cloud', () => {
     assert.match(lines.join('\n'), new RegExp(escapeRegex(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`)));
   });
 
-  test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account (#878)', async (t) => {
+  test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
@@ -658,7 +658,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.exists(path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
   });
 
-  test('authentication: an unchanged google-oauth.json is NOT rewritten on the next run (#623)', async () => {
+  test('authentication: an unchanged google-oauth.json is NOT rewritten on the next run', async () => {
     const handler = require('../src/services/cloud/ensure/authentication.js');
     const api = fakeFirebase(convergedResponses());
     // Redirect URIs already confirmed, so the run reaches the secret write
@@ -675,10 +675,10 @@ describe('cloud', () => {
 
     await handler(context);
 
-    assert.ok(fs.statSync(secretsPath).mtimeMs < Date.now() - 30_000, 'a converged secret is read-compared, never re-written (the #590 idiom)');
+    assert.ok(fs.statSync(secretsPath).mtimeMs < Date.now() - 30_000, 'a converged secret is read-compared, never re-written');
   });
 
-  test('authentication: a DRIFTED google-oauth.json is rewritten (#623)', async () => {
+  test('authentication: a DRIFTED google-oauth.json is rewritten', async () => {
     const handler = require('../src/services/cloud/ensure/authentication.js');
     const api = fakeFirebase(convergedResponses());
     const context = handlerContext(brandConfig({ cloud: { oauthRedirectsConfigured: true } }), api);
@@ -691,7 +691,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret', 'the console is the source of truth — a stale secret is replaced');
   });
 
-  test('authentication: interactive redirect-URI confirm records completion in config (#434)', async (t) => {
+  test('authentication: interactive redirect-URI confirm records completion in config', async (t) => {
     const handler = require('../src/services/cloud/ensure/authentication.js');
     const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase(convergedResponses());
@@ -728,7 +728,7 @@ describe('cloud', () => {
     assert.strictEqual(api.mutations().length, 0);
   });
 
-  test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes (#434)', async (t) => {
+  test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes', async (t) => {
     const handler = require('../src/services/cloud/ensure/cloud-messaging.js');
     const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase({ isServiceEnabled: () => true });
@@ -764,7 +764,7 @@ describe('cloud', () => {
     const api = fakeFirebase(convergedResponses());
     const brandRoot = makeBrandRoot(FIREBASE_WRITEBACK_CONFIG);
 
-    // The fixture's cloud.config carries only projectId (its ONE home, #23) —
+    // The fixture's cloud.config carries only projectId (its ONE home) —
     // every other SDK key is missing and must land.
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot }));
 
@@ -775,7 +775,7 @@ describe('cloud', () => {
 
     const written = readConfigSource(brandRoot);
     assert.ok(written.includes(`apiKey: "${EXPECTED_SDK.apiKey}"`));
-    assert.ok(written.includes(`authDomain: "${DOMAIN}"`)); // brand host — the build self-hosts /__/auth/* (cp268)
+    assert.ok(written.includes(`authDomain: "${DOMAIN}"`)); // brand host: the build self-hosts /__/auth/*
     assert.ok(written.includes('// Fixture Brand — hand-edited writeback target'));
   });
 
@@ -832,11 +832,9 @@ describe('cloud', () => {
     assert.ok(!writes.some((w) => w.body?.type === 'A')); // A records skipped
   });
 
-  // #588: the op used to ensure an api.{sub}.{domain} per `brand.subdomains`
-  // entry, a key nothing else declared or read. Ian's 2026-09-01 call: the web
-  // INSTANCE is the subdomain and every instance shares ONE backend, so the
-  // default site ensures api.<domain> and nothing per instance.
-  test('hosting: a multi-instance brand still ensures api.<domain> alone (#588)', async () => {
+  // The web INSTANCE is the subdomain and every instance shares ONE backend, so
+  // the default site ensures api.<domain> and nothing per instance.
+  test('hosting: a multi-instance brand still ensures api.<domain> alone', async () => {
     const handler = require('../src/services/cloud/ensure/hosting.js');
     const api = fakeFirebase(convergedResponses());
     const config = brandConfig();
@@ -847,7 +845,7 @@ describe('cloud', () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(result.state.hosting.domains, [{ domain: `api.${DOMAIN}`, status: 'verified' }]);
 
-    // The retired key is inert: its reader is gone, not merely unused
+    // A config still carrying `brand.subdomains` adds no domain: nothing reads it
     const stale = brandConfig();
     stale.brand.subdomains = ['admin', 'cdn'];
     const staleResult = await handler(handlerContext(stale, fakeFirebase(convergedResponses())));
@@ -901,7 +899,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets')), false);
   });
 
-  test('oauth-consent: defaults supportEmail to the AUTHORIZING user, never support@domain (#29)', async () => {
+  test('oauth-consent: defaults supportEmail to the AUTHORIZING user, never support@domain', async () => {
     const api = fakeFirebase({
       listBrands: [],
       getAuthenticatedEmail: 'owner@example.com',
@@ -934,7 +932,7 @@ describe('cloud', () => {
     assert.strictEqual(none.callsTo('createBrand').length, 0, 'never sends a doomed value');
   });
 
-  test('oauth-consent: an External audience is a ✓ — nothing asks, nothing polls (#667)', async () => {
+  test('oauth-consent: an External audience is a ✓ — nothing asks, nothing polls', async () => {
     const api = fakeFirebase({ listBrands: [{ ...INTERNAL_BRAND, orgInternalOnly: false }] });
     const tty = openTtyPrompt(); // interactive: a gate or a poll here would hang
 
@@ -950,7 +948,7 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: Internal + interactive STOPS — ENTER opens the console page and polls until it flips (#667)', async () => {
+  test('oauth-consent: Internal + interactive STOPS — ENTER opens the console page and polls until it flips', async () => {
     // Google gives no API write for the audience: the human flips it in the
     // console and the ensure watches the brand read for it
     let reads = 0;
@@ -978,7 +976,7 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: (s) at the audience poll = later — Internal, warned with the reason (#667)', async () => {
+  test('oauth-consent: (s) at the audience poll = later — Internal, warned with the reason', async () => {
     const api = fakeFirebase({ listBrands: [INTERNAL_BRAND] }); // never flips
     setBrowserOpener(async () => true);
     const tty = openTtyPrompt();
@@ -999,7 +997,7 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: Disable lands cloud.consentAudience: false and the next run never asks (#667)', async () => {
+  test('oauth-consent: Disable lands cloud.consentAudience: false and the next run never asks', async () => {
     const api = fakeFirebase({ listBrands: [INTERNAL_BRAND] });
     const brandRoot = makeBrandRoot(AUDIENCE_CONFIG);
     const config = brandConfig();
@@ -1027,7 +1025,7 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: a non-interactive run warns with the console URL and never asks (#667)', async (t) => {
+  test('oauth-consent: a non-interactive run warns with the console URL and never asks', async (t) => {
     const api = fakeFirebase({ listBrands: [INTERNAL_BRAND] });
     const lines = captureConsole(t);
 
@@ -1050,7 +1048,7 @@ describe('cloud', () => {
     assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
   });
 
-  test('oauth-consent: a CREATED screen is born Internal — the audience goes through the same stopper (#667)', async () => {
+  test('oauth-consent: a CREATED screen is born Internal — the audience goes through the same stopper', async () => {
     // Google creates API-made brands Internal, always: the create path reads
     // the returned brand and stops on it like any other
     const api = fakeFirebase({
@@ -1082,7 +1080,7 @@ describe('cloud', () => {
     assert.strictEqual(result.state.oauthConsent.supportEmail, INTERNAL_BRAND.supportEmail);
   });
 
-  test('oauth-consent: an org-less project names the cause, never the generic could-not-create line (#667)', async (t) => {
+  test('oauth-consent: an org-less project names the cause, never the generic could-not-create line', async (t) => {
     // Brand creation is org-only: an org-less project answers 400 "Project
     // must belong to an organization"
     const api = fakeFirebase({
@@ -1101,10 +1099,10 @@ describe('cloud', () => {
     assert.ok(!printed.includes('Could not create OAuth consent screen'), 'a known cause never gets the generic line');
   });
 
-  test('oauth-consent: the walk NAMES the console branding page: Google gives no API for it (#696)', async (t) => {
+  test('oauth-consent: the walk NAMES the console branding page: Google gives no API for it', async (t) => {
     // The logo, the home/privacy/terms links and the authorized domains live on
     // a page with no API, so the run cannot reconcile them: it names the page
-    // and says what is safe to change right now (#693's ruling).
+    // and says what is safe to change right now.
     const lines = captureConsole(t);
 
     const existing = fakeFirebase({ listBrands: [{ ...INTERNAL_BRAND, orgInternalOnly: false }] });
@@ -1186,7 +1184,7 @@ describe('cloud', () => {
     }
   });
 
-  test('project-flow: create-new with no org configured asks — the picked org lands in omega.json5 and createProject (#33)', async () => {
+  test('project-flow: create-new with no org configured asks — the picked org lands in omega.json5 and createProject', async () => {
     const created = [];
     const api = {
       listProjects: async () => [],
@@ -1221,7 +1219,7 @@ describe('cloud', () => {
     }
   });
 
-  test('project-flow: org opt-out creates the project standalone and lands cloud.organizationId: false (#33)', async () => {
+  test('project-flow: org opt-out creates the project standalone and lands cloud.organizationId: false', async () => {
     const created = [];
     const api = {
       listProjects: async () => [],

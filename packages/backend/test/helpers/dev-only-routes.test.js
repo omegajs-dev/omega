@@ -1,5 +1,5 @@
 /**
- * Test: the development-only route folder gate (#238)
+ * Test: the development-only route folder gate
  *
  * `routes/test/*` exists to exercise the framework — it echoes the settings
  * engine, increments a usage counter, reflects a redirect, resets a seeded

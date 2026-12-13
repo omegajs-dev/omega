@@ -123,7 +123,7 @@ async function runDeploy(t, follower, options = {}) {
 }
 
 describe('deploy-dispatch', () => {
-  test('deploy: the dispatched run is followed with the repo and workflow the dispatch used (#873, #847)', async (t) => {
+  test('deploy: the dispatched run is followed with the repo and workflow the dispatch used', async (t) => {
     const { sent, followed, error, targetDir } = await runDeploy(t, async () => ({ run: {}, conclusion: 'success' }));
 
     assert.strictEqual(error, null, error && error.message);
@@ -145,7 +145,7 @@ describe('deploy-dispatch', () => {
     assert.ok(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), 'the verb tees logs/deploy.log');
   });
 
-  test('deploy: a follower that throws is the verb throwing, so a red run exits 1 (#873)', async (t) => {
+  test('deploy: a follower that throws is the verb throwing, so a red run exits 1', async (t) => {
     const { error } = await runDeploy(t, async () => {
       throw new Error('web-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
     });
@@ -157,7 +157,7 @@ describe('deploy-dispatch', () => {
   // The brand root pushes the snapshot ONCE and hands every target of the
   // run the sha, so this verb dispatches against it and pushes nothing. The flag
   // is the root's word to the verb, never typed by a human.
-  test('deploy: --snapshot=<sha> reaches the executor as the run\'s snapshot (#901)', async (t) => {
+  test('deploy: --snapshot=<sha> reaches the executor as the run\'s snapshot', async (t) => {
     const { sent, followed, error, lines } = await runDeploy(
       t,
       async () => ({ run: {}, conclusion: 'success' }),

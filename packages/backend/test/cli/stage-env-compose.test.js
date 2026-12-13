@@ -1,15 +1,12 @@
 /**
- * Test: `dist/.env` is COMPOSED from the env cascade on every stage
- * ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)).
+ * Test: `dist/.env` is COMPOSED from the env cascade on every stage.
  *
  * The brand root's .env is the one file humans and the manager edit; the
- * target's own .env is an optional per-key override. Before this, the stage
- * copied the target .env verbatim and only a `manage` run pushed brand keys
- * into it — so two Google keys added to the playground root .env never
- * reached the deployed artifact.
+ * target's own .env is an optional per-key override. A key added to the root
+ * .env reaches the deployed artifact with no `manage` run in between.
  *
  * Also pinned here: the watcher's env inputs (the brand-root and company .env
- * paths). The watch itself is fs.watch on real directories — this asserts the
+ * paths). The watch itself is fs.watch on real directories: this asserts the
  * PATH RESOLUTION it wires up, which is the part that can silently be wrong.
  */
 const fs = require('fs');
@@ -22,10 +19,10 @@ const { ENV_FILE } = require('../../dist/vendor/devkit/env-file.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, waitTimedOut, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, waitTimedOut, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 /**
- * A backend target inside a brand monorepo whose brand names a COMPANY (#677):
+ * A backend target inside a brand monorepo whose brand names a COMPANY:
  * the parent brand's company/ tree holds the shared .env, and the machine
  * registry (the suite's scratch home) says where the parent is.
  */
@@ -48,7 +45,7 @@ function seedBrand({ companyEnv, brandEnv, brandEnvOverlays, brandConfig, brandC
     targets: { backend: { type: 'backend' } },
     ...(brandConfig || {}),
   }));
-  // The config half of the same pair (#856): `omega.<environment>.json5` beside
+  // The config half of the same pair: `omega.<environment>.json5` beside
   // the brand file, exactly where `.env.<environment>` sits beside the .env.
   for (const [environment, contents] of Object.entries(brandConfigOverlays || {})) {
     jetpack.write(path.join(brandRoot, 'config', `omega.${environment}.json5`), JSON.stringify(contents));
@@ -91,7 +88,7 @@ const RETOUCH_MS = 250;
  * @param {string} contents - Its current contents, so nothing staged changes.
  * @param {{ reason: string, timeout?: number }} options - The reason the re-stage line names, and the window.
  */
-async function waitUntilArmed(t, lines, touchFile, contents, { reason, timeout = SPAWN_DEADLINE }) {
+async function waitUntilArmed(t, lines, touchFile, contents, { reason, timeout = SPAWN_TIMEOUT }) {
   const expected = `Re-staged dist/ (${reason} changed)`;
   const start = lines.length;
   let touchedAt = 0;
@@ -116,7 +113,7 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
       const env = stagedEnv(targetDir);
 
       assert.strictEqual(env.GH_TOKEN, 'brand-gh', 'a brand-root key the backend schema names must reach the artifact');
-      assert.strictEqual(env.CONNECTIONS_GOOGLE_CLIENT_ID, 'brand-oauth-id', 'the connections pattern family composes too (#678)');
+      assert.strictEqual(env.CONNECTIONS_GOOGLE_CLIENT_ID, 'brand-oauth-id', 'the connections pattern family composes too');
       assert.strictEqual(env.ANTHROPIC_API_KEY, 'company-anthropic', 'the company layer fills the gaps');
       assert.strictEqual(env.GOOGLE_ANALYTICS_SECRET, 'brand-stream', "the backend's own GA4 stream secret arrives renamed");
       assert.strictEqual(env.CHROME_CLIENT_ID, undefined, 'a key the schema names for the extension only never joins the functions upload');
@@ -222,7 +219,7 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
 
       const upload = stagedEnv(targetDir, { environment: 'production' });
       assert.strictEqual(upload.STRIPE_SECRET_KEY, 'sk_live_base', 'the deploy composes base + production: no overlay exists, so the base ships');
-      assert.strictEqual(Object.keys(upload).filter((key) => key.endsWith('_DEV')).length, 0, 'nothing named _DEV survives anywhere (#586)');
+      assert.strictEqual(Object.keys(upload).filter((key) => key.endsWith('_DEV')).length, 0, 'nothing named _DEV survives anywhere');
     } finally {
       jetpack.remove(root);
     }
@@ -358,7 +355,7 @@ describe('Stage composes dist/.env from the cascade (brand root ← target overr
     // An edit counts only once the re-stage names the overlay itself: macOS can
     // replay the fixture's own writes to a fresh watcher, and those land before
     // the armed handshake's touch, never after it.
-    const restagedFor = (reason, from) => t.waitFor(() => assert.ok(lines.slice(from).includes(`Re-staged dist/ (${reason} changed)`), `the watcher re-staged for ${reason}; it logged: ${JSON.stringify(lines.slice(from))}`), { timeout: SPAWN_DEADLINE });
+    const restagedFor = (reason, from) => t.waitFor(() => assert.ok(lines.slice(from).includes(`Re-staged dist/ (${reason} changed)`), `the watcher re-staged for ${reason}; it logged: ${JSON.stringify(lines.slice(from))}`), { timeout: SPAWN_TIMEOUT });
 
     try {
       await waitUntilArmed(t, lines, path.join(brandRoot, '.env'), 'GH_TOKEN="brand-gh"\n', { reason: 'brand .env' });

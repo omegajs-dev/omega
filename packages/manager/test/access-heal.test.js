@@ -1,9 +1,9 @@
 /**
- * Access self-heal — the identity seam absorbed into `npm start` (Ian
- * 2026-07-19: no hand-run commands; self-healing, idempotent). Probe →
- * grant via a local gcloud account → re-probe; every degraded lane (no
- * gcloud, no able account, unknown identity, genuine faults) falls back to
- * the original diagnostic error from google-auth's 403 decoration.
+ * Access self-heal: the identity seam inside `npm start`, self-healing and
+ * idempotent, so nobody runs a command by hand. Probe → grant via a local
+ * gcloud account → re-probe; every degraded lane (no gcloud, no able account,
+ * unknown identity, genuine faults) falls back to the original diagnostic
+ * error from google-auth's 403 decoration.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');

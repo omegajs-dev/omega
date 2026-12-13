@@ -1,5 +1,5 @@
 /**
- * Verb log files (#197) — `omega build` and `omega test` tee their whole run to
+ * Verb log files — `omega build` and `omega test` tee their whole run to
  * <targetRoot>/logs/<verb>.log: the terminal keeps its colors, the file is
  * ANSI-stripped and greppable. Driven for REAL — a child process runs the actual
  * command against a temp target, so the assertion is on bytes the verb wrote, not

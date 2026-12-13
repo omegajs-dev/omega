@@ -3,29 +3,9 @@
  * target's own `start` script (`omega dev` in a framework target: the website
  * dev server, the backend emulator suite), each spawned in its own target with
  * its own Node (web/backend pin different majors), output line-prefixed per
- * target, one Ctrl-C killing everything.
- *
- * Target selection (Ian 2026-07-16): the default set is web + backend — the
- * local web loop. GUI/watcher targets (desktop opens an Electron window,
- * extension runs a build watcher) never boot unless asked.
- *   omega dev                        web + backend
- *   omega dev --target=web           one leg (the target NAME)
- *   omega dev --target=web,backend   explicit set
- *   omega dev --all                  every target with a dev leg
- *   omega dev --full                 boot on the WHOLE manage walk, not the lane
- *   omega dev --local                link the brand from the local monorepo first (`omega i local`)
- *   omega dev --target=web --port=3001 --no-https
- *                                    every flag the fan-out does not consume rides each leg's
- *                                    `start` after `--`, so the leg's own dev loop reads it
- *
- * Boot order: the freshness sweep first (one dist check for every lane), then
- * a manage cycle — the boot lane (workspace, assets, disperse: the local
- * redistribution the legs consume), then the legs. See docs/shared/local-dev.md
- * for what refreshes when.
- *
- * Port coordination is already solved (N7): the backend leg publishes its
- * emulator ports; the web leg reads them and bakes dev.ports into pages —
- * order tolerant, but backend boots first here so the fast path wins.
+ * target, one Ctrl-C stopping everything. The boot order: one freshness sweep
+ * for every lane, a manage cycle's boot lane, then the legs, backend first. The
+ * flags and the default set: docs/shared/local-dev.md § Brand-root one command.
  */
 
 // Libraries
@@ -37,7 +17,7 @@ const { findTarget } = require('@omega.js/devkit/omega-bin');
 const { freshnessSweep, linkLocalPackages, resolveLinkedMonorepo, resolveMonorepoRoot, startMonorepoWatch } = require('@omega.js/devkit/local');
 const { mkcertCaRootPem } = require('@omega.js/devkit/local-https');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { hearStop } = require('@omega.js/devkit/stop-signals');
 const { TARGET_TYPE_ROWS } = require('@omega.js/config');
 
 // Local
@@ -412,42 +392,23 @@ module.exports = async (options = {}) => {
     children.push(child);
   }
 
-  // The legs are detached (their own process groups), so the terminal's own
-  // Ctrl-C never reaches them — every escalation is this process' to deliver.
-  const forceKill = () => {
-    children.forEach((child) => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
-    });
-    process.exit(0);
-  };
-  const shutdown = () => {
-    if (shuttingDown) return forceKill(); // second Ctrl-C = force kill
-    shuttingDown = true;
-    console.log(chalk.dim('\n⏹ omega dev: stopping all targets… (Ctrl-C again to force kill)'));
-    children.forEach((child) => stopChild(child));
-    // Exit only when every leg is GONE: the backend leg's own teardown (the
-    // emulator group-kill + orphan sweep, seconds of work) logs through this
-    // process' pipes, and exiting under it cuts the sweep off mid-run (#690).
-    // The cap matches the 20s the journey/e2e harnesses allow that teardown,
-    // and expiry escalates so a wedged leg cannot keep its ports.
-    const cap = setTimeout(forceKill, 20000);
-    Promise.all(children.map((child) => new Promise((resolve) => {
-      if (child.exitCode !== null || child.signalCode) return resolve();
-      child.once('close', resolve);
-    }))).then(() => {
-      clearTimeout(cap);
-      process.exit(0);
-    });
-  };
-  // Every way this run is asked to stop takes the SAME teardown, off the ONE
-  // devkit list ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)).
-  // SIGHUP was missing: a closed terminal killed the orchestrator outright and
-  // the legs, spawned DETACHED so a group signal cannot reach them, orphaned
-  // with the emulator tree behind them.
-  STOP_SIGNALS.forEach((signal) => process.on(signal, shutdown));
-
-  // Keep the orchestrator alive while any child runs
-  await new Promise(() => {});
+  // The legs are detached (their own process groups), so no signal reaches them
+  // but through here. The first ask stops each leg; a second ends everything
+  // under this process at once, the emulator in a group of its own too.
+  const { endNow } = await hearStop().asked;
+  shuttingDown = true;
+  console.log(chalk.dim('\n⏹ omega dev: stopping all targets… (Ctrl-C again ends everything at once; the next boot clears what that leaves)'));
+  children.forEach((child) => stopChild(child));
+  // Exit only when every leg is GONE: the backend leg's own teardown logs through
+  // this process' pipes, and exiting under it cuts its sweep off mid-run. The cap
+  // is the 20s the journey/e2e harnesses allow that teardown: a leg past it is wedged.
+  const cap = setTimeout(endNow, 20000);
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode) return resolve();
+    child.once('close', resolve);
+  })));
+  clearTimeout(cap);
+  process.exit(0);
 };
 
 module.exports.selectDevTargets = selectDevTargets;

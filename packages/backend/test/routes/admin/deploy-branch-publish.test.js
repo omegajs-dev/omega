@@ -1,8 +1,7 @@
 /**
- * Test: the admin publish writes to the DEPLOY branch and dispatches there
- * ([#919](https://github.com/Omega-JS-Stack/omega/issues/919)).
+ * Test: the admin publish writes to the DEPLOY branch and dispatches there.
  *
- * CI only ever builds `omega-deploy` ([#915](https://github.com/Omega-JS-Stack/omega/issues/915)),
+ * CI only ever builds `omega-deploy`,
  * where the last local deploy left the framework tarballs, the rewritten
  * manifests and the lockfile. So an admin publish that committed the post to
  * the default branch and dispatched THAT branch built nothing on a brand
@@ -105,7 +104,7 @@ async function offline(body, fetchFn) {
   }
 }
 
-describe('admin publish: both branches written, the deploy branch dispatched (#919)', () => {
+describe('admin publish: both branches written, the deploy branch dispatched', () => {
   test('dispatch: the ref is the DEPLOY branch, never the default one', async () => {
     const requests = [];
     const said = [];

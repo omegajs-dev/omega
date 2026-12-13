@@ -127,7 +127,7 @@ describe('migrate-brand', () => {
     assert.strictEqual(own.targets.web.type, 'web', 'a standalone project is its own web target');
   });
 
-  test('convertConfig drops an undeclared key inside a list item from that item, every item kept (#1056)', () => {
+  test('convertConfig drops an undeclared key inside a list item from that item, every item kept', () => {
     const jekyll = structuredClone(LEGACY_JEKYLL);
     jekyll.seo = { github: { content: [{ name: 'tool', org: 'Acme-Org' }, { name: 'other' }] } };
 
@@ -137,7 +137,7 @@ describe('migrate-brand', () => {
     assert.ok(notes.includes('`targets.web.seo.github.content[0].org` dropped: no omega.json5 key reads it; carry the setting by hand if it still matters'), notes.join(' | '));
   });
 
-  test('mergeIntoBrand refuses a shared path inside a list item by name, since part of an item cannot move under the target (#1056)', () => {
+  test('mergeIntoBrand refuses a shared path inside a list item by name, since part of an item cannot move under the target', () => {
     const { rootFile } = stageBrandSite();
     const converted = { brand: { id: 'realbrand', name: 'Real Brand' }, seo: { github: { content: [{ name: 'tool', org: 'Acme-Org' }] } }, targets: { site: { type: 'web' } } };
 

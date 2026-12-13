@@ -166,8 +166,8 @@ describe('request', () => {
       await beforeEachHook();
       // Web pages, the desktop renderer's auth bridge and the extension's
       // surfaces all name this constant rather than a route of their own: a
-      // wakeup never runs a route, so there is nothing to name per caller
-      // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)). It stays
+      // wakeup never runs a route, so there is nothing to name per caller.
+      // It stays
       // route-relative so each surface resolves it through its own getApiUrl —
       // an absolute url here would ping ONE brand's backend from every install.
       const calls = fetchStub(t, [{ text: 'ok' }]);
@@ -290,7 +290,7 @@ describe('request', () => {
       assert.strictEqual(error.data.message, 'Unauthorized caller');
     });
 
-    test('Request Module > should probe the session on a 401 and still reject the request (#798)', async (t) => {
+    test('Request Module > should probe the session on a 401 and still reject the request', async (t) => {
       await beforeHook();
       await beforeEachHook();
       fetchStub(t, [
@@ -386,7 +386,7 @@ describe('request', () => {
       assert.strictEqual(updates.length, 0);
     });
 
-    test('Request Module > mergeUsageIntoBindings should keep the seeded limit when the payload omits a feature limit (wave-4 F8)', async () => {
+    test('Request Module > mergeUsageIntoBindings should keep the seeded limit when the payload omits a feature limit', async () => {
       await beforeHook();
       await beforeEachHook();
       const context = { usage: { credits: { monthly: 2, limit: 50 } } };

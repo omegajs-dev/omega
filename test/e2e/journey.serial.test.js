@@ -10,10 +10,13 @@
  */
 const path = require('node:path');
 
-const { describe, test, before, after, steps } = require('@omega.js/devkit/test');
+const { describe, test, before, after, steps, suiteTimeout } = require('@omega.js/devkit/test');
 const { e2eSkipReason } = require('@omega.js/devkit/test/e2e-harness');
 const { JourneyRun, TIMEOUTS, checkPreconditions } = require('@omega.js/devkit/test/journey-harness');
 const { TEMPLATE_URL } = require('../../packages/manager/src/lib/template-marker.js');
+
+// Cold registry installs and four app builds can pass the kit's 10 minutes for a file.
+suiteTimeout(1_200_000);
 
 const MONOREPO_ROOT = path.join(__dirname, '..', '..');
 

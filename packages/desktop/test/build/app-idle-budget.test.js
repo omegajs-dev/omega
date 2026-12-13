@@ -9,9 +9,11 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const {
-  describe, test, mkTmp, alive, captureWrites, SPAWN_DEADLINE,
+  describe, test, mkTmp, alive, captureWrites, withEnv, SPAWN_TIMEOUT,
 } = require('@omega.js/desktop/test');
-const { driveApp, lastRuntimeLogLine, EVENT_PREFIX } = require('../../dist/test/runners/app-child.js');
+const {
+  driveApp, idleBudget, lastRuntimeLogLine, EVENT_PREFIX,
+} = require('../../dist/test/runners/app-child.js');
 
 // The two cases a launch runs, and the program text of the line reporting one passed.
 const CASES = [{ id: '0', name: 'first' }, { id: '1', name: 'second' }];
@@ -44,7 +46,7 @@ function launch(source, options = {}) {
 // The pid a launch's child recorded, once it is gone.
 async function endedChild(t, root) {
   const pid = Number(fs.readFileSync(path.join(root, 'pid'), 'utf8'));
-  await t.waitFor(() => assert.equal(alive(pid), false, `pid ${pid} is still alive`), { timeout: SPAWN_DEADLINE });
+  await t.waitFor(() => assert.equal(alive(pid), false, `pid ${pid} is still alive`), { timeout: SPAWN_TIMEOUT });
 }
 
 describe('the app launch idle budget', () => {
@@ -80,6 +82,27 @@ const timer = setInterval(() => {
 
     await drive;
     assert.deepEqual(lines, Array.from({ length: 30 }, (_, index) => `${EVENT_PREFIX}${index + 1}`));
+  });
+
+  test('a launch slower than its case\'s own limit leaves that case the whole of it', async () => {
+    // The app starts inside the launch's 4s and its case ends inside its own 3s, both silent: 5.2s in all.
+    const cases = [{ ...CASES[0], timeout: 3000 }];
+    const idleMs = withEnv({ OMEGA_TEST_BOOT_TIMEOUT_MS: '4000' }, () => idleBudget(cases));
+    const { lines, drive } = launch(`
+const started = () => setTimeout(() => { ${passed(CASES[0])} }, 2000);
+setTimeout(started, 3200);
+`, { cases, idleMs });
+
+    await drive;
+    assert.equal(lines.length, 1, `the event lines handed on: ${lines.join(', ')}`);
+  });
+
+  test('a case that states no limit counts for the 30s the app gives it, and a launch with no case for none', () => {
+    const budgets = withEnv(['OMEGA_TEST_BOOT_TIMEOUT_MS'], () => [
+      [], [{ id: '0' }], [{ id: '0', timeout: 30000 }], [{ id: '0', timeout: 1000 }],
+    ].map((cases) => idleBudget(cases)));
+
+    assert.deepEqual(budgets, [60000, 90000, 90000, 61000]);
   });
 
   test('a launch that exits non-zero fails quoting its last stderr lines', async () => {

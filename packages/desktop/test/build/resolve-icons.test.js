@@ -210,7 +210,7 @@ describe('resolve-icons: convention waterfall + retina derivation', () => {
     }
   }));
 
-  test('Linux: consumer windows/ override beats bundled (legacy linux→windows fallback)', step(async () => {
+  test('Linux: consumer windows/ override beats bundled (the linux→windows fallback)', step(async () => {
     const { root, projectRoot, distRoot, emDefaultsRoot } = stage();
     try {
       fakePng(path.join(emDefaultsRoot, 'icons', 'linux', 'icon.png'));
@@ -222,7 +222,7 @@ describe('resolve-icons: convention waterfall + retina derivation', () => {
       const { resolveAndCopy } = require(path.join(__dirname, '..', '..', 'dist', 'lib', 'sign-helpers', 'resolve-icons.js'));
       const out = await resolveAndCopy({ config: {}, projectRoot, distRoot, emDefaultsRoot });
 
-      // Linux pulled from the consumer's windows/ dir (legacy fallback), not bundled linux/.
+      // Linux pulled from the consumer's windows/ dir (the fallback), not bundled linux/.
       assert.strictEqual(fs.readFileSync(out.linux.app).toString(), 'win-consumer-bytes');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

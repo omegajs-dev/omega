@@ -1,22 +1,13 @@
 /**
  * The checkout's dev palette section (`core/js/pages/payment/checkout/modules/
- * dev-section.js`, #234) — what the page's gear dropdown used to offer, now a
- * page-scoped section the palette renders under its own "Checkout" heading in
- * the panel's extras (no built-in Checkout section exists any more).
+ * dev-section.js`): a page-scoped section the palette renders under its own
+ * "Checkout" heading in the panel's extras, never a built-in.
  *
- * The controls that matter are the ones the page actually reads at init:
- * `product` + `frequency` + `_dev_trialEligible` (index.js), `_dev_recaptcha`
- * (libs/recaptcha.js) and — the one the gear never really offered — the
- * `_dev_cardProvider` override that modules/state.js resolves a card payment
- * through. The sixth is the decline toggle (#226), which moved here from the
- * palette's built-ins because arming a checkout only means anything on the
- * checkout page, and now rides `_dev_decline` like the rest. All six are read
- * from window.location.search, so "apply" navigates with the params set; this
- * test drives that for real.
- *
- * Same harness convention as dev-palette.test.js: the REAL module through
- * esbuild with the client stubbed, over a hand-rolled document that is only
- * what the section builds with.
+ * Its controls are the params the page reads at init: `product`, `frequency` and
+ * `_dev_trialEligible` (index.js), `_dev_recaptcha` (libs/recaptcha.js),
+ * `_dev_cardProvider` (modules/state.js) and `_dev_decline`. All six come from
+ * window.location.search, so "apply" navigates with them set, driven for real here.
+ * Harness as in dev-palette.test.js: the REAL module, the client stubbed.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -100,7 +91,7 @@ async function build({ search = '?product=premium' } = {}) {
 }
 
 describe('checkout-dev-section', () => {
-  test('#234: the checkout section is scoped to the checkout page', async () => {
+  test('the checkout section is scoped to the checkout page', async () => {
     const { section, setPath } = await build();
 
     assert.strictEqual(section.title, 'Checkout', 'it supplies the heading the palette renders it under');
@@ -110,7 +101,7 @@ describe('checkout-dev-section', () => {
     assert.strictEqual(section.appliesTo(), false, 'anywhere else it does not');
   });
 
-  test('#234: the section carries every control the gear dropdown offered', async () => {
+  test('the section carries every control the gear dropdown offered', async () => {
     const { select } = await build();
 
     for (const param of ['product', 'frequency', '_dev_trialEligible', '_dev_cardProvider', '_dev_recaptcha']) {
@@ -127,7 +118,7 @@ describe('checkout-dev-section', () => {
     assert.deepStrictEqual(providers, ['', 'test', 'stripe', 'chargebee'], 'auto plus every provider state.js can force');
   });
 
-  test('#234: the provider override applies by navigating with the param set', async () => {
+  test('the provider override applies by navigating with the param set', async () => {
     const { select, button, navigations } = await build();
 
     select('_dev_cardProvider').value = 'chargebee';
@@ -140,7 +131,7 @@ describe('checkout-dev-section', () => {
     assert.strictEqual(applied.get('product'), 'premium', 'and the product the page is on is carried over');
   });
 
-  test('#234: the controls open showing what the page actually used', async () => {
+  test('the controls open showing what the page actually used', async () => {
     const { select } = await build({ search: '?product=lifetime&frequency=monthly&_dev_cardProvider=stripe' });
 
     assert.strictEqual(select('product').value, 'lifetime', 'the product from the URL');
@@ -149,7 +140,7 @@ describe('checkout-dev-section', () => {
     assert.strictEqual(select('_dev_trialEligible').value, '', 'an unset param shows its default option');
   });
 
-  test('#226: the decline toggle rides with the section, and applies as `_dev_decline`', async () => {
+  test('the decline toggle rides with the section, and applies as `_dev_decline`', async () => {
     const { checkbox, button, navigations } = await build();
 
     const decline = checkbox('omega-devbar-decline');
@@ -164,13 +155,13 @@ describe('checkout-dev-section', () => {
     assert.strictEqual(applied.get('product'), 'premium', 'and the rest of the panel applies alongside it');
   });
 
-  test('#226: the toggle opens showing the arm the page is actually running with', async () => {
+  test('the toggle opens showing the arm the page is actually running with', async () => {
     const { checkbox } = await build({ search: '?product=premium&_dev_decline=true' });
 
     assert.strictEqual(checkbox('omega-devbar-decline').checked, true, 'the param the intent POST reads shows as armed');
   });
 
-  test('#226: an unarmed toggle applies no param at all', async () => {
+  test('an unarmed toggle applies no param at all', async () => {
     // The arm persists until it is applied away, so an unchecked box has to
     // REMOVE the param, never write `_dev_decline=false`, which the intent POST
     // would read as an arm anyway.
@@ -183,7 +174,7 @@ describe('checkout-dev-section', () => {
     assert.strictEqual(applied.has('_dev_decline'), false, 'unchecking disarms by dropping the param');
   });
 
-  test('#234: an unset control is left out of the applied URL entirely', async () => {
+  test('an unset control is left out of the applied URL entirely', async () => {
     const { button, navigations } = await build({ search: '?product=premium' });
 
     await button('Apply & reload').click();

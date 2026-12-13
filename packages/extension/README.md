@@ -54,7 +54,7 @@ Every verb (`npm start`, `npx omega build`, `npx omega test`, `npx omega deploy`
 
 ```bash
 npx omega test                   # YOUR project's tests only (docs/shared/testing.md)
-npx omega test build             # one folder (or a file), read against test/
+npx omega test test/build        # one folder, a file or a quoted glob, read from the folder you run it in
 npx omega test --scope=framework # the framework's own shipped suites, against this target
 npx omega test --scope=all       # both, yours first
 npx omega test --filter=storage  # only the cases whose name holds the text

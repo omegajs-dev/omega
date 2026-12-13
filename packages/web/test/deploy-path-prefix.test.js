@@ -1,20 +1,13 @@
 /**
- * #358 — `omega deploy` AUTOFILLS the base path (#355's `OMEGA_PATH_PREFIX`),
- * so an ordinary gh-pages brand never sees an env var. The derivation reads
- * facts deploy already resolves:
+ * `omega deploy` AUTOFILLS the base path (`OMEGA_PATH_PREFIX`), so an ordinary
+ * gh-pages brand never sees an env var:
  *
- *   brand.url set   → the site serves at that domain's root (the CNAME deploy
- *                     writes cannot carry a path) → `/`
- *   brand.url unset → the default project address
- *                     `https://<owner>.github.io/<name>/` → `/<name>/`, where
- *                     `<name>` is the WEBSITE repo the direct plan pushes to
- *                     (`<brand.id>-<target>`, #883).
+ *   brand.url set   → `/` (the CNAME deploy writes cannot carry a path)
+ *   brand.url unset → `/<name>/`, the project address's path, where `<name>` is
+ *                     the WEBSITE repo (`<brand.id>-<target>`)
  *
- * Both lanes fill it from the ONE derivation: the `--direct` lane sets it
- * around the build it runs itself, and CI runs that same lane. An explicitly
- * exported value always wins: publisher machinery (workkit's publish)
- * supplies its own, and normalization stays in src/path-prefix.js, never a
- * second copy.
+ * An explicitly exported value always wins: publisher machinery supplies its
+ * own. Normalization stays in src/path-prefix.js, never a second copy.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -48,16 +41,16 @@ describe('deploy-path-prefix', () => {
     assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'http://www.example.com/landing' } }, {}, STANDALONE), '/');
   });
 
-  test('brand.url unset → the Pages project address, named by the WEBSITE repo (#883)', () => {
+  test('brand.url unset → the Pages project address, named by the WEBSITE repo', () => {
     assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, {}, STANDALONE), '/b-web/');
     assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'my-brand' }, ...TARGETS }, {}, STANDALONE), '/my-brand-web/', 'the same repo the direct plan pushes to');
-    assert.strictEqual(deployPathPrefix({ brand: { id: 'b' }, ...TARGETS }, {}, STANDALONE), '/', 'no owner, no repo to name a path with: the #355 default');
+    assert.strictEqual(deployPathPrefix({ brand: { id: 'b' }, ...TARGETS }, {}, STANDALONE), '/', 'no owner, no repo to name a path with: the domain root');
   });
 
   // A *.github.io brand.url is the PROJECT ADDRESS, not a custom domain:
   // the path it carries is the mount, so following the deploy's advice cannot
   // move the build to the domain root.
-  test('a *.github.io brand.url names its own mount: the path it carries IS the base path (#366)', () => {
+  test('a *.github.io brand.url names its own mount: the path it carries IS the base path', () => {
     assert.strictEqual(deployPathPrefix({ brand: { url: 'https://owner.github.io/workkit' } }, {}, STANDALONE), '/workkit/');
     assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'https://owner.github.io/workkit/' }, repo: { owner: 'Org' }, ...TARGETS }, {}, STANDALONE), '/workkit/', 'the URL names the mount, not the repo');
     assert.strictEqual(deployPathPrefix({ brand: { id: 'b', url: 'https://owner.github.io' }, repo: { owner: 'Org' }, ...TARGETS }, {}, STANDALONE), '/b-web/', 'a bare Pages host names no project: the website repo does');
@@ -68,10 +61,10 @@ describe('deploy-path-prefix', () => {
   // never the website repo this site is published to, so it never names the
   // mount: a run that read it would mount the build under the source repo's
   // name and 404 every asset.
-  test('GITHUB_REPOSITORY names the source repo, so it names nothing here (#883)', () => {
+  test('GITHUB_REPOSITORY names the source repo, so it names nothing here', () => {
     assert.strictEqual(deployPathPrefix({ brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }, STANDALONE), '/');
     assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }, STANDALONE), '/b-web/', 'the website repo names it instead');
-    assert.strictEqual(deployPathPrefix({ ...TARGETS }, {}, STANDALONE), '/', 'nothing to derive → the domain root, the #355 default');
+    assert.strictEqual(deployPathPrefix({ ...TARGETS }, {}, STANDALONE), '/', 'nothing to derive → the domain root, the default prefix');
   });
 
   test('an explicitly exported OMEGA_PATH_PREFIX wins the autofill; a blank one is unset', () => {
@@ -83,7 +76,7 @@ describe('deploy-path-prefix', () => {
     assert.strictEqual(deployPathPrefix(project, {}, STANDALONE), '/b-web/');
   });
 
-  test('the value normalizes through resolvePathPrefix: ONE normalizer (#355 owns it)', () => {
+  test('the value normalizes through resolvePathPrefix, the ONE normalizer', () => {
     assert.strictEqual(deployPathPrefix({ repo: { owner: 'Org' }, brand: { id: '  spaced  ' }, ...TARGETS }, {}, STANDALONE), '/spaced-web/');
 
     // What the build receives is what resolvePathPrefix normalizes: the two agree exactly.
@@ -130,7 +123,7 @@ describe('deploy-path-prefix', () => {
   // with fatal findings must not quietly yield a base path: the run that consumed
   // it would publish a site mounted from a config nothing reads. It fails where
   // it is called, one step before the build refuses the same file.
-  test('targetPathPrefix: a fatal config finding is a refusal, never a base path (#426)', () => {
+  test('targetPathPrefix: a fatal config finding is a refusal, never a base path', () => {
     const broken = tmpTarget("{ brand: { id: 'acme', name: 'Acme' }, payment: { processors: { stripe: {} } }, targets: { web: { type: 'web' } } }\n");
 
     assert.throws(() => targetPathPrefix(broken, {}), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ });

@@ -1,5 +1,5 @@
 /**
- * #768: the font metric reader behind the metric-matched fallback faces.
+ * the font metric reader behind the metric-matched fallback faces.
  *
  * The numbers a fallback face is built from come from the FONT FILE, never
  * from a table someone typed: a theme's own vendored face is covered the day

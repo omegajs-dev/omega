@@ -101,7 +101,7 @@ async function inTempDirAsync(run) {
 describe('deploy --direct: the local build + store publish, on request', () => {
   const step = steps();
 
-  test('--direct runs the ONE command CI runs, so the publish task is entered ONCE (#865)', step(() => {
+  test('--direct runs the ONE command CI runs, so the publish task is entered ONCE', step(() => {
     const ran = [];
     inTempDir(() => deployDirect({ exec: (command, options) => ran.push({ command, env: (options || {}).env || {} }) }));
     const ci = ciPublishLane();
@@ -122,7 +122,7 @@ describe('deploy --direct: the local build + store publish, on request', () => {
     assert.deepStrictEqual(ran, []);
   }));
 
-  test('--direct never runs the NETWORK precheck: a local deploy publishes no secrets (#872)', step(async () => {
+  test('--direct never runs the NETWORK precheck: a local deploy publishes no secrets', step(async () => {
     const ran = [];
     const restores = [
       stubModule(path.join(COMMANDS, 'lib', 'ensure-target.js'), { ensureTarget: async () => ran.push('ensure-target') }),

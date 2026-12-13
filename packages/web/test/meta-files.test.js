@@ -1,14 +1,12 @@
 /**
- * cp139 — the site meta-files (UJM parity, gap-audit closure): sitemap.xml,
- * RSS + JSON feeds (the /feeds/posts.xml link every page's head carries
- * stops dangling), robots.txt, ads.txt, humans.txt, opensearch.xml,
- * pages.json, .well-known/security.txt — all default pages (consumer files
+ * The site meta-files: sitemap.xml, RSS + JSON feeds (every page's head links
+ * /feeds/posts.xml), robots.txt, ads.txt, humans.txt, opensearch.xml,
+ * pages.json, .well-known/security.txt. All are default pages (consumer files
  * at the same URL suppress them like any other default page).
  *
- * Correctness upgrades over legacy pinned here: JSON outputs are VALID BY
- * CONSTRUCTION (omega_json_escape + first-flag commas — legacy's trailing-comma
- * bug when the last item was skipped is impossible), and the machine files
- * exclude each other (legacy pages.json listed robots.txt as a search hit).
+ * Pinned here: JSON outputs are VALID BY CONSTRUCTION (omega_json_escape +
+ * first-flag commas, so a skipped last item leaves no trailing comma), and the
+ * machine files exclude each other (pages.json never lists robots.txt).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -72,7 +70,7 @@ describe('meta-files', () => {
     assert.ok(rss.includes('MiniCo Blog'), 'channel title from brand');
 
     const items = rss.match(/<item>/g) || [];
-    assert.strictEqual(items.length, 17, 'every fixture post in the feed (2 + the 15-post cp214 enrichment)');
+    assert.strictEqual(items.length, 17, 'every fixture post in the feed (2 + the 15 sample posts)');
     assert.ok(rss.includes('First post') && rss.includes('Second post'), 'post titles');
     assert.ok(/<guid isPermaLink="true">\s*https:\/\/mini\.example\.com\/blog\//.test(rss), 'absolute post guids');
     assert.ok(rss.includes('Alpha bravo charlie'), 'rendered post content in content:encoded');
@@ -80,7 +78,7 @@ describe('meta-files', () => {
     assert.ok(rss.includes('<category><![CDATA[ Growth ]]></category>'), 'first category');
   });
 
-  test('feeds/posts.json: VALID JSON Feed (legacy trailing-comma bug impossible)', () => {
+  test('feeds/posts.json: VALID JSON Feed', () => {
     const feed = JSON.parse(pages.get('/feeds/posts.json'));
     assert.strictEqual(feed.version, 'https://jsonfeed.org/version/1');
     assert.strictEqual(feed.title, 'MiniCo Blog');
@@ -112,7 +110,7 @@ describe('meta-files', () => {
   // "Version {{ page.update.version }} …"`) must not reach pages.json and llms.txt
   // as raw Liquid source: the `resolved` computed renders layout frontmatter per
   // page, and the meta files read that rendered twin.
-  test('pages.json + llms.txt: no unrendered Liquid survives the meta-file lane (#141)', () => {
+  test('pages.json + llms.txt: no unrendered Liquid survives the meta-file lane', () => {
     for (const file of ['/pages.json', '/llms.txt']) {
       const body = pages.get(file);
       assert.ok(!body.includes('{{'), `${file} carries no unrendered Liquid output`);
@@ -221,7 +219,7 @@ describe('meta-files', () => {
 
   // The file is a brand summary, not a sitemap: name, summary, then a
   // free-text paragraph with the tagline and the contact email, then the links.
-  test('llms.txt: opens on the brand name, the summary, then a paragraph with the tagline and contact email (#821)', async () => {
+  test('llms.txt: opens on the brand name, the summary, then a paragraph with the tagline and contact email', async () => {
     const built = await buildWith({
       ...miniData,
       brand: { ...miniData.brand, tagline: 'Tiny tools for tiny teams', contact: { email: 'hello@mini.example.com' } },
@@ -238,7 +236,7 @@ describe('meta-files', () => {
     assert.strictEqual(blocks[3].split('\n')[0], '## Pages', 'then the Pages section');
   });
 
-  test('llms.txt: each configured social is one line under `## Social`; no socials, no heading (#821)', async () => {
+  test('llms.txt: each configured social is one line under `## Social`; no socials, no heading', async () => {
     const social = llmsSection(pages.get('/llms.txt'), 'Social');
     assert.ok(social, 'the suite\'s twitter social prints a Social section');
     assert.strictEqual(social.length, 1, 'one line per configured social');
@@ -248,7 +246,7 @@ describe('meta-files', () => {
     assert.doesNotMatch(bare.get('/llms.txt'), /^## Social/m, 'no socials, no Social heading');
   });
 
-  test('llms.txt: a desktop download is one line under `## Downloads`; no downloads, no heading (#821)', async () => {
+  test('llms.txt: a desktop download is one line under `## Downloads`; no downloads, no heading', async () => {
     // One platform and format: the shortlink suite's desktop staging, with
     // windows and linux switched off so only mac/dmg derives.
     const built = await buildWith({
@@ -269,7 +267,7 @@ describe('meta-files', () => {
     assert.doesNotMatch(pages.get('/llms.txt'), /^## Downloads/m, 'no desktop target, no Downloads heading');
   });
 
-  test('llms.txt: an extension store listing is one line under `## Downloads` (#821)', async () => {
+  test('llms.txt: an extension store listing is one line under `## Downloads`', async () => {
     // One store, staged as the shortlink suite stages its listings.
     const built = await buildWith({
       ...miniData,
@@ -286,7 +284,7 @@ describe('meta-files', () => {
     assert.match(downloads[0], /\]\(https:\/\/chromewebstore\.google\.com\/detail\/abc\): \S/, 'linking the store listing, with a note');
   });
 
-  test('llms.txt: site-level `meta.index: false` empties every section, socials and downloads included (#821/#564)', async () => {
+  test('llms.txt: site-level `meta.index: false` empties every section, socials and downloads included', async () => {
     const built = await buildWith({
       ...miniData,
       meta: { index: false },
@@ -309,7 +307,7 @@ describe('meta-files', () => {
   // every other page writes) is never still handed to an LLM.
 
   // Inside the package, not os.tmpdir; see the index-posture consumer test.
-  test('llms.txt: a post with `meta.index: false` is out of llms.txt, the sitemap and pages.json (#731/#564)', async () => {
+  test('llms.txt: a post with `meta.index: false` is out of llms.txt, the sitemap and pages.json', async () => {
     const consumerDir = path.join(WEB, '.omega', 'meta-files-post-excluded-src');
     fs.rmSync(consumerDir, { recursive: true, force: true });
     fs.cpSync(MINI, consumerDir, { recursive: true });
@@ -369,7 +367,7 @@ describe('meta-files', () => {
     assert.ok(!llms.includes('## Pages'), 'the default page is suppressed, not merged');
   });
 
-  test('sitemap.xml + pages.json: entries in URL byte order (deterministic emission, cp227)', () => {
+  test('sitemap.xml + pages.json: entries in URL byte order (deterministic emission)', () => {
     // Eleventy's collections.all order varies run-to-run: the meta templates
     // iterate the URL-sorted allByUrl collection so two builds of the same
     // tree emit identical bytes. Sorted output is the observable proof.
@@ -386,7 +384,7 @@ describe('meta-files', () => {
   // sells inventory through it, so ads.txt declares it. There are no split gates
   // (`units`, a provider `enabled`): a config still carrying them has an
   // undeclared key that changes nothing about this file.
-  test('ads.txt: the client id alone decides the record (#527)', async () => {
+  test('ads.txt: the client id alone decides the record', async () => {
     const gated = await buildWith({
       ...miniData,
       advertising: { providers: { adsense: { client: 'ca-pub-1234567890', units: false, enabled: false } } },
@@ -401,7 +399,7 @@ describe('meta-files', () => {
   test('ads.txt without advertising config: honest comment, never a broken record', async () => {
     const bare = await buildWith(miniData, {}, 'meta-files-bare');
     assert.match(bare.get('/ads.txt'), /^# No advertising providers configured$/m);
-    assert.match(bare.get('/ads.txt'), /^# No advertising/, 'the else branch opens on its comment too (#556)');
+    assert.match(bare.get('/ads.txt'), /^# No advertising/, 'the else branch opens on its comment too');
     assert.ok(!bare.get('/ads.txt').includes('google.com,'), 'no fabricated AdSense line');
 
     // And humans.txt drops the socials line instead of rendering an empty field

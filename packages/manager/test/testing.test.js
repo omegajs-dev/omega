@@ -14,7 +14,7 @@ const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
 // The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega (#677).
+// temp home, never the developer's ~/.omega.
 require('@omega.js/devkit/test/temp-home');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../src/config.js');
@@ -255,7 +255,7 @@ describe('testing', () => {
     ]);
   });
 
-  // ─── Never-deployed vs deployed-but-down (cp196, Ian's call) ─────────────────
+  // ─── Never-deployed vs deployed-but-down ─────────────────
   test('testing: never-deployed brand — live misses NUDGE (warned), never error', async () => {
     const root = stageBrand();
     const targets = [stageWebTarget(root), stageBackendTarget(root)];
@@ -321,9 +321,8 @@ describe('testing', () => {
   });
 
   test('testing: porcelain paths parse intact — first line keeps its leading status space', () => {
-    // cp100 live-run regression: ` M targets/omega-brand/config/omega.json5`
-    // displayed as `pps/omega-brand/...` because a whole-stdout trim stripped
-    // the first line's leading status column before the fixed-offset slice.
+    // A whole-stdout trim would strip the first line's leading status column,
+    // and the fixed-offset slice would then cut into the path.
     const files = parseWorkingTree(' M targets/omega-brand/config/omega.json5\n?? notes.txt\nA  src/new.js\n');
 
     assert.deepStrictEqual(files, [
@@ -366,7 +365,7 @@ describe('testing', () => {
     assert.ok(exec.calls.some(([cmd]) => cmd === GH_CMD));
   });
 
-  test('testing: the run list reads the brand\'s OWN owner, whichever it is (#883)', async () => {
+  test('testing: the run list reads the brand\'s OWN owner, whichever it is', async () => {
     const root = stageBrand();
     const targets = [stageWebTarget(root)];
     const fetch = fakeFetch({ [HOMEPAGE]: { status: 200 } });

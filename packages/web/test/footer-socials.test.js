@@ -1,6 +1,6 @@
 /**
- * The footer socials row — the brand's `socials` config block IS the list
- * (#462). No default platform set: a brand that declares nothing gets no row
+ * The footer socials row — the brand's `socials` config block IS the list.
+ * No default platform set: a brand that declares nothing gets no row
  * at all (never five icons with empty hrefs), a declared handle prints its
  * profile link with the platform's FA brand icon, and an entry with nothing
  * to point at prints nothing.

@@ -1,5 +1,5 @@
 /**
- * Test: Payment Journey - Cancel with no order doc ([#210](https://github.com/Omega-JS-Stack/omega/issues/210))
+ * Test: Payment Journey - Cancel with no order doc
  * Simulates: paid active WITHOUT an order doc → POST /payments/cancel → cancellation pending
  *
  * The cancel test provider resolved the plan's product from the payments-orders doc only,

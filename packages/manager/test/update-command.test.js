@@ -83,14 +83,14 @@ async function runUpdateCommand(cwd, options = {}) {
   try {
     return await updateCommand({ _: ['update'], ...options });
   } finally {
-    // The verb tees to <brandRoot>/logs/<verb>.log (#623) — release the writers
+    // The verb tees to <brandRoot>/logs/<verb>.log — release the writers
     // so the next case starts from an unpatched stdout.
     restoreTee();
     process.chdir(cwd0);
   }
 }
 
-// ─── The brand root rides the fan-out for its own pin (#794) ────────────────
+// ─── The brand root rides the fan-out for its own pin ────────────────
 
 /**
  * The real devkit runUpdate, with only its documented seams replaced: a fixture
@@ -144,7 +144,7 @@ An older step.
 The legacy section.
 `;
 
-// 0.54.1 published 2026-09-30, 0.55.0 the next day, both long aged by `now`
+// Two versions published a day apart, both long aged by `now`
 const MANAGER_PACKUMENT = {
   latest: '0.55.0',
   versions: ['0.54.1', '0.55.0'],
@@ -213,7 +213,7 @@ describe('update-command', () => {
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web'], '--target= picks and never forwards');
   });
 
-  // The retired pickers (#780) — never ignored, never aliased
+  // --target= is the one picker: another is never ignored, never aliased
   test('--only and --except are REFUSED, naming --target=; zero spawns', async () => {
     const { brand } = stageBrand();
 
@@ -267,7 +267,7 @@ describe('update-command', () => {
     assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'update.js')));
   });
 
-  test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact (#794)', async () => {
+  test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact', async () => {
     const { brand } = stageBrand();
     jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],

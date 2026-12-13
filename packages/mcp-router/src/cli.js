@@ -13,7 +13,7 @@
 const registry = require('./lib/registry.js');
 const { resolveSpawn } = require('./lib/env.js');
 // The one-shot spawn-connect-list-close the router's own refresh runs, so this
-// CLI carries the same deadline, read budget, and failure cleanup. The helper
+// CLI carries the same timeout, read budget, and failure cleanup. The helper
 // requires the SDK only once that path is reached, so commands that don't need
 // it (list, help) still work even when node_modules is missing.
 const { listToolsOnce } = require('./lib/oneshot.js');

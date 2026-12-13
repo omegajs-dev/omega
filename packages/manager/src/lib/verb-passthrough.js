@@ -5,9 +5,10 @@
  * target's own `npm run <verb>` (`resolveTargetRun`), custom targets included,
  * every target that owns it or carries the script when nothing is picked. A
  * single-target command (`fanout: 'none'`) runs exactly one picked target's
- * framework CLI with the argv as typed (`resolveTargetCommand`), and steps aside
- * on a custom target. A picked framework target that does not own the verb is
- * refused by name. The args after the verb forward verbatim, scope words included.
+ * framework CLI with the args as typed, the file paths among them (the row's
+ * `paths`) re-spelled from the target's folder (`resolveTargetCommand`), and steps
+ * aside on a custom target. A picked framework target that does not own the verb is
+ * refused by name.
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -16,10 +17,12 @@ const { findTarget, MANAGER } = require('@omega.js/devkit/omega-bin');
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { findVerb } = require('@omega.js/devkit/verbs');
 const { PICKER_FLAG, takePicker } = require('@omega.js/devkit/target-picker');
+const { respellArgs, typedFromEnv } = require('@omega.js/devkit/typed-path');
 const { resolveBrandRoot, discoverTargets } = require('./brand.js');
 const { selectTargets } = require('./target-selection.js');
 const { walkTargets } = require('./verb-fanout.js');
 const { resolveTargetCommand } = require('./framework-bin.js');
+const { runCommand } = require('./run-command.js');
 
 /** Throw a refusal: the cli-router prints its message alone and exits 1. */
 function refuse(message) {
@@ -92,7 +95,11 @@ async function runPassThrough(token, argv, deps = {}) {
   console.log(chalk.bold(`\nOMEGA brand ${token}: ${path.basename(brandRoot)} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
   if (row.fanout === 'none') {
-    return walkTargets({ verb: row.name, selected, run: deps.run, resolve: (entry) => resolveTargetCommand(entry, token, rest, { dryRun }) });
+    // Typed at the brand root, read in the target's folder: each path is spelled from there, and printed from here
+    const from = process.cwd();
+    const spelled = (entry) => [token, ...respellArgs(forwarded, row.paths, from, entry.path)];
+    const run = (command, args, cwd) => (deps.run || runCommand)(command, args, cwd, typedFromEnv(from, cwd));
+    return walkTargets({ verb: row.name, selected, run, resolve: (entry) => resolveTargetCommand(entry, token, spelled(entry), { dryRun }) });
   }
   return walkTargets({ verb: row.name, selected, forwarded, dryRun, run: deps.run });
 }

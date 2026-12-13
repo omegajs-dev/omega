@@ -146,11 +146,11 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     });
   });
 
-  test('the-retired-surface-is-gone', async () => {
+  test('each-service-has-one-name-on-the-instance-and-no-alias', async () => {
     const instance = fresh();
 
     for (const member of ['libraries', '_internal', 'interface', 'install', 'debug', 'init', 'RouteContext', 'Middleware', 'Utilities', 'User', 'Email', 'AI']) {
-      assert.strictEqual(instance[member], undefined, `omega.${member} is retired`);
+      assert.strictEqual(instance[member], undefined, `there is no omega.${member}`);
     }
 
     assert.strictEqual(instance.run, undefined, 'omega.run is omega.routes.run now, no alias');

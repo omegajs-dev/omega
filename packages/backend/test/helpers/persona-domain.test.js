@@ -6,20 +6,19 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 /**
- * Test: the persona email domain ([#708](https://github.com/Omega-JS-Stack/omega/issues/708))
+ * Test: the persona email domain
  *
- * A persona's address has ONE derivation — the brand HOST — and every lane that
- * composes one reads it from @omega.js/config's `resolvedBrandHost`. It used to
- * have two: the seeder split `brand.contact.email`, the dev palette took
- * `brand.url`'s hostname. A brand whose support address sits on the apex while
- * the site lives on a subdomain therefore seeded accounts the palette could
- * never sign in as — silent at seed time, and it reads as a dead emulator.
+ * A persona's address has ONE derivation, the brand HOST, and every lane that
+ * composes one reads it from @omega.js/config's `resolvedBrandHost`. A second one
+ * (splitting `brand.contact.email`) breaks a brand whose support address sits on the
+ * apex while the site lives on a subdomain: it seeds accounts the palette can never
+ * sign in as, silent at seed time, and it reads as a dead emulator.
  *
  * PURE: derivation and source, no emulator and no Firestore.
  */
 
-// The switchboard config that found the bug: a support address on the apex —
-// a normal thing to publish — and a site on a subdomain of it.
+// The config where the two derivations differ: a support address on the apex (a
+// normal thing to publish) and a site on a subdomain of it.
 const SPLIT_BRAND = {
   brand: {
     url: 'https://switchboard.streamforge.app',
@@ -49,8 +48,8 @@ describe('The persona email domain is the brand host, everywhere', () => {
     assert.strictEqual(definitions.admin.email, '_test.admin@switchboard.streamforge.app', 'The seeder composes persona addresses on the brand host, which is what the palette signs in on');
   });
 
-  // And the pin that keeps the second home from growing back: a lane that
-  // splits `brand.contact.email` for a domain is the bug itself.
+  // The pin that keeps a second home from growing: no lane splits
+  // `brand.contact.email` for a domain.
   test('every-seeding-lane-reads-the-one-derivation', async () => {
     for (const lane of SEEDING_LANES) {
       const source = fs.readFileSync(path.join(__dirname, '..', '..', lane), 'utf8');

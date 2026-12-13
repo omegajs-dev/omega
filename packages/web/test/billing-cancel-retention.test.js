@@ -1,25 +1,13 @@
 /**
- * The cancel flow's THIRD dialog: the data-retention warning
- * ([#341](https://github.com/Omega-JS-Stack/omega/issues/341)).
+ * The cancel flow's fallback dialog, the data-retention warning, and the
+ * ORDERING of the three gates that read one cancel click: the save offer first,
+ * the trial warning next, the retention warning only when neither will show.
+ * Exactly one dialog opens per click.
  *
- * Ian's QA (2026-08-17): the flow shows the save offer to a paid cancel (#268)
- * and the trial warning to a trial (#267), and a cancel that is neither walked
- * straight into the questionnaire with nothing said at all. A subscription an
- * offer cannot reach, a brand that turned the offer off, a customer who already
- * claimed it, and every one of them is a real cancel meeting silence. The fallback
- * dialog is the word that flow owed them: the account's data, settings and
- * progress MAY be removed after cancelling.
- *
- * What this suite pins is the ORDERING, because three gates now read the same
- * click: the save offer first, the trial warning next, the retention warning
- * only when neither of them will show. Exactly one dialog opens per cancel
- * click, never two.
- *
- * The harness is #267's and #268's, for the same reasons: the REAL module
- * through esbuild over a document that answers nothing, real subscription
- * resolution via @omega.js/account, and Bootstrap's collapse data-api modelled
- * faithfully because the gates exist to beat it. The document here carries ALL
- * THREE dialogs, because this is the ordering suite and it reads the whole page.
+ * The harness is billing-winback-offer.test.js's: the REAL module through
+ * esbuild, real subscription resolution via @omega.js/account, and Bootstrap's
+ * collapse data-api modelled faithfully because the gates exist to beat it. The
+ * document carries all three dialogs.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -59,7 +47,7 @@ function paidAccount(subscription) {
   }, { uid: 'u1' });
 }
 
-/** A live trial: #267's warning owns this click. */
+/** A live trial: the trial warning owns this click. */
 function trialingAccount() {
   return new User({
     subscription: {
@@ -74,8 +62,7 @@ function trialingAccount() {
 
 /**
  * A paid cancel the save offer cannot be made to: no provider details for the
- * apply route to reach ([#311]). Paid, active, cancellable, and the state the
- * flow used to say nothing at all to.
+ * apply route to reach. Paid, active, cancellable, and never met with silence.
  */
 function unreachableAccount() {
   return paidAccount({ payment: { frequency: 'monthly', price: 10 } });
@@ -254,7 +241,7 @@ function dialogsOwed(state) {
 }
 
 describe('billing-cancel-retention', () => {
-  test('#341: a paid cancel with a save offer is pitched the offer, and only the offer', async () => {
+  test('a paid cancel with a save offer is pitched the offer, and only the offer', async () => {
     const { opened, clickTrigger, state } = await wireCancelFlow(paidAccount());
 
     clickTrigger();
@@ -263,7 +250,7 @@ describe('billing-cancel-retention', () => {
     assert.deepStrictEqual(opened, ['modal:cancel-winback-modal'], 'and it is the one dialog that opened');
   });
 
-  test('#341: a trial cancel is warned about the trial, and only about the trial', async () => {
+  test('a trial cancel is warned about the trial, and only about the trial', async () => {
     const { opened, clickTrigger, state } = await wireCancelFlow(trialingAccount());
 
     clickTrigger();
@@ -272,7 +259,7 @@ describe('billing-cancel-retention', () => {
     assert.deepStrictEqual(opened, ['modal:cancel-trial-warning-modal'], 'and it is the one dialog that opened');
   });
 
-  test('#341: a cancel neither of them speaks to gets the retention warning', async () => {
+  test('a cancel neither of them speaks to gets the retention warning', async () => {
     // The two states that must not walk into the questionnaire in silence: a
     // brand that turned the offer off, and a subscription the apply route cannot reach.
     const disabled = await wireCancelFlow(paidAccount(), { winback: { enabled: false } });
@@ -294,7 +281,7 @@ describe('billing-cancel-retention', () => {
     assert.deepStrictEqual(unreachable.opened, ['modal:cancel-retention-modal'], 'and gets exactly the one dialog');
   });
 
-  test('#341: "Cancel anyway" carries on to the questionnaire', async () => {
+  test('"Cancel anyway" carries on to the questionnaire', async () => {
     const { opened, clickTrigger, clickById, isAccordionOpen } = await wireCancelFlow(paidAccount(), { winback: { enabled: false } });
 
     clickTrigger();
@@ -305,7 +292,7 @@ describe('billing-cancel-retention', () => {
     assert.strictEqual(isAccordionOpen(), true, 'the cancel flow carries on exactly as it did before the dialog existed');
   });
 
-  test('#341: an open questionnaire closes on the next click, with no second warning', async () => {
+  test('an open questionnaire closes on the next click, with no second warning', async () => {
     // The half of a toggle every gate here owes: the gate holds
     // the trigger's clicks for good, so with the questionnaire already open the
     // next click must simply SHUT it. A gate that never asks whether the thing it
@@ -323,7 +310,7 @@ describe('billing-cancel-retention', () => {
     assert.strictEqual(opened.filter((entry) => entry === 'modal:cancel-retention-modal').length, 1, 'closing never re-opens the warning');
   });
 
-  test('#341: "Keep my account" cancels nothing', async () => {
+  test('"Keep my account" cancels nothing', async () => {
     const { opened, requests, clickTrigger, clickById, isAccordionOpen } = await wireCancelFlow(paidAccount(), { winback: { enabled: false } });
 
     clickTrigger();
@@ -334,7 +321,7 @@ describe('billing-cancel-retention', () => {
     assert.strictEqual(isAccordionOpen(), false, 'the questionnaire never opened');
   });
 
-  test('#341: a page missing the fallback dialog falls back to the questionnaire, never to a dead button', async () => {
+  test('a page missing the fallback dialog falls back to the questionnaire, never to a dead button', async () => {
     // Same guard the other two carry: the gate works by taking the
     // trigger's declarative toggle away, so a layout that dropped this dialog (a
     // consumer override, a trimmed template) must still be able to cancel.
@@ -351,7 +338,7 @@ describe('billing-cancel-retention', () => {
     assert.strictEqual(isAccordionOpen(), true, 'and the questionnaire opens on the first click');
   });
 
-  test('#341: a state that cannot cancel is never warned about anything', async () => {
+  test('a state that cannot cancel is never warned about anything', async () => {
     const free = await wireCancelFlow(new User({ subscription: { product: { id: 'basic' }, status: 'active' } }, { uid: 'u1' }));
 
     assert.deepStrictEqual(dialogsOwed(free.state()), [], 'a free account has no cancel to warn about');

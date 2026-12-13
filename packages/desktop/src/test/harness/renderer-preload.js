@@ -36,7 +36,7 @@ function makeForwardingLogger() {
 const desktopSurface = {
   ipc: {
     invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
-    // Mirror production preload (wave-5 F4): returns an unsubscribe fn.
+    // Mirror production preload: returns an unsubscribe fn.
     on: (channel, handler) => {
       const wrapped = (_, payload) => handler(payload);
       ipcRenderer.on(channel, wrapped);
@@ -119,24 +119,10 @@ contextBridge.exposeInMainWorld('desktop', desktopSurface);
 // closes off `require`): the same module a view's entry requires. Its constructor
 // reads `window.desktop`, which contextBridge exposes to the PAGE world only, so this
 // world gets the same surface first. Suites assert on it through the probes below.
-//
+
 // initialize() is deliberately NOT called: it boots Firebase and the auth bridge,
-// which is heavy + flaky for a helper-shape assertion. The config is seeded the way a
-// real BUILD bakes it instead:
-//   `environment` is the build fact every OMEGA surface bakes
-//   ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)), which is
-//   what a real renderer (no process.env) answers from.
-//   `dev.ports` is the resolved local map, whose floor is @omega.js/config's
-//   classic numbers ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)):
-//   nothing carries a browser-side copy of them any more, so an artifact
-//   without the map cannot reach a localhost port at all.
-//   `advertising` configures AdSense ON PURPOSE and no inhouse source: the
-//   house-lane pin is exactly what must keep the provider lane (remote script)
-//   from ever being attempted, and a source-less house render collapses
-//   deterministically with zero network.
-//   `analyticsBridge` is INJECTED exactly the way src/renderer.js injects it in
-//   production ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)): the
-//   preload's own analytics surface, handed over as config.
+// which is heavy + flaky for a helper-shape assertion. buildInstance() seeds the
+// config the way a real BUILD bakes it instead.
 let testOmega;
 let buildError = null;
 
@@ -170,13 +156,22 @@ async function buildInstance() {
   testOmega = require(rendererPath);
 
   testOmega.config = {
+    // The build fact every OMEGA surface bakes: what a real renderer, having no
+    // process.env, answers from.
     environment: 'production',
+    // The resolved local map, its floor @omega.js/config's classic numbers. Nothing
+    // carries a browser-side copy, so without the map no localhost port is reachable.
     dev:   { ports: { ...require('@omega.js/config').CLASSIC_PORTS } },
     brand: { url: 'https://example.com' },
     cloud: { provider: 'firebase', config: { projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' } },
+    // AdSense ON PURPOSE and no inhouse source: the house-lane pin is what must keep
+    // the provider lane (a remote script) from ever being attempted, and a
+    // source-less house render collapses deterministically with zero network.
     advertising: {
       providers: { adsense: { client: 'ca-pub-test' } },
     },
+    // INJECTED the way src/renderer.js does it in production: the preload's own
+    // analytics surface, handed over as config.
     analyticsBridge: desktopSurface.analytics,
   };
 

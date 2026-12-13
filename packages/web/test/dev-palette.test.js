@@ -1,8 +1,8 @@
 /**
  * The dev palette (`core/js/core/dev-palette.js`) — the DEV pull-tab's panel:
- * the persona dropdown it offers, the reset-to-seed control (#215) that puts
+ * the persona dropdown it offers, the reset-to-seed control that puts
  * the account you are signed in as back to its seeded shape, and the
- * page-scoped section seam (#234, `core/js/core/dev-sections.js`) that lets a
+ * page-scoped section seam (`core/js/core/dev-sections.js`) that lets a
  * page module hand the palette its own controls. What a page owns lives with
  * the page: the checkout's decline toggle is checkout-dev-section.test.js.
  *
@@ -27,11 +27,10 @@ const { entryModule } = require('./lib/entry-module.js');
 
 const PALETTE_DIR = path.join(CORE_DIR, 'js', 'core');
 
-// What the emulator answers `/omega/test/roster` with (#400): the personas the
-// SEED labels as human-facing, in the seeder's own order. A fixture, not a copy
-// of the seed: the palette holds no list of its own any more, so what these
-// tests pin is that it renders whatever the backend hands over. The real roster
-// is pinned where it is owned (packages/backend test/routes/test/roster.test.js).
+// What the emulator answers `/omega/test/roster` with, as a fixture: the palette
+// holds no list of its own, so what these tests pin is that it renders whatever
+// the backend hands over. The real roster is pinned where it is owned
+// (packages/backend test/routes/test/roster.test.js).
 const ROSTER = [
   { localpart: '_test.premium-active', label: 'Premium' },
   { localpart: '_test.premium-trialing', label: 'Trialing' },
@@ -127,7 +126,7 @@ function makeClient(storage, roster, signedInAtBoot, config) {
     signIns,
     requests,
     listeners,
-    // The roster answer, MUTABLE: the retry loop (#402) asks again, and a test
+    // The roster answer, MUTABLE: the retry loop asks again, and a test
     // that swaps this between attempts is an emulator finishing its boot.
     roster,
     config,
@@ -191,7 +190,7 @@ async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtB
       search: '',
       reload: () => reloads.push(true),
     },
-    // The retry seam (#402): the palette schedules its next roster attempt
+    // The retry seam: the palette schedules its next roster attempt
     // through window.setTimeout, which is the stub the harness already owns —
     // so a test decides when the retry runs instead of waiting out a real one.
     setTimeout: (handler, delay) => timers.push({ handler, delay }),
@@ -201,7 +200,7 @@ async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtB
   const bundle = await loadModule(ENTRY, { omega: client });
   bundle.default();
 
-  // The palette builds the panel and THEN fetches its roster (#400), so every
+  // The palette builds the panel and THEN fetches its roster, so every
   // test looks at the dropdown the emulator answered with rather than at the
   // half-second where it holds nothing but the placeholder.
   await new Promise((resolve) => setImmediate(resolve));
@@ -226,7 +225,7 @@ async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtB
       timers.shift().handler();
       await new Promise((resolve) => setImmediate(resolve));
     },
-    // The "backend starting" indicator (#402) — present from boot, shown only
+    // The "backend starting" indicator — present from boot, shown only
     // while the roster is unreachable.
     starting: () => all().find((element) => element.className === 'omega-devbar__starting'),
     // Registration happens AFTER boot on purpose: a page module loads on its
@@ -237,7 +236,7 @@ async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtB
     // The persona dropdown — the palette's own select, built before any
     // registered section, so the first one in the tree is always it.
     personas: () => all().find((candidate) => candidate.tagName === 'select'),
-    // The storage target dropdown (#390) — found by its name, not its order.
+    // The storage target dropdown — found by its name, not its order.
     storageTarget: () => all().find((candidate) => candidate.tagName === 'select' && candidate.getAttribute('aria-label') === 'Storage target'),
     checkbox: (id) => all().find((candidate) => candidate.tagName === 'input' && candidate.id === id),
     // Every section heading the panel shows, in order.
@@ -308,7 +307,7 @@ describe('dev-palette', () => {
     assert.strictEqual(options.length, ROSTER.length + 1, 'one placeholder plus every persona the roster named');
   });
 
-  test('#400: the dropdown is the seed\'s roster, fetched, not a list the palette keeps', async () => {
+  test('the dropdown is the seed\'s roster, fetched, not a list the palette keeps', async () => {
     const { client, personas } = await boot();
 
     assert.deepStrictEqual(client.requests, [{ url: ROSTER_URL, options: { auth: false } }], 'the palette asks the backend for the roster on build, unauthenticated, because nobody is signed in yet');
@@ -324,7 +323,7 @@ describe('dev-palette', () => {
     assert.deepStrictEqual(shortlist().children.map((option) => option.textContent), ['Switch account…', 'Admin'], 'the dropdown offers exactly what the backend handed over');
   });
 
-  test('#400: a roster the emulator cannot answer leaves the placeholder alone and says why', async () => {
+  test('a roster the emulator cannot answer leaves the placeholder alone and says why', async () => {
     const { personas, signedInAs, who } = await boot({}, { roster: new Error('Failed to fetch') });
 
     assert.deepStrictEqual(personas().children.map((option) => option.value), [''], 'no fallback list: the placeholder stands on its own');
@@ -339,7 +338,7 @@ describe('dev-palette', () => {
     assert.strictEqual(who().textContent, 'Signed out\n✕ Failed to fetch. Is the backend emulator running? (npm start at the brand root)', 'the auth readout lands beside the failure, never on top of it');
   });
 
-  test('#400: signing in before the roster lands still preselects the persona', async () => {
+  test('signing in before the roster lands still preselects the persona', async () => {
     // The other order: auth settles while the fetch is in flight, so the options
     // the selection has to match do not exist yet. Filling the dropdown is what
     // resolves it, which is why appending the options syncs the selection again.
@@ -349,7 +348,7 @@ describe('dev-palette', () => {
     assert.strictEqual(who().textContent, '_test.referrer@playground.omegajs.dev', 'and the readout is just the identity');
   });
 
-  test('#402: an unreachable backend shows a starting indicator and schedules another attempt', async () => {
+  test('an unreachable backend shows a starting indicator and schedules another attempt', async () => {
     const { panel, retry, starting, timers, who } = await boot({}, { roster: new Error('Failed to fetch') });
 
     const indicator = starting();
@@ -374,7 +373,7 @@ describe('dev-palette', () => {
     assert.strictEqual(starting().hidden, false, 'and the indicator stays up between attempts');
   });
 
-  test('#402: the attempt that lands fills the dropdown and clears the indicator', async () => {
+  test('the attempt that lands fills the dropdown and clears the indicator', async () => {
     const { client, personas, retry, starting, timers, who } = await boot({}, {
       roster: new Error('Failed to fetch'),
       signedInAtBoot: '_test.referrer@playground.omegajs.dev',
@@ -393,7 +392,7 @@ describe('dev-palette', () => {
     assert.strictEqual(timers.length, 0, 'nothing is scheduled once the backend answers');
   });
 
-  test('#402: a reachable backend never shows the indicator', async () => {
+  test('a reachable backend never shows the indicator', async () => {
     const { starting, timers } = await boot();
 
     assert.strictEqual(starting().hidden, true, 'the first attempt landed, so the indicator never shows');
@@ -419,7 +418,7 @@ describe('dev-palette', () => {
     assert.deepStrictEqual(reloads, [true], 'and the page reloads as that persona');
   });
 
-  test('#708: the address a persona signs in on is the one the seeder seeded it on', async () => {
+  test('the address a persona signs in on is the one the seeder seeded it on', async () => {
     // A switchboard config: a support address on the apex (a normal thing to
     // publish) and the site on a subdomain of it. A seeder that split that contact
     // address would create accounts on a domain the palette never composes, and
@@ -450,7 +449,7 @@ describe('dev-palette', () => {
   // The seeder runs against the ONE backend every instance shares, so an admin
   // instance whose own url is admin.<brand host> still signs in at the brand
   // host, and asking for `@admin.<host>` would name an account nothing ever seeded.
-  test('#708/#588: an instance signs in on the BRAND host, not its own', async () => {
+  test('an instance signs in on the BRAND host, not its own', async () => {
     const config = { url: 'https://second.omegajs.dev', brand: { url: 'https://playground.omegajs.dev' } };
 
     const { personas, client } = await boot({}, { config });
@@ -539,7 +538,7 @@ describe('dev-palette', () => {
     assert.ok(!labels().includes('Checkout'), 'and no empty Checkout heading either');
   });
 
-  test('#234: a registered section renders on open, not before', async () => {
+  test('a registered section renders on open, not before', async () => {
     const { register, button, open } = await boot();
 
     let built = 0;
@@ -562,7 +561,7 @@ describe('dev-palette', () => {
     assert.ok(button('Fixture control'), 'the registered control is in the panel');
   });
 
-  test('#234: a section whose page condition fails never renders', async () => {
+  test('a section whose page condition fails never renders', async () => {
     const { register, button, labels, open } = await boot({}, { pathname: '/pricing' });
 
     register('fixture', {
@@ -581,7 +580,7 @@ describe('dev-palette', () => {
     assert.ok(!labels().includes('Fixture'), 'and it leaves no empty heading behind');
   });
 
-  test('#234: a section reusing a built-in id merges into it instead of repeating the heading', async () => {
+  test('a section reusing a built-in id merges into it instead of repeating the heading', async () => {
     const { register, button, labels, open } = await boot();
 
     register('links', {
@@ -602,7 +601,7 @@ describe('dev-palette', () => {
     assert.ok(button('Page link'), 'the registered control is rendered');
   });
 
-  test('#234: reopening the panel does not stack a second copy of a section', async () => {
+  test('reopening the panel does not stack a second copy of a section', async () => {
     const { register, buttons, open } = await boot();
 
     register('fixture', {
@@ -621,7 +620,7 @@ describe('dev-palette', () => {
     assert.strictEqual(copies.length, 1, 'rendering is idempotent: the panel opens as often as you like');
   });
 
-  test('#375: the persona dropdown draws its own chevron, clear of the right edge', () => {
+  test('the persona dropdown draws its own chevron, clear of the right edge', () => {
     // The native select arrow hugs the control's edge; every other dropdown on
     // the page draws its own. appearance: none suppresses the OS arrow; the
     // inline chevron sits in from the edge, and the right padding clears it.
@@ -634,7 +633,7 @@ describe('dev-palette', () => {
     assert.match(rule, /padding: 0\.3125rem 1\.75rem 0\.3125rem 0\.5rem;/, 'with right padding clearing it');
   });
 
-  test('#390: the storage dropdown lists All first, then every LIVE top-level key', async () => {
+  test('the storage dropdown lists All first, then every LIVE top-level key', async () => {
     const { labels, open, storageTarget } = await boot({
       trackingConsent: { status: 'granted' },
       attribution: { utm_source: 'newsletter' },
@@ -649,7 +648,7 @@ describe('dev-palette', () => {
     assert.deepStrictEqual(options.slice(1).map((option) => option.value), ['trackingConsent', 'attribution'], 'every top-level key is a target');
   });
 
-  test('#390: the options are re-derived on every open, so a key written since is already there', async () => {
+  test('the options are re-derived on every open, so a key written since is already there', async () => {
     const { open, storage, storageTarget } = await boot({ trackingConsent: { status: 'granted' } });
 
     const values = () => storageTarget().children.map((option) => option.value);
@@ -667,7 +666,7 @@ describe('dev-palette', () => {
     assert.strictEqual(copies.length, 1, 'and re-rendering replaces the options rather than stacking them');
   });
 
-  test('#390: Clear on a selected key drops that key and leaves the rest', async () => {
+  test('Clear on a selected key drops that key and leaves the rest', async () => {
     const { button, open, storage, storageTarget } = await boot({
       trackingConsent: { status: 'granted' },
       attribution: { utm_source: 'newsletter' },
@@ -684,7 +683,7 @@ describe('dev-palette', () => {
     assert.strictEqual(storageTarget().value, '', 'the selection falls back to All');
   });
 
-  test('#390: Clear on All wipes the whole blob', async () => {
+  test('Clear on All wipes the whole blob', async () => {
     const { button, open, storage, storageTarget } = await boot({
       trackingConsent: { status: 'granted' },
       attribution: { utm_source: 'newsletter' },
@@ -699,7 +698,7 @@ describe('dev-palette', () => {
     assert.strictEqual(options[0].textContent, 'All (0 keys)', 'and All says so');
   });
 
-  test('#390: Log prints the parsed target, not a string dump', async (t) => {
+  test('Log prints the parsed target, not a string dump', async (t) => {
     const blob = { trackingConsent: { status: 'granted' } };
     const { button, open, storageTarget } = await boot(blob);
 
@@ -718,7 +717,7 @@ describe('dev-palette', () => {
     assert.strictEqual(one[0][2], blob.trackingConsent, 'and prints that value, still explorable');
   });
 
-  test('#234: a section without an id or a builder is a programmer error, loudly', async () => {
+  test('a section without an id or a builder is a programmer error, loudly', async () => {
     const { register } = await boot();
 
     assert.throws(() => register('', { buildNode: () => {} }), { message: /dev-sections/ }, 'an id is required');

@@ -38,7 +38,7 @@ function setupCheckNames(dir) {
   return getTests({ main: { firebaseProjectPath: dir } }).map((test) => test.constructor.name);
 }
 
-describe('Backend machine tools (#1032): the emulator lane refuses on a missing tool, a custom backend skips the tool checks', () => {
+describe('Backend machine tools: the emulator lane refuses on a missing tool, a custom backend skips the tool checks', () => {
   test('the emulator test lane with Java missing refuses with the line and exit code 1', async (t) => {
     const dir = targetDir();
     const java = MACHINE_TOOLS.backend.find((tool) => tool.name === 'java');

@@ -20,7 +20,7 @@ const { scaffoldDefaults } = require('../dist/scaffold.js');
 const { hashKey, CONTROL } = require('../dist/vendor/devkit/translate/index.js');
 
 // This file is about the PROVIDER pass. The framework's own default pages ride
-// a second, PACKAGED cache (#621) that would otherwise put copies under
+// a second, PACKAGED cache that would otherwise put copies under
 // /es/signin here — every run below points at a packaged root that does not
 // exist, so what these tests assert stays theirs alone.
 // translate-packaged-defaults.test.js owns that lane.
@@ -62,7 +62,7 @@ ${[
 
 /**
  * Stage a consumer root with a built dist. `prefix` stages what a MOUNTED
- * build (#355) emits: the base path stamped on <html>, every internal href
+ * build emits: the base path stamped on <html>, every internal href
  * already carrying it, and the sitemap written from a `brand.url` that carries
  * it too (absolute URLs are built from brand.url — README: nothing prefixes
  * them twice). dist itself is the mount root, so file paths never carry it.
@@ -97,8 +97,8 @@ function stage(prefix = '', root = mkTmp('omega-wtr-')) {
 const CONFIG = {
   brand: { name: 'MiniCo', url: 'https://mini.co' },
   socials: { twitter: 'minico' },
-  // `include` is the route list (#858): the default ['**', '!blog/**'] plus one
-  // brand page kept out by hand, the successor of the old `exclude: ['skipme']`.
+  // `include` is the route list: the default ['**', '!blog/**'] plus one
+  // brand page kept out by hand.
   translation: { languages: ['es', 'ar'], include: ['**', '!blog/**', '!skipme'] },
 };
 
@@ -118,7 +118,7 @@ function fakeSend(calls) {
 
 /**
  * Every language-prefixed internal link in every copy under dist/<lang>
- * resolves to a file (#953): a produced copy links its siblings at /<lang>/…,
+ * resolves to a file: a produced copy links its siblings at /<lang>/…,
  * so a pair with no file there ships a dead link. /es → es.html (the language
  * home is a file), /es/about → es/about/index.html.
  */
@@ -228,7 +228,7 @@ describe('translate', () => {
     assert.ok(esAgain.includes('Bienvenido a casa'), 'hand-edited cache value sticks');
   });
 
-  test('#605: the framework keeps its own default pages off the provider with no config exclude at all', async () => {
+  test('the framework keeps its own default pages off the provider with no config exclude at all', async () => {
     const root = mkTmp('omega-wtr-');
     const dist = path.join(root, 'dist');
     const write = (rel, html) => {
@@ -272,7 +272,7 @@ describe('translate', () => {
     assert.ok(!fs.existsSync(path.join(dist, 'es.html')), 'home not translated under only-filter');
   });
 
-  test('translateSite: provider failure ships the pair untranslated, unadvertised, and warns loudly (#953)', async () => {
+  test('translateSite: provider failure ships the pair untranslated, unadvertised, and warns loudly', async () => {
     const { root, dist } = stage();
     const warnings = [];
 
@@ -338,7 +338,7 @@ describe('translate', () => {
     assert.ok(!copy.includes('og:locale:alternate" content="ar_AR"'), 'no og:locale alternate for a skipped language');
   });
 
-  test('translateSite: a warm second pass leaves every copy one alternate per language (#964)', async () => {
+  test('translateSite: a warm second pass leaves every copy one alternate per language', async () => {
     const { root, dist } = stage();
     const warm = async () => { throw new Error('a warm cache never calls the provider'); };
 
@@ -356,7 +356,7 @@ describe('translate', () => {
     }
   });
 
-  test('translateSite: a second pass with ar gone cold leaves its untranslated copy unadvertised (#964)', async () => {
+  test('translateSite: a second pass with ar gone cold leaves its untranslated copy unadvertised', async () => {
     const { root, dist } = stage();
     const refuse = async () => { throw new Error('cachedOnly must never call the provider'); };
 
@@ -377,7 +377,7 @@ describe('translate', () => {
     }
   });
 
-  test('translateSite: a second pass whose config dropped ar advertises ar nowhere (#964)', async () => {
+  test('translateSite: a second pass whose config dropped ar advertises ar nowhere', async () => {
     const { root, dist } = stage();
     const warm = async () => { throw new Error('a warm cache never calls the provider'); };
 
@@ -394,7 +394,7 @@ describe('translate', () => {
     }
   });
 
-  test('translateSite: a second pass with every language cold leaves the originals advertising only x-default and en (#964)', async () => {
+  test('translateSite: a second pass with every language cold leaves the originals advertising only x-default and en', async () => {
     const { root, dist } = stage();
     const refuse = async () => { throw new Error('cachedOnly must never call the provider'); };
 
@@ -416,7 +416,7 @@ describe('translate', () => {
     }
   });
 
-  test('translateSite: a warm third pass leaves the pages byte-identical to the second (#964)', async () => {
+  test('translateSite: a warm third pass leaves the pages byte-identical to the second', async () => {
     const { root, dist } = stage();
     const warm = async () => { throw new Error('a warm cache never calls the provider'); };
     const read = (rel) => fs.readFileSync(path.join(dist, rel), 'utf8');
@@ -437,7 +437,7 @@ describe('translate', () => {
     assert.strictEqual(stats.skipped, true);
   });
 
-  test('translateSite: cachedOnly never calls the provider and ships cold pairs untranslated, unadvertised (friction #24, #953)', async () => {
+  test('translateSite: cachedOnly never calls the provider and ships cold pairs untranslated, unadvertised', async () => {
     const { root, dist } = stage();
     const refuse = async () => { throw new Error('cachedOnly must never call the provider'); };
     const wipeCopies = () => ['es', 'ar', 'es.html', 'ar.html'].forEach((rel) => fs.rmSync(path.join(dist, rel), { recursive: true, force: true }));
@@ -590,7 +590,7 @@ describe('translate', () => {
     assert.ok(locs.includes('https://mini.co/es/about'), 'es about listed');
     assert.ok(locs.includes('https://mini.co/ar/about'), 'ar about listed');
     assert.ok(!locs.some((loc) => loc.includes('/signin') && loc.includes('/es/')), 'excluded route gets no copy entry');
-    assert.deepStrictEqual(locs, [...locs].sort(), 'entries stay in loc byte order (cp227)');
+    assert.deepStrictEqual(locs, [...locs].sort(), 'entries stay in loc byte order');
 
     // Every entry of a translated set carries the full alternate set, x-default
     // at the source language: sitemap and page-level hreflang tell one story
@@ -649,7 +649,7 @@ describe('translate', () => {
     assert.ok(!after.includes('/es'), 'entries for a no-longer-produced language are removed');
   });
 
-  test('translateSite: a MOUNTED site composes prefix-then-lang in hrefs, alternates and the sitemap (#359)', async () => {
+  test('translateSite: a MOUNTED site composes prefix-then-lang in hrefs, alternates and the sitemap', async () => {
     const { root, dist } = stage('/workkit');
 
     await translate({ root, outDir: dist, config: MOUNTED_CONFIG, send: fakeSend([]) });
@@ -689,7 +689,7 @@ describe('translate', () => {
     assert.strictEqual([...second.matchAll(/<loc>https:\/\/mini\.co\/workkit\/es<\/loc>/g)].length, 1, 'no duplicate copy entry on a second pass');
   });
 
-  test('translateSite: an UNMOUNTED site composes exactly as it always has (#359 regression pin)', async () => {
+  test('translateSite: an UNMOUNTED site composes its language URLs at the site root, with no prefix', async () => {
     const { root, dist } = stage();
 
     await translate({ root, outDir: dist, config: CONFIG, send: fakeSend([]) });

@@ -3,7 +3,7 @@
  * `omega-mcp refresh` both run to read an upstream's tool list once.
  *
  * The e2e files drive this against real fixture children over real stdio
- * (refresh-deadline, refresh-cleanup, refresh-timeout). What they cannot show
+ * (refresh-connect-timeout, refresh-cleanup, refresh-timeout). What they cannot show
  * cheaply is the shape of each step, so this lane drives the helper with fake
  * client/transport pairs: which of the two closes on the success path (only
  * one, or a real transport would be closed twice), that either failure closes
@@ -25,7 +25,7 @@ const ONESHOT = require.resolve('../src/lib/oneshot.js');
 // module cache so nothing later in this process inherits the budget.
 const sharedModule = require.cache[ONESHOT];
 delete require.cache[ONESHOT];
-const { SPAWN_TIMEOUT_MS, connectWithDeadline, readToolsOnce } = withEnv({ MCP_ROUTER_SPAWN_TIMEOUT_MS: String(BUDGET_MS) }, () => require(ONESHOT));
+const { SPAWN_TIMEOUT_MS, connectWithTimeout, readToolsOnce } = withEnv({ MCP_ROUTER_SPAWN_TIMEOUT_MS: String(BUDGET_MS) }, () => require(ONESHOT));
 if (sharedModule) require.cache[ONESHOT] = sharedModule;
 else delete require.cache[ONESHOT];
 
@@ -93,15 +93,15 @@ describe('oneshot', () => {
     assert.deepStrictEqual(fake.calls, ['client.connect', 'transport.close']);
   });
 
-  test('a connect that never settles fails at the deadline, with the transport closed', async () => {
+  test('a connect that never settles fails at the timeout, with the transport closed', async () => {
     const fake = pair({ connect: () => new Promise(() => {}) });
     const started = Date.now();
 
     await assert.rejects(readToolsOnce(fake.client, fake.transport), { message: new RegExp(`handshake did not finish within ${BUDGET_MS}ms`) });
     // 10ms of slack: Node fires timers up to a few ms before Date.now agrees
     // (timer rounding vs the clock) — the rejection MESSAGE above is the proof
-    // the deadline answered; this only pins that nothing answered early.
-    assert.ok(Date.now() - started >= BUDGET_MS - 10, 'the deadline, not the fake, answered');
+    // the timeout answered; this only pins that nothing answered early.
+    assert.ok(Date.now() - started >= BUDGET_MS - 10, 'the timeout, not the fake, answered');
     assert.deepStrictEqual(fake.calls, ['client.connect', 'transport.close']);
   });
 
@@ -109,15 +109,15 @@ describe('oneshot', () => {
     const fake = pair({ listTools: () => Promise.reject(new Error('tools/list is unavailable')) });
 
     await assert.rejects(readToolsOnce(fake.client, fake.transport), { message: /tools\/list is unavailable/ });
-    // The connect deadline is done with the transport by then, so this path owns
+    // The connect timeout is done with the transport by then, so this path owns
     // the cleanup; closing through the client would leave the child running.
     assert.deepStrictEqual(fake.calls, ['client.connect', 'client.listTools', 'transport.close']);
   });
 
-  test('connectWithDeadline resolves without touching the transport', async () => {
+  test('connectWithTimeout resolves without touching the transport', async () => {
     const fake = pair();
 
-    await connectWithDeadline(fake.client, fake.transport);
+    await connectWithTimeout(fake.client, fake.transport);
     assert.deepStrictEqual(fake.calls, ['client.connect']);
   });
 });

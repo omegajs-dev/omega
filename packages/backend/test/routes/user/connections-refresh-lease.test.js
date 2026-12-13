@@ -25,7 +25,7 @@ const {
 } = require('../../../dist/omega/routes/user/connections/_lease.js');
 const { REFRESH_TIMEOUT_MS } = require('../../../dist/omega/routes/user/connections/_grant.js');
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, mkTmp, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, after, applyEnv, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const PROVIDER_ID = 'lease-fixture-783';
 const PROVIDER_ENV_KEY = 'LEASE_FIXTURE_783';
@@ -372,8 +372,8 @@ describe('Connections refresh: the cross-instance lease', () => {
 
   // The pre-lease read can be one rotation old: it happens before the
   // transaction, and another instance may have finished a refresh in
-  // between. Spending a SUPERSEDED refresh token is the bug this issue is
-  // about, so the winner uses what the transaction saw.
+  // between. A SUPERSEDED refresh token must never be spent, so the winner uses
+  // what the transaction saw.
   test('the-winner-spends-the-token-the-transaction-saw', async () => {
     resetRefreshCalls();
 
@@ -559,7 +559,7 @@ describe('Connections refresh: the cross-instance lease', () => {
     const first = call(callers[0]);
 
     // The second caller arrives while the first is at the provider
-    await t.waitFor(() => assert.strictEqual(refreshCalls(), 1, 'the first caller is at the provider'), { timeout: SPAWN_DEADLINE });
+    await t.waitFor(() => assert.strictEqual(refreshCalls(), 1, 'the first caller is at the provider'), { timeout: SPAWN_TIMEOUT });
 
     const second = call(callers[1]);
 

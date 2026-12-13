@@ -1,6 +1,5 @@
 /**
- * The social sharing bar's "Copy Link" confirmation
- * ([#718](https://github.com/Omega-JS-Stack/omega/issues/718)).
+ * The social sharing bar's "Copy Link" confirmation.
  *
  * The confirmation swap guarded on `img[data-icon-type="share"]`, which
  * matches NOTHING: the share icon is an `<i>` the module builds itself, and
@@ -8,7 +7,7 @@
  * changed the label, and the dead branch behind the guard reached for an
  * `ICON_BASE_URL` that was never defined — a ReferenceError, had it ever run.
  * The swap now moves the `<i>`'s own name class to `fa-check`, which the
- * runtime icon watcher ([#619](https://github.com/Omega-JS-Stack/omega/issues/619))
+ * runtime icon watcher
  * re-renders on a class change.
  *
  * Browser code behind the `@omega.js/client` alias, so the harness drives the
@@ -126,7 +125,7 @@ function makeClient(showLabels, { fail = false } = {}) {
     },
     dom: { ready: () => Promise.resolve() },
     utilities: {
-      // The REAL contract since #726: a promise, and a refused clipboard
+      // The REAL contract: a promise, and a refused clipboard
       // rejects. The confirmation therefore lands a microtask after the click.
       clipboardCopy: async (value) => {
         if (fail) {
@@ -170,7 +169,7 @@ async function captureTimers(run) {
   try {
     run();
 
-    // The confirmation is drawn only once the clipboard promise settles (#726),
+    // The confirmation is drawn only once the clipboard promise settles,
     // so the queue has to drain while the capture is still installed.
     await new Promise((resolve) => setImmediate(resolve));
   } finally {
@@ -278,10 +277,10 @@ describe('social-sharing-copy', () => {
     assert.ok($icon.classList.contains('fa-link'));
   });
 
-  test('the undefined ICON_BASE_URL and its dead branch are gone', async () => {
+  test('the source names no ICON_BASE_URL and no data-icon-type guard', async () => {
     const source = fs.readFileSync(ENTRY, 'utf8');
 
-    assert.ok(!source.includes('ICON_BASE_URL'), 'no reference to a constant that never existed');
+    assert.ok(!source.includes('ICON_BASE_URL'), 'no reference to a constant nothing defines');
     assert.ok(!source.includes('data-icon-type'), 'no guard on markup the module never builds');
   });
 });

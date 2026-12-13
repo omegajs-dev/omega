@@ -1,20 +1,13 @@
 /**
- * Declarative copy-to-clipboard ([#709](https://github.com/Omega-JS-Stack/omega/issues/709))
- * — an element carrying `data-omega-copy` IS a copy control, with no page JS.
+ * Declarative copy-to-clipboard: an element carrying `data-omega-copy` IS a copy
+ * control, with no page JS. One delegated `document` handler, so a row rendered after
+ * boot works too. The value is RESOLVED: an explicit one the markup or the page set,
+ * else a target named by selector, else the sibling input in the same input-group. The
+ * explicit lane is load-bearing: a key-bearing row displays a mask and must copy the
+ * real credential.
  *
- * Every copy button used to be hand-wired: the framework's own account page
- * wrote `clipboardCopy` + `showNotification` three times over, and each brand
- * that wanted a copy row wrote it again. The mechanism is one delegated
- * `document` handler (the alert-dismiss lane), so a row rendered after boot
- * works too, and the value it copies is RESOLVED — an explicit value the
- * markup or the page set, else a target named by selector, else the sibling
- * input in the same input-group. The explicit lane is load-bearing: a
- * key-bearing row displays a mask and must copy the real credential.
- *
- * Browser code behind the `@omega.js/client` alias, so the harness drives the
- * REAL file through esbuild with the client stubbed, over a hand-rolled
- * document that is only what the handler touches (node has no DOM and web
- * pulls in no jsdom) — the convention alert-dismiss.test.js set.
+ * Harness as in alert-dismiss.test.js: the REAL file through esbuild, the client
+ * stubbed, over a hand-rolled document that is only what the handler touches.
  */
 const assert = require('node:assert/strict');
 const {

@@ -1,31 +1,13 @@
 /**
- * The billing card's WINBACK OFFER (`core/js/pages/dashboard/account/sections/
- * billing.js`) — a customer who starts cancelling a PAID subscription is
- * pitched a discount on the next cycle before they are asked why they are
- * leaving ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * The billing card's WINBACK OFFER: a customer who starts cancelling a PAID
+ * subscription is pitched a discount on the next cycle BEFORE the questionnaire.
+ * Accepting calls the apply route and ABORTS the cancel; declining continues to
+ * the questionnaire and is not offered again; a brand that disabled the offer
+ * never sees the step; a TRIAL cancel gets the trial warning instead.
  *
- * The system already records winbacks after the fact (the `subscription-winback`
- * transition reads a returning subscriber as a purchase); nothing offered
- * anything at the moment the customer was still there to keep. This is that
- * offer, and it sits in the same dialog flow the trial-cancel warning built
- * (#267): the "Cancel subscription" trigger is intercepted in the capture phase,
- * its declarative collapse toggle is taken away, and a dialog opens instead.
- *
- * What this suite pins:
- *  - the offer comes BEFORE the questionnaire, and the questionnaire does not
- *    move while it is up;
- *  - accepting calls the apply route and ABORTS the cancel (the questionnaire
- *    never opens);
- *  - declining continues to the questionnaire, unchanged, and is not offered
- *    again;
- *  - a brand that disabled the offer never sees the step at all;
- *  - a TRIAL cancel is never offered a discount on a cycle it has not paid for
- *    — that path is #267's warning and is untouched.
- *
- * The harness is billing-cancel-trial-warning.test.js's, for the same reasons:
- * the REAL module through esbuild over a document that answers nothing, real
- * subscription resolution via @omega.js/account, and Bootstrap's collapse
- * data-api modelled faithfully because the gate exists to beat it.
+ * The harness drives the REAL module through esbuild, with real subscription
+ * resolution via @omega.js/account, and Bootstrap's collapse data-api modelled
+ * faithfully because the gate exists to beat it.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');
@@ -74,7 +56,7 @@ const MONTH_FROM_NOW = Math.floor(Date.now() / 1000) + (30 * 24 * 60 * 60);
  * A paying subscriber — the only state the offer is ever made to. The payment
  * block carries the PROVIDER DETAILS a real checkout writes (`provider` and
  * `resourceId`), because the apply route needs them to reach the subscription
- * at all and the pitch is gated on them ([#311]).
+ * at all and the pitch is gated on them.
  */
 function paidAccount(subscription) {
   return new User({
@@ -88,7 +70,7 @@ function paidAccount(subscription) {
   }, { uid: 'u1' });
 }
 
-/** A live trial: #267's warning owns this path, and no discount is pitched. */
+/** A live trial: the trial warning owns this path, and no discount is pitched. */
 function trialingAccount() {
   return new User({
     subscription: {
@@ -236,7 +218,7 @@ async function wireCancelFlow(account, { winback, requestFails, without = [] } =
       // What the apply route answers with: the offer as the discount it
       // applied, in the discount-codes validate shape the payment stack speaks
       // (`libraries/payment/winback.js` toDiscount). The card reads it back
-      // onto the account so the saving shows the moment it is earned ([#325]).
+      // onto the account so the saving shows the moment it is earned.
       return { success: true, discount: appliedDiscount(paymentConfig(winback).winback) };
     },
   };
@@ -273,15 +255,15 @@ async function wireCancelFlow(account, { winback, requestFails, without = [] } =
 
   const isAccordionOpen = () => elements.get('cancel-subscription-accordion').classList.contains('show');
   const attributesOf = (id) => elements.get(id).attributes;
-  // The bindings the card renders through ARE its state — the same read
-  // #267's suite makes, so the gate and the assertions can never diverge.
+  // The bindings the card renders through ARE its state, so the gate and the
+  // assertions can never diverge.
   const state = () => updates.at(-1);
 
   return { opened, requests, notifications, clickTrigger, clickById, handlersFor, isAccordionOpen, attributesOf, state };
 }
 
 describe('billing-winback-offer', () => {
-  test('#268: the offer is the first step, and the questionnaire does not move behind it', async () => {
+  test('the offer is the first step, and the questionnaire does not move behind it', async () => {
     const { opened, clickTrigger, isAccordionOpen, attributesOf } = await wireCancelFlow(paidAccount());
 
     const event = clickTrigger();
@@ -293,7 +275,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(attributesOf('cancel-subscription-trigger-btn')['data-bs-toggle'], undefined, 'a gated trigger is not a Bootstrap toggle at all');
   });
 
-  test('#268: the gate is registered in the CAPTURE phase', async () => {
+  test('the gate is registered in the CAPTURE phase', async () => {
     // Bootstrap delegates from `document`, so a bubble-phase listener would fire
     // too late to stop it. The trial warning's gate depends on the same detail.
     const { handlersFor } = await wireCancelFlow(paidAccount());
@@ -303,7 +285,7 @@ describe('billing-winback-offer', () => {
     assert.ok(clicks.every((h) => h.capture === true), 'every gate on the trigger listens in the capture phase');
   });
 
-  test('#268: accepting applies the discount and ABORTS the cancel', async () => {
+  test('accepting applies the discount and ABORTS the cancel', async () => {
     const { opened, requests, notifications, clickTrigger, clickById, isAccordionOpen } = await wireCancelFlow(paidAccount());
 
     clickTrigger();
@@ -319,7 +301,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(notifications.length, 1, 'the customer is told the discount landed');
   });
 
-  test('#268: an accepted offer is not pitched a second time', async () => {
+  test('an accepted offer is not pitched a second time', async () => {
     // The discount is applied to a live subscription; re-opening the flow must
     // not offer another one, and the backend refuses a second claim anyway.
 
@@ -340,7 +322,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), false, 'the questionnaire waits behind it');
   });
 
-  test('#268: declining continues to the questionnaire, unchanged', async () => {
+  test('declining continues to the questionnaire, unchanged', async () => {
     const { opened, requests, clickTrigger, clickById, isAccordionOpen } = await wireCancelFlow(paidAccount());
 
     clickTrigger();
@@ -352,7 +334,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), true, 'the cancel flow carries on exactly as before');
   });
 
-  test('#324: a fresh cancel attempt after a decline is pitched again', async () => {
+  test('a fresh cancel attempt after a decline is pitched again', async () => {
     // Decline the offer, close the questionnaire, click cancel again: the offer
     // is pitched again. A decline answers THIS attempt, never the session: the
     // subscription is still live, the offer still unclaimed.
@@ -375,7 +357,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), false, 'and the questionnaire waits behind it, exactly as the first time');
   });
 
-  test('#324: every step of the reopened flow leaves a way forward', async () => {
+  test('every step of the reopened flow leaves a way forward', async () => {
     // No click may leave the customer with neither the dialog nor the
     // questionnaire. The second pitch answers the same two ways the first one
     // does, so both are walked end to end.
@@ -406,7 +388,7 @@ describe('billing-winback-offer', () => {
     accepted.clickTrigger();
 
     assert.strictEqual(accepted.opened.filter((entry) => entry === 'modal:cancel-winback-modal').length, 2, 'a CLAIMED offer is never pitched again');
-    assert.ok(accepted.opened.includes('modal:cancel-retention-modal'), 'the claimed state meets the retention warning instead ([#341])');
+    assert.ok(accepted.opened.includes('modal:cancel-retention-modal'), 'the claimed state meets the retention warning instead');
     assert.strictEqual(accepted.isAccordionOpen(), false, 'which holds the questionnaire behind it');
 
     await accepted.clickById('cancel-retention-continue-btn');
@@ -414,7 +396,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(accepted.isAccordionOpen(), true, 'and carrying on through it still reaches the questionnaire');
   });
 
-  test('#324: a refusal the account cannot answer stays refused across attempts', async () => {
+  test('a refusal the account cannot answer stays refused across attempts', async () => {
     // `winbackSupported` is the other end of the state: the backend has said this
     // account can never take the offer, so a fresh attempt is not a fresh chance.
 
@@ -446,7 +428,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), true, 'and the cancel they came to make is still one click away');
   });
 
-  test('#324: a page missing a dialog falls back to the questionnaire, never to a dead button', async () => {
+  test('a page missing a dialog falls back to the questionnaire, never to a dead button', async () => {
     // The gate works by taking the trigger's declarative toggle away, so the
     // dialog it opens instead had better exist. A layout that dropped one (a
     // consumer override, a trimmed template) must still be able to cancel.
@@ -460,7 +442,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), true, 'and the questionnaire opens on the first click');
   });
 
-  test('#268: a brand that disabled the offer never sees the step', async () => {
+  test('a brand that disabled the offer never sees the step', async () => {
     // The offer step is off for this brand, and the click it would have taken
     // belongs to the retention warning: the state the fallback dialog was
     // added for. So the pin is that NO discount is ever pitched here, not that the
@@ -476,7 +458,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), false, 'and the questionnaire waits behind the dialog');
   });
 
-  test('#268: a trial cancel is warned, never offered a discount', async () => {
+  test('a trial cancel is warned, never offered a discount', async () => {
     // A trial has paid for nothing, and the trial warning owns that click. Pitching
     // "off your next month" to someone whose access ends today is the wrong
     // sentence, so the two gates are mutually exclusive by state.
@@ -486,10 +468,10 @@ describe('billing-winback-offer', () => {
 
     assert.deepStrictEqual(opened, ['modal:cancel-trial-warning-modal'], 'the trial warning is what opened');
     assert.strictEqual(state().billing.winbackOffer.show, false, 'the offer is not on the table for a trial');
-    assert.strictEqual(state().billing.cancelWarning.show, true, 'and #267 is untouched');
+    assert.strictEqual(state().billing.cancelWarning.show, true, 'and the trial warning still shows');
   });
 
-  test('#268: the offer names the brand\'s own number and the cycle it applies to', async () => {
+  test('the offer names the brand\'s own number and the cycle it applies to', async () => {
     // The headline IS the dialog: short, forward, the whole pitch in one line,
     // and every number in it the brand's own.
     const fifty = await wireCancelFlow(paidAccount());
@@ -508,10 +490,9 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(forever.state().billing.winbackOffer.headline, 'Take 50% off for as long as you stay', 'a permanent cut does not promise one cycle');
   });
 
-  test('#325: accepting the offer puts the discount on the card', async () => {
-    // Ian's QA: the discount applied server-side and the dashboard showed
-    // nothing. The route answers with the discount it applied, so the card can
-    // say what was just earned without waiting for a webhook to land.
+  test('accepting the offer puts the discount on the card', async () => {
+    // The route answers with the discount it applied, so the card can say what was
+    // just earned without waiting for a webhook to land.
     const account = paidAccount();
     const { clickTrigger, clickById, state } = await wireCancelFlow(account);
 
@@ -527,7 +508,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(account.subscription.discount.source, 'winback', 'the patched discount is stamped as the claim');
   });
 
-  test('#325: a declined offer leaves the card with no discount to announce', async () => {
+  test('a declined offer leaves the card with no discount to announce', async () => {
     const { clickTrigger, clickById, state } = await wireCancelFlow(paidAccount());
 
     clickTrigger();
@@ -536,7 +517,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(state().billing.discount.show, false, 'nothing was applied, so nothing is claimed on screen');
   });
 
-  test('#325: a persisted winback claim suppresses the pitch, a checkout code does not', async () => {
+  test('a persisted winback claim suppresses the pitch, a checkout code does not', async () => {
     // The backend stamps its applied discount `source: 'winback'`, so a claimant
     // who reloads is never re-pitched. The SOURCE is the signal, not the node: a
     // checkout code rides the same `subscription.discount` shape, and holding one
@@ -549,7 +530,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(claimed.state().billing.discount.show, true, 'the discount it earned still shows on the card');
 
     claimed.clickTrigger();
-    assert.deepStrictEqual(claimed.opened, ['modal:cancel-retention-modal'], 'and the cancel meets the retention warning, never a second pitch ([#341])');
+    assert.deepStrictEqual(claimed.opened, ['modal:cancel-retention-modal'], 'and the cancel meets the retention warning, never a second pitch');
     assert.strictEqual(claimed.isAccordionOpen(), false, 'with the questionnaire behind it');
 
     const checkout = await wireCancelFlow(paidAccount({
@@ -559,7 +540,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(checkout.state().billing.winbackOffer.show, true, 'a checkout code leaves the offer open');
   });
 
-  test('#311: a subscription with no provider payment details is never pitched the offer', async () => {
+  test('a subscription with no provider payment details is never pitched the offer', async () => {
     // Paid, active, and unreachable: an admin-granted plan or an imported record
     // carries no `payment.provider` / `payment.resourceId`, so the apply route can
     // only refuse, and a dialog whose only button 400s is no offer. The gate reads
@@ -589,7 +570,7 @@ describe('billing-winback-offer', () => {
     }
   });
 
-  test('#268: a refusal the account cannot answer retires the offer and lets the cancel through', async () => {
+  test('a refusal the account cannot answer retires the offer and lets the cancel through', async () => {
     // The same capability gate uncancel and plan-switch ride: the BACKEND answers
     // whether this account can take the offer, and a refusal must never leave the
     // customer in a dialog with no way to cancel. Each dead-end code is proven,
@@ -624,7 +605,7 @@ describe('billing-winback-offer', () => {
     }
   });
 
-  test('#268: a failed apply leaves the offer on screen to try again', async () => {
+  test('a failed apply leaves the offer on screen to try again', async () => {
     const outage = new Error('We could not apply your discount right now. Please try again shortly.');
     const { opened, notifications, clickTrigger, clickById, isAccordionOpen } = await wireCancelFlow(paidAccount(), { requestFails: outage });
 
@@ -636,7 +617,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(notifications.at(-1).message, outage.message);
   });
 
-  test('#311: a refusal a retry CAN fix keeps the offer armed', async () => {
+  test('a refusal a retry CAN fix keeps the offer armed', async () => {
     // Being coded is not being a dead end. `confirmation-required` says the
     // request went out without its confirmation (the same button sending it
     // again is exactly the fix), so it must never retire the offer the way an
@@ -654,7 +635,7 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(isAccordionOpen(), false, 'a fixable failure is never read as a decline');
   });
 
-  test('#268: a state that cannot cancel is never offered anything', async () => {
+  test('a state that cannot cancel is never offered anything', async () => {
     const cases = [
       { what: 'a free account', account: new User({ subscription: { status: 'active', product: { id: 'basic', name: 'Basic' } } }, { uid: 'u1' }) },
       { what: 'an already-ended subscription', account: paidAccount({ status: 'cancelled', cancellation: { pending: false } }) },
@@ -669,7 +650,7 @@ describe('billing-winback-offer', () => {
     }
   });
 
-  test('#268: the built account page carries the dialog the gate opens', async () => {
+  test('the built account page carries the dialog the gate opens', async () => {
     // The gate stops the questionnaire and opens `#cancel-winback-modal` by id.
     // If the markup ever loses it, a paid cancel becomes a dead button.
     for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
@@ -694,7 +675,7 @@ describe('billing-winback-offer', () => {
     assert.ok(!/\d+% off/.test(modal), 'no discount number is hardcoded in the markup');
   });
 
-  test('#268: the build resolves the offer into the client config', async () => {
+  test('the build resolves the offer into the client config', async () => {
     // The 50% default has ONE home (@omega.js/config). The browser must never
     // apply it itself, so the build bakes the resolved offer into the client blob:
     // a brand that configured nothing still ships an explicit answer.

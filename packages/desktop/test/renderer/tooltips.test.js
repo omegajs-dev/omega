@@ -73,7 +73,7 @@ describe('bootstrap tooltips auto-init', () => {
       assert.strictEqual(text, 'after');
     });
 
-    test('a title-only host initializes ONCE and the renderer stays responsive (the observer/dispose loop regression)', step(async () => {
+    test('a title-only host initializes ONCE and the renderer stays responsive (no observer/dispose loop)', step(async () => {
       // A host with a PLAIN `title` (no data-bs-title): Bootstrap's constructor MOVES
       // title to data-bs-original-title, which the observer must read as a live title,
       // or it disposes (which RESTORES title) and re-inits forever: a MutationObserver

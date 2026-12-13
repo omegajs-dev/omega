@@ -1,11 +1,10 @@
 /**
- * The LIVE decisions object (#200 Lane B): the scans whose product gates
- * per-page decisions — which framework default pages the consumer took over,
- * which collections the brand owns — are rescan captures, so the answer is a
- * live value the render asks for, never a value baked into the Eleventy
- * config. This suite pins the object itself: the captures re-scan, the gates
- * follow, and the collision diagnostic is loud in dev and fatal in a
- * production build.
+ * The LIVE decisions object: the scans whose product gates per-page decisions
+ * (which framework default pages the consumer took over, which collections the
+ * brand owns) are rescan captures, so the answer is a live value the render
+ * asks for, never a value baked into the Eleventy config. This suite pins the
+ * object itself: the captures re-scan, the gates follow, and the collision
+ * diagnostic is loud in dev and fatal in a production build.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +18,7 @@ const { createDecisions } = require('../dist/decisions.js');
 // A consumer tree ({ 'relative/path': contents }) inside an open capture scope
 // — the shape configureOmega builds these in.
 //
-// The lane NAMES the environment (#817): `omega build` names production for the
+// The lane NAMES the environment: `omega build` names production for the
 // whole process and `omega dev` names development, so the collision gate reads
 // the one input rather than a loose `options.environment` of its own.
 function consumer(t, files, options) {

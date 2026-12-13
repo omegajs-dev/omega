@@ -31,7 +31,7 @@ function stageConsumer(pkg) {
 describe('ensure-target: the consumer package.json write', () => {
   const step = steps();
 
-  test('the written package.json ends with exactly one trailing newline (#572)', step(async () => {
+  test('the written package.json ends with exactly one trailing newline', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
@@ -54,7 +54,7 @@ describe('ensure-target: the consumer package.json write', () => {
     }
   }));
 
-  test('an unchanged package.json is not rewritten (#572)', step(async () => {
+  test('an unchanged package.json is not rewritten', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
@@ -77,7 +77,7 @@ describe('ensure-target: the consumer package.json write', () => {
     }
   }));
 
-  test('the license is seeded once and a brand\'s own is kept (#884)', step(async () => {
+  test('the license is seeded once and a brand\'s own is kept', step(async () => {
     // AMO wants a license on the version that CREATES a listing, and the
     // Firefox lane reads it right here. UNLICENSED is npm's word for
     // closed-source commercial code, which every OMEGA target starts as.
@@ -101,7 +101,7 @@ describe('ensure-target: the consumer package.json write', () => {
     }
   }));
 
-  test('a package.json that DID change is written (#572)', step(async () => {
+  test('a package.json that DID change is written', step(async () => {
     const tmp = stageConsumer(CONSUMER_PKG);
     const pkgPath = path.join(tmp, 'package.json');
 
@@ -149,7 +149,7 @@ describe('ensure-target: the consumer package.json write', () => {
     }
   }));
 
-  test('a target still carrying the `npx omega` spelling heals to the bare verb (#748)', step(async () => {
+  test('a target still carrying the `npx omega` spelling heals to the bare verb', step(async () => {
     // Package scripts spell the verb bare, web's form: the `npx` prefix
     // is redundant inside a script (npm puts node_modules/.bin on the
     // path) and stays canonical only for docs and the terminal. Every

@@ -1,5 +1,5 @@
 /**
- * The language-flag aliases (#129) — the client switcher fetches a flag by the
+ * The language-flag aliases — the client switcher fetches a flag by the
  * row's own hreflang code, so the build writes language-named copies of the
  * country-named core set into the emitted icon dir. Runs the REAL emitIcons
  * over the REAL core/icons set (no fixture flags: the point is that the shipped
@@ -62,7 +62,7 @@ describe('language-flags', () => {
     assert.deepStrictEqual(fs.readFileSync(path.join(flagsDir, 'lang', 'ca.svg')), fs.readFileSync(path.join(flagsDir, 'es.svg')), 'a Catalan row gets Spain');
   });
 
-  test('#827 fa and el alias their country flags: lang/fa → ir, lang/el → gr, byte for byte', () => {
+  test('fa and el alias their country flags: lang/fa → ir, lang/el → gr, byte for byte', () => {
     const flagsDir = emitInto(OUT);
     emitLanguageFlags({ outDir: OUT });
 
@@ -70,7 +70,7 @@ describe('language-flags', () => {
     assert.deepStrictEqual(fs.readFileSync(path.join(flagsDir, 'lang', 'el.svg')), fs.readFileSync(path.join(flagsDir, 'gr.svg')), 'a Greek row gets Greece');
   });
 
-  test('#827 a language whose country has no flag gets the neutral fallback glyph', () => {
+  test('a language whose country has no flag gets the neutral fallback glyph', () => {
     const flagsDir = emitInto(OUT);
     emitLanguageFlags({ outDir: OUT });
 
@@ -79,7 +79,7 @@ describe('language-flags', () => {
     assert.deepStrictEqual(fs.readFileSync(path.join(flagsDir, 'lang', 'he.svg')), fs.readFileSync(FALLBACK), 'and it IS lang-fallback.svg, byte for byte');
   });
 
-  test('#827 every supported language (LANGUAGE_NAMES plus en) has an alias after one emit', () => {
+  test('every supported language (LANGUAGE_NAMES plus en) has an alias after one emit', () => {
     const flagsDir = emitInto(OUT);
     emitLanguageFlags({ outDir: OUT });
 
@@ -89,7 +89,7 @@ describe('language-flags', () => {
     assert.deepStrictEqual(missing, [], 'no supported code is left for the switcher to 404 on');
   });
 
-  test('#827 the pass is idempotent: a second run over the same output changes nothing', () => {
+  test('the pass is idempotent: a second run over the same output changes nothing', () => {
     const flagsDir = emitInto(OUT);
     const snapshot = () => fs.readdirSync(path.join(flagsDir, 'lang')).sort()
       .map((name) => [name, fs.readFileSync(path.join(flagsDir, 'lang', name)).toString('base64')]);

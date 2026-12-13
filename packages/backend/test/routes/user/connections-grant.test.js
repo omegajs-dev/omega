@@ -211,8 +211,8 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
 
     const body = postedBody(calls[0]);
 
-    assert.strictEqual(calls[0].url, 'https://provider.test/token', 'the exchange and the refresh are ONE endpoint (#793)');
-    assert.strictEqual(calls[0].options.timeout, 20000, 'and 20s to answer in: a refresh runs while holding the 30s lease ([#783](https://github.com/Omega-JS-Stack/omega/issues/783)), so it may not outlive it');
+    assert.strictEqual(calls[0].url, 'https://provider.test/token', 'the exchange and the refresh are ONE endpoint');
+    assert.strictEqual(calls[0].options.timeout, 20000, 'and 20s to answer in: a refresh runs while holding the 30s lease, so it may not outlive it');
     assert.strictEqual(body.grant_type, 'refresh_token', 'the grant type');
     assert.strictEqual(body.refresh_token, 'stored-refresh-771', 'the token the record holds');
     assert.strictEqual(body.code_verifier, undefined, 'a refresh has no verifier to send');
@@ -427,7 +427,7 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
     assert.strictEqual(seen.revokeThis, provider, 'and the revoke');
     assert.strictEqual(seen.authorizeContext.provider, provider, 'the context carries the module, so an override never needs `this`');
     assert.strictEqual(seen.authorizeContext.providerName, 'override-fixture', 'and the name it was loaded by');
-    assert.strictEqual(seen.authorizeContext.uid, 'user-793', 'and the user the connect is for (#793)');
+    assert.strictEqual(seen.authorizeContext.uid, 'user-793', 'and the user the connect is for');
 
     // A provider that overrides nothing runs the defaults through the SAME call
     const url2 = await runStep(PLAIN_PROVIDER, 'authorize', stepContext(PLAIN_PROVIDER).context);

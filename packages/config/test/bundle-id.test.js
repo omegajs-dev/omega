@@ -1,6 +1,6 @@
 /**
- * bundle-id.js: the ONE reverse-DNS bundle-identifier policy
- * ([#909](https://github.com/Omega-JS-Stack/omega/issues/909)). It lived in the
+ * bundle-id.js: the ONE reverse-DNS bundle-identifier policy.
+ * It lived in the
  * manager, where only the certificates service could reach it, while the
  * desktop build derived its own `app.appId` from the brand URL host: one app,
  * signed under one id and registered under another. The policy is config's
@@ -20,7 +20,7 @@ describe('bundle-id', () => {
 
     assert.strictEqual(composeBundleId('com.itwcreativeworks', 'omega-playground'), 'com.itwcreativeworks.omega.playground');
     assert.strictEqual(composeBundleId('com.fixture', 'fixture-brand'), 'com.fixture.fixture.brand');
-    // The id the desktop build composes for a company brand (#909): the prefix
+    // The id the desktop build composes for a company brand: the prefix
     // plus the brand id, every dash its own segment.
     assert.strictEqual(composeBundleId('com.itwcreativeworks', 'my-app'), 'com.itwcreativeworks.my.app');
   });

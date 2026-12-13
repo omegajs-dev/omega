@@ -1,8 +1,7 @@
-// @dev-only block stripping (cp268, UJM strip-dev-blocks loader parity) — the
-// integration proof that a PRODUCTION buildAssets run drops the block from the
-// emitted bundle while a dev build keeps it. The markers, the cut and the
-// esbuild plugin that applies it are all @omega.js/devkit's, one home (#18,
-// #736) — their unit coverage lives there.
+// @dev-only block stripping: the integration proof that a PRODUCTION buildAssets
+// run drops the block from the emitted bundle while a dev build keeps it. The
+// markers, the cut and the esbuild plugin that applies it are all
+// @omega.js/devkit's, and so is their unit coverage.
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -45,7 +44,7 @@ async function buildPageGraph(dev, name, page) {
     dev,
     only: 'js',
   });
-  // Every layer's module for the page (#624) — the graph the browser evaluates
+  // Every layer's module for the page — the graph the browser evaluates
   // is all of them.
   const graph = manifest.js.pages[page].map((url) => readGraph(outDir, url)).join('\n');
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -97,7 +96,7 @@ describe('strip-dev-blocks', () => {
     assert.ok(devBundle.includes('DEV_ONLY_SENTINEL'), 'dev bundle keeps the dev-only block');
   });
 
-  test('the checkout page ships no `_dev_decline` to production (#226)', async () => {
+  test('the checkout page ships no `_dev_decline` to production', async () => {
     // The decline arm is a URL param, so the ONLY thing keeping it out of a real
     // checkout is the @dev-only block around the read (modules/api.js) and around
     // the section import (index.js). A dev param read OUTSIDE a block survives the
@@ -111,7 +110,7 @@ describe('strip-dev-blocks', () => {
     assert.ok(!prodGraph.includes('Decline next checkout'), 'and carries none of the control that sets it');
   });
 
-  test('the checkout page ships no `_dev_cardProvider` to production (#235)', async () => {
+  test('the checkout page ships no `_dev_cardProvider` to production', async () => {
     // resolveProvider() honouring the param outside any block would let a
     // production checkout visitor point their own payment at another provider.
     // The read belongs behind the same triple gate as the decline arm: this
@@ -123,7 +122,7 @@ describe('strip-dev-blocks', () => {
     assert.ok(!prodGraph.includes('_dev_cardProvider'), 'production never reads the card-provider override');
   });
 
-  test('the checkout page ships no `_dev_trialEligible` to production (#245)', async () => {
+  test('the checkout page ships no `_dev_trialEligible` to production', async () => {
     // A read in initializeCheckout() outside any block would ride the literal into
     // the production graph while every other checkout dev param stays out. The
     // apply site sits behind omega.isDevelopment(), but the read belongs behind
@@ -135,7 +134,7 @@ describe('strip-dev-blocks', () => {
     assert.ok(!prodGraph.includes('_dev_trialEligible'), 'production never reads the trial-eligibility override');
   });
 
-  test('the auth pages ship no `_dev_simulateRedirect` to production (#342)', async () => {
+  test('the auth pages ship no `_dev_simulateRedirect` to production', async () => {
     // The sweep moved the OAuth returning-redirect rehearsal onto a palette
     // section (libs/auth/index.js). dev-hooks-guard.test.js proves the read sits
     // inside a block; only a real production build proves the strip actually

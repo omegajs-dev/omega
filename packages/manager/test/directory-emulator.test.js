@@ -1,5 +1,5 @@
 /**
- * Directory service against a REAL Firestore emulator (#246) — the
+ * Directory service against a REAL Firestore emulator — the
  * service-level proof the fake-client suite in directory.test.js cannot give:
  * that a config price change actually LANDS in the parent document, and that
  * an unchanged config leaves it byte-for-byte alone (asserted on the server's
@@ -12,7 +12,7 @@
  * setup gates, the real runner, the real diff, the real updateMask.
  *
  * The emulator itself — boot, ready-watch, and the teardown that lets node
- * exit (#440) — is test/lib/emulator.js. The lane SKIPS (never fails) without
+ * exit — is test/lib/emulator.js. The lane SKIPS (never fails) without
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
@@ -23,7 +23,7 @@ const jetpack = require('fs-jetpack');
 
 // The machine home is a temp dir for this file: the parent brand below is
 // registered in a REGISTRY, and a fixture line must never land in the
-// developer's own (#677).
+// developer's own.
 require('@omega.js/devkit/test/temp-home');
 
 const { recordBrand, resolveCompany } = require('@omega.js/config');
@@ -42,7 +42,7 @@ const DOC_PATH = `brands/${BRAND_ID}`;
 const COMPANY_ID = 'parent-brand';
 
 // The parent this brand names, and the registry line the parent's own walk
-// writes (#677): `company: { id }` is the whole relationship, and the id
+// writes: `company: { id }` is the whole relationship, and the id
 // resolves through the machine registry rather than through a url.
 const BRAND_ROOT = mkTmp('omega-directory-emulator-brand-');
 const COMPANY_ROOT = mkTmp('omega-directory-emulator-company-');
@@ -151,7 +151,7 @@ if (unavailable) {
 
 describe('directory-emulator', () => {
   // ─── The fixture's own proof (no emulator) ───────────────────────────────────
-  test('the fixture names its parent the way a brand does: company.id resolves through the registry (#677)', () => {
+  test('the fixture names its parent the way a brand does: company.id resolves through the registry', () => {
     const company = resolveCompany(BRAND_ROOT, brandConfig(70));
 
     assert.strictEqual(company.id, COMPANY_ID);
@@ -165,8 +165,8 @@ describe('directory-emulator', () => {
 
     const db = emulatorClient(emulator.port);
 
-    // The hub's own field on the entry: it must survive every push (#246 —
-    // the framework owes the entry, the marketplace owns everything else).
+    // The hub's own field on the entry: it must survive every push (the framework
+    // owes the entry, the marketplace owns everything else).
     await db.seed(DOC_PATH, { orderCount: 7 });
 
     // ── First walk: the entry is created ──────────────────────────────────────

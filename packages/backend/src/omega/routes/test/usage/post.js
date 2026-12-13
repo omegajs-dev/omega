@@ -3,7 +3,7 @@
  * Consumes the 'requests' counted feature and returns what the call left behind
  * Signed-in callers count on their own account; anonymous callers count against
  * their IP, which is an EXPLICIT keyed counter
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647))
+ *
  * A `uid` counts against that account instead, through usage.forUser()
  */
 export default async ({ ctx, user, data }) => {

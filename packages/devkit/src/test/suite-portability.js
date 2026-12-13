@@ -1,18 +1,23 @@
 /**
  * The breaks a framework's shipped `test/` meets in a consumer install, where only
- * what its `files` list names ships: a require that is no builtin, runtime dependency,
+ * what its `files` list names ships: a require or import that is no builtin, runtime dependency,
  * own name or shipped path, a `__dirname` path out of `test/` to an unshipped place,
  * and a string literal naming the source tree. Each framework pins it to `[]`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const { isBuiltin } = require('node:module');
-const { packageName, stripComments, stripStrings } = require('../load-forms.js');
+const { MODULE_FILE, packageName, stripComments, stripStrings } = require('../load-forms.js');
 
 // A require or require.resolve with a quoted specifier, and the same with a backtick
 // one: everything before its first `${` is static, and the folder that names must ship.
 const REQUIRE_CALL = /(?<![\w$.])require(?:\.resolve)?\(\s*(['"])([^'"]+)\1\s*\)/g;
 const TEMPLATE_REQUIRE = /(?<![\w$.])require(?:\.resolve)?\(\s*`([^`]+)`\s*\)/g;
+
+// An ES suite's static loads (`import ... from`, `export ... from`, a bare `import`), each its own
+// statement, so anchored to a line's start: a check's regex literal holding one is no load.
+const STATIC_LOAD = /(?<=^[ \t]*)(?:import|export)\b(?:[^'"`;()=]*?\bfrom)?\s*(['"])([^'"]+)\1/gm;
+const DYNAMIC_IMPORT = /(?<![\w$.])import\s*\(\s*(['"])([^'"\\]+)\1/g;
 
 // Any string literal, and the shape of a file-relative one naming the package's source tree.
 const STRING_LITERAL = /(['"`])([^'"`\n]*)\1/g;
@@ -105,7 +110,7 @@ function portabilityBreaks(packageDir, { monorepoOnly = [] } = {}) {
 
   const suites = fs.readdirSync(testDir, { recursive: true })
     .map((entry) => path.join(testDir, entry))
-    .filter((file) => file.endsWith('.js') && fs.lstatSync(file).isFile() && !under(file, skipped));
+    .filter((file) => MODULE_FILE.test(file) && fs.lstatSync(file).isFile() && !under(file, skipped));
 
   for (const file of suites) {
     const source = stripComments(fs.readFileSync(file, 'utf8'));
@@ -113,7 +118,7 @@ function portabilityBreaks(packageDir, { monorepoOnly = [] } = {}) {
     const at = (match) => `${relative(file)}:${source.slice(0, match.index).split('\n').length}`;
     const dir = path.dirname(file);
 
-    for (const match of codeMatches(scan, REQUIRE_CALL)) {
+    for (const match of [REQUIRE_CALL, STATIC_LOAD, DYNAMIC_IMPORT].flatMap((pattern) => codeMatches(scan, pattern))) {
       const specifier = match[2];
       if (specifier.startsWith('.')) {
         const resolved = resolveRequire(dir, specifier);

@@ -34,7 +34,7 @@ function seedBrand() {
   return { root, companyRoot, brandRoot, targetDir, restore };
 }
 
-describe('env-watch (#681): the dev lane watches every layer of the .env chain', () => {
+describe('env-watch: the dev lane watches every layer of the .env chain', () => {
   test('the serve watcher lists company, brand and target: overlays included', () => {
     const { root, companyRoot, brandRoot, targetDir, restore } = seedBrand();
     const watcher = serveTask.watchEnvSources(targetDir, { environment: 'development' });

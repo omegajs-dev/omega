@@ -1,6 +1,6 @@
 /**
- * Layer-aware seeding tests — the seed-mode resolution the four framework
- * setups branch on (friction #1: a brand target scaffolds NO local-layer config).
+ * Layer-aware seeding tests: the seed-mode resolution the four framework
+ * setups branch on (a brand target scaffolds NO local-layer config).
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');

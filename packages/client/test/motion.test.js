@@ -203,7 +203,7 @@ describe('motion', () => {
       engine.stop();
     });
 
-    // #499: CSS can park an animation; it cannot pause a <video>. No lane did,
+    // CSS can park an animation; it cannot pause a <video>. No lane did,
     // so every autoplaying band (the hero video demo, marketing/product-demo)
     // kept moving for a visitor who asked for stillness. The engine owns it now,
     // for every section at once. The unit env has no DOM, so the element is a
@@ -246,7 +246,7 @@ describe('motion', () => {
           }
         }
 
-        test('motion > reduced-motion video park (#499) > pauses an autoplaying video and shows its controls', async () => {
+        test('motion > reduced-motion video park > pauses an autoplaying video and shows its controls', async () => {
           await beforeHook();
           await beforeEachHook();
           const video = makeVideo();
@@ -259,7 +259,7 @@ describe('motion', () => {
           assert.strictEqual(video.controls, true, 'the visitor gets the controls to start it themselves');
         });
 
-        test('motion > reduced-motion video park (#499) > leaves an autoplaying video alone when the visitor asked for nothing', async () => {
+        test('motion > reduced-motion video park > leaves an autoplaying video alone when the visitor asked for nothing', async () => {
           await beforeHook();
           await beforeEachHook();
           const video = makeVideo();
@@ -271,7 +271,7 @@ describe('motion', () => {
           assert.strictEqual(video.controls, false, 'and a controls-off band stays clean');
         });
 
-        test('motion > reduced-motion video park (#499) > is idempotent — a rescan never pauses a video the visitor started', async () => {
+        test('motion > reduced-motion video park > is idempotent — a rescan never pauses a video the visitor started', async () => {
           await beforeHook();
           await beforeEachHook();
           const video = makeVideo();
@@ -285,12 +285,10 @@ describe('motion', () => {
         });
     }
 
-    // #752: the dotfield hero canvas repainted its whole grid on every animation
-    // frame from the moment the engine scanned, inside the LCP window, on the
-    // page's own thread, and the marquee read geometry in the same tick it
-    // replaced the track's children (a forced reflow). The unit env has no DOM,
-    // so each case builds the exact surface these two lanes touch (the
-    // icon-renderer/#499 idiom) plus a hand-driven rAF and idle queue.
+    // The dotfield canvas must not repaint its grid inside the LCP window, and the
+    // marquee must not read geometry in the tick it replaces the track's children
+    // (a forced reflow). The unit env has no DOM, so each case builds the exact
+    // surface these two lanes touch plus a hand-driven rAF and idle queue.
     {
         /** A 2d context stub that counts grid repaints (one clearRect each). */
         function makeContext() {
@@ -452,7 +450,7 @@ describe('motion', () => {
           return { el, ctx, canvas };
         }
 
-        test('motion > first-paint budget (#752) > dotfield > paints nothing until first paint has settled', async () => {
+        test('motion > first-paint budget > dotfield > paints nothing until first paint has settled', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({}, (env) => {
@@ -472,7 +470,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > waits for the load event before asking for idle time', async () => {
+        test('motion > first-paint budget > dotfield > waits for the load event before asking for idle time', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({ readyState: 'loading' }, (env) => {
@@ -490,7 +488,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > falls back to the load event where idle callbacks do not exist', async () => {
+        test('motion > first-paint budget > dotfield > falls back to the load event where idle callbacks do not exist', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({ readyState: 'loading', idleCallback: false }, (env) => {
@@ -506,7 +504,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > hands the CSS fallback dots off on the first painted grid, not at scan', async () => {
+        test('motion > first-paint budget > dotfield > hands the CSS fallback dots off on the first painted grid, not at scan', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({}, (env) => {
@@ -526,7 +524,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > installs once, even rescanned before the stamp lands', async () => {
+        test('motion > first-paint budget > dotfield > installs once, even rescanned before the stamp lands', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({}, (env) => {
@@ -545,7 +543,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > sizes the canvas at the settle signal, never through an early resize observer', async () => {
+        test('motion > first-paint budget > dotfield > sizes the canvas at the settle signal, never through an early resize observer', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({}, (env) => {
@@ -568,7 +566,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > caps the repaint cadence at 30fps, whatever the display runs at', async () => {
+        test('motion > first-paint budget > dotfield > caps the repaint cadence at 30fps, whatever the display runs at', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({}, (env) => {
@@ -598,7 +596,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > gives a reduced-motion visitor one static grid and no loop', async () => {
+        test('motion > first-paint budget > dotfield > gives a reduced-motion visitor one static grid and no loop', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({ reduced: true }, (env) => {
@@ -619,7 +617,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > re-reads the theme color for a still grid, which has no loop to poll it', async () => {
+        test('motion > first-paint budget > dotfield > re-reads the theme color for a still grid, which has no loop to poll it', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({ reduced: true }, (env) => {
@@ -636,7 +634,7 @@ describe('motion', () => {
           });
         });
 
-        test('motion > first-paint budget (#752) > dotfield > repaints a still grid on resize, in the current theme color', async () => {
+        test('motion > first-paint budget > dotfield > repaints a still grid on resize, in the current theme color', async () => {
           await beforeHook();
           await beforeEachHook();
           withMotionEnv({ reduced: true }, (env) => {
@@ -713,7 +711,7 @@ describe('motion', () => {
 
             let track;
 
-            test('motion > first-paint budget (#752) > marquee > reads the track geometry in a later frame, never in the mutation tick', async () => {
+            test('motion > first-paint budget > marquee > reads the track geometry in a later frame, never in the mutation tick', async () => {
               await beforeHook();
               await beforeEachHook();
               withMotionEnv({}, (env) => {
@@ -731,7 +729,7 @@ describe('motion', () => {
               });
             });
 
-            test('motion > first-paint budget (#752) > marquee > a burst of rebuilds still measures the bare set, never a cloned track', async () => {
+            test('motion > first-paint budget > marquee > a burst of rebuilds still measures the bare set, never a cloned track', async () => {
               await beforeHook();
               await beforeEachHook();
               withMotionEnv({}, (env) => {
