@@ -198,6 +198,19 @@ describe('outside links in a named window open in the system browser (main)', ()
       assert.deepStrictEqual(opened, []);
     });
 
+    test('a plain link to the folder holding the app\'s own files leaves the window on its own view', () => withNamedWindow(handed, 'own-folder', async ({ win, dir, opened }) => {
+      const url = `${pathToFileURL(path.dirname(viewsDir())).href}/`;
+      const judged = navigationJudged(waitFor, win, url);
+      await clickLink(win, url);
+      await judged();
+
+      return { page: await pageFacts(win, dir), opened };
+    }), ({ page, opened }) => {
+      assert.strictEqual(page.url, page.ownUrl);
+      assert.strictEqual(page.title, 'own');
+      assert.deepStrictEqual(opened, []);
+    });
+
     test('a reload, and a move to another of the app\'s own files, go through', () => withNamedWindow(handed, 'own', async ({ win, dir, opened }) => {
       await win.webContents.executeJavaScript('window.beforeReload = true');
       const reloaded = nextLoad(waitFor, win);

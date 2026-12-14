@@ -85,8 +85,15 @@ module.exports = async function (options) {
     }
 
     logger.log(`Building + publishing LOCALLY for ${platform} (signing credentials must be available on this machine)...`);
-    await require('./publish.js')({ ...options, local: true });
-    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'desktop', detail: { method: 'direct' } });
+    const record = () => require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'desktop', detail: { method: 'direct' } });
+    try {
+      await require('./publish.js')({ ...options, local: true });
+    } catch (error) {
+      // A stop lets a release under way finish: it went out all the same
+      if (error.finished) record();
+      throw error;
+    }
+    record();
     return logger.log(`Deployed from the LOCAL publish (${platform}).`);
   }
 

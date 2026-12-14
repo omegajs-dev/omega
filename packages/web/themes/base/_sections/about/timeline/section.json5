@@ -12,7 +12,7 @@
   defaults: {
     superheadline: { text: 'History' },
     headline: 'Follow our <em>journey</em>',
-    // An ABSENT subheadline renders NOTHING (#512): the optional sub line is
+    // An ABSENT subheadline renders NOTHING: the optional sub line is
     // never a demo sentence a brand's own band inherits. The demo copy lives
     // in the variant below.
     subheadline: '',

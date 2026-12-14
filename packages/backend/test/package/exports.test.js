@@ -35,7 +35,9 @@ describe('package.json#exports: every door resolves by package name', () => {
     assert.deepStrictEqual(Object.keys(pkg.exports || {}).sort(), DOORS);
   });
 
-  for (const [door, target] of Object.entries(pkg.exports || {})) {
+  for (const [door, entry] of Object.entries(pkg.exports || {})) {
+    // A door that ships types is an object naming them beside its module.
+    const target = entry.default ?? entry;
     test(`${door} resolves to ${target}`, () => {
       assert.strictEqual(require.resolve(specifier(door)), path.join(PACKAGE_ROOT, target));
     });

@@ -51,7 +51,7 @@
   --bs-card-bg: #{$nb-surface};
   --bs-emphasis-color: #{$nb-ink};
 
-  // Status (#13) — one green/amber/red site-wide. Declared once: the tokens
+  // Status — one green/amber/red site-wide. Declared once: the tokens
   // themselves flip with the scheme (core/css/tokens), so this needs no
   // dark-mode twin below.
   --bs-success: var(--omega-ok);
@@ -63,7 +63,7 @@
 }
 
 // ============================================
-// The --omega-* token re-value (#177 phase 3)
+// The --omega-* token re-value
 // ============================================
 // The classy floor partials and core chrome paint through the shared
 // --omega-* contract (core/css/tokens/_index.scss). Restamp the same NAMES

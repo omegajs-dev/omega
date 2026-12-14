@@ -1,12 +1,12 @@
 ---
-# A page IN the user app (cp182): rides the omega-shell (backend/core/minimal
+# A page IN the user app: rides the omega-shell (backend/core/minimal
 # → sidebar + topbar + main) instead of the old bespoke cover treatment with
 # its fixed header + close button. The base layout brings the authenticated
 # policy; the section rail below is page-owned (hash-driven JS contract).
 # The layout page-header stays OFF: each section stamps the same anatomy
 # (frontend/sections/account-section-header.html) so the visible title tracks
 # the active section, and the rail speaks the shell sidebar dialect
-# (omega-side__*) — one backend voice everywhere (cp183).
+# (omega-side__*) — one backend voice everywhere.
 layout: backend/core/minimal
 
 
@@ -119,7 +119,7 @@ config:
          as one surface; .nav-link stays purely as the JS hook. The row fills
          the panel and the rail draws a full-height lane divider, so every
          section shares ONE skeleton — the rail box must never track whichever
-         column happens to be tallest (cp185). -->
+         column happens to be tallest. -->
     <nav class="col-lg-3 d-none d-lg-block hairline-end" aria-label="Account navigation">
       <div class="position-sticky" style="top: 1rem;">
         <span class="omega-side__label mt-0">Settings</span>
@@ -136,7 +136,7 @@ config:
             </li>
           {% endfor %}
         </ul>
-        <!-- No page-owned Sign out: the topbar avatar menu carries it (Ian, cp185) -->
+        <!-- No page-owned Sign out: the topbar avatar menu carries it -->
       </div>
     </nav>
 
@@ -936,7 +936,7 @@ config:
               </div>
             </div>
 
-            <!-- Active discount (#325) — the saving already on the
+            <!-- Active discount — the saving already on the
                  subscription, which the card used to say nothing about at all:
                  a winback accept applied a real discount and the customer had
                  no way to see it. Both halves are real TEXT (what comes off,
@@ -1038,7 +1038,7 @@ config:
         <!-- Cancel Subscription (only visible for paid users) -->
         <!-- Opens the questionnaire declaratively, as it always has. A TRIALING
              subscription is intercepted in JS first — cancelling ends the trial
-             on the spot (#267) — and paid cancels are untouched. -->
+             on the spot — and paid cancels are untouched. -->
         <div id="cancel-subscription-trigger" class="text-center" data-omega-bind="@show billing.buttons.cancel" hidden>
           <button type="button" class="btn btn-link btn-sm text-muted text-decoration-underline opacity-50" id="cancel-subscription-trigger-btn" data-bs-toggle="collapse" data-bs-target="#cancel-subscription-accordion" aria-expanded="false" aria-controls="cancel-subscription-accordion">
             <i class="fa-solid fa-xmark fa-xs me-1"></i>
@@ -1052,8 +1052,8 @@ config:
               <h6 class="mb-0 d-inline-flex align-items-center text-danger"><i class="fa-solid fa-ban fa-md me-2"></i> Cancel your subscription</h6>
             </div>
             <div class="card-body">
-              <!-- What this cancel actually does. A TRIAL ends on the spot
-                   (#267), so the questionnaire says so rather than repeating the
+              <!-- What this cancel actually does. A TRIAL ends on the spot,
+                   so the questionnaire says so rather than repeating the
                    paid promise the warning dialog just contradicted. Both
                    variants read the ONE flag; the paid copy is the default
                    render, so a page whose JS never runs shows today's text. -->
@@ -1112,13 +1112,13 @@ config:
         </div>
 
         <!-- Winback offer — shown BEFORE the questionnaire, and only for a PAID
-             cancel (#268). The customer is pitched a discount on the next cycle
+             cancel. The customer is pitched a discount on the next cycle
              while they are still here to keep; accepting applies it and calls
              the cancel off, declining opens the questionnaire unchanged and the
-             NEXT cancel attempt is pitched again (#324). The offer is the
+             NEXT cancel attempt is pitched again. The offer is the
              BRAND's (payment.winback in omega.json5), so the number is bound
              from state and never spelled out here.
-             It wears the exit popup's treatment (#323): centered, one mark, one
+             It wears the exit popup's treatment: centered, one mark, one
              headline, one line under it. A pitch reads like a pitch and gets
              out of the way. -->
         <div class="modal fade" id="cancel-winback-modal" tabindex="-1" aria-labelledby="cancel-winback-title" aria-hidden="true">
@@ -1154,12 +1154,12 @@ config:
         </div>
 
         <!-- Trial cancel warning — shown BEFORE the questionnaire, and only for
-             a trial. A trial cancel takes effect immediately (#267), the exact
+             a trial. A trial cancel takes effect immediately, the exact
              opposite of the accordion's own "until the end of your billing
              period" copy, so the consequence is stated while the choice is
              still open. "Keep my trial" is the dismiss; confirming opens the
              questionnaire the paid flow goes straight to. Same treatment as the
-             offer beside it (#323): one mark, one headline, one line. -->
+             offer beside it: one mark, one headline, one line. -->
         <div class="modal fade" id="cancel-trial-warning-modal" tabindex="-1" aria-labelledby="cancel-trial-warning-title" aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content overflow-hidden">
@@ -1193,12 +1193,12 @@ config:
         </div>
 
         <!-- Retention warning: shown BEFORE the questionnaire, and only for a
-             cancel the other two dialogs have nothing to say to ([#341]), with
+             cancel the other two dialogs have nothing to say to, with
              no save offer on the table and no trial to end. What leaving might
              cost is stated the way the retention policy states it: data MAY be
              removed, never a promise that it will be. "Keep my account" is the
              dismiss; "Cancel anyway" opens the questionnaire the flow used to
-             go straight to. Same treatment as the two above it (#323): one
+             go straight to. Same treatment as the two above it: one
              mark, one headline, one line. -->
         <div class="modal fade" id="cancel-retention-modal" tabindex="-1" aria-labelledby="cancel-retention-title" aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
@@ -1290,7 +1290,7 @@ config:
       <!-- The purchase history. A one-time purchase writes nothing to the user
            doc and payments-orders is admin-only to clients, so this list is the
            ONLY place a customer can see one — which is what the confirmation
-           page and the receipt email have always promised them (#672). Rows are
+           page and the receipt email have always promised them. Rows are
            rendered by sections/orders.js off GET /user/orders. -->
       <section id="orders-section" class="account-section d-none">
         {% include frontend/sections/account-section-header.html title="Orders" icon="fa-solid fa-receipt" %}
@@ -2042,7 +2042,7 @@ config:
               <form id="refund-form" novalidate data-form-state="initializing" onsubmit="return false">
                 <!-- What is being refunded. One endpoint, two subjects: an empty
                      value is the subscription, an order id is a one-time
-                     purchase (#672). The picker only appears when there is a
+                     purchase. The picker only appears when there is a
                      choice to make — sections/refund.js fills and shows it. -->
                 <div class="mb-3 d-none" id="refund-subject-picker">
                   <label for="refund-subject" class="form-label">What would you like refunded? <span class="text-danger">*</span></label>

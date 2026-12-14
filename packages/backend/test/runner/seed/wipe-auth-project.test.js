@@ -2,17 +2,12 @@
  * Test: the wipe's auth bulk-clear names the project it is actually wiping.
  *
  * `deleteTestUsers` clears the auth store through the emulator's bulk-clear
- * REST API, whose URL names a PROJECT — and the emulator answers 200 for a
- * project it has never heard of. The id came from `GCLOUD_PROJECT || 'demo-test'`
- * while the runner's env never set GCLOUD_PROJECT, so every run cleared the
- * empty `demo-test` store, reported "61 deleted", and left the real project's
- * accounts standing. Ordinary personas masked it (createAccount deletes before
- * creating); the import-only google personas did not.
+ * REST API, whose URL names a PROJECT, and the emulator answers 200 for a
+ * project it has never heard of: a wrong id clears an empty store and leaves
+ * this project's accounts standing.
  *
- * Real everything: the REAL Auth emulator's own account store, read through the
- * same REST surface the wipe deletes through, and the REAL admin app the runner
- * booted. Non-destructive on purpose — the suite's personas (and the api keys
- * the runner cached from them) must survive this file.
+ * The real Auth emulator's account store, read through the REST surface the wipe
+ * deletes through, and never cleared here: the run's personas outlive this file.
  */
 const { TEST_ACCOUNTS, resolveWipeProjectId } = require('../../../dist/test/test-accounts.js');
 const assert = require('node:assert/strict');

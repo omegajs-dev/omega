@@ -293,6 +293,25 @@ describe('vendor', () => {
     assert.strictEqual(loaded.word, 'from the door');
   });
 
+  test("a host's declaration file is rewritten onto the vendored module, whose own declaration file comes with it", (t) => {
+    const root = makeFixture('vendor-es-types', {
+      packageJSON: { name: 'fixture-es-types', version: '1.0.0' },
+      files: {
+        'dist/test/index.mjs': `export * from '@omega.js/account/door';`,
+        'dist/test/index.d.mts': `export * from '@omega.js/account/door';`,
+        ...withEsDoor('node:fs'),
+        'node_modules/@omega.js/account/src/door/index.d.mts': `export declare const word: string;`,
+      },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    vendorDevkit({ cwd: root });
+
+    const dist = snapshot(path.join(root, 'dist'));
+    assert.strictEqual(dist[path.join('test', 'index.d.mts')], `export * from '../vendor/account/door/index.mjs';`);
+    assert.strictEqual(dist[path.join('vendor', 'account', 'door', 'index.d.mts')], `export declare const word: string;`);
+  });
+
   test('throws when a vendored .mjs needs a runtime dep the host is missing', (t) => {
     const root = makeFixture('vendor-es-missing-dep', {
       packageJSON: { name: 'fixture-es-missing', version: '1.0.0' },
@@ -319,6 +338,19 @@ describe('vendor', () => {
     assert.strictEqual(typeof require(path.join(root, 'test', 'build', 'x.test.js')).withEnv, 'function');
     assert.strictEqual(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'test', 'after-settle.js')), true);
     assert.strictEqual(typeof require(path.join(root, 'test', 'a', 'b', 'y.test.js')), 'object');
+  });
+
+  test('a suite requiring a vendor folder whose name starts with two dots is read as a seed, and refused by name', (t) => {
+    const root = makeFixture('vendor-test-dotted', {
+      packageJSON: { name: 'fixture-test-dotted', version: '1.0.0', files: ['dist/', 'test/'], dependencies: HOST_DEPS },
+      files: {
+        'dist/untouched.js': `module.exports = 42;`,
+        'test/x.test.js': `module.exports = require('../dist/vendor/..kit/thing.js');`,
+      },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /references '@omega\.js\/\.\.kit' \(test\/x\.test\.js\)/ });
   });
 
   test('a test/ folder the package does not ship seeds nothing', (t) => {
@@ -422,7 +454,7 @@ describe('vendor', () => {
     assert.ok(fs.existsSync(resolved));
   });
 
-  test('vendors selectively: a safe-install-only host ships one module and needs only its deps', (t) => {
+  test('vendors selectively: a safe-install-only host ships its own chain, the helper started by path too, and needs only its deps', (t) => {
     const root = makeFixture('vendor-selective', {
       packageJSON: { name: 'fixture-selective', version: '1.0.0', dependencies: { 'node-powertools': '*' } }, // no chalk!
       files: { 'dist/a.js': `module.exports = require('@omega.js/devkit/safe-install');` },
@@ -430,7 +462,9 @@ describe('vendor', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     const result = vendorDevkit({ cwd: root }); // must NOT throw about chalk/glob/fs-jetpack
-    assert.deepStrictEqual(result.vendored, { devkit: ['safe-install.js'] });
+    assert.deepStrictEqual(result.vendored, {
+      devkit: ['guard-process.js', 'guard.js', 'process-tree.js', 'safe-install.js', 'settles-within.js', 'start-program.js', 'stop-signals.js'],
+    });
     assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')));
   });
 
@@ -587,6 +621,10 @@ describe('vendor', () => {
     const escaping = host([{ package: '@omega.js/fakeweb', from: 'src/index.js', to: '../outside.js' }]);
     t.after(() => fs.rmSync(escaping, { recursive: true, force: true }));
     assert.throws(() => vendorDevkit({ cwd: escaping }), { message: /must stay inside the output dir/ });
+
+    const whole = host([{ package: '@omega.js/fakeweb', from: 'src', to: '.' }]);
+    t.after(() => fs.rmSync(whole, { recursive: true, force: true }));
+    assert.throws(() => vendorDevkit({ cwd: whole }), { message: /must stay inside the output dir/ });
   });
 
   test('a dist reference to a publishable @omega.js package (not a runtime dep) fails loud', (t) => {

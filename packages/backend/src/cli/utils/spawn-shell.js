@@ -25,12 +25,7 @@
  * Same call shape as `@omega.js/desktop`'s `omega runner`, which hit the trap
  * first (`packages/desktop/src/commands/runner.js` ~313).
  */
-// The module OBJECT, never a destructured `spawn`: the binding is read at CALL
-// time, so `child_process.spawn` stays a live seam a test can stand in for
-// ([#769](https://github.com/Omega-JS-Stack/omega/issues/769)). Destructuring
-// here would freeze whatever `spawn` was at this module's first require —
-// which, for a module every CLI command loads, is before any test can reach it.
-const childProcess = require('child_process');
+const { startProgram } = require('@omega.js/devkit/start-program');
 
 /**
  * What actually runs, for a composed command LINE. Pure — the test seam.
@@ -60,35 +55,34 @@ function pathInvocation(name, args = [], platform = process.platform) {
 }
 
 /**
- * Spawn a composed command LINE through the host's shell.
+ * Start a composed command LINE through the host's shell.
  *
  * @param {string} command - The command line to run
- * @param {object} [options] - Passed to child_process.spawn verbatim
- * @returns {import('child_process').ChildProcess}
+ * @param {object} [options] - As startProgram takes them
+ * @returns {{child: import('child_process').ChildProcess, closed: Promise<object>}} startProgram's answer
  */
 function spawnShell(command, options = {}) {
   const [bin, args] = shellInvocation(command);
 
-  return childProcess.spawn(bin, args, options);
+  return startProgram(bin, args, options);
 }
 
 /**
- * Spawn a command by BARE NAME, letting the host resolve it off PATH.
+ * Start a command by BARE NAME, letting the host resolve it off PATH.
  *
- * This is the counterpart to `commandOnPath()`: that probe answers whether a
- * tool is installed, and this runs it. The probe's answer is never what gets
- * spawned — on Windows `where` prints the extensionless shell shim first, and
- * neither that shim nor the `.cmd` beside it is executable by CreateProcess.
+ * `commandOnPath()` answers whether a tool is installed, never what to run: on
+ * Windows `where` prints the extensionless shell shim first, and neither that
+ * shim nor the `.cmd` beside it is executable by CreateProcess.
  *
  * @param {string} name - Bare command name, e.g. 'nodemon'
  * @param {string[]} [args] - Its arguments
- * @param {object} [options] - Passed to child_process.spawn verbatim
- * @returns {import('child_process').ChildProcess}
+ * @param {object} [options] - As startProgram takes them
+ * @returns {{child: import('child_process').ChildProcess, closed: Promise<object>}} startProgram's answer
  */
 function spawnOnPath(name, args = [], options = {}) {
   const [bin, spawnArgs] = pathInvocation(name, args);
 
-  return childProcess.spawn(bin, spawnArgs, options);
+  return startProgram(bin, spawnArgs, options);
 }
 
 module.exports = { spawnShell, spawnOnPath, shellInvocation, pathInvocation };

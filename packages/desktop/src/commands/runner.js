@@ -35,6 +35,7 @@ const fs       = require('fs');
 const os       = require('os');
 const jetpack  = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 const build  = require('../build.js');
 const logger   = build.logger('runner');
@@ -1638,10 +1639,9 @@ function removeRunnerStartupShortcut(runnerName) {
 }
 
 // Names of the `<prefix>*.cmd` shortcuts in the Startup folder (sans `.cmd`).
-// `startupDir` is injected by the tests; off Windows there is no Startup folder
+// `dir` is injected by the tests; off Windows there is no Startup folder
 // to ask, so a real call answers with nothing.
-function listStartupShortcuts(prefix, startupDir) {
-  const dir = startupDir === undefined ? STARTUP_DIR : startupDir;
+function listStartupShortcuts(prefix, dir = STARTUP_DIR) {
   if (!dir || !jetpack.exists(dir)) return [];
   const lower = prefix.toLowerCase();
   return (jetpack.list(dir) || [])
@@ -1754,8 +1754,8 @@ function listRunnerListenerProcessesUnder(targetDir) {
 // continue into the directory, and the separators are normalised because the
 // box's paths are Windows ones whichever OS is asking.
 function isListenerUnder(execPath, targetDir) {
-  const normalize = (p) => String(p).replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
-  return normalize(execPath).startsWith(`${normalize(targetDir)}/`);
+  const [exec, dir] = [execPath, targetDir].map((p) => String(p).replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase());
+  return exec !== dir && isInside(dir, exec);
 }
 
 // Idempotent cleanup of any omega-runner-* Scheduled Tasks left over from

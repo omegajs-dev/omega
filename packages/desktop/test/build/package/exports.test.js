@@ -11,7 +11,9 @@ const root = build.getRootPath('main');
 
 describe('Package exports', () => {
   test('all exported subpaths resolve to existing files', () => {
-    const entries = Object.entries(pkg.exports);
+    // A door that ships types is an object naming them beside its module: both are files it needs.
+    const entries = Object.entries(pkg.exports)
+      .flatMap(([subpath, entry]) => (typeof entry === 'string' ? [entry] : Object.values(entry)).map((target) => [subpath, target]));
     assert.ok(entries.length > (0));
 
     for (const [subpath, target] of entries) {

@@ -5,6 +5,7 @@
 
 const path = require('path');
 const { fileURLToPath } = require('url');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const sanitizeURL = require('../utils/sanitize-url.js');
 const LoggerLite = require('./logger-lite.js');
 
@@ -43,8 +44,7 @@ function isOwnFile(url, ownRoot) {
   } catch (e) {
     return false; // not a file: address
   }
-  const relative = path.relative(ownRoot, file);
-  return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
+  return path.relative(ownRoot, file) !== '' && isInside(ownRoot, file);
 }
 
 /**

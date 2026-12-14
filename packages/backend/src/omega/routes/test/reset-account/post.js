@@ -1,5 +1,5 @@
 import { resolvedBrandHost } from '@omega.js/config';
-import { getAccountDefinitions, createAccount, seedOrderFixture, seedSessionFixture } from '../../../../test/test-accounts.js';
+import { getAccountDefinitions, recreateAccount, seedOrderFixture, seedSessionFixture } from '../../../../test/test-accounts.js';
 
 /**
  * POST /test/reset-account
@@ -55,13 +55,11 @@ export default async ({ ctx, user }) => {
   const orders = await admin.firestore().collection('payments-orders').where('owner', '==', uid).get();
   await Promise.all(orders.docs.map((doc) => doc.ref.delete()));
 
-  // Re-run the seeder's own per-account primitive (auth delete + create, then
-  // the seed properties merged over the fresh doc) and stand the persona's
-  // canonical order fixture back up. Its active sessions come back too: they
-  // live in the Realtime Database rather than on the doc, so recreating the
-  // account leaves them behind — and signing out of all sessions is one of the
-  // flows a browser rehearses on this persona.
-  await createAccount(admin, definition);
+  // Delete the account and create it as the seeder does, then stand its
+  // canonical order fixture back up, and its active sessions: they live in the
+  // Realtime Database rather than on the doc, and signing out of all of them is
+  // one of the flows a browser rehearses on this persona.
+  await recreateAccount(admin, definition);
   const order = await seedOrderFixture(admin, key, config);
   const sessions = await seedSessionFixture(admin, key);
 

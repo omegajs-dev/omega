@@ -3,16 +3,12 @@
  * `omega-mcp refresh` both run to read an upstream's tool list once.
  *
  * The e2e files drive this against real fixture children over real stdio
- * (connect-timeout, cleanup, read-timeout). What they cannot show
- * cheaply is the shape of each step, so this lane drives the helper with fake
- * client/transport pairs: which of the two closes on the success path (only
- * one, or a real transport would be closed twice), that either failure closes
- * the transport before rethrowing, and that the read is handed the router's
- * budget instead of the SDK's 60s default.
+ * (connect-timeout, cleanup, read-timeout). This lane pins the shape of each
+ * step with fake client/transport pairs.
  *
  * The budget is shrunk through its env seam BEFORE the module is required
- * (the constant is read at load), which is also the proof that the seam
- * reaches this helper, and so both of its callers.
+ * (the constant is read at load), which also proves the seam reaches this
+ * helper, and so both of its callers.
  */
 
 const assert = require('node:assert/strict');
@@ -93,15 +89,17 @@ describe('oneshot', () => {
     assert.deepStrictEqual(fake.calls, ['client.connect', 'transport.close']);
   });
 
-  test('a connect that never settles fails at the timeout, with the transport closed', async () => {
+  test('a connect that never settles fails at the timeout and not before, with the transport closed', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const fake = pair({ connect: () => new Promise(() => {}) });
-    const started = Date.now();
+    const failed = assert.rejects(readToolsOnce(fake.client, fake.transport), { message: `handshake did not finish within ${BUDGET_MS}ms` });
 
-    await assert.rejects(readToolsOnce(fake.client, fake.transport), { message: new RegExp(`handshake did not finish within ${BUDGET_MS}ms`) });
-    // 10ms of slack: Node fires timers up to a few ms before Date.now agrees
-    // (timer rounding vs the clock) — the rejection MESSAGE above is the proof
-    // the timeout answered; this only pins that nothing answered early.
-    assert.ok(Date.now() - started >= BUDGET_MS - 10, 'the timeout, not the fake, answered');
+    t.mock.timers.tick(BUDGET_MS - 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(fake.calls, ['client.connect'], 'the connect still has its last millisecond');
+
+    t.mock.timers.tick(1);
+    await failed;
     assert.deepStrictEqual(fake.calls, ['client.connect', 'transport.close']);
   });
 

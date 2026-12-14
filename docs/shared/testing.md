@@ -49,6 +49,13 @@ Every package's suite wears the same clothes:
   - Inside a package, a run narrows by file (`npm test -- test/runtime/storage.test.js`), by folder (`npm test -- test/commands/deploy/*`), by quoted glob (`npm test -- "test/**/*-e2e.test.js"`) or by case name (`npm test -- --filter=<text>`).
   - A root suite narrows from the repo root with `npm test -- scripts/<file>.test.js` (or `test/e2e/<file>`): a run given a path starts no workspace package and records the root's proof.
   - **Every time limit is a timeout, in milliseconds.** A case gets the kit's `CASE_TIMEOUT` (120000) unless its own `timeout` option says otherwise, and a child run `SPAWN_TIMEOUT` (60000).
+  - **No case passes or fails by how long something took**, since a busy machine makes everything slow. `scripts/clock-checks.test.js` catches the plain shapes, naming the line: an assertion handed the difference of two `Date.now()`, `performance.now()` or `hrtime` readings, or a reading compared with one moved on (`Date.now() < started + 2000`).
+    - It follows a reading through the file's own variables, object literals and functions. It misses one that comes through another file, an array's `push` or printed text, and a subtraction made in the source under test: those are the reviewer's to see.
+    - A date the code or a seed wrote, read against now, passes, and so does a `Date.now()` on the clock the case moves.
+    - A case about a limit proves which one ended the wait: the message naming it, the signal that ended the child, or a process still alive when the answer came.
+    - Where only time tells two ends apart, the case moves the clock itself (`t.mock.timers`, one millisecond short of the limit, then the last one), or hands the code its own limit or poll.
+    - "It answered at once" is a race against one turn of the event loop (`setImmediate`), never a small number of milliseconds.
+    - A wait loop's own limit and a time printed for a person stay.
   - **A file's own limit lives in the file.** A suite file gets the kit's `SUITE_TIMEOUT` (600000), and one that needs more states it with one `suiteTimeout(<ms>)` from the door, called by that name at the top level before any case, its argument a whole-number literal.
     - The runner reads the call from the file's text, so a name or a sum in it stops the run. `test/e2e/desktop-auth.serial.test.js` and `test/e2e/journey.serial.test.js` each state `suiteTimeout(1_200_000)`.
     - `WORKKIT_SUITE_TIMEOUT=<ms>` sets the limit of every file that states none, for one run: `WORKKIT_SUITE_TIMEOUT=60000 npm test`. No script sets it.
@@ -203,11 +210,12 @@ The scripted form of the cp194 hand rehearsal: proof that a consumer OUTSIDE the
 | `--pool=<n>` | How many suite files run at once, handed to the kit. Backend, desktop and extension take only 1: their suites share one emulator or one app. |
 
 - **A path is read from the folder the command runs in**, as git, eslint and Node read one, and from nowhere else: in a target, at a brand root, at the monorepo root and in a package alike.
-  - In a target: `npx omega test test/build/config.test.js`, or `npx omega test test/build` for a folder. At a brand root the same file is `targets/<name>/test/build/config.test.js`.
+  - In a target: `npx omega test test/build/config.test.js`, or `npx omega test test/build` for a folder. Below its root the run is still the whole target's: in its `test/`, `npx omega test build/config.test.js` is that same file, and the run prints it as typed. At a brand root the same file is `targets/<name>/test/build/config.test.js`.
   - A framework's own test is named by where it is, through `node_modules`: `npx omega test ../../node_modules/@omega.js/web/test/styles/orphan-properties.test.js` in a target. A path is looked for in the target's suites and the framework's alike, so it needs no `--scope`; a `--scope` beside it limits it to that scope.
   - A quoted glob picks every suite file it matches: `npx omega test "test/**/*.rules.test.js"`. It reaches into `node_modules` only when it spells `node_modules`, and follows a link only among the folders before its first glob character. A path that exists as typed is that path, even when its name holds a glob character.
   - Every other command that takes a path reads it the same way ([devkit/index.md](../devkit/index.md), `src/typed-path.js`).
 - A path or glob that picks no suite ends the run on 1 before anything builds or boots: `No test file matches "<as typed>".` When the same text matches from a covered `test/` folder or the folder holding it, the line adds `Did you mean "<the right path>"?`.
+- A run with no path whose chosen scopes hold no test file says so, `The brand scope holds no suites under <folder>: nothing ran there.`, and ends on 1 before anything builds or boots. With one scope empty and the other not, the other runs and answers its own code.
 - `--extended` and `--lane=<name>` stay and set what they set; the tee to `logs/test.log` stays.
 - A verb's own flags are taken everywhere, since a brand root hands its flags to every target: the backend's `--key`, `--webhook-key` and `--continue`, and web's `--cached-only`. The whole list is devkit's `src/test/run-flags.js`.
 - Refused by name, and nothing runs:
@@ -232,7 +240,8 @@ The scripted form of the cp194 hand rehearsal: proof that a consumer OUTSIDE the
 - The suites read the developer's environment: `omega test` sets no color variable in it. The runner's own lines are painted as they print, at a terminal or under `FORCE_COLOR=1`, which paints them through a pipe too.
 - A run a stop signal ended (Ctrl+C, a supervisor's stop, a closed terminal) exits 128 plus the signal's number, as the kit's does: 130, 143 or 129.
   - The first one, in any step from the build or the boot on, ends what the run has running and tears down what it booted. A teardown that fails says so and changes no code.
-  - A second, more than 250 ms later since npm sends each more than once, ends it at once.
+  - A second ends it at once: one that comes more than 250 ms after the first one's handler has ended, since npm sends each more than once.
+  - A run ended by force (a SIGKILL, a crash) leaves nothing either, the target's run and its emulator under a brand's `omega test` among it ([devkit/index.md](../devkit/index.md#a-forced-end)).
 
 ## A framework's own suite: the monorepo root
 
@@ -307,6 +316,7 @@ A framework's own suite runs from the **monorepo root**: a path picks its packag
   - The manager sets `OMEGA_TEST_FANOUT=1` on every run it starts, and a run that selected nothing answers with the distinct `NO_MATCH_EXIT_CODE` (3) instead of 1 (both in `@omega.js/devkit/test/scope`).
   - A brand-owned script's runner is the kit's, which exits 1 on such a filter, so the manager hands it the two files a kit root run hands a package: `WORKKIT_TEST_NO_MATCH` and `WORKKIT_TEST_SUMMARY`. The no-match line is a miss, unless a count says some run of the script matched, so a failed case is never hidden behind a miss.
   - It counts those as misses and fails only when every run missed: `No case matches "<text>" in any target.` A run typed in a target's own folder, with no signal, exits 1.
+- A framework target that holds no test file answers the same code: it prints its line, builds nothing and steps aside, named in the summary (`⊘ web (holds no suites)`). When every target that ran answered it, the run exits 1: `No target holds a test file.`
 - Targets run **sequentially** with streamed output; any failing target makes the whole run exit 1 (per-target summary at the end). A stop signal, sent to the brand root alone too, is passed on to the running target and waited out, then ends the walk with its own code: no later target starts and nothing is left running.
 - **Every test flag the root does not own reaches the targets**, after the script's `--`: `--scope`, `--filter`, `--pool` and `--extended` reach every framework target, and `--lane=<name>` the targets whose framework declares that lane ([#775](https://github.com/Omega-JS-Stack/omega/issues/775)).
   - The root consumes only the picker, and refuses any flag no run takes by name before any target runs.

@@ -6,7 +6,7 @@
 instead of centred under the CTAs; anything else keeps the centred stack. {% endcomment %}
 {% assign hero_demo_side = false %}
 {% if hero_demo_on and demo.placement == "side" %}{% assign hero_demo_side = true %}{% endif %}
-{% comment %} A video demo IS the hero visual in EVERY placement (#486) — the
+{% comment %} A video demo IS the hero visual in EVERY placement — the
 centred product frame never stacks under one either. {% endcomment %}
 {% assign hero_demo_video = false %}
 {% if demo.enabled and demo.type == "video" %}{% assign hero_demo_video = true %}{% endif %}
@@ -111,7 +111,7 @@ centred product frame never stacks under one either. {% endcomment %}
     </div>
   {% elsif demo.type == "custom" %}
     {% comment %} Two ways to fill the custom slot. `demo.name` names a
-    consumer's own animation folder (#441: src/_hero/<name>/, whose style.scss
+    consumer's own animation folder (src/_hero/<name>/, whose style.scss
     and script.js ride the section asset lanes); `demo.options.content` is
     finished markup authored at the call site. A named folder wins — it is the
     more specific answer, and authoring both means one of them is a leftover. {% endcomment %}
@@ -133,7 +133,7 @@ centred product frame never stacks under one either. {% endcomment %}
 the side placement can set it BESIDE the demo; the centred default renders it
 in place, unchanged. {% endcomment %}
 {% capture hero_copy %}
-    {% comment %} #513: the optional breadcrumb trail — ordered crumbs above the
+    {% comment %} The optional breadcrumb trail — ordered crumbs above the
     headline cluster, the LAST one the current page and never a link. Inline
     list items, so the trail inherits the hero's own alignment (centred by
     default, start in the side placement) with no new CSS. Authors keep it
@@ -175,8 +175,8 @@ in place, unchanged. {% endcomment %}
       {% endif %}
     {% endiftruthy %}
 
-    {% comment %} #500: the headline's LEVEL is an arg. A page composing the
-    band twice (#496's below-fold dashboard demo) would otherwise ship two h1s
+    {% comment %} The headline's LEVEL is an arg. A page composing the
+    band twice (a below-fold dashboard demo) would otherwise ship two h1s
     — the checklist's one-h1 rule. The classes never change with it: the skin
     styles .omega-display--hero, not the tag. {% endcomment %}
     {% assign heading_level = args.heading_level | default: 1 %}
@@ -239,13 +239,13 @@ in place, unchanged. {% endcomment %}
 {% comment %} ── The demo module — a slot's finished markup wins over the typed lanes {% endcomment %}
 {% capture hero_demo_module %}{% if args.demo_html != blank %}{{ args.demo_html }}{% else %}{{ hero_demo_content }}{% endif %}{% endcapture %}
 
-{% comment %} #763: the hero IS the first viewport, so data-omega-first-paint on
+{% comment %} The hero IS the first viewport, so data-omega-first-paint on
 the band starts its reveals AT PARSE TIME: the head's inline starter sees the
 band the moment the parser hands it over, waits one frame and stamps
 data-omega-inview itself, mirroring the stagger below. The copy therefore fades
 in on the design's own rhythm without waiting for first-paint.js to download and
 its observer to fire — that wait is what put ~2.0s on the playground homepage's
-2,588ms mobile LCP (#749, the element is p.omega-hero__sub). The attribute
+2,588ms mobile LCP (the element is p.omega-hero__sub). The attribute
 carries the same treatment to markup the template never sees, the demo slots a
 consumer authors. {% endcomment %}
 <!-- ═══ Hero ═══ -->
@@ -274,7 +274,7 @@ consumer authors. {% endcomment %}
             {% iftruthy card.icon %}
               <span class="omega-hero__card-ico"><i class="{{ card.icon }}" aria-hidden="true"></i></span>
             {% endiftruthy %}
-            {%- comment %} A value is TEXT, never markup (#580). {% endcomment -%}
+            {%- comment %} A value is TEXT, never markup. {% endcomment -%}
             <span class="omega-hero__card-num">{{ card.number | escape_once }}</span>
             <span class="omega-hero__card-label">{{ card.label }}</span>
           </div>
@@ -282,8 +282,8 @@ consumer authors. {% endcomment %}
       </div>
     {% endif %}
 
-    {% comment %} #496: a side demo IS the hero visual — the centred frame never
-    renders beside it, authored on or not. #486 extends the same doctrine to a
+    {% comment %} A side demo IS the hero visual — the centred frame never
+    renders beside it, authored on or not. The same doctrine covers a
     VIDEO demo in any placement: a frame stacked under a centred video is two
     visuals for one hero. The dashboard mock earns its own band below when a
     page still wants it (a second section instance). {% endcomment %}

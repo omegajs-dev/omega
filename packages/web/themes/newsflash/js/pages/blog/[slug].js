@@ -1,6 +1,6 @@
 // Newsflash Theme — Blog post page JS (the #theme layer)
 // Drives the reading-progress bar: fills the fixed top rule as the reader
-// scrolls through the page. NOTE: [slug] wildcard filename (spec §7) — the
+// scrolls through the page. NOTE: [slug] wildcard filename — the
 // key blog/[slug] serves every /blog/<slug> post page, no frontmatter.
 export default () => {
   const $bar = document.querySelector('.newsflash-progress > span');

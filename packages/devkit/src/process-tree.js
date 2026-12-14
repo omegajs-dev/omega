@@ -11,6 +11,7 @@
  * its hosts.
  */
 
+const fs = require('node:fs');
 const { execFileSync } = require('child_process');
 
 // The four fields of a process a caller needs.
@@ -52,14 +53,16 @@ function parseProcessRow(line) {
  * read a signal cut short is made again.
  * @param {string[]} args - The ps arguments.
  * @param {string} what - What is being read, named by the error.
+ * @param {object} [env] - The env ps prints under.
  * @returns {string} The raw ps output.
  * @throws {Error} When ps could not be run or failed, with its reason and node's own error as the cause.
  */
-function runPs(args, what) {
+function runPs(args, what, env = process.env) {
   const deadline = Date.now() + PROCESS_READ_TIMEOUT_MS;
   for (;;) {
     try {
       return execFileSync('ps', args, {
+        env,
         encoding: 'utf8',
         maxBuffer: PROCESS_TABLE_MAX_BUFFER,
         timeout: PROCESS_READ_TIMEOUT_MS,
@@ -85,6 +88,27 @@ function readProcessTableText() {
 }
 
 /**
+ * Some fields of one process, as ps printed them.
+ * @param {string} fields - The ps fields.
+ * @param {number|string} pid - The pid to read.
+ * @param {string} what - What is being read, named by the error.
+ * @param {object} [env] - The env ps prints under.
+ * @returns {string|null} Null when ps says it is gone (exit 1 with nothing printed), and on Windows.
+ * @throws {Error} As runPs.
+ */
+function readOnePs(fields, pid, what, env) {
+  if (process.platform === 'win32') return null;
+
+  try {
+    return runPs(['-o', fields, '-p', String(pid)], what, env);
+  } catch (error) {
+    const { status, stdout, stderr } = error.cause;
+    if (status === 1 && `${stdout}${stderr}`.trim() === '') return null;
+    throw error;
+  }
+}
+
+/**
  * One process right now.
  * @param {number|string} pid - The pid to read.
  * @returns {{pid: number, ppid: number, uid: number, command: string}|null} Null when ps says it is
@@ -92,19 +116,55 @@ function readProcessTableText() {
  * @throws {Error} As runPs, and for a read that answered no row: neither says the process is gone.
  */
 function readProcessRow(pid) {
-  if (process.platform === 'win32') return null;
-
-  let text;
-  try {
-    text = runPs(['-o', PROCESS_FIELDS, '-p', String(pid)], `process ${pid}`);
-  } catch (error) {
-    const { status, stdout, stderr } = error.cause;
-    if (status === 1 && `${stdout}${stderr}`.trim() === '') return null;
-    throw error;
-  }
+  const text = readOnePs(PROCESS_FIELDS, pid, `process ${pid}`);
+  if (text === null) return null;
   const row = parseProcessRow(text.trimEnd());
   if (row === null) throw new Error(`process ${pid} could not be read: ps printed no row`);
   return row;
+}
+
+/**
+ * The process group of every process, in one read: one `ps` per process holds a signal back for
+ * as long as they all take.
+ * @returns {Map<number, number>} Each pid's group; empty on Windows.
+ * @throws {Error} As runPs.
+ */
+function readProcessGroups() {
+  if (process.platform === 'win32') return new Map();
+  return new Map(runPs(['-A', '-o', 'pid=,pgid='], 'the process groups').trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number)));
+}
+
+/**
+ * When one process started: beside its pid, what tells it from a later process
+ * the same number was handed to. The text compares only with another answer of
+ * this function on the same machine, whatever the two readers' zone and language.
+ * @param {number|string} pid - The pid to read.
+ * @returns {string|null} Null when it is gone, and on Windows, as readProcessRow, and for a process
+ *   that ended and whose parent has not collected it: nothing of it runs.
+ * @throws {Error} As readProcessRow.
+ */
+function readProcessStart(pid) {
+  if (process.platform === 'linux') return readLinuxStart(pid);
+
+  const text = readOnePs('state=,lstart=', pid, `the start of process ${pid}`, { ...process.env, LC_ALL: 'C', TZ: 'UTC' });
+  if (text === null) return null;
+  const [, state, start] = /^\s*(\S+)\s+(\S.*\S)\s*$/.exec(text) || [];
+  if (start === undefined) throw new Error(`the start of process ${pid} could not be read: ps printed no time`);
+  return state.startsWith('Z') ? null : start;
+}
+
+// readProcessStart from /proc, in clock ticks: the date ps works out of them can differ by a second between two reads.
+function readLinuxStart(pid) {
+  let stat;
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return null;
+    throw error;
+  }
+  // The command's name, the one field that may hold a space, ends at the last bracket; the state is next, the start 19 after it
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return fields[0] === 'Z' ? null : fields[19];
 }
 
 /**
@@ -156,9 +216,15 @@ function alivePids(pids) {
   return pids.filter(isAlive);
 }
 
-// One refusal never stops the rest of the list. Only ESRCH means the process is
-// gone; one that refuses the signal (EPERM) is still alive, and the wait sees it.
-function signalOne(kill, pid, name) {
+/**
+ * Send one signal. A refusal is an answer, so it never stops a list: the process is gone
+ * (ESRCH), or still alive and not ours (EPERM), which a wait for it sees.
+ * @param {number} pid - The process.
+ * @param {string} name - The signal.
+ * @param {Function} [kill] - `(pid, signal)`, the sender; the default is `process.kill`.
+ * @returns {boolean} Whether it was sent.
+ */
+function signalOne(pid, name, kill = process.kill) {
   try {
     kill(pid, name);
     return true;
@@ -172,7 +238,7 @@ function signalOne(kill, pid, name) {
  * @param {number[]} pids - The processes to end.
  */
 function killNow(pids) {
-  for (const pid of pids) signalOne(process.kill, pid, 'SIGKILL');
+  for (const pid of pids) signalOne(pid, 'SIGKILL');
 }
 
 async function waitGone(pids, ms, alive) {
@@ -204,7 +270,7 @@ async function endProcesses(pids, {
   alive = alivePids,
   kill = process.kill,
 } = {}) {
-  for (const pid of pids) signalOne(kill, pid, 'SIGTERM');
+  for (const pid of pids) signalOne(pid, 'SIGTERM', kill);
   const survivors = await waitGone(pids, grace, alive);
 
   const forced = [];
@@ -216,7 +282,7 @@ async function endProcesses(pids, {
       continue;
     }
     doomed.push(pid);
-    if (signalOne(kill, pid, 'SIGKILL')) forced.push(pid);
+    if (signalOne(pid, 'SIGKILL', kill)) forced.push(pid);
   }
 
   const left = await waitGone(doomed, grace, alive);
@@ -227,8 +293,11 @@ module.exports = {
   readProcessTable,
   readProcessTableText,
   readProcessRow,
+  readProcessStart,
+  readProcessGroups,
   parseProcessTable,
   descendantsOf,
+  signalOne,
   endProcesses,
   killNow,
   isAlive,

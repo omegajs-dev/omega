@@ -1,15 +1,11 @@
 #!/usr/bin/env node
 /**
  * An upstream for refresh/cleanup.test.js that completes the MCP handshake and
- * then FAILS the tools/list read: the post-handshake half of the refresh
- * one-shot's failure shapes (hang-server.js is the other half: it never
- * handshakes at all).
+ * then FAILS the tools/list read (hang-server.js never handshakes at all;
+ * stall-list-server.js never answers the read).
  *
- * It answers tools/list with an error rather than stalling on it, which is the
- * same rejection the client raises when a stalled child hits its request
- * timeout, without the test paying that timeout. What matters for the leak is
- * what happens after: this process stays alive, so a refresh that does not
- * close its transport leaves the child running.
+ * This process stays alive after the error, so a refresh that does not close
+ * its transport leaves the child running.
  *
  * Extra argv is accepted and ignored: the test passes a unique tag argument as
  * its pgrep handle for child-liveness checks.

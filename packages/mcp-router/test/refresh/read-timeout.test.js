@@ -3,12 +3,9 @@
  * MCP client, against an upstream whose child handshakes and then STALLS on the
  * tools/list read.
  *
- * The connect phase has always carried the router's own budget
- * (connect-timeout.test.js), and a read that FAILS is answered and cleaned up
- * at once (cleanup.test.js). A read that neither answers nor fails is
- * the remaining shape: with no request timeout the caller holds for the SDK's
- * 60s default before anything terminates the child. The read runs on the same
- * budget as the connect, so the refresh answers there instead.
+ * Without a request timeout the caller holds for the SDK's 60s default, so the
+ * read runs on the connect's budget (connect-timeout.test.js; a read that FAILS
+ * is cleanup.test.js).
  *
  * The budget is shrunk through its env seam (MCP_ROUTER_SPAWN_TIMEOUT_MS); the
  * shipped 30s default is untouched.
@@ -36,15 +33,12 @@ const TAG = `omega-refresh-timeout-${process.pid}-${Date.now()}`;
 const schema = { type: 'object', properties: {} };
 
 let client;
-let refresh;
 
 const callTool = async (name, args) => {
-  const started = Date.now();
   const result = await client.callTool({ name, arguments: args });
   return {
     text: result.content.map((part) => part.text).join(''),
     isError: result.isError === true,
-    elapsed: Date.now() - started,
   };
 };
 
@@ -78,20 +72,15 @@ describe('refresh-timeout', () => {
     await client.close();
   });
 
-  test('a refresh whose child stalls on the tools/list read fails on a timeout', async () => {
-    refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
+  test('a refresh whose child stalls on the tools/list read fails on the router budget, not the SDK default', async () => {
+    // This client waits the SDK's own default and started its wait first, so a
+    // router reading on that same default never answers: the call itself throws.
+    const refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
 
     assert.strictEqual(refresh.isError, true);
     // The SDK's own words for a request that hit its timeout. The child
     // handshaked and stayed on the wire, so nothing here is a transport failure.
     assert.match(refresh.text, /Refresh failed for "fixture-stall-list": .*Request timed out/);
-  });
-
-  test('the stalled read answers on the router budget, not the SDK default', () => {
-    assert.ok(refresh.elapsed >= BUDGET_MS, `waited ${refresh.elapsed}ms, expected at least the budget`);
-    // Generous, but far below the SDK's own 60s request timeout: what answered
-    // here was the budget the router passed, not the client's default.
-    assert.ok(refresh.elapsed < 15000, `waited ${refresh.elapsed}ms, expected the budget to answer`);
   });
 
   test('the stalled refresh child does not outlive the call', () => {

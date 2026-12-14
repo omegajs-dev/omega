@@ -36,7 +36,7 @@
             {% case item.type %}
               {% when 'code' %}
                 {%- comment %} Panel tokens and transcript lines are TEXT, never
-                markup (#580): a literal `<` opened a tag the minifier ate.
+                markup: a literal `<` opened a tag the minifier ate.
                 {% endcomment -%}
                 <div class="omega-tile__code omega-ink-panel"><span class="tok-c">{{ args.config_demo.label | escape_once }}</span>
 { brand: { name: <span class="tok-v">'{{ args.config_demo.name | escape_once }}'</span>,

@@ -1,21 +1,13 @@
 /**
- * Custom targets — a brand target the framework does not own (a Render
- * API, a worker, a script), declared `targets.<name>: { type: 'custom' }` and
- * driven ENTIRELY by its own package.json scripts.
+ * Custom targets: a brand target the framework does not own (a Render API, a
+ * worker, a script), declared `targets.<name>: { type: 'custom' }` and driven
+ * ENTIRELY by its own package.json scripts.
  *
- * What the contract promises, and what these tests hold it to:
- *   - config accepts any key whose entry declares `type: 'custom'`, and an
- *     entry with no type at all is an error;
- *   - the manager runs a verb through the target's script and skips loudly when
- *     the script is absent (the one lane, `resolveTargetRun`);
- *   - every framework service op skips custom targets — except the workspace
- *     service (which recognizes the dir instead of warning it unmapped);
- *   - brand-root `omega dev` boots the custom target's `start` in the same
- *     terminal fan-out.
+ * Every framework service op skips one, except the workspace service, which
+ * recognizes the dir instead of warning it unmapped.
  *
- * The brand-root `omega build` / `omega clean` fan-outs — verb order over every
- * target type, and the loud skip in a real run — are commands/build-clean.test.js.
- * Nothing here spawns a real script.
+ * The brand-root `omega build` / `omega clean` fan-outs are
+ * commands/build-clean.test.js. Nothing here spawns a real script.
  */
 const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');

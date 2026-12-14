@@ -1,23 +1,14 @@
 /**
  * The PRICING page's plan buttons for a signed-in subscriber
- * (`core/js/pages/pricing/index.js`) — where a click actually goes.
+ * (`core/js/pages/pricing/index.js`): where a click actually goes.
  *
- * The page already relabelled those buttons "Switch to This Plan" and left
- * them wired to CHECKOUT: a second purchase flow for a move that is a
- * proration, on an account that already has a card on file. The switch belongs
- * to the billing page's change-plan modal, so the button now carries the
- * account page's own URL — the billing tab, naming the plan and the cadence
- * the toggle is on — and the billing section opens that modal on arrival (the
- * other half, pinned in pages/account/billing/plan-switcher.test.js).
+ * A switch is a proration on a card already on file, never a second checkout, so
+ * the button carries the account page's billing URL with the plan and cadence. The
+ * billing section opens its change-plan modal on arrival, pinned in
+ * pages/account/billing/plan-switcher.test.js.
  *
- * Everything else about those buttons is untouched, and this suite says so:
- * the plan in force stays the disabled "Current Plan", and a visitor with no
- * live subscription still goes to checkout.
- *
- * Same harness convention as the billing suites: the REAL module through
- * esbuild behind its bundler aliases, over a document that answers only the
- * selectors the page reads, with @omega.js/account resolving the subscription
- * exactly as the client does.
+ * The REAL module through esbuild over a document that answers only the selectors
+ * the page reads, with @omega.js/account resolving the subscription.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

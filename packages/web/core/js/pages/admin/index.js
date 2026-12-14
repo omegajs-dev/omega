@@ -504,7 +504,7 @@ async function runBackup() {
   if ($text) $text.textContent = 'Running...';
 
   try {
-    await omega.request(`/omega/admin/backup`, {
+    const answer = await omega.request(`/omega/admin/backup`, {
       method: 'POST',
       timeout: 5 * 60 * 1000,
       tries: 1,
@@ -514,7 +514,9 @@ async function runBackup() {
 
     if ($result) {
       $result.classList.remove('d-none');
-      $result.innerHTML = `<div class="alert alert-success small mb-0 py-2">Backup started successfully</div>`;
+      $result.innerHTML = answer.skipped
+        ? `<div class="alert alert-warning small mb-0 py-2">${omega.utilities.escapeHTML(answer.reason)}</div>`
+        : `<div class="alert alert-success small mb-0 py-2">Backup started successfully</div>`;
     }
   } catch (error) {
     console.error('Backup failed:', error);

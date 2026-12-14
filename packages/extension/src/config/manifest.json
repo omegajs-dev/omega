@@ -67,13 +67,13 @@
   },
 
   // Web accessible resources
-  // Origins allowed to message this extension. BUILD-TIME-BAKED by design (N7
-  // non-goal: a shipped extension can't probe ports), and RESOLVED at package
+  // Origins allowed to message this extension. BUILD-TIME-BAKED by design
+  // (a shipped extension can't probe ports), and RESOLVED at package
   // time, never a literal: the brand's own origin (from `brand.url`) always,
   // plus the live sibling website's dev origin — protocol and port both, the
   // classic https://localhost:4000 when nothing is running — in dev only. A
   // packaged build used to ship the localhost origin alone, so the brand site
-  // could not message the published extension (#583). If your `omega dev`
+  // could not message the published extension. If your `omega dev`
   // bumped, rebuild while it's running (or pin `ports.website` in the brand
   // config) so both sides agree.
   externally_connectable: {

@@ -25,7 +25,7 @@
 
           <div class="modal-exit-offer border rounded-3 p-4 mb-4 text-start" hidden>
             <!-- The offer box is the popup's one subsection, so its title is
-                 the h3's child level (#316). fs-6 already pins the size: the
+                 the h3's child level. fs-6 already pins the size: the
                  level is semantics, the class is the look. -->
             <h4 class="modal-exit-offer-title fw-semibold mb-2 fs-6">
               <span class="modal-exit-offer-title-text">Special Offer Just for You!</span>
@@ -48,7 +48,7 @@
 
           <hr class="my-4">
 
-          <!-- Social proof: the subscriber line keeps its faces (#44 item 21).
+          <!-- Social proof: the subscriber line keeps its faces.
                Four real faces by default: i.pravatar.cc's
                adult portraits (img=5, 8, 16, 60 at 64px; img=1..4
                include a toddler and a shirtless smoker) and they
@@ -109,7 +109,7 @@
 {% endfor %}
 
 <!-- Page modules: EVERY layer that ships one for this URL, in layer order —
-     core, then the theme, then the consumer (#624). A framework page script
+     core, then the theme, then the consumer. A framework page script
      always runs, the theme decorates, the consumer adds; module scripts execute
      in document order, so the list order IS the run order. -->
 {% for pageJs in pageAssets.js %}
@@ -158,11 +158,11 @@
 <!-- Analytics providers: the CONFIG rides in `OMEGA_BUILD_JSON.config.analytics`
      above,
      and the loaders are injected at runtime by core/js/core/analytics-loader.js
-     once consent allows the provider's category (#383). The chrome emitting the
+     once consent allows the provider's category. The chrome emitting the
      snippets directly is what made the old cookie banner decorative — every
      pixel had already fired by the time it appeared.
 
-     No stub for an unconfigured provider (#606): the guarded browser transport
+     No stub for an unconfigured provider: the guarded browser transport
      (@omega.js/analytics/transports/browser) checks `typeof` per provider and a
      missing global is a SILENT no-op, so an empty gtag/fbq/ttq only made a
      provider that never loaded look present. -->
@@ -177,7 +177,7 @@
 
 <!-- The brand's schema.org type — the node every other block cross-references
      as "<resolved.config.url>#<type>". `brand.type` is optional config, so it carries the
-     framework default here (#271): an empty type shipped invalid structured
+     framework default here: an empty type shipped invalid structured
      data ("@type": "") and collapsed every @id anchor to a bare "#". -->
 {% assign brand-type = resolved.config.brand.type | default: "Organization" %}
 
@@ -412,7 +412,7 @@
   {% else %}
     {% assign sa-rating-value = "4.9" %}
   {% endif %}
-  {% comment %} Seeded 10k-30k (Ian 2026-07-23: keep synthesized, just not as high) {% endcomment %}
+  {% comment %} Made up on purpose, from the seed, and kept low: 10k to 30k reviews {% endcomment %}
   {% assign sa-review-count = sa-hash-seed | omega_hash: 20000 | plus: 10000 %}
   <script id="omega-schema-software-application" type="application/ld+json">
     {
@@ -482,7 +482,7 @@
     {% assign faq_size = faq_items | size %}
   {% endif %}
   {%- comment -%} An answerless item is a DERIVED one whose condition didn't
-  hold (#273 — the pricing trial FAQ on a catalog with no trial). It renders
+  hold (the pricing trial FAQ on a catalog with no trial). It renders
   nowhere on the page, so it never enters the schema either. The test is `!= ''`
   on purpose — `!= blank` does not filter inside omega_where here. {%- endcomment -%}
   {% assign faq_items = faq_items | omega_where: "item", "item.answer != ''" %}

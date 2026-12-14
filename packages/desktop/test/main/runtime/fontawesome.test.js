@@ -5,11 +5,11 @@
 
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, inApp, scratchDir } = require('@omega.js/desktop/test');
+const { describe, inApp } = require('@omega.js/desktop/test');
 const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 describe('fontawesome (main)', () => {
-  inApp('main', ({ test, steps, omega }) => {
+  inApp('main', ({ test, steps, omega, scratchDir }) => {
     const step = steps();
 
     test('omega.fontawesome is initialized with the full API surface', step(() => ({

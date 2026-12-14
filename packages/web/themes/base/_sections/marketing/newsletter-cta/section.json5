@@ -1,5 +1,5 @@
 {
-  description: 'The ink newsletter band — email capture over the classy CTA panel, speaking the client form-manager dialect (data-form-state; its section.js binds the form through the §7 presence init — the reference consumer of the section-JS lane). SHARED band: defaults stay neutral, every page passes its own copy.',
+  description: 'The ink newsletter band — email capture over the classy CTA panel, speaking the client form-manager dialect (data-form-state; its section.js binds the form through the presence init — the reference consumer of the section-JS lane). SHARED band: defaults stay neutral, every page passes its own copy.',
 
   args: {
     superheadline: 'object',
@@ -12,7 +12,7 @@
 
   defaults: {},
 
-  // Showcase variants (spec §9) — a SHARED band keeps neutral defaults, so
+  // Showcase variants — a SHARED band keeps neutral defaults, so
   // the demo carries its own generic copy.
   demo: [
     {

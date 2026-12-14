@@ -95,11 +95,10 @@ describe('icon-core', () => {
       await beforeEachHook();
       const parse = (classes) => core.parseIconClasses(classes.split(' '));
 
-      // The literal roster of @omega.js/web's icon sheet $fa-sizes map, which
-      // packages/web/test/icons/sheet.test.js pins from the sheet side, so a size
-      // added to one side without the other fails a test either way. A size
-      // missing here reads as an icon NAME and the renderer hunts for a glyph
-      // called '4xl' instead of sizing the real one.
+      // The literal roster of web's icon sheet $fa-sizes map, pinned from the sheet
+      // side by packages/web/test/icons/sheet.test.js, so a size added to one side
+      // alone fails a test. A size the core does not know reads as an icon NAME, and
+      // the renderer hunts for a glyph called '4xl' instead of sizing the real one.
       const SIZES = ['2xs', 'xs', 'sm', 'base', 'md', 'lg', 'xl', '2xl', '3xl', '4xl', '5xl', '6xl'];
 
       for (const size of SIZES) {
@@ -139,11 +138,10 @@ describe('icon-core', () => {
     test('icon-core > strips every comment from the SVG it prepares', async () => {
       await beforeHook();
       await beforeEachHook();
-      // Font Awesome ships its license comment inside every glyph. Injected
-      // verbatim, its `-->` TERMINATES any surrounding HTML comment — an icon
-      // inside a commented-out block (body.html's parked flash-sale banner)
-      // rendered the whole dead block on every page. Attribution lives on in
-      // the emitted /assets/icons/ set files, which are copied, not rebuilt.
+      // Font Awesome ships its license comment inside every glyph. Injected verbatim,
+      // its `-->` ENDS any surrounding HTML comment, so an icon inside a commented-out
+      // block renders the whole dead block. Attribution lives on in the emitted
+      // /assets/icons/ set files, which are copied, not rebuilt.
       const raw = '<svg viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.0 by @fontawesome --><path d="M0 0"/></svg>';
       const out = core.injectSvgAttributes(raw);
       assert.ok(!out.includes('<!--'), 'no comment survives into the injected markup');

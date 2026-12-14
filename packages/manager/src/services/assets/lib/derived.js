@@ -14,6 +14,7 @@
  * second registry to update.
  */
 const { join } = require('node:path');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 const {
   PROCESSING_RULES, SOCIAL_ICON_CONFIG, TEMPLATE_CONFIG, ICON_PLATFORMS,
@@ -83,7 +84,7 @@ function assetsOutputDirs() {
     ...Object.keys(ICON_PLATFORMS).map((platform) => join('app', platform)),
   ])];
 
-  return dirs.filter((dir) => !dirs.some((other) => other !== dir && dir.startsWith(`${other}/`)));
+  return dirs.filter((dir) => !dirs.some((other) => other !== dir && isInside(other, dir)));
 }
 
 module.exports = {

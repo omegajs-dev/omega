@@ -12,7 +12,7 @@
   transition: border-color var(--omega-speed) var(--omega-ease);
 
   // Core's page css raises this button on hover and again when selected;
-  // classy tells both with the line alone (#686).
+  // classy tells both with the line alone.
   &:hover {
     border-color: var(--omega-line-strong);
     transform: none;

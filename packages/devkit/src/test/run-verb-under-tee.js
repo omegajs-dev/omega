@@ -15,7 +15,7 @@ const { stubModule } = require('./stub-module.js');
 /**
  * @param {object} options
  * @param {string} options.commands - The framework's commands dir (holds test.js and lib/ensure-target.js)
- * @param {string} options.prefix - The tmpdir prefix for the empty consumer dir
+ * @param {string} options.prefix - The tmpdir prefix for the consumer dir, which holds one passing suite
  * @param {string[]} options.positionals - The verb's `_` after `test`
  * @returns {Promise<{ outer: string, exitCodes: number[] }>} The outer log and any process.exit codes
  */
@@ -23,6 +23,9 @@ async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
   const temp = makeTempDir(prefix);
   const dir = temp.path();
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'test-verb-fixture' }));
+  // One passing case, so a bare run ends green: a target with no test file is refused
+  fs.mkdirSync(path.join(dir, 'test', 'build'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test', 'build', 'passing.test.js'), "require('node:test').test('passes', () => {});\n");
   const outerPath = path.join(dir, 'outer.log');
 
   // ensureTarget scaffolds a real target; the verb destructures it at load, so the

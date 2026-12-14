@@ -6,8 +6,8 @@
   z-index: 100;
 }
 
-// The CHIP moved to the core component sheet (#242 —
-// core/css/components/_index.scss): base-layer markup renders it, so its
+// The CHIP lives in the core component sheet
+// (core/css/components/_index.scss): base-layer markup renders it, so its
 // structure is shared vocabulary, not a classy component. Re-skin it here if
 // classy ever wants its own chip; the core rules land before this file.
 

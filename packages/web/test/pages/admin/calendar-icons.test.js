@@ -2,14 +2,11 @@
  * The admin calendar's renderer (`core/js/pages/admin/calendar/`) and the two
  * icon maps it draws from: the view-mode toolbar and a campaign's status mark.
  *
- * Both maps carry the FULL Font Awesome class string now and the emit adds only
- * the size, the one shape every other icon key takes, so a map entry can name
- * any family the brand's set carries instead of being pinned to solid by the
- * template it feeds.
+ * Both maps carry the FULL Font Awesome class string and the emit adds only the
+ * size, so a map entry can name any family the brand's set carries.
  *
- * The REAL modules through esbuild (the harness pages/account/billing/usage-bars.test.js
- * established), so the map and the emit are proven together: the renderer reads
- * the status style through the core's own STATUS_STYLES.
+ * The REAL modules through esbuild (harness: pages/account/billing/usage-bars.test.js),
+ * so the map and the emit are proven together.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

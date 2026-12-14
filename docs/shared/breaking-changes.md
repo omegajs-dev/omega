@@ -30,6 +30,26 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-12: a stopped command answers the signal's code ([#1270](https://github.com/omegajs-dev/omega/issues/1270))
+
+- A stop now ends `omega dev` and `omega emulator` on the signal's exit code: 130 for a Ctrl+C, 143 for a SIGTERM, 129 for a closed terminal. Both exited 0 before.
+- `omega emulator` and `omega serve` also answer the code of a server that failed by itself, where they exited 0 or stayed up.
+- It hits a script, a CI step or a supervisor that starts one of them, stops it, and reads the exit code as a failure.
+- By hand: where that step stops the command on purpose, take those three codes as a good end.
+
+## 2026-12-12: an empty test run fails ([#1264](https://github.com/omegajs-dev/omega/issues/1264))
+
+- `omega test` in a target with no test files exits 1 and says so, where it exited 0. At a brand root such a target steps aside, and the run fails only when no target holds a test.
+- It hits a script or a CI step that runs `omega test` in a target that has no suite yet.
+- By hand: add a suite, or drop that target's own `omega test` step.
+
+## 2026-12-12: `loadModule` keeps its browser objects until the test case ends ([#1255](https://github.com/omegajs-dev/omega/issues/1255))
+
+- The `omega`, `document` and `window` handed to `loadModule` from `@omega.js/web/test` stay in place until the case that called it ends. Before, each global was put back as soon as the module had loaded.
+- It hits a web suite that reads the real `document` or `window` after a load in the same case, one that starts a load without awaiting it, and one that loads in `before` or `beforeEach`.
+- By hand: `await` every `loadModule` call, since a load still running when its case ends now fails the run.
+- By hand: move a load out of `before` or `beforeEach` into each case that needs it. A load made in a hook is put back when that hook ends.
+
 ## 2026-12-12: the frameworks' own suites sit in folders named for what they test ([#1268](https://github.com/omegajs-dev/omega/issues/1268))
 
 - Most suites under a framework package's `test/` moved: `node_modules/@omega.js/backend/test/`, and the same folder in `web`, `desktop` and `extension`. A brand's own suites and its `test/` stay where they are.

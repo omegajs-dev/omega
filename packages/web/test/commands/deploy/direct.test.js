@@ -141,11 +141,11 @@ describe('deploy-direct', () => {
   // (readable machine-wide), in git's error output and in the message
   // `execFileSync` throws, a plaintext credential in any log outside Actions'
   // masking. It reaches git through that one process's config env alone.
-  test('the push never carries the token in its argv, and a failure never prints it', () => {
+  test('the push never carries the token in its argv, and a failure never prints it', async () => {
     const plan = { pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' };
     const calls = [];
 
-    pushDist(plan, {
+    await pushDist(plan, {
       cwd: '/tmp/dist',
       env: { GH_TOKEN: 'ghs_supersecret' },
       execFn: (file, args, options) => { calls.push({ file, args, options }); return ''; },
@@ -162,29 +162,36 @@ describe('deploy-direct', () => {
     assert.strictEqual(call.options.env.GIT_CONFIG_VALUE_0, header);
 
     // A failing push: git's message is rethrown scrubbed, in both the raw form
-    // and the base64 the header carries.
-    let thrown = null;
-    try {
-      pushDist(plan, {
-        cwd: '/tmp/dist',
-        env: { GH_TOKEN: 'ghs_supersecret' },
-        execFn: () => { throw new Error(`Command failed: git push https://x-access-token:ghs_supersecret@github.com/Org/b-web.git (${header})`); },
-      });
-    } catch (error) {
-      thrown = error;
-    }
+    // and the base64 the header carries. It rejects, as the real push does.
+    const thrown = await pushDist(plan, {
+      cwd: '/tmp/dist',
+      env: { GH_TOKEN: 'ghs_supersecret' },
+      execFn: async () => { throw new Error(`Command failed: git push https://x-access-token:ghs_supersecret@github.com/Org/b-web.git (${header})`); },
+    }).catch((error) => error);
 
     assert.match(thrown.message, /Pushing to Org\/b-web failed/, 'the failure names the repo it was pushing to');
     assert.ok(!thrown.message.includes('ghs_supersecret'), 'the raw token is scrubbed out of the failure');
     assert.ok(!thrown.message.includes(Buffer.from('x-access-token:ghs_supersecret').toString('base64')), 'and so is its base64');
   });
 
+  test('a push a stop ended throws that stop, with its exit code, and not a failed push', async () => {
+    const stopped = Object.assign(new Error('stopped by SIGINT'), { stopped: 'SIGINT', exitCode: 130 });
+
+    const thrown = pushDist({ pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' }, {
+      env: {},
+      token: 'ghs_supersecret',
+      execFn: async () => { throw stopped; },
+    });
+
+    await assert.rejects(thrown, (error) => error === stopped);
+  });
+
   // No token around (a developer with neither GH_TOKEN nor `gh auth`): the push
   // runs plainly and git asks for credentials itself.
-  test('the push adds no git config when no token resolves', () => {
+  test('the push adds no git config when no token resolves', async () => {
     const calls = [];
 
-    pushDist({ pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' }, {
+    await pushDist({ pushUrl: 'https://github.com/Org/b-web.git', branch: 'gh-pages', repo: 'Org/b-web' }, {
       env: {},
       token: null,
       execFn: (file, args, options) => { calls.push(options); return ''; },

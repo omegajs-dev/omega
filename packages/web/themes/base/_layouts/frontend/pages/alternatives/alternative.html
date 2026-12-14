@@ -3,7 +3,7 @@ layout: frontend/core/base
 
 # Alternative page defaults - shared content lives here so competitor pages only need competitor-specific data
 #
-# Trial copy DERIVES from the catalog and refund copy from the brand (#273):
+# Trial copy DERIVES from the catalog and refund copy from the brand:
 # `resolved.pricing.trialDays` is the number the catalog's paid plans agree on
 # (0 = none) and `resolved.pricing.guarantee` is the brand's own refund words.
 # Neither is a framework default — an answer whose condition doesn't hold
@@ -133,7 +133,7 @@ alternative:
 {% endcapture %}
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -301,7 +301,7 @@ bands below keep the reveal lane. {% endcomment %}
 {% section "marketing/stats", items: alt.stats %}{% slot after %}{{ section_cta_block }}{% endslot %}{% endsection %}
 <!-- ═══ FAQ ═══ -->
 {% comment %} An answerless item is a DERIVED one whose condition didn't hold
-(#273 — the trial FAQ on a catalog with no trial): it drops out of the
+(the trial FAQ on a catalog with no trial): it drops out of the
 accordion here and out of the FAQPage schema in core/foot.html. The test is
 `!= ''` on purpose — `!= blank` does not filter inside omega_where here.
 {% endcomment %}

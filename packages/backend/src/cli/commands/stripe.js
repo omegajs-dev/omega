@@ -2,12 +2,10 @@ const BaseCommand = require('./base-command');
 
 class StripeCommand extends BaseCommand {
   async execute() {
-    const stripeProcess = this.startStripeWebhookForwarding();
+    const forwarding = this.startStripeWebhookForwarding();
 
-    if (stripeProcess) {
-      // Keep alive until Ctrl+C
-      await new Promise(() => {});
-    }
+    // Up until Ctrl+C
+    if (forwarding) return (await forwarding.closed).code;
   }
 }
 

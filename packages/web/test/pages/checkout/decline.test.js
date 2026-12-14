@@ -1,18 +1,13 @@
 /**
  * The dev decline simulation, checkout end (`core/js/pages/payment/checkout/
- * modules/api.js`) — the ONE intent POST reads the `_dev_decline` param the
- * palette's Checkout section applies (modules/dev-section.js) and turns it into
- * the intent route's `simulate: 'decline'`. The param is the whole state: it
- * persists across attempts until Apply & reload drops it, so nothing is
- * consumed or cleared here. Production never looks: the param is only
- * consulted when omega.isDevelopment().
+ * modules/api.js`): the ONE intent POST turns the palette's `_dev_decline` param
+ * (modules/dev-section.js) into the intent route's `simulate: 'decline'`. The param
+ * is the whole state, so nothing is consumed or cleared here, and it is read only
+ * when omega.isDevelopment().
  *
- * The module is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL file through esbuild —
- * the convention auth/policy.test.js and dev-palette/panel.test.js set — with the
- * client stubbed. The stub's storage is lodash-pathed exactly like the real
- * one (@omega.js/client's Storage), so a nested path behaves as it does in a
- * browser. The assertion is the payload the intent route would have received.
+ * The REAL file runs through esbuild with the client stubbed (harness:
+ * auth/policy.test.js). The stub's storage is lodash-pathed like the real one, so
+ * a nested path behaves as it does in a browser.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

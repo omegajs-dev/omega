@@ -36,9 +36,9 @@ config:
     {% endif %}
   {% endunless %}
 
-  <!-- Floating drawer toggle: the topbar carries the rail controls (#740), so a
+  <!-- Floating drawer toggle: the topbar carries the rail controls, so a
        page with a rail and no topbar would have no way to open the drawer on a
-       narrow viewport. Same declarative control, same handler (#719). -->
+       narrow viewport. Same declarative control, same handler. -->
   {% if resolved.config.theme.topbar.enabled == false %}
     {% unless resolved.config.theme.sidebar.enabled == false %}
       <button class="btn-icon omega-shell__drawer-toggle d-xl-none" type="button" data-shell-toggle="drawer" aria-expanded="false" aria-controls="app-sidebar" aria-label="Toggle navigation">

@@ -1,5 +1,5 @@
 {
-  description: 'The head-plus-lede band — the standard section head cluster over one or more paragraphs of copy. No items, no media: when a page just needs a heading and a couple of sentences, this is the section (before it, that shape had to fake itself with an item-less showcase). A SHARED band, so the defaults stay NEUTRAL and every caller passes its own words (spec §6).',
+  description: 'The head-plus-lede band — the standard section head cluster over one or more paragraphs of copy. No items, no media: when a page just needs a heading and a couple of sentences, this is the section (before it, that shape had to fake itself with an item-less showcase). A SHARED band, so the defaults stay NEUTRAL and every caller passes its own words.',
 
   args: {
     superheadline: 'string',
@@ -10,10 +10,10 @@
   },
 
   // Neutral by design: a band that serves every page can never carry one
-  // page's copy (spec §6 shared-band ruling).
+  // page's copy.
   defaults: {},
 
-  // Showcase variants (spec §9) — the band is neutral, so the demos supply
+  // Showcase variants — the band is neutral, so the demos supply
   // the copy exactly the way a caller does.
   demo: [
     {

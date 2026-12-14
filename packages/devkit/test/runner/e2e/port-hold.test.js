@@ -5,7 +5,7 @@
 // here (holding :4000 in a unit test would take a developer's dev server).
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const net = require('node:net');
 const { CLASSIC_PORTS, isPortFree } = require('@omega.js/config');
 
@@ -107,7 +107,7 @@ describe('port-hold', () => {
     }
   });
 
-  test('a client holding a connection open never keeps a released port from closing', async () => {
+  test('a client holding a connection open never keeps a released port from closing', async (t) => {
     const port = 46045;
     const hold = await holdClassicPorts([port]);
     const accepted = Promise.race(hold.servers.map((server) => new Promise((resolve) => server.once('connection', resolve))));
@@ -116,12 +116,11 @@ describe('port-hold', () => {
 
     try {
       await accepted;
-      const closed = hold.servers.map((server) => new Promise((resolve) => server.once('close', () => resolve(true))));
+      // A listener closes once its last connection is gone, and the client here never ends its own.
+      let closed = 0;
+      for (const server of hold.servers) server.once('close', () => { closed += 1; });
       releasePorts(hold.servers);
-      const ceiling = new Promise((resolve) => setTimeout(() => resolve(false), 2000).unref());
-      for (const close of closed) {
-        assert.strictEqual(await Promise.race([close, ceiling]), true, `a held listener on :${port} must close within 2 s of release`);
-      }
+      await t.waitFor(() => assert.strictEqual(closed, hold.servers.length, `every held listener on :${port} closes`), { timeout: SPAWN_TIMEOUT });
     } finally {
       client.destroy();
     }

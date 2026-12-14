@@ -27,6 +27,7 @@
 // Libraries
 const { setTimeout: delay } = require('node:timers/promises');
 const { ghHeaders, shortSha } = require('./deploy-snapshot.js');
+const { hearStop, stopError } = require('./stop-signals.js');
 
 // Constants
 const API_BASE = 'https://api.github.com';
@@ -135,29 +136,36 @@ async function findRun(options) {
 
 /**
  * Follow a dispatched run to its conclusion: print each job's log as it
- * arrives, a banner on every transition, and the verdict at the end.
- *
- * @param {object} options - Options.
- * @param {string} options.owner - The repo owner.
- * @param {string} options.repo - The repo's bare name.
- * @param {string} options.workflow - The workflow file the dispatch named.
- * @param {Date|number|string} options.since - The instant read BEFORE the dispatch.
- * @param {string} options.token - The GitHub token.
- * @param {string} [options.headSha] - The sha this deploy pushed: a run whose
- *   head is anything else is REFUSED
- *   ([#902](https://github.com/Omega-JS-Stack/omega/issues/902)). Omitted on a
- *   push lane, whose run head is the developer's own commit.
- * @param {object} [options.logger] - Logger with `log`/`warn` (silent when omitted).
- * @param {Function} [options.fetchFn] - The fetch seam (tests).
- * @param {Function} [options.sleepFn] - The wait seam (tests).
- * @param {number} [options.pollMs] - The tick between polls.
- * @param {number} [options.lookupMs] - How long to look for the run.
+ * arrives, a banner on every transition, and the verdict at the end. A stop ends
+ * the watching alone, and says that the run goes on in GitHub.
+ * @param {object} options - `owner`, `repo` (its bare name) and `workflow` (the file the dispatch named); `since`, the
+ *   instant read BEFORE the dispatch; `token`; `headSha`, the sha this deploy pushed, which refuses a run on any other
+ *   head (omitted on a push lane); `logger`, with `log`/`warn`; `fetchFn` and `sleepFn`, the seams (tests); `pollMs`
+ *   between polls; `lookupMs`, how long to look for the run.
  * @returns {Promise<{ run: object, conclusion: string }>} The completed run and its conclusion.
- * @throws {Error} When no run appears, when the run found is building another
- *   tree than `headSha`, when the network fails MAX_TRANSIENT_POLLS times in a
- *   row, or when the run concludes as anything but success.
+ * @throws {Error} When no run appears, its head is not `headSha`, the network fails MAX_TRANSIENT_POLLS
+ *   times in a row, or it concludes as anything but success; stopError's for a stop.
  */
 async function followRun(options) {
+  const { owner, repo, workflow, logger, sleepFn = delay } = options;
+  const stop = hearStop();
+  const watching = new AbortController();
+  const page = { url: `https://github.com/${owner}/${repo}/actions/workflows/${workflow}` };
+  const following = follow({ ...options, sleepFn: (ms) => sleepFn(ms, undefined, { signal: watching.signal }) }, page);
+  try {
+    const done = await Promise.race([following, stop.asked]);
+    if (stop.ask() === null) return done;
+    if (logger) logger.log(`Stopped watching. The run goes on in GitHub: ${page.url}`);
+    throw stopError(stop.ask().signal);
+  } finally {
+    stop.unhear();
+    following.catch(() => {});
+    watching.abort();
+  }
+}
+
+// followRun's own work: every look and every wait of it, `page.url` the run's page once it is found.
+async function follow(options, page) {
   const {
     owner,
     repo,
@@ -167,7 +175,7 @@ async function followRun(options) {
     headSha,
     logger,
     fetchFn = fetch,
-    sleepFn = delay,
+    sleepFn,
     pollMs = POLL_INTERVAL_MS,
     lookupMs = RUN_LOOKUP_MS,
   } = options;
@@ -176,6 +184,7 @@ async function followRun(options) {
   const sinceMs = new Date(since).getTime();
 
   const found = await findRun({ owner, repo, workflow, sinceMs, token, fetchFn, sleepFn, timeoutMs: lookupMs });
+  page.url = found.html_url;
 
   // The run has to be building the tree this deploy pushed (#902). GitHub
   // resolves the dispatch's ref on its own side, so a run started in the same

@@ -1,8 +1,9 @@
 /**
- * The env vars that point a process's Firebase clients at the local emulators,
- * one per emulated service, from the resolved ports. Every service gets one,
- * an unconfigured emulator its classic port, so a test run or a seed reaches
- * loopback or nothing, never a real project's service.
+ * The data services every local boot emulates, and the env vars that point a
+ * process's Firebase clients at them, from the resolved ports. One table holds
+ * both, so a service that boots always has its address set. An unconfigured
+ * emulator gets its classic port, so a test run or a seed reaches loopback or
+ * nothing, never a real project's service.
  */
 const { CLASSIC_PORTS } = require('@omega.js/config');
 
@@ -15,12 +16,17 @@ const HOST_VARS = {
   pubsub: 'PUBSUB_EMULATOR_HOST',
 };
 
+// The emulator names a boot hands firebase-tools' `--only`.
+const EMULATED_SERVICES = Object.keys(HOST_VARS);
+
 /**
  * @param {object} ports - The resolved emulator name to port map.
- * @returns {object} Each host var, `127.0.0.1:<port>`.
+ * @returns {object} Each host var, `127.0.0.1:<port>`, and `STORAGE_EMULATOR_HOST`, the same
+ *   Storage address as a URL: the one form the plain `@google-cloud/storage` client reads.
  */
 function emulatorHostsEnv(ports) {
-  return Object.fromEntries(Object.entries(HOST_VARS).map(([name, variable]) => [variable, `127.0.0.1:${ports[name] || CLASSIC_PORTS[name]}`]));
+  const hosts = Object.fromEntries(Object.entries(HOST_VARS).map(([name, variable]) => [variable, `127.0.0.1:${ports[name] || CLASSIC_PORTS[name]}`]));
+  return { ...hosts, STORAGE_EMULATOR_HOST: `http://${hosts[HOST_VARS.storage]}` };
 }
 
-module.exports = { emulatorHostsEnv };
+module.exports = { EMULATED_SERVICES, emulatorHostsEnv };

@@ -19,7 +19,7 @@
   brandmark. There is no path override to honor. {% endcomment %}
 {% assign favicon-path = resolved.config.url | append: "/assets/images/favicon" %}
 
-<!-- The index posture (#564): `meta.index` is the ONE decision, resolved once
+<!-- The index posture: `meta.index` is the ONE decision, resolved once
      per page by the engine (engine.js `resolved`): the site default
      `targets.web.meta.index`, then the layout's, then the page's own, then the
      framework's automatic exclusions (drafts, the /test dev surfaces, /admin/,
@@ -32,7 +32,7 @@
   {% assign page-robots = "noindex" %}
 {%- endif -%}
 
-<!-- Redirect pages (#466): a page carrying `redirect.url` is not a page, it is
+<!-- Redirect pages: a page carrying `redirect.url` is not a page, it is
      a forwarding URL, so the head says so three ways — the destination is the
      canonical (this URL never competes with it in an index), the layout's own
      `meta.index: false` already made it noindex, and a meta-refresh performs
@@ -59,7 +59,7 @@
      layoutAssets.css / layoutAssets.js this page's layout chain. Each is a LIST
      — every layer that ships one, in load order. A css entry carries `href`
      for a hashed file, or `inline` for a sheet small enough to print in the
-     document instead of fetching, #767.) -->
+     document instead of fetching.) -->
 {% assign page-title = resolved.meta.title | omega_liquify %}
 {% assign page-description = resolved.meta.description | omega_liquify %}
 {% assign page-image = resolved.meta.image | omega_liquify %}
@@ -102,7 +102,7 @@
 {% endcapture %}
 
 <!-- Prefetch and Preconnect -->
-<!-- First-party themes VENDOR their webfonts (D5) — no font-CDN warmup by
+<!-- First-party themes VENDOR their webfonts — no font-CDN warmup by
      default. A theme that CDN-loads faces adds its own preconnect alongside
      its stylesheet link via theme.head.content. -->
 <!-- <link rel="preconnect" href="https://cdn.jsdelivr.net"/> -->
@@ -129,7 +129,7 @@
   <link rel="dns-prefetch" href="https://chatsy.ai"/>
 {% endiftruthy %}
 
-<!-- Analytics providers (#467): the three origins core/js/core/analytics-loader.js
+<!-- Analytics providers: the three origins core/js/core/analytics-loader.js
      injects a script from, each on the SAME gate the loader reads — a provider
      with no id is never injected, so warming its origin would be a handshake
      nobody spends. Consent gates the injection, not the warmup: a preconnect
@@ -150,7 +150,7 @@
   <link rel="dns-prefetch" href="https://analytics.tiktok.com"/>
 {% endiftruthy %}
 
-<!-- Firebase (#467): @omega.js/client boots the SDK the moment cloud.config
+<!-- Firebase: @omega.js/client boots the SDK the moment cloud.config
      carries an apiKey (index.js `_resolveFirebaseConfig()?.apiKey`) — auth
      refreshes the persisted token against securetoken, then the auth module
      reads the account doc from firestore. Both are CORS fetches, so the warmup
@@ -169,12 +169,12 @@
 <!-- Meta -->
 <meta charset="utf-8"/>
 
-<!-- OMEGA_BUILD_JSON: the ONE build snapshot every OMEGA browser surface loads
-     (#743, #894), and the only thing the page hands @omega.js/client. The FIRST
+<!-- OMEGA_BUILD_JSON: the ONE build snapshot every OMEGA browser surface loads,
+     and the only thing the page hands @omega.js/client. The FIRST
      script on the page, because everything below may read it; the service worker
      loads the same file with importScripts, and desktop and the extension load
      it the same way from their own roots. `omega dev` rewrites its dev line per
-     response (#346), so a page built before the emulator came up still gets the
+     response, so a page built before the emulator came up still gets the
      map of the stack running right now. -->
 <script src="/build.js?cb={{ site.omega.cache_breaker }}"></script>
 {% iftruthy resolved.config.monitoring.providers.sentry.dsn %}
@@ -186,7 +186,7 @@
 {% endiftruthy %}
 {%- assign page-build-config = resolved.config | omega_page_config: config -%}
 {% if page-build-config %}
-<!-- This page's own `config:` block (#607), over the site's snapshot: the chat
+<!-- This page's own `config:` block, over the site's snapshot: the chat
      widget and every other runtime reader sees what THIS page declared. -->
 <script>Object.assign(self.OMEGA_BUILD_JSON.config, {{ page-build-config | omega_jsonify }});</script>
 {% endif %}
@@ -196,10 +196,10 @@
      beats first paint. -->
 <script>document.documentElement.setAttribute('data-omega-motion', 'true');</script>
 
-<!-- First-paint reveal starter (#763): the band that IS the first viewport
+<!-- First-paint reveal starter: the band that IS the first viewport
      animates from the moment it is PARSED, not when the engine's observer
-     fires. Inline on purpose — a fetch here is the wait it exists to remove
-     (#749 measured ~2.0s of a 2,588ms mobile LCP on that wait).
+     fires. Inline on purpose — a fetch here is the wait it exists to remove.
+     That wait cost ~2.0s of a 2,588ms mobile LCP.
      The guard is PER ELEMENT, never per band: the parser hands the band over at
      its OPEN tag, when it holds no copy yet, so a band-level "already handled"
      flag stamped nothing and left the real work to DOMContentLoaded — which
@@ -259,7 +259,7 @@
 })();
 </script>
 
-<!-- First-paint script (#585): the reveal starter, in its own tiny bundle.
+<!-- First-paint script: the reveal starter, in its own tiny bundle.
      A deferred module, so it downloads in parallel with the stylesheet and runs
      the moment the DOM is parsed — ahead of the main bundle's module in the
      foot, and independent of images, fonts and firebase. Booting reveals from
@@ -281,7 +281,7 @@
 <!-- Referrer -->
 <meta name="referrer" content="{{ page-referrer }}"/>
 
-<!-- Canonical (a redirect page's is its DESTINATION, #466) -->
+<!-- Canonical (a redirect page's is its DESTINATION) -->
 <link rel="canonical" href="{% if page-redirect != '' %}{{ page-redirect }}{% else %}{{ resolved.config.url }}{{ page.url }}{% endif %}"/>
 
 <!-- Meta refresh: the no-JS half of a redirect page. In <noscript> on purpose
@@ -355,7 +355,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="{{ favicon-path | append: '/favicon-16x16.png' | omega_cachebreak }}"/>
   <link rel="shortcut icon" type="image/x-icon" href="{{ favicon-path | append: '/favicon.ico' | omega_cachebreak }}"/>
 {% endif %}
-{% comment %} The browser chrome paints the BRAND color (#850): `brand.color` is the one
+{% comment %} The browser chrome paints the BRAND color: `brand.color` is the one
   place a brand states its hex, and `site.brandTokens.accent` is that hex as the ramp
   regenerated it, the same value the `:root` accent block below emits, never the config
   string verbatim. No brand color, no meta: an empty one paints nothing anyway. {% endcomment %}
@@ -372,7 +372,7 @@
 <![endif]-->
 
 <!-- Font preloads: the first-paint faces the asset lane picked off the
-     compiled sheet's @font-face rules (#765) — fetched in parallel with the
+     compiled sheet's @font-face rules — fetched in parallel with the
      stylesheet so glyphs are ready by the time the layout paints (eliminates
      the system-font flash on cold cache). crossorigin is required for font
      preloads per spec. -->
@@ -381,7 +381,7 @@
 {% endfor %}
 
 <!-- CSS Bundles: content-hashed by the asset pipeline, mapped via the manifest.
-     The main sheet does NOT render-block (#750): the asset lane extracts its
+     The main sheet does NOT render-block: the asset lane extracts its
      first-paint subset (tokens, shell chrome, nav, hero) and it is inlined
      here, then the full sheet loads through rel=preload and swaps itself into
      the cascade on load. The <link> keeps its document position, so cascade
@@ -402,8 +402,8 @@
 
 <!-- Then this page's LAYOUT sheets: one per layout in the chain, outermost
      first (css/layouts/<layout>.scss). A sheet under the lane's byte budget
-     arrives as css TEXT and prints here as a <style> block instead of a link
-     (#767): the request queues behind the HTML and the font preloads, which
+     arrives as css TEXT and prints here as a <style> block instead of a link:
+     the request queues behind the HTML and the font preloads, which
      cost about a second of first paint however small the sheet is. The block
      stands exactly where the link stood, so the cascade never moves. -->
 {% for layoutCss in layoutAssets.css %}
@@ -413,7 +413,7 @@
 {% endfor %}
 
 <!-- Then the page-specific bundles: EVERY layer that ships a sheet for this
-     URL, in layer order — core, then the theme, then the consumer (#624). One
+     URL, in layer order — core, then the theme, then the consumer. One
      rule, the same one the page JS follows: nothing replaces anything, the
      later sheet decorates the earlier one by winning the cascade. A layer with
      no sheet for this path simply contributes nothing. -->

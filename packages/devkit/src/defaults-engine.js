@@ -11,6 +11,7 @@ const jetpack = require('fs-jetpack');
 const { minimatch } = require('minimatch');
 const { mergeLineBasedFiles, hasSectionMarkers, getCustomSection } = require('./merge-line-files');
 const { renderTokens } = require('./tokens');
+const { pruneEmptyDirs } = require('./ci-workflows');
 
 // Files with these extensions copy byte-for-byte and never go through
 // template/merge/transform.
@@ -239,18 +240,6 @@ function isFrameworkOwned(existing, rendered) {
 // render, and the framework, not the consumer, owns it.
 function isLegacyMarkerArtifact(existing, rendered) {
   return hasSectionMarkers(existing) && !hasSectionMarkers(rendered);
-}
-
-// Remove now-empty ancestor dirs of a retired file, stopping at (and never
-// removing) rootDir — a retired docs/README.md takes its empty docs/ with it.
-function pruneEmptyDirs(dir, rootDir) {
-  const root = path.resolve(rootDir);
-  let current = path.resolve(dir);
-  while (current !== root && current.startsWith(root + path.sep)) {
-    if ((jetpack.list(current) || []).length > 0) return;
-    jetpack.remove(current);
-    current = path.dirname(current);
-  }
 }
 
 // Depth-first file walk that never follows symlinks.

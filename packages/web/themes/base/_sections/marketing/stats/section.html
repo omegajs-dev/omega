@@ -13,7 +13,7 @@
             {% iftruthy stat.icon %}
               <span class="omega-icon-chip omega-stat__icon"><i class="{{ stat.icon }} fa-sm" aria-hidden="true"></i></span>
             {% endiftruthy %}
-            {%- comment %} A value is TEXT, never markup (#580): a stat like
+            {%- comment %} A value is TEXT, never markup: a stat like
             `<200ms` opened a tag the minifier then ate, printing a visible
             `< div>`. escape_once so a brand's `&lt;` workaround still renders.
             {% endcomment -%}

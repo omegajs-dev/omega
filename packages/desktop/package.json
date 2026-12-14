@@ -15,7 +15,10 @@
     "./renderer": "./dist/renderer.js",
     "./preload": "./dist/preload.js",
     "./build": "./dist/build.js",
-    "./test": "./dist/test/index.mjs",
+    "./test": {
+      "types": "./dist/test/index.d.mts",
+      "default": "./dist/test/index.mjs"
+    },
     "./hooks/notarize": "./dist/hooks/notarize.js",
     "./hooks/notarize-artifacts": "./dist/hooks/notarize-artifacts.js",
     "./lib/app-state": "./dist/lib/app-state.js",

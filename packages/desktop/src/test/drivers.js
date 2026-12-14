@@ -13,7 +13,7 @@ const { idleBudget } = require('./runners/app-child.js');
 const launch = idleBudget();
 
 module.exports = {
-  main: { helpers: ['omega'], options: [], launch, drive: harnessDrive('main') },
+  main: { helpers: ['omega', 'scratchDir'], options: [], launch, drive: harnessDrive('main') },
   renderer: { helpers: ['page'], options: [], launch, drive: harnessDrive('renderer') },
   boot: {
     helpers: ['omega', 'projectRoot', 'appRoot', 'frameworkDistRoot', 'distSnapshotBefore', 'require'],

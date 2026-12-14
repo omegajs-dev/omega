@@ -10,8 +10,8 @@
 // media query, appearance.js's data-bs-theme attribute beats it both ways),
 // and the Bootstrap bridge mirrors classy's _root.scss: the
 // `:root[data-bs-theme]` arm (0,1,1) outranks Bootstrap's own compiled
-// [data-bs-theme='dark'] block (0,1,0) regardless of load order — which is
-// what the cp71-era doubled-selector hack did, retired here.
+// [data-bs-theme='dark'] block (0,1,0) regardless of load order, so no
+// doubled selector is needed.
 //
 // brand.color: when the consumer sets it, head.html emits inline accent
 // ramps AFTER the css bundles — those win over the vermilion placeholders
@@ -166,7 +166,7 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --bs-border-color: var(--omega-line);
   --bs-border-color-translucent: var(--omega-line);
 
-  // Status (#13) — one green/amber/red across utilities and token paint alike
+  // Status — one green/amber/red across utilities and token paint alike
   --bs-success: var(--omega-ok);
   --bs-success-rgb: var(--omega-ok-rgb);
   --bs-warning: var(--omega-warn);
@@ -174,7 +174,7 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
   --bs-danger: var(--omega-danger);
   --bs-danger-rgb: var(--omega-danger-rgb);
 
-  // Accent + links track the ramp (replaces the cp71 dark-block primary hack)
+  // Accent + links track the ramp
   --bs-primary: var(--omega-accent);
   --bs-link-color: var(--omega-accent);
   --bs-link-hover-color: var(--omega-accent-hover);

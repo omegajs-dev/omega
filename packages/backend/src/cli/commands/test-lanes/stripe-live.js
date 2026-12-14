@@ -281,22 +281,22 @@ async function ensureFixtures({ stripe, fixtures, log }) {
 }
 
 /**
- * Start `stripe listen`, forwarding real deliveries into the local webhook route
- *
- * Resolves once the CLI reports itself ready, so a trigger can never fire
- * before the tunnel exists.
- *
+ * Start `stripe listen`, forwarding real deliveries into the local webhook route.
+ * Resolves once the CLI reports itself ready, so no trigger fires before the tunnel exists.
  * @param {object} options
  * @param {string} options.apiKey - The test secret key
  * @param {string} options.forwardUrl - The local webhook endpoint
  * @param {function} options.log - Where the CLI's own lines go
  * @param {number} [options.timeoutMs] - How long to wait for readiness
+ * @param {object} [options.run] - The run's hearStop
  * @returns {Promise<{ stop: function }>}
  */
-function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000 }) {
+function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000, run }) {
   return new Promise((resolve, reject) => {
-    const child = spawnOnPath('stripe', ['listen', '--forward-to', forwardUrl, '--api-key', apiKey], {
+    const { child, closed } = spawnOnPath('stripe', ['listen', '--forward-to', forwardUrl, '--api-key', apiKey], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      ownGroup: true,
+      stop: run,
     });
 
     let settled = false;
@@ -335,7 +335,7 @@ function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000 }) {
     consume(child.stdout);
     consume(child.stderr);
 
-    child.on('error', (error) => {
+    closed.catch((error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -381,28 +381,19 @@ function forwardUrl({ hostingPort, webhookKey }) {
  * @param {string[]} [options.overrides] - `--override`/`--add` arguments, e.g. `subscription:metadata.uid=…`
  * @returns {Promise<void>}
  */
-function trigger({ apiKey, event, overrides = [] }) {
-  return new Promise((resolve, reject) => {
-    const args = ['trigger', event, '--api-key', apiKey];
+async function trigger({ apiKey, event, overrides = [] }) {
+  const args = ['trigger', event, '--api-key', apiKey];
 
-    for (const override of overrides) {
-      args.push('--add', override);
-    }
+  for (const override of overrides) {
+    args.push('--add', override);
+  }
 
-    const child = spawnOnPath('stripe', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stderr = '';
+  const { child, closed } = spawnOnPath('stripe', args, { stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true });
+  let stderr = '';
+  child.stderr.on('data', (data) => { stderr += data.toString(); });
 
-    child.stderr.on('data', (data) => { stderr += data.toString(); });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-
-      reject(new Error(`stripe trigger ${event} exited ${code}: ${stderr.trim()}`));
-    });
-  });
+  const { code } = await closed;
+  if (code !== 0) throw new Error(`stripe trigger ${event} exited ${code}: ${stderr.trim()}`);
 }
 
 /**

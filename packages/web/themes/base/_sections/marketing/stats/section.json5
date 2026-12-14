@@ -16,7 +16,7 @@
     ],
   },
 
-  // Showcase variants (spec §9)
+  // Showcase variants
   demo: [
     { label: 'Default four' },
     {

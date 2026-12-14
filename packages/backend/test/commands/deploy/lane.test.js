@@ -7,7 +7,7 @@
  * The bare verb dispatches and stages nothing; `--direct` is the firebase lane,
  * unchanged; a brand monorepo's target dispatches the composed
  * `backend-deploy.yml` at the brand root. Offline by construction: `--dry-run`
- * sends nothing, and `powertools.execute` is mocked to a recorder.
+ * sends nothing, and the `firebase` and `gcloud` on PATH are stand-ins that note how they were run.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +19,7 @@ const DEPLOY = require.resolve('../../../dist/cli/commands/deploy.js');
 const DeployCommand = require(DEPLOY);
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, withEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
+const { recordTools } = require('../../lib/_recorded-tools.js');
 const { withoutCI } = require('../../../dist/vendor/devkit/test/without-ci.js');
 require('../../../dist/vendor/devkit/test/temp-home.js');
 
@@ -72,27 +73,16 @@ function targetDir({ brandRoot, version = '0.0.0', shared } = {}) {
   return { root, dir };
 }
 
-/**
- * Mock `powertools.execute` to a recorder for the case, and take off at its end
- * whatever tee the verb pushes onto this process' writers.
- * @param {object} t - The case's context.
- * @returns {string[]} Each command the verb would have run.
- */
-function recordShell(t) {
-  const shell = [];
-  t.mock.method(powertools, 'execute', async (command) => { shell.push(command); return ''; });
-  t.after(attachLogFile.mark());
-  return shell;
-}
-
-/** Run the command with console + shell captured. Nothing here reaches a shell. */
+/** Run the command over stand-in cloud tools, with its console captured and what it ran of those tools in `shell`. */
 async function runDeploy(t, dir, argv) {
   const lines = captureConsole(t);
-  const shell = recordShell(t);
+  const ran = recordTools(t);
+  // The verb pushes a tee onto this process' writers, taken off at the case's end
+  t.after(attachLogFile.mark());
   const start = lines.length;
 
   const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {} }).execute();
-  return { output: lines.slice(start).join('\n'), shell: shell.splice(0), exitCode };
+  return { output: lines.slice(start).join('\n'), shell: ran(), exitCode };
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  description: 'The minimal plan band — one compact card per subscription plan (name, price, the feature list, one CTA), for a homepage that should say what it costs without sending you to /pricing first. The bullets are /pricing\'s own `pricing/features` component, hover explanations included, and the line introducing a tier\'s extras reads "Everything in <previous>, and:" (#539). Reads the SAME resolved catalog /pricing renders (`resolved.pricing`), so no number here is ever a copy: the layout bridges `plans` and `annual` in. No plans, no band. `enabled: false` removes it (#473 family gate).',
+  description: 'The minimal plan band — one compact card per subscription plan (name, price, the feature list, one CTA), for a homepage that should say what it costs without sending you to /pricing first. The bullets are /pricing\'s own `pricing/features` component, hover explanations included, and the line introducing a tier\'s extras reads "Everything in <previous>, and:". Reads the SAME resolved catalog /pricing renders (`resolved.pricing`), so no number here is ever a copy: the layout bridges `plans` and `annual` in. No plans, no band. `enabled: false` removes it.',
 
   args: {
     enabled: 'boolean',
@@ -8,7 +8,7 @@
     headline_accent: 'string',
     subheadline: 'string',
     plans: 'array', // the composed plan view-models — `resolved.pricing.plans`, never hand-authored numbers
-    annual: 'boolean', // show each plan's floored monthly equivalent (#477) instead of its monthly price — `resolved.pricing.billing.annually`
+    annual: 'boolean', // show each plan's floored monthly equivalent instead of its monthly price — `resolved.pricing.billing.annually`
     href: 'string', // where a plan with no url of its own sends you
   },
 
@@ -22,13 +22,13 @@
     // in the gallery variant below, where sample content belongs).
     subheadline: '',
     // No plan defaults, ever: a plan a brand does not sell is fiction, and the
-    // catalog is the one source (C2). An empty list renders no band.
+    // catalog is the one source. An empty list renders no band.
     plans: [],
     annual: false,
     href: '/pricing',
   },
 
-  // Showcase variants (spec §9): the band is catalog-driven, so the demo
+  // Showcase variants: the band is catalog-driven, so the demo
   // bridges plan view-models the way the layout does.
   demo: [
     {

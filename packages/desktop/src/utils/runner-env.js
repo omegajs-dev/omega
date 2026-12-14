@@ -39,6 +39,7 @@ const { envLine, assertEnvReadsBack } = require('@omega.js/config');
 const { isTesting } = require('./mode-helpers.js');
 const { setEnvLines } = require('@omega.js/devkit/env-lines');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 // Runner files live under %LOCALAPPDATA%\omega-runner — a per-user path that
 // doesn't need admin to read/write. Set OMEGA_RUNNER_HOME to override.
@@ -244,7 +245,8 @@ function isTestRun() {
 function isScratchRunnerHome(home) {
   const resolved = path.resolve(String(home || ''));
   if (resolved.split(path.sep).includes('.temp')) return true;
-  return safeRealpath(resolved).startsWith(`${safeRealpath(os.tmpdir())}${path.sep}`);
+  const [real, tmp] = [resolved, os.tmpdir()].map(safeRealpath);
+  return real !== tmp && isInside(tmp, real);
 }
 
 // May this process write into `home`? Always outside a test run, and only a scratch

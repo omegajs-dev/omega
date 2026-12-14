@@ -2,9 +2,9 @@
 layout: core/root
 
 config:
-  # D5: system type stacks for now — no webfont request. When Ian picks the
-  # vendored faces, they load here (theme.head.content) and the --omega-font-*
-  # tokens re-point; nothing else changes.
+  # System type stacks, so no webfont request. A theme's vendored faces load from
+  # its own sheet, which re-points the --omega-font-* tokens; `theme.head.content`
+  # here is the lane for a face from a CDN.
   theme:
     # html:
     #   class: ""

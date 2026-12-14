@@ -124,7 +124,7 @@ async function runBrandScript(run, filter) {
   const scratch = makeTempDir('omega-brand-script-');
   try {
     const files = { [SUMMARY_ENV]: scratch.path('summary'), ...(filter === null ? {} : { [NO_MATCH_ENV]: scratch.path('no-match') }) };
-    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files }, { passStop: true });
+    const result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', ...files });
     const written = (name) => (fs.existsSync(files[name]) ? fs.readFileSync(files[name], 'utf8') : '');
     // A root run that handed this process files of its own still hears what the script wrote.
     for (const name of Object.keys(files)) {
@@ -340,6 +340,11 @@ module.exports = async (options) => {
   const summary = [];
   let failed = false;
 
+  // What a target that ran nothing it was asked says, and the run when every one did
+  let nothing = { target: 'holds no suites', run: 'No target holds a test file.' };
+  if (paths.length > 0) nothing = { target: 'no typed path matched', run: 'No typed path matched in any target.' };
+  if (filter !== null) nothing = { target: `no case matches "${filter}"`, run: `No case matches "${filter}" in any target.` };
+
   for (const [index, run] of runs.entries()) {
     const label = `[${index + 1}/${runs.length}] ${run.entry.name}`;
 
@@ -356,14 +361,14 @@ module.exports = async (options) => {
     let result;
     if (run.suites) result = await runBrandLane(brandRoot, run.suites, filter);
     else if (run.brandScript) result = await runBrandScript(run, filter);
-    else result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1' }, { passStop: true });
+    else result = await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1' });
 
     if (STOP_CODES.includes(result.code)) return result.code;
 
     // The distinct no-match code, or the kit's no-match line from a brand-owned script:
     // this target ran nothing it was asked, a no-op here and not a failure.
-    const missed = run.brandScript ? result.missed : filter !== null && result.code === NO_MATCH_EXIT_CODE;
-    summary.push({ name: run.entry.name, ok: result.success, missed, detail: missed ? `no case matches "${filter}"` : result.error });
+    const missed = run.brandScript ? result.missed : result.code === NO_MATCH_EXIT_CODE;
+    summary.push({ name: run.entry.name, ok: result.success, missed, detail: missed ? nothing.target : result.error });
     if (!result.success && !missed) failed = true;
   }
 
@@ -373,7 +378,7 @@ module.exports = async (options) => {
   // Every target missing means the run tested nothing, and a green exit must never mean that.
   const misses = summary.filter((entry) => entry.missed);
   if (!failed && misses.length > 0 && misses.length === summary.length) {
-    logger.error(`No case matches "${filter}" in any target.`);
+    logger.error(nothing.run);
     failed = true;
   }
 

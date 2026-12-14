@@ -61,7 +61,7 @@
   targets: {
     extension: {
       type: 'extension',
-      // What this extension SHIPS (#867), in the SAME shape the desktop target
+      // What this extension SHIPS, in the SAME shape the desktop target
       // declares: presence = enabled, every browser and format below is ON by
       // default, and the only way to drop one is `false` (e.g. `edge: false`,
       // or `store: false` to build the zip without publishing).

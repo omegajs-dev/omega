@@ -69,7 +69,8 @@ const jetpack = require('fs-jetpack');
 const vendorDocs = require('./vendor-docs');
 const Logger = require('../src/logger');
 const { resolvePackageDir } = require('../src/local');
-const { MODULE_FILE, bareSpecifiers, packageName, stripComments } = require('../src/load-forms');
+const { isInside } = require('../src/typed-path');
+const { MODULE_FILE, LOADING_FILE, bareSpecifiers, packageName, stripComments } = require('../src/load-forms');
 
 const logger = new Logger('devkit-vendor');
 
@@ -133,10 +134,10 @@ function subpathToFile(subpath, packageRoot) {
   return `${name}.js`;
 }
 
-// Collect the modules under dir that are host code. Never follows a symlink (a
-// shipped fixture's node_modules links to itself), and never enters node_modules,
-// the vendor output or dist/defaults: those are consumer templates, where an
-// @omega.js/* specifier, the framework's own name included, must survive.
+// Collect the modules and declaration files under dir that are host code. Never follows
+// a symlink (a shipped fixture's node_modules links to itself), and never enters
+// node_modules, the vendor output or dist/defaults: those are consumer templates, where
+// an @omega.js/* specifier, the framework's own name included, must survive.
 function findHostModules(dir, vendorRoot) {
   const files = [];
   const queue = [dir];
@@ -155,7 +156,7 @@ function findHostModules(dir, vendorRoot) {
         }
         continue;
       }
-      if (entry.isFile() && MODULE_FILE.test(entry.name)) {
+      if (entry.isFile() && LOADING_FILE.test(entry.name)) {
         files.push(abs);
       }
     }
@@ -179,9 +180,9 @@ function findTestSeeds(hostPackage, cwd, vendorRoot) {
     const contents = stripComments(jetpack.read(file) || '');
     for (const pattern of RELATIVE_PATTERNS) {
       for (const match of contents.matchAll(pattern)) {
-        const target = path.relative(vendorRoot, path.resolve(path.dirname(file), match[2]));
-        if (target.startsWith('..') || path.isAbsolute(target)) continue;
-        const [name, ...rest] = target.split(path.sep);
+        const target = path.resolve(path.dirname(file), match[2]);
+        if (!isInside(vendorRoot, target)) continue;
+        const [name, ...rest] = path.relative(vendorRoot, target).split(path.sep);
         seeds.push({ name, subpath: rest.join('/'), file });
       }
     }
@@ -232,7 +233,7 @@ function vendorDeclaredAssets(hostPackage, cwd, distPath) {
     }
 
     const destination = path.resolve(distPath, entry.to);
-    if (!destination.startsWith(distPath + path.sep)) {
+    if (destination === distPath || !isInside(distPath, destination)) {
       throw new Error(`[devkit vendor] Asset 'to' must stay inside the output dir — got ${entry.to}`);
     }
 
@@ -258,6 +259,10 @@ function resolveNeededFiles(name, packageRoot, seeds) {
       throw new Error(`[devkit vendor] '@omega.js/${name}' has no module '${relative}' (requested by the host or a package-internal require)`);
     }
     needed.add(relative);
+
+    // TypeScript reads `index.mjs` through the `index.d.mts` beside it, so the two travel together.
+    const types = relative.replace(/\.mjs$/, '.d.mts');
+    if (types !== relative && jetpack.exists(path.join(packageRoot, types))) queue.push(types);
 
     // Comments never register as dependencies (#354) — the file is COPIED
     // verbatim, only the scan reads the stripped text.
@@ -480,7 +485,7 @@ function vendorPackages(options) {
     ...(hostPackage.optionalDependencies || {}),
   };
   const missing = new Set();
-  jetpack.find(vendorRoot, { matching: '**/*.{js,mjs,cjs}' }).forEach((file) => {
+  jetpack.find(vendorRoot, { matching: '**/*' }).filter((file) => LOADING_FILE.test(file)).forEach((file) => {
     for (const { specifier } of bareSpecifiers(jetpack.read(path.resolve(file)) || '')) {
       const name = packageName(specifier);
       // Cross-references between @omega.js packages are never host deps: the

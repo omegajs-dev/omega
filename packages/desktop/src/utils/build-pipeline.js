@@ -8,7 +8,7 @@
 // `gulp` script is bare `gulp`, so there's no alias to recurse through).
 
 // Libraries
-const { execute } = require('node-powertools');
+const { runProgram } = require('@omega.js/devkit/start-program');
 
 function gulpCommand(task, args = []) {
   return `npm run gulp -- ${[task, ...args].join(' ')}`;
@@ -30,7 +30,9 @@ const RUNNERS = {
   'ship-keys': () => require('./ship-keys.js').assertShipKeys(),
   // `strict` rides the STEP: publish declares it (#891), a bare verb does not.
   'validate-certs': (options, step) => require('../commands/validate-certs.js')({ ...options, strict: step.strict === true || options.strict === true }),
-  gulp: (options, step) => execute(gulpCommand(step.task, step.args), { log: true }),
+  // Never `ownGroup`: `omega cdp quit` finds the command that started an app through the app's process group.
+  // Publishing starts none, and a release already uploading is not cut short.
+  gulp: (options, step) => runProgram(gulpCommand(step.task, step.args), { finishes: step.task === 'publish' }),
 };
 
 async function runPipeline(plan, options, runners) {

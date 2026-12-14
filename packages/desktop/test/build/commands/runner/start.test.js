@@ -465,6 +465,7 @@ describe('runner command: start and restart', () => {
       const live     = { pid: 55, sessionId: 1, execPath: path.join(longDir, 'bin', 'Runner.Listener.exe') };
       assert.strictEqual(runner.isListenerUnder(live.execPath, longDir), true);
       assert.strictEqual(runner.isListenerUnder(live.execPath, shortDir), false);
+      assert.strictEqual(runner.isListenerUnder(longDir, longDir), false);
       // Windows spells its paths the other way, whichever OS is asking.
       assert.strictEqual(runner.isListenerUnder('C:\\r\\actions-runner-acme-2\\bin\\Runner.Listener.exe', 'C:\\r\\actions-runner-acme'), false);
       assert.strictEqual(runner.isListenerUnder('C:\\r\\actions-runner-acme\\bin\\Runner.Listener.exe', 'C:\\r\\actions-runner-acme'), true);

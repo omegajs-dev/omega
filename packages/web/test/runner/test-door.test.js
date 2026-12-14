@@ -11,10 +11,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test, before, mkTmp } = require('@omega.js/web/test');
+const { describe, test, before, after, mkTmp } = require('@omega.js/web/test');
 const devkitDoor = require('../../dist/vendor/devkit/test/index.mjs');
 const door = require('../../dist/test/index.mjs');
 
@@ -40,6 +41,15 @@ const THROWING_SOURCE = `export const ran = true;
 throw new Error(__filename);
 `;
 
+// Asks for its chunk as it loads; the chunk evaluates after the load answered.
+const LATE_SOURCE = `export const chunk = import('./late-chunk.js');
+`;
+const LATE_CHUNK_SOURCE = `import omega from '@omega.js/web/runtime';
+
+export const runtime = omega;
+export const seenDocument = globalThis.document;
+`;
+
 const FORM_MANAGER = '@omega.js/client/modules/form-manager.js';
 const FORM_SOURCE = `import { FormManager } from '${FORM_MANAGER}';
 
@@ -50,6 +60,7 @@ let root = null;
 let pagePath = null;
 let throwingPath = null;
 let formPath = null;
+let latePath = null;
 
 /** Assert a bundle file sat in a load dir of its own, and that the dir is gone. */
 function assertDirGone(bundlePath) {
@@ -70,6 +81,9 @@ describe('web test door: require and loadModule', () => {
     fs.writeFileSync(pagePath, PAGE_SOURCE);
     fs.writeFileSync(throwingPath, THROWING_SOURCE);
     fs.writeFileSync(formPath, FORM_SOURCE);
+    latePath = path.join(pagesDir, 'late.js');
+    fs.writeFileSync(latePath, LATE_SOURCE);
+    fs.writeFileSync(path.join(pagesDir, 'late-chunk.js'), LATE_CHUNK_SOURCE);
   });
 
   test("the door passes on every one of devkit's door exports as it is", () => {
@@ -110,23 +124,62 @@ describe('web test door: require and loadModule', () => {
     assert.strictEqual(loaded.seenWindow, window);
   });
 
-  test('loadModule puts globalThis.document and window back: absent stays absent, a prior value returns', async (t) => {
-    assert.strictEqual('document' in globalThis, false, 'precondition: no document global');
-    assert.strictEqual('window' in globalThis, false, 'precondition: no window global');
+  test('work a module starts later, a dynamic import, sees the omega and document its load was passed', async () => {
+    const omega = { name: 'late-omega' };
+    const document = { name: 'late-document' };
+    const loaded = await door.loadModule(latePath, { omega, document });
+    const chunk = await loaded.chunk;
 
-    await door.loadModule(pagePath, { document: {}, window: {} });
-    assert.strictEqual('document' in globalThis, false);
-    assert.strictEqual('window' in globalThis, false);
+    assert.strictEqual(chunk.runtime, omega);
+    assert.strictEqual(chunk.seenDocument, document);
+  });
 
+  // A pair of cases: the first loads twice, the second reads what its end left behind.
+  describe('the globals a case with two loads leaves', () => {
     const prior = { name: 'prior-window' };
-    globalThis.window = prior;
-    t.after(() => { delete globalThis.window; });
-    const fake = { name: 'fake-window' };
 
-    const loaded = await door.loadModule(pagePath, { window: fake });
-    assert.strictEqual(loaded.seenWindow, fake);
-    assert.strictEqual(globalThis.window, prior);
-    assert.strictEqual('document' in globalThis, false);
+    before(() => {
+      assert.strictEqual('document' in globalThis, false, 'precondition: no document global');
+      globalThis.window = prior;
+    });
+    after(() => { delete globalThis.window; });
+
+    test('each load sees its own document and window', async () => {
+      for (const name of ['first', 'second']) {
+        const document = { name: `${name}-document` };
+        const window = { name: `${name}-window` };
+        const loaded = await door.loadModule(pagePath, { document, window });
+
+        assert.strictEqual(loaded.seenDocument, document);
+        assert.strictEqual(loaded.seenWindow, window);
+      }
+    });
+
+    test('the next case finds the real ones: an absent document absent, the prior window back', () => {
+      assert.strictEqual('document' in globalThis, false);
+      assert.strictEqual(globalThis.window, prior);
+    });
+  });
+
+  // A pair of cases: the first ends under its load, the second reads how each load of the ended case went.
+  describe('a load whose case has ended', () => {
+    const refusal = (load) => load.then(() => 'loaded', (error) => error.message);
+    let outlived;
+    let inEndedCase;
+
+    test('starts a load it does not await', () => {
+      // Stubs no other load has, so the bundle is still to build when this case ends.
+      outlived = refusal(door.loadModule(pagePath, { document: {}, window: {} }, { stubs: { 'never-imported': '' } }));
+      inEndedCase = AsyncLocalStorage.snapshot();
+    });
+
+    test('is refused and sets no global, the one it started and one its late work makes', async () => {
+      const late = refusal(inEndedCase(() => door.loadModule(pagePath, { document: {}, window: {} })));
+
+      for (const load of [outlived, late]) assert.match(await load, /the test case ended before .*page\.js loaded/);
+      assert.strictEqual('document' in globalThis, false);
+      assert.strictEqual('window' in globalThis, false);
+    });
   });
 
   test("loadModule's stubs answer the module's import of that exact path with the stub's source", async () => {

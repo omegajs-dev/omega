@@ -1,8 +1,9 @@
 const BaseCommand = require('./base-command');
 const path = require('path');
 const chalk = require('chalk').default;
-const powertools = require('node-powertools');
 const WatchCommand = require('./watch');
+const { exitOnStop } = require('@omega.js/devkit/stop-signals');
+const { spawnShell } = require('../utils/spawn-shell');
 const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom } = require('../utils/project-type');
 const { isDemoProject } = require('@omega.js/config');
@@ -64,21 +65,36 @@ class ServeCommand extends BaseCommand {
     await this.ensureStaged({ environment: 'development' });
     const stageWatch = this.startStageWatch({ environment: 'development' });
 
+    // What the server needs beside it, taken down once it has ended, by itself or by a stop
+    const closers = [() => stageWatch.close(), () => clearPortsFile(projectDir)];
+    const beside = [];
+    let served = Promise.resolve();
+    let cleaned = null;
+    const cleanUp = () => (cleaned ??= (async () => {
+      closers.forEach((close) => close());
+      await Promise.all(beside.map((program) => this.endProgram(program)));
+    })());
+    const stop = exitOnStop(async () => {
+      await served.catch(() => {});
+      await cleanUp();
+    });
+
     // Start @omega.js/backend watcher in background
-    const watcher = new WatchCommand(self);
-    watcher.startBackground();
+    beside.push(new WatchCommand(self).startBackground({ stop }));
 
     // Start HTTPS proxy if enabled. If certs can't be obtained, fall back to
-    // plain HTTP — don't set OMEGA_HTTPS_PORT or redirect to the internal port.
-    const httpsReady = httpsEnabled
+    // plain HTTP: don't set OMEGA_HTTPS_PORT or redirect to the internal port.
+    const proxy = httpsEnabled
       ? await this._startHttpsProxy(port, internalPort, projectDir)
-      : false;
+      : null;
+    const httpsReady = proxy !== null;
+    if (httpsReady) closers.push(() => proxy.close());
 
     // Start Stripe webhook forwarding in background, aimed at the port that
     // actually speaks plain http: the internal firebase-serve port under the
     // https proxy, the public port otherwise. (Pre-N7 it re-derived hosting
     // from firebase.json and pointed http at the TLS proxy — a dead target.)
-    this.startStripeWebhookForwarding(httpsReady ? internalPort : port);
+    beside.push(this.startStripeWebhookForwarding(httpsReady ? internalPort : port, { stop }));
 
     // Publish the resolved map for siblings (N7): `omega dev` composes it
     // into the page chrome, so @omega.js/client's getApiUrl follows even a
@@ -97,6 +113,7 @@ class ServeCommand extends BaseCommand {
       logPath,
       resetPath: this.getTempPath('dev.log.reset'),
     });
+    closers.push(() => childLog.close());
     let reloadCount = 0;
 
     this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
@@ -140,42 +157,35 @@ class ServeCommand extends BaseCommand {
     // Where hosting speaks plain http (N7 env channel — functions inherit)
     firebaseEnv.OMEGA_HOSTING_PORT = String(firebasePort);
 
-    try {
-      await powertools.execute(`firebase serve --port ${firebasePort}`, {
-        log: false,
-        cwd: projectDir,
-        config: {
-          stdio: ['inherit', 'pipe', 'pipe'],
-          env: firebaseEnv,
-        },
-      }, (child) => {
-        child.stdout.on('data', (data) => {
-          process.stdout.write(data);
-          const text = data.toString();
-          if (RELOAD_MARKER.test(text)) {
-            reloadCount++;
-            if (reloadCount > 1) {
-              childLog.roll();
-            }
-          }
-          childLog.write(data);
-        });
+    const { child, closed } = spawnShell(`firebase serve --port ${firebasePort}`, {
+      cwd: projectDir,
+      stdio: ['inherit', 'pipe', 'pipe'],
+      env: firebaseEnv,
+      stop,
+    });
+    child.stdout.on('data', (data) => {
+      process.stdout.write(data);
+      const text = data.toString();
+      if (RELOAD_MARKER.test(text)) {
+        reloadCount++;
+        if (reloadCount > 1) {
+          childLog.roll();
+        }
+      }
+      childLog.write(data);
+    });
 
-        child.stderr.on('data', (data) => {
-          process.stderr.write(data);
-          childLog.write(data);
-        });
+    child.stderr.on('data', (data) => {
+      process.stderr.write(data);
+      childLog.write(data);
+    });
 
-        child.on('close', () => {
-          childLog.close();
-          stageWatch.close();
-          // Retract the published port map (clean shutdown)
-          clearPortsFile(projectDir);
-        });
-      });
-    } catch (error) {
-      this.log(chalk.gray('\n  Server stopped.\n'));
-    }
+    served = closed;
+    const { code, stopped } = await closed.finally(cleanUp);
+    if (code !== 0) this.log(chalk.gray('\n  Server stopped.\n'));
+    // A page still open on the proxy would hold this process up; after a stop, exitOnStop ends it
+    if (stopped === null) process.exit(code);
+    return code;
   }
 
   // The mechanism lives in @omega.js/devkit/local-https (shared with
@@ -192,17 +202,15 @@ class ServeCommand extends BaseCommand {
     if (!certs) {
       this.log(chalk.yellow('  HTTPS disabled — could not obtain certificates.'));
       this.log(chalk.yellow(`  Install mkcert for trusted local HTTPS: ${mkcertInstallHint()}\n`));
-      return false;
+      return null;
     }
 
-    startLocalHttpsProxy({
+    return startLocalHttpsProxy({
       port: httpsPort,
       targetPort: httpPort,
       certs,
       log: (line) => this.log(chalk.green(`  ${line}`)),
     });
-
-    return true;
   }
 }
 

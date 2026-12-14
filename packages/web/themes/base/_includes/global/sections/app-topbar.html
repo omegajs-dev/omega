@@ -8,13 +8,13 @@
     actions: [{ type: 'account' } | { type: 'notifications', icon, badge, dropdown }
               | { label, href, icon, class, size, dropdown }]
 
-    An `icon` carries its OWN Font Awesome classes (#619, #850, #903):
+    An `icon` carries its OWN Font Awesome classes:
     `icon: 'fa-brands fa-github'`. Every icon site below emits that string
     verbatim and adds only its size and spacing.
 
     action.size is 'sm' | 'lg' (Bootstrap's button sizes) — anything else
     renders no size class. NEVER test it for truthiness: Liquid answers `.size`
-    on a hash with its KEY COUNT, so every action would "have" a size (#43).
+    on a hash with its KEY COUNT, so every action would "have" a size.
 
   Breadcrumbs come from the page's resolved.config.theme.header.breadcrumbs.items
   (the same frontmatter API as ever — they render here now instead of the
@@ -23,7 +23,7 @@
 
 <header class="omega-shell__topbar">
   <div class="omega-shell__topbar-start">
-    {% comment %}Rail controls, on the same switch backend/core/base applies to the sidebar itself (#740): with no rail on the page they would be dead buttons naming an id the document does not carry.{% endcomment %}
+    {% comment %}Rail controls, on the same switch backend/core/base applies to the sidebar itself: with no rail on the page they would be dead buttons naming an id the document does not carry.{% endcomment %}
     {% unless resolved.config.theme.sidebar.enabled == false %}
       <!-- Drawer toggle (mobile) -->
       <button class="btn-icon d-xl-none" type="button" data-shell-toggle="drawer" aria-expanded="false" aria-controls="app-sidebar" aria-label="Toggle navigation">
@@ -162,7 +162,7 @@
         {% include global/sections/account.html size="sm" attributes=action.attributes %}
       {% elsif action.dropdown %}
         <!-- Generic Dropdown -->
-        {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness (#43). The btn-sm default only applies when the author set no size.{% endcomment %}
+        {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness. The btn-sm default only applies when the author set no size.{% endcomment %}
         {% assign action_size = '' %}{% if action.size == 'sm' or action.size == 'lg' %}{% assign action_size = action.size %}{% endif %}
         {% capture action_class %}btn {% if action_size != '' %}btn-{{ action_size }}{% endif %} {% if action.class %}{{ action.class }}{% else %}btn-outline-adaptive{% if action_size == '' %} btn-sm{% endif %}{% endif %}{% endcapture %}
         {% capture action_attributes %}{% if action.attributes %}{% for attr in action.attributes %} {{ attr[0] }}="{{ attr[1] }}"{% endfor %}{% endif %}{% endcapture %}
@@ -206,7 +206,7 @@
         </div>
       {% else %}
         <!-- Regular Button -->
-        {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness (#43). The btn-sm default only applies when the author set no size.{% endcomment %}
+        {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness. The btn-sm default only applies when the author set no size.{% endcomment %}
         {% assign action_size = '' %}{% if action.size == 'sm' or action.size == 'lg' %}{% assign action_size = action.size %}{% endif %}
         {% capture action_class %}btn {% if action_size != '' %}btn-{{ action_size }}{% endif %} {% if action.class %}{{ action.class }}{% else %}btn-outline-adaptive{% if action_size == '' %} btn-sm{% endif %}{% endif %}{% endcapture %}
         {% capture action_attributes %}{% if action.attributes %}{% for attr in action.attributes %} {{ attr[0] }}="{{ attr[1] }}"{% endfor %}{% endif %}{% endcapture %}

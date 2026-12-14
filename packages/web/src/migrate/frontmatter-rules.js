@@ -58,7 +58,7 @@ const appendFlag = {
       edits: [{ rule: 'append-flag', line: at + 1, before: lines[at].trim(), after: '' }],
       findings: [{
         check: 'append-flag', line: at + 1, severity: 'warning',
-        message: '`append: true` is gone (#607): a page body REPLACES the layout\'s default composition, and there is no '
+        message: '`append: true` is gone: a page body REPLACES the layout\'s default composition, and there is no '
           + 'flag to keep both. Run `omega customize <url>` to materialize the default bands into this page, then edit them '
           + 'with your own content below',
       }],

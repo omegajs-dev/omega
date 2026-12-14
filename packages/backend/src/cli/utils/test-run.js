@@ -10,6 +10,7 @@
 const os = require('node:os');
 const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const { portsToEnv } = require('@omega.js/config');
 const { runInitSetups } = require('@omega.js/devkit/test/init-hooks');
 const HttpClient = require('../../test/utils/http-client.js');
@@ -17,7 +18,7 @@ const rulesClient = require('../../test/utils/firestore-rules-client.js');
 const connectTrap = require('../../test/connect-trap.js');
 const { bootRunnerHost } = require('../../test/runner-host.js');
 const { seed, frameworkFirst } = require('../../test/seed.js');
-const { ON_CREATE_NEVER_COMPLETED } = require('../../test/test-accounts.js');
+const { ON_CREATE_NEVER_COMPLETED, AUTH_CLEAR_REFUSED } = require('../../test/test-accounts.js');
 const { emulatorHostsEnv } = require('./emulator-hosts.js');
 
 const logger = new Logger('test-run');
@@ -55,7 +56,7 @@ function runEnv(config, laneEnv = {}) {
 // An install under ~/node_modules shadows every local project copy.
 function checkInstall() {
   const homeModules = path.join(os.homedir(), 'node_modules');
-  if (!__dirname.startsWith(homeModules)) return;
+  if (!isInside(homeModules, __dirname)) return;
   throw new PreflightError('install', `@omega.js/backend is running from ~/node_modules (home directory install), likely an accidental global install that shadows local project copies. Fix: rm -rf ${homeModules} ${path.join(os.homedir(), 'package.json')} ${path.join(os.homedir(), 'package-lock.json')} (running from ${__dirname})`);
 }
 
@@ -88,12 +89,21 @@ async function checkHealth(config) {
   logger.log(`Mode: ${response.data?.testExtendedMode ? 'extended (real external APIs)' : 'normal (external APIs skipped)'}`);
 }
 
+/**
+ * The persona seed, what the emulator can refuse of it one `Pre-flight accounts:` line:
+ * a dead trigger and a refused clear. Any other error is a fault, and is thrown on whole.
+ * @param {object} admin - firebase-admin, its default app the emulator's.
+ * @param {object} config - The run's config.
+ * @param {Array<object>} hooks - The `_init.js` hooks devkit loaded.
+ * @returns {Promise<{accounts: object, extraAccounts: object}>} What `seed()` answered.
+ * @throws {PreflightError} When the seed did not complete.
+ */
 async function seedAccounts(admin, config, hooks) {
   let seeded;
   try {
     seeded = await seed({ admin, domain: config.domain, config, hooks });
   } catch (error) {
-    if (error.code !== ON_CREATE_NEVER_COMPLETED) throw error;
+    if (![ON_CREATE_NEVER_COMPLETED, AUTH_CLEAR_REFUSED].includes(error.code)) throw error;
     throw new PreflightError('accounts', error.message);
   }
   if (!seeded.accounts) {
@@ -142,4 +152,4 @@ async function prepareRun(config, roots) {
   return { accounts: seeded.accounts, extraAccounts: seeded.extraAccounts };
 }
 
-module.exports = { runEnv, prepareRun, PreflightError };
+module.exports = { runEnv, prepareRun, seedAccounts, PreflightError };

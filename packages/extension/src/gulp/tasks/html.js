@@ -7,6 +7,7 @@ const { Transform } = require('node:stream');
 const jetpack = require('fs-jetpack');
 const path = require('path');
 const { renderTokens, unresolvedTokens, unresolvedTokensError } = require('@omega.js/devkit/tokens');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 // Load package
 const package = build.getPackage('main');
@@ -75,7 +76,7 @@ function processHtml(templateContent) {
         // Pages can have multiple files (index, pricing, login, etc.)
         // Other components (popup, options, etc.) only have index.html
         let componentName;
-        if (relativePath.startsWith('pages/') || relativePath === 'pages') {
+        if (isInside('pages', relativePath)) {
           // Pages directory: include full path with filename
           // pages/index.html -> pages/index
           // pages/pricing.html -> pages/pricing

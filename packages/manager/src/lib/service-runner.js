@@ -28,8 +28,11 @@ const { CONSENT_REQUIRED } = require('./google-auth.js');
  * @param {string} operationName - The operation's output key.
  * @returns {object|null} The needsInteractiveSkip return, or null when the
  *   error is a real failure.
+ * @throws {Error} A stop, which ends the walk and the command.
  */
 function pendingGate(error, operationName) {
+  if (error?.stopped) throw error;
+
   if (error?.code !== CONSENT_REQUIRED) {
     return null;
   }

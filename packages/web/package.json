@@ -43,7 +43,10 @@
     "./migrate": "./dist/migrate/index.js",
     "./cli": "./dist/cli-run.js",
     "./ensure-target": "./dist/commands/lib/ensure-target.js",
-    "./test": "./dist/test/index.mjs"
+    "./test": {
+      "types": "./dist/test/index.d.mts",
+      "default": "./dist/test/index.mjs"
+    }
   },
   "scripts": {
     "start": "npm run prepare:watch",

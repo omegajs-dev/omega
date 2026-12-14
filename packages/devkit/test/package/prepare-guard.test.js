@@ -571,7 +571,7 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareScript(packageDir), 'node scripts/build.js', 'the deliberate prepare is left alone');
   });
 
-  test('the freshness heal never leaves a manifest its prepare stripped', () => {
+  test('the freshness heal never leaves a manifest its prepare stripped', async () => {
     const scratch = mkTmp('omega-prepare-guard-');
     const root = path.join(scratch, 'monorepo');
     const packageDir = path.join(root, 'packages', 'widget');
@@ -614,7 +614,7 @@ describe('prepare-guard', () => {
     fs.writeFileSync(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'consumer', version: '1.0.0' }, null, 2)}\n`);
     fs.symlinkSync(packageDir, path.join(consumer, 'node_modules', '@omega.js', 'widget'), 'dir');
 
-    const healed = withEnv(
+    const healed = await withEnv(
       { OMEGA_SKIP_FRESHNESS: undefined, OMEGA_FRESH_REEXEC: undefined },
       () => local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer }),
     );

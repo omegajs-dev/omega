@@ -7,11 +7,11 @@ meta:
   {%- assign first = true -%}
   {%- for item in collections.allByUrl -%}
     {%- unless item.url -%}{%- continue -%}{%- endunless -%}
-    {%- comment -%}#564: the ONE resolved flag, the only test this file makes. A page
+    {%- comment -%}The ONE resolved flag, the only test this file makes. A page
     the site tells crawlers to skip is not a site-search hit either. The rule and its
     rationale live in sitemap.html. `catalog.include` is the separate opt-out for a page
     that IS indexed and simply should not answer the site's own search. THIS file is the
-    catalog the search box reads, which is why the key is named for it (#858).{%- endcomment -%}
+    catalog the search box reads, which is why the key is named for it.{%- endcomment -%}
     {%- if item.data.catalog.include == false -%}{%- continue -%}{%- endif -%}
     {%- if item.data.resolved.meta.index == false -%}{%- continue -%}{%- endif -%}
     {%- if item.data.post.id -%}
@@ -22,7 +22,7 @@ meta:
     {%- comment -%} A post's own title beats cascaded meta (dir data can
         shadow meta.title for posts, which never set their own). Every value
         comes through omega_rendered — layout-contributed meta carries raw
-        Liquid until the owning page renders it (#141) {%- endcomment -%}
+        Liquid until the owning page renders it {%- endcomment -%}
     {%- assign meta_title = item | omega_rendered: 'meta.title' -%}
     {%- assign meta_desc = item | omega_rendered: 'meta.description' -%}
     {%- assign entry_title = item | omega_rendered: 'post.title' | default: meta_title -%}

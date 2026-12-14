@@ -179,17 +179,26 @@ describe('emulator-teardown', () => {
     await groupGone(t, group, 'the child that inherited the pipes was signalled too, not just the leader');
   });
 
-  test('teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window', async (t) => {
+  test('teardown: a group that ignores SIGTERM is SIGKILLed once the backstop window runs out', async (t) => {
     const child = spawn(process.execPath, [STUB_PATH, 'hold-sigterm'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 
     child.stderr.on('data', () => {});
     await once(child.stdout, 'data');
 
-    const started = Date.now();
-    await stopProcessGroup(child, { hardKillAfterMs: 300 });
-    const elapsed = Date.now() - started;
+    const ended = once(child, 'exit');
+    let stopped = false;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const stopping = stopProcessGroup(child, { hardKillAfterMs: 300 }).then(() => { stopped = true; });
 
-    assert.ok(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`);
+    t.mock.timers.tick(299);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(stopped, false, 'the group has its whole window');
+
+    t.mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(stopped, true, 'and no longer');
+    await stopping;
+    assert.deepStrictEqual(await ended, [null, 'SIGKILL'], 'the backstop ended the leader, not its own 60-second sleep');
     assert.strictEqual(child.stdout.destroyed, true, 'the readable pipe was released');
     assert.strictEqual(child.stderr.destroyed, true, 'the error pipe was released');
     await groupGone(t, child.pid, 'SIGKILL reached the whole group');

@@ -1,5 +1,5 @@
 <!-- Account Dropdown (shared across frontend nav, backend topbar, admin topbar) -->
-{% comment %} A dropdown item's `icon` carries its OWN Font Awesome classes (#619, #850, #903):
+{% comment %} A dropdown item's `icon` carries its OWN Font Awesome classes:
   `icon: 'fa-brands fa-github'`, emitted verbatim with only the size and spacing added. {% endcomment %}
 {% assign account_data = site.data._includes.global.sections.account %}
 {% assign avatar_size = include.size | default: "md" %}

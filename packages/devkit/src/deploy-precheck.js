@@ -52,6 +52,9 @@ async function runDeployPrecheck({ projectDir, options, logger, steps, dryRun })
       await step.run({ projectDir, log, warn, dryRun: dryRun === true });
       ran.push(step.name);
     } catch (e) {
+      // A stop is the run's end, whatever the step
+      if (e.stopped) throw e;
+
       // A FATAL step guards something the deploy would otherwise ship broken:
       // it stops the run instead of narrating it (#891).
       if (step.fatal) {

@@ -103,7 +103,7 @@ function discoverTargets(brandRoot) {
   if (!fs.existsSync(targetsDir)) {
     if (fs.existsSync(path.join(brandRoot, 'apps'))) {
       throw Object.assign(new Error(
-        `${brandRoot} still carries apps/ instead of targets/ (#443) — `
+        `${brandRoot} still carries apps/ instead of targets/: `
         + 'run `npx omega manage --migration=targets-rename --execute` once, then `npm install`.',
       ), { code: APPS_SHAPE });
     }

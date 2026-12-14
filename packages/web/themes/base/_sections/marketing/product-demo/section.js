@@ -1,7 +1,7 @@
 /**
  * Product-demo tab behavior — Bootstrap handles the tab switching itself
  * (data-bs-toggle="tab"); this pauses the videos of inactive tabs and
- * restarts the active tab's video for better UX. The §7 presence init calls
+ * restarts the active tab's video for better UX. The presence init calls
  * this once per rendered instance with the section's root element, so the
  * behavior works on ANY page that composes the band (moved here from
  * core/js/pages/index.js, which owned it when only the homepage — and the

@@ -81,7 +81,7 @@ module.exports = async function ensureTargetsRename(context) {
 
   if (hasLegacy && hasTargets) {
     throw new Error(
-      `${brandRoot} carries BOTH ${LEGACY_DIR}/ and ${TARGETS_DIR}/ — the #443 rename cannot guess which one is real. `
+      `${brandRoot} carries BOTH ${LEGACY_DIR}/ and ${TARGETS_DIR}/ — the rename cannot guess which one is real. `
       + `Merge them by hand into ${TARGETS_DIR}/, delete ${LEGACY_DIR}/, then run again.`,
     );
   }

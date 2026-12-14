@@ -9,6 +9,7 @@
 
 const path = require('node:path');
 const { readRunFacts } = require('./run-facts.js');
+const { isInside } = require('../typed-path.js');
 
 /**
  * @param {string} fixture - The bundled fixture's folder.
@@ -18,7 +19,7 @@ const { readRunFacts } = require('./run-facts.js');
 function fixtureOnly(fixture, env = process.env) {
   const root = readRunFacts(env).boot.projectRoot;
   const resolved = root ? path.resolve(root) : null;
-  if (resolved && (resolved === fixture || resolved.startsWith(`${fixture}${path.sep}`))) return false;
+  if (resolved && isInside(fixture, resolved)) return false;
   return `asserts the bundled fixture ${fixture}, and this run boots ${resolved || 'nothing'}`;
 }
 

@@ -1,26 +1,14 @@
 /**
  * Test: the trial-lapse sweep never writes over a newer webhook
  *
- * The sweep is a BACKSTOP for a trial-end webhook that never landed — so the one
- * thing it must never do is undo a webhook that DID. Its guard re-reads the
- * subscription and compares the write stamp against the second the run took its
- * snapshot, and the Stage 1 review found two holes in that:
+ * Two traps in the sweep's freshness guard: the write stamp is a whole SECOND, so
+ * an EQUAL stamp must count as newer; and a bare read then a separate `set` would
+ * clobber a webhook landing between them, so both sit in one transaction.
  *
- *   1. The stamp is a whole SECOND. A webhook that wrote inside the same second as
- *      the sweep's read carries an EQUAL number, and a strict `>` read equal as
- *      older — so the exact write the guard exists to protect was the one it let
- *      through.
- *   2. A bare read followed by a separate `set` leaves a window between them. A
- *      webhook landing IN that window was clobbered anyway: the guard proved
- *      freshness at a moment that had already passed.
- *
- * Plain-node control-flow test (no emulator, no network), for the same reason the
- * atomic-writes suite is one: the emulator cannot land a contending write inside
- * another client's transaction on demand. The shared in-memory stand-in models
- * Firestore's real transaction contract — versioned reads, staged writes, and a
- * re-run of the whole block when a read document changed underneath — so the retry
- * is exercised rather than assumed. The emulator suite (lapse-sweep.test.js)
- * stays the integration surface for the sweep's happy paths.
+ * No emulator: it cannot land a contending write inside another client's
+ * transaction on demand. The in-memory stand-in models Firestore's contract
+ * (versioned reads, staged writes, a re-run when a read document changed). The
+ * happy paths are the emulator suite's (lapse-sweep.test.js).
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));

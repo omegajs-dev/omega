@@ -19,6 +19,7 @@ const WHITESPACE_FORMS = {
   'spaced-require.js': `const config = require( '@omega.js/config');\n`,
   'from-newline.mjs': `import { track } from\n  '@omega.js/analytics';\n`,
   'spaced-import.cjs': `const load = () => import (  '@omega.js/analytics');\n`,
+  'types.d.mts': `export * from\n  '@omega.js/devkit/test';\n`,
 };
 
 // A tree holding every whitespace form plus lines that are NOT private references.
@@ -48,7 +49,7 @@ describe('private-refs', () => {
 
     const { hits, files } = scanTree(dir);
 
-    assert.deepStrictEqual(hits.sort(), ['from-newline.mjs:1', 'spaced-import.cjs:1', 'spaced-require.js:1']);
-    assert.strictEqual(files, 4);
+    assert.deepStrictEqual(hits.sort(), ['from-newline.mjs:1', 'spaced-import.cjs:1', 'spaced-require.js:1', 'types.d.mts:1']);
+    assert.strictEqual(files, 5);
   });
 });

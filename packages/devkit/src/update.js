@@ -19,6 +19,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { execSync } = require('node:child_process');
 const { resolvePackageRealDir } = require('./local.js');
+const { runProgram } = require('./start-program.js');
 
 const REGISTRY_BASE = 'https://registry.npmjs.org';
 const DEFAULT_MIN_AGE_DAYS = 7;
@@ -564,10 +565,10 @@ async function runUpdate(options = {}) {
   }
 
   const commands = buildInstallCommands(selection.updates, { hasNpu });
-  const execFn = options.execFn || ((cmd, opts) => execSync(cmd, opts));
+  const install = options.execFn || runProgram;
   for (const entry of commands) {
     logger.log(`Running: ${entry.command}`);
-    execFn(entry.command, { cwd: dir, stdio: 'inherit' });
+    await install(entry.command, { cwd: dir, stdio: 'inherit' });
   }
 
   logger.log(`Installed ${selection.updates.length} update(s).`);

@@ -1,21 +1,13 @@
 /**
  * The checkout discount code, client end (`core/js/pages/payment/checkout/
- * modules/discount.js` + `modules/api.js`) — a code the server accepts must
- * land as an APPLIED discount, not as "Invalid discount code".
+ * modules/discount.js` + `modules/api.js`): a code the server accepts must land
+ * as an APPLIED discount, not as "Invalid discount code".
  *
- * The bug this pins: wonderful-fetch defaults `response` to `'raw'`, so a call
- * made without `response: 'json'` hands back the untouched Response and every
- * body property (`.valid`, `.percent`) reads `undefined` — so every code, valid
- * or not, fell into the invalid branch while the server logged `valid=true`.
+ * wonderful-fetch defaults `response` to `'raw'`: without `response: 'json'` every
+ * body property reads `undefined` and every code falls into the invalid branch. So
+ * the fetch stub MODELS that: a Response-shaped object unless 'json' was asked for.
  *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL files through esbuild —
- * the convention auth/policy.test.js and decline.test.js set — with
- * the client and wonderful-fetch stubbed. The fetch stub MODELS wonderful-fetch
- * rather than short-circuiting it: it returns a Response-shaped object unless
- * the caller asked for `response: 'json'`, which is what makes the parsing bug
- * reproducible here at all. The assertion is the discount UI state the bindings
- * would have rendered.
+ * The REAL files run through esbuild (harness: auth/policy.test.js).
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

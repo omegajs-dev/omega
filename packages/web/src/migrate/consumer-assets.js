@@ -34,6 +34,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 // The UJM consumer seed, as scaffolded into every consumer
 const SEED_MAIN = `
@@ -92,9 +93,8 @@ function migrateConsumerAssets(root, options = {}) {
         edits.push({ rule: 'scss-package-use', file: rel, before: "@use 'ultimate-jekyll-manager'", after: "@use 'omega:main'" });
       }
 
-      const relCss = path.relative(path.join(assetsDir, 'css'), full);
-      if (relCss.startsWith(`pages${path.sep}`)) {
-        const selfKey = relCss.replace(/\.scss$/, '').split(path.sep).join('/');
+      if (isInside(path.join(assetsDir, 'css', 'pages'), full)) {
+        const selfKey = path.relative(path.join(assetsDir, 'css'), full).replace(/\.scss$/, '').split(path.sep).join('/');
         const selfUse = new RegExp(`^\\s*@use\\s+["']${selfKey}["'][^\\n]*\\n?`, 'm');
         if (selfUse.test(rewritten)) {
           rewritten = rewritten.replace(selfUse, '');

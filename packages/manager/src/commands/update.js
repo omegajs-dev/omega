@@ -88,6 +88,7 @@ module.exports = async (options = {}) => {
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${target.name})`)} — omega update ${forwarded.join(' ')}`.trimEnd()} ───`));
     const result = await runCommand(process.execPath, [binPath, 'update', ...forwarded], entry.path);
+    if (result.stopped) return result.code;
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
   }
 
@@ -109,6 +110,7 @@ module.exports = async (options = {}) => {
       });
       summary.push({ name: 'brand root', ok: true });
     } catch (error) {
+      if (error.stopped) throw error;
       console.log(chalk.red(`✗ brand root: ${error.message}`));
       summary.push({ name: 'brand root', ok: false, detail: error.message });
     }

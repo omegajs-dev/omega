@@ -33,7 +33,7 @@
           <p class="omega-footer__desc">{{ logo_description }}</p>
         {% endif %}
 
-        {% comment %} The brand's `socials` config block IS the list (#462) — never a
+        {% comment %} The brand's `socials` config block IS the list — never a
         default platform set. An entry omega_social can't resolve a profile URL for
         (blank handle, redirect-only, unknown platform) prints nothing, and a brand
         that declares none keeps the whole row out of the markup. {% endcomment %}
@@ -69,7 +69,7 @@
                 {% for link in link_group.links %}
                   {% capture link_classes %}omega-footer__link{% if link.classes %} {{ link.classes | join: ' ' }}{% endif %}{% endcapture %}
                   {% capture link_attributes %}{% if link.attributes %}{% for attr in link.attributes %} {{ attr[0] }}="{{ attr[1] }}"{% endfor %}{% endif %}{% endcapture %}
-                  {% comment %} A link carries its OWN Font Awesome classes (#619, #850): `icon: 'fa-brands fa-github'`.
+                  {% comment %} A link carries its OWN Font Awesome classes: `icon: 'fa-brands fa-github'`.
                     The name-to-markup `icons` map this used to look the name up in is a retired config key. {% endcomment %}
                   {% capture link_icon %}{% if link.icon %}<i class="{{ link.icon }}" aria-hidden="true"></i>{% endif %}{% endcapture %}
                   {% capture link_href %}{% if link.href and link.href != '' and link.href != 'null' %}{{ link.href }}{% else %}javascript:void(0){% endif %}{% endcapture %}
@@ -111,7 +111,7 @@
         </span>
       {% endif %}
 
-      {% comment %} Framework attribution — never brand config: the build's own license verdict (#320) is the only switch {% endcomment %}
+      {% comment %} Framework attribution — never brand config: the build's own license verdict is the only switch {% endcomment %}
       {% if site.license.attribution == 'shown' %}
         <span class="omega-footer__powered">
           <i class="fa-solid fa-bolt fa-sm"></i>

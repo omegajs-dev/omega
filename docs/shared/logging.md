@@ -93,6 +93,18 @@ for any log call whose message starts with a static bracket tag that is neither 
 `@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
 
+## No tracking marks in what a brand sees
+
+- No message omega prints holds a mark only this repo can read, and no file it scaffolds, builds a page from or copies into a brand does, comments included. A mark is:
+  - an issue number, or a link to one of this repo's issues;
+  - a tag of the old plan board, or a step of a plan (a round, a phase, a wave);
+  - the owner's name, or a date right after "reimagined", "composition", "since", "ruled", "ratified" or "narrowed" (any other date passes the guard);
+  - a section of the sections spec by its number alone.
+- The sentence stays whole without the mark. Where a reader needs more, name the doc page: `docs/web/omega-sections-spec.md § 8`.
+- A comment in source a brand never receives as its own file is outside the rule.
+- `scripts/tracking-marks.test.js` holds it: it reads shipped source's strings through a parser and each written file whole.
+- `scripts/tracking-marks.js` says what a mark looks like: `#` with two to four digits is one, a gray (`#333`), an order number and a page anchor are none.
+
 ## The file tee
 
 Nothing an OMEGA surface prints is terminal-only. ONE abstraction does it —

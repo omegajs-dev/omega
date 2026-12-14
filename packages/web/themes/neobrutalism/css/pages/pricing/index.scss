@@ -1,13 +1,13 @@
 // Neobrutalism Theme: Pricing page-specific CSS
-// The theme forks no pricing layout (#177 phase 3): the BASE page renders
+// The theme forks no pricing layout: the BASE page renders
 // (omega-price-card grid, omega-billing-toggle, the omega-band enterprise
 // strip, the feature-comparison table, the FAQ duo) and this file dresses it
 // neobrutalist: the framed comparison ledger and the enterprise strip.
 // Structure comes from the classy floor partials in the main bundle; these
 // page rules land after and win. The hard square BILLING TOGGLE is not here:
 // it renders on the account page too, so its skin lives in
-// css/components/_billing-toggle.scss, in the main bundle ([#236]) — and the
-// PLAN CARDS left for the same reason ([#531]): marketing/pricing-cards
+// css/components/_billing-toggle.scss, in the main bundle, and so do
+// the PLAN CARDS for the same reason: marketing/pricing-cards
 // composes them on the homepage, so their skin lives in
 // css/components/_marketing.scss. Compiles standalone: theme tokens + mixins
 // via loadPaths.

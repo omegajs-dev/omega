@@ -97,14 +97,16 @@ describe('idle-close', () => {
   });
 
   test('a cold call spawns a child the row can name', async () => {
+    const asked = Date.now();
     const result = await callTool('fixture-idle__ping', {});
     assert.strictEqual(result.isError, false, result.text);
     assert.strictEqual(result.text, 'pong');
 
     const row = await idleRow();
+    const quietSince = Date.now() - row.idle_ms;
     assert.strictEqual(row.spawned, true);
     assert.ok(Number.isInteger(row.pid), `expected a child pid on the row, got ${JSON.stringify(row.pid)}`);
-    assert.ok(row.idle_ms >= 0 && row.idle_ms < 5000, `idle_ms was ${row.idle_ms}`);
+    assert.ok(row.idle_ms >= 0 && quietSince >= asked, `idle counts from this call, sent at ${asked}, not from ${quietSince}`);
     assert.ok(alive(row.pid), 'the child is running');
 
     firstPid = row.pid;

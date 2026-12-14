@@ -9,11 +9,12 @@ const argv = require('@omega.js/devkit/argv').parseArgv(process.argv.slice(2), {
   booleans: BOOLEAN_FLAGS,
   multiples: MULTIPLE_FLAGS,
 });
+const { isInside } = require('@omega.js/devkit/typed-path');
 const _ = require('lodash');
 
 // Abort if running from ~/node_modules (accidental home directory install)
 const _homeDir = os.homedir();
-if (__dirname.startsWith(path.join(_homeDir, 'node_modules'))) {
+if (isInside(path.join(_homeDir, 'node_modules'), __dirname)) {
   console.error(`\nERROR: @omega.js/backend is running from ~/node_modules (home directory install).`);
   console.error(`This shadows the local project copy. Fix:`);
   console.error(`  rm -rf ~/node_modules ~/package.json ~/package-lock.json\n`);
@@ -31,9 +32,8 @@ Main.prototype.process = async function (args) {
   const self = this;
   self.options = {};
   self.argv = argv;
-  // Commands run from the TARGET ROOT. Muscle-memory cwds normalize up: dist/
-  // is the staged output (src/dist pillar), functions/ its pre-pillar name.
-  self.firebaseProjectPath = process.cwd().replace(/\/(functions|dist)$/, '');
+  // The dispatcher stands at the target's root before it starts this CLI
+  self.firebaseProjectPath = process.cwd();
   self.testCount = 0;
   self.testTotal = 0;
   self.warnCount = 0;

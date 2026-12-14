@@ -192,6 +192,21 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'no half-written lockfile left behind');
   });
 
+  test('a stop its caller has heard already ends the pack, restores, and is thrown as the stop it was', async () => {
+    const tmp = mkTmp('omega-pack-local-');
+    // npm runs it ahead of the pack
+    writePackage(path.join(tmp, 'fakepkg'), { name: '@omega.js/fakepkg', version: '1.0.0', scripts: { prepack: 'sleep 30' } });
+    const dir = path.join(tmp, 'functions');
+    writeManifest(dir, { name: 'test-functions', version: '0.0.1', private: true, dependencies: { '@omega.js/fakepkg': 'file:../fakepkg' } });
+    const original = jetpack.read(path.join(dir, 'package.json'));
+    const stop = { asked: Promise.resolve({ signal: 'SIGTERM', rows: [] }) };
+
+    await assert.rejects(stageLocalPackages({ dir, stop }), { stopped: 'SIGTERM', exitCode: 143 });
+
+    assert.strictEqual(jetpack.read(path.join(dir, 'package.json')), original);
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false);
+  });
+
   test('a workspace root stages its members too, each spec relative to ITS manifest', async () => {
     const tmp = mkTmp('omega-pack-local-');
     const { brandRoot, web } = buildBrand(tmp);

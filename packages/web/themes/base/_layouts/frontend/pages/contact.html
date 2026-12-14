@@ -28,7 +28,7 @@ contact_form:
   subheadline: "Fill out the form below and we'll get back to you within 24 hours."
 
 # Response facts — the rail footer. Copy lands in markup UNESCAPED, so an
-# angle bracket ships as an entity (#451): a raw `<` opens a bogus tag the
+# angle bracket ships as an entity: a raw `<` opens a bogus tag the
 # production minifier resolves by eating the value's closing tags.
 stats:
   items:
@@ -61,7 +61,7 @@ faqs:
 ---
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}

@@ -6,11 +6,8 @@
  * Unlike journey-failure.test.js (which posts the failed invoice straight
  * to the webhook route), this journey reaches the decline THROUGH checkout.
  *
- * A one-time decline touches NO subscription state: the only residue is the failed
- * purchase's own order + intent docs.
- *
- * Uses the journey-payments-one-time account (one-time events don't modify
- * subscription state, so the one-time journeys share it).
+ * A one-time decline touches NO subscription state, only its own order + intent
+ * docs, so the one-time journeys share the journey-payments-one-time account.
  */
 const { User } = require('../../../../dist/omega/helpers/account.js');
 const assert = require('node:assert/strict');

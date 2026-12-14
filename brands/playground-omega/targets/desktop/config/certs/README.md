@@ -4,7 +4,7 @@
 
 ## Locally: nothing lives here
 
-Signing material is READ IN PLACE from the signing tree ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), never copied into a target:
+Signing material is READ IN PLACE from the signing tree, never copied into a target:
 
 ```
 <company root>/company/.omega/certificates/apple/    # first, when the brand names a company

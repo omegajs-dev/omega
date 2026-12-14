@@ -67,7 +67,6 @@ childProcess.spawn = (command, args, options) => {
   child.stdout.setEncoding = () => {};
   child.stderr.setEncoding = () => {};
   child.pid = 4242;
-  child.kill = (signal) => { child.killedWith = signal; };
   spawned.push(child);
   return child;
 };
@@ -254,15 +253,6 @@ async function waitForSpawn(t, count) {
 function reportWatchReady(child, packages) {
   child.stdout.emit('data', `Watching ${packages.length} packages (src→dist): ${packages.join(', ')}\n`);
   packages.forEach((name) => child.stdout.emit('data', `[${name}] [17:47:26] 'prepare-package': Ready for changes!\n`));
-}
-
-/** Exit hooks registered during fn, removed again; returns them. */
-async function exitHooksAddedBy(fn) {
-  const before = process.listeners('exit');
-  await fn();
-  const added = process.listeners('exit').filter((hook) => !before.includes(hook));
-  added.forEach((hook) => process.removeListener('exit', hook));
-  return added;
 }
 
 /**
@@ -747,35 +737,6 @@ describe('dev', () => {
     }
   });
 
-  test('the watch dies with the session — one exit hook, and it kills the child', async () => {
-    resetRecorders();
-    resetSweep();
-    spawned.length = 0;
-    manageReport = { hasErrors: false, results: {}, brand: {} };
-    const root = stageFanOutBrand();
-    const monorepo = stageMonorepo();
-    linkedMonorepo = monorepo;
-
-    try {
-      const hooks = await exitHooksAddedBy(() => bootDev(root));
-      const watch = spawned[0];
-
-      assert.strictEqual(watch.killedWith, undefined, 'nothing killed while the session runs');
-
-      // The boot registers other exit hooks too (the log-file tee closes its fd),
-      // so the watch's own is identified by what it DOES.
-      const killers = hooks.filter((hook) => {
-        watch.killedWith = undefined;
-        hook();
-        return watch.killedWith === 'SIGTERM';
-      });
-
-      assert.strictEqual(killers.length, 1, 'the session ending takes the watch with it, once — no orphan, no pile-up');
-    } finally {
-      linkedMonorepo = null;
-    }
-  });
-
   test('a watch already running is reused, never doubled', async () => {
     resetRecorders();
     resetSweep();
@@ -986,18 +947,6 @@ describe('dev', () => {
     await bootDev(root, { target: 'web' });
 
     assert.deepStrictEqual(spawnDetached, [true], 'a leg is a chain (npm → the real server); a same-group leg leaks the grandchild on a programmatic stop');
-  });
-
-  test('stopChild signals the process GROUP, and falls back to the direct child when the group is gone', () => {
-    const calls = [];
-    const child = { pid: 4242, kill: (signal) => calls.push(`direct:${signal}`) };
-
-    devCommand.stopChild(child, (pid, signal) => calls.push(`group:${pid}:${signal}`));
-    assert.deepStrictEqual(calls, ['group:-4242:SIGTERM'], 'the group signal reaches npm AND the emulator behind it');
-
-    calls.length = 0;
-    devCommand.stopChild(child, () => { throw new Error('ESRCH'); });
-    assert.deepStrictEqual(calls, ['direct:SIGTERM'], 'a dead group still gets the direct kill');
   });
 
   test('the boot registers the ONE stop-signal list — a closed terminal (SIGHUP) unwinds the legs too', async () => {

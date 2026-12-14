@@ -5,7 +5,7 @@ meta:
   title: "Extension Installed - {{ resolved.config.brand.name }}"
   description: "Thank you for installing the {{ resolved.config.brand.name }} browser extension! Learn how to pin it for quick access."
   breadcrumb: "Installed"
-  index: false      # #564: the declared posture, now real (head.html reads meta.index; `robots` was a no-op)
+  index: false      # noindex, and out of sitemap.xml with it
 ---
 
 {{ content | omega_content_format }}

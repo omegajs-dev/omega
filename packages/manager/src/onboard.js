@@ -11,7 +11,7 @@
  */
 
 const path = require('node:path');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 
@@ -27,6 +27,8 @@ const { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds } = 
 const { isTemplateCopy } = require('./lib/template-marker.js');
 const { askOwner } = require('./lib/github-owners.js');
 const { writeBrandConfig } = require('./lib/config-write.js');
+const { startProgram } = require('@omega.js/devkit/start-program');
+const { stopError } = require('@omega.js/devkit/stop-signals');
 const { npmInstall } = require('./lib/npm-install.js');
 const { ONBOARD_TARGETS, NO_TARGETS, NO_TARGETS_LINE } = require('./lib/default-targets.js');
 const { canPrompt } = require('./lib/run-gates.js');
@@ -462,17 +464,16 @@ function ensureGitRepo(brandRoot, brandName) {
  * @param {string} brandRoot - Where the verb runs
  * @param {string} verb - The verb (`manage`, `dev`)
  * @returns {Promise<number>} The child's exit code
+ * @throws {Error} stopError's, for a verb a stop ended: the onboarding ends with it
  */
-function spawnVerb(brandRoot, verb) {
-  return new Promise((resolve) => {
-    // cli-run.js runs as main: spawning it directly bypasses the bin's
-    // dispatcher, so this child runs THIS manager and never re-dispatches on
-    // the child's cwd. The verb is explicit: a bare run prints help.
-    const entry = path.join(__dirname, 'cli-run.js');
-    const child = spawn(process.execPath, [entry, verb], { cwd: brandRoot, stdio: 'inherit' });
-    child.on('close', (code) => resolve(code ?? 1));
-    child.on('error', () => resolve(1));
-  });
+async function spawnVerb(brandRoot, verb) {
+  // cli-run.js runs as main: starting it directly bypasses the bin's
+  // dispatcher, so this child runs THIS manager and never re-dispatches on
+  // the child's cwd. The verb is explicit: a bare run prints help.
+  const entry = path.join(__dirname, 'cli-run.js');
+  const { code, stopped } = await startProgram(process.execPath, [entry, verb], { cwd: brandRoot, stdio: 'inherit' }).closed;
+  if (stopped !== null) throw stopError(stopped);
+  return code;
 }
 
 /** Run manage in the new brand. */

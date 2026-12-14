@@ -34,7 +34,7 @@ const { readList, REPOS_FILE, ACTORS_FILE } = require('../runner/job-started.js'
 const HOOK_FILE = 'job-started.js';
 
 const REPOS_HEADER = [
-  '# The repositories this box will sign for (#875).',
+  '# The repositories this box will sign for.',
   '# One `owner/name` per line; `owner/*` is every repo of one owner.',
   '# `npx omega runner install` appends a line for an org it registered and has',
   '# no line for yet, so narrowing one to single repos by hand sticks.',
@@ -42,7 +42,7 @@ const REPOS_HEADER = [
 ].join('\n');
 
 const ACTORS_HEADER = [
-  '# The GitHub logins this box will sign for (#875): GITHUB_ACTOR must be one.',
+  '# The GitHub logins this box will sign for: GITHUB_ACTOR must be one.',
   '# One login per line. A `workflow_dispatch` carries the deploy token\'s user,',
   '# which is the same account, so one line normally answers for every deploy.',
   '',

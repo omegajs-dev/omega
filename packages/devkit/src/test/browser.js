@@ -158,4 +158,4 @@ async function closeChrome(browser) {
   await closing;
 }
 
-module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, PROTOCOL_TIMEOUT, BRAND_DEPENDENCY, CLOSE_GRACE_MS };
+module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, PROTOCOL_TIMEOUT, BRAND_DEPENDENCY };

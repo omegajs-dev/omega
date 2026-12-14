@@ -1,7 +1,7 @@
-{% comment %} The minimal plan band (#493). Every figure comes from the plan
+{% comment %} The minimal plan band. Every figure comes from the plan
 view-models the layout bridges in — the same `resolved.pricing` /pricing
 renders — so the homepage can never drift from the catalog. The annual view
-shows the resolver's own floored monthly equivalent (#477); nothing here does
+shows the resolver's own floored monthly equivalent; nothing here does
 arithmetic. The card vocabulary is /pricing's `omega-price-card`, minus the
 billing-toggle JS hooks (`amount`, `billing-info`): the toggle is a page
 module, and a hook nothing binds is a dead contract. Each CTA is a real link
@@ -57,10 +57,10 @@ for the same reason — the checkout button only works on /pricing. {% endcommen
               {% endif %}
 
               {% comment %} The features, through the SAME component /pricing's
-              cards render (#539): the catalog's definitions carry their hover
+              cards render: the catalog's definitions carry their hover
               explanations here too. The tier note between the two lists reads
               `and:` — the ONE wording, here and on /pricing, because a thing
-              never renders differently in two places (Ian 2026-08-24).
+              never renders differently in two places.
               {% endcomment %}
               {% comment %} The composer splits a plan's features into the set
               every plan shares and that plan's extras; a plan hand-authored in

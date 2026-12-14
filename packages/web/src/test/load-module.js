@@ -5,16 +5,18 @@
  * objects the test passes in: const { loadModule } = require('@omega.js/web/test');
  */
 const path = require('node:path');
+const { getTestContext } = require('node:test');
 const { bundle } = require('@omega.js/devkit/bundle');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { after } = require('@omega.js/devkit/test');
 const { consumerAliasPlugin } = require('../consumer-aliases.js');
 const { PATHS, resolveClientEntry } = require('../paths.js');
 const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 // The global the runtime stub reads: the `omega` the test passes in.
 const RUNTIME_GLOBAL = '__omegaLoadModuleRuntime';
-// Each browser key, and the global it stands in for while the bundle evaluates.
+// Each browser key, and the global it stands in for until the case ends.
 const BROWSER_GLOBALS = { omega: RUNTIME_GLOBAL, document: 'document', window: 'window' };
 // The stub every bundle carries: the runtime import answers the `omega` passed in.
 const RUNTIME_STUB = { '@omega.js/web/runtime': `export default globalThis.${RUNTIME_GLOBAL};` };
@@ -77,36 +79,62 @@ function bundleOf(entry, stubs) {
   return bundles.get(key);
 }
 
-// Set each passed key's global and answer the function putting them back:
-// a key not passed is never touched, an absent global is deleted again.
-function setBrowserGlobals(browser) {
-  const saved = Object.entries(BROWSER_GLOBALS)
-    .filter(([key]) => Object.hasOwn(browser, key))
-    .map(([key, name]) => {
-      const entry = { name, had: Object.hasOwn(globalThis, name), value: globalThis[name] };
-      globalThis[name] = browser[key];
-      return entry;
-    });
+// Each global the running case's loads replaced, and what it held before the first of them.
+const replaced = new Map();
 
-  return () => saved.forEach(({ name, had, value }) => {
+/**
+ * Bind a load to the running case, before anything is awaited: what it sets is put
+ * back when the case ends, and a load that outlived its case sets nothing.
+ * @param {string} modulePath - the module, for the refusal
+ * @param {object} browser - the objects passed; a key not passed is never touched
+ * @returns {function(): void} sets each passed key's global, or throws once the case has ended
+ */
+function browserGlobals(modulePath, browser) {
+  const passed = Object.entries(BROWSER_GLOBALS).filter(([key]) => Object.hasOwn(browser, key));
+  if (passed.length === 0) return () => {};
+
+  // Node takes an `after` on a case that has ended and never runs it, so its signal says that one.
+  let ended = getTestContext?.()?.signal.aborted === true;
+  after(() => {
+    ended = true;
+    restoreBrowserGlobals();
+  });
+
+  return () => {
+    if (ended) {
+      throw new Error(`loadModule: the test case ended before ${modulePath} loaded, so its browser objects were not set: await the load inside the case`);
+    }
+    for (const [key, name] of passed) {
+      if (!replaced.has(name)) replaced.set(name, { had: Object.hasOwn(globalThis, name), value: globalThis[name] });
+      globalThis[name] = browser[key];
+    }
+  };
+}
+
+// Put every replaced global back, an absent one deleted again. The first hook of
+// a case with several loads does it, and the rest find nothing to put back.
+function restoreBrowserGlobals() {
+  for (const [name, { had, value }] of replaced) {
     if (had) globalThis[name] = value;
     else delete globalThis[name];
-  });
+  }
+  replaced.clear();
 }
 
 /**
- * Bundle one consumer module (once per module and stubs in a process) and
- * evaluate it afresh over the passed browser objects.
+ * Bundle one consumer module (once per module and stubs in a process) and evaluate it afresh over
+ * the passed browser objects, in place until the running case ends (in a `before`, until that hook ends).
  * @param {string} modulePath - the module, absolute or relative to process.cwd()
  * @param {object} [browser] - every key optional
  * @param {object} [browser.omega] - what `import omega from '@omega.js/web/runtime'` answers
- * @param {object} [browser.document] - `document` while the module evaluates
- * @param {object} [browser.window] - `window` while the module evaluates
+ * @param {object} [browser.document] - `document` until the case ends
+ * @param {object} [browser.window] - `window` until the case ends
  * @param {object} [options]
  * @param {Object<string, string>} [options.stubs] - exact import path to the source that import answers
  * @returns {Promise<object>} the module's exports (`default` carries its default export)
  */
 async function loadModule(modulePath, browser = {}, { stubs = {} } = {}) {
+  const setGlobals = browserGlobals(modulePath, browser);
   const files = await bundleOf(path.resolve(modulePath), stubs);
   const dir = makeTempDir('omega-load-module-');
   try {
@@ -114,12 +142,11 @@ async function loadModule(modulePath, browser = {}, { stubs = {} } = {}) {
 
     // makeTempDir answers the real path, so the outfile is its own cache key.
     const outfile = dir.path(MODULE_FILE);
-    const restore = setBrowserGlobals(browser);
+    setGlobals();
     try {
       return require(outfile);
     } finally {
       delete require.cache[outfile];
-      restore();
     }
   } finally {
     dir.remove();

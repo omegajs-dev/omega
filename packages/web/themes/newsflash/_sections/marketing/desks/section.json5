@@ -13,7 +13,7 @@
 
   defaults: {},
 
-  // Showcase variants (spec §9) — demo desks pass explicit hrefs so the
+  // Showcase variants — demo desks pass explicit hrefs so the
   // cards never point at category pages the site may not have.
   demo: [
     {

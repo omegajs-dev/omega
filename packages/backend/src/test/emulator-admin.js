@@ -5,8 +5,8 @@
  * only the env: a Firestore client made before FIRESTORE_EMULATOR_HOST was
  * set stays bound to the real project.
  *
- *   emulatorAdmin(projectId, ports) -> firebase-admin, its default app the emulator's
- *   pointAtEmulator(projectId, ports) -> the same, this process's hosts and project set first
+ *   emulatorAdmin(projectId, ports, storageBucket) -> firebase-admin, its default app the emulator's
+ *   pointAtEmulator(projectId, ports, storageBucket) -> the same, this process's hosts and project set first
  *   assertEmulator(admin, { firestore, auth, database, ownApp }) -> throws, naming the project
  */
 const { emulatorDatabaseUrl } = require('./emulator-database.js');
@@ -21,12 +21,13 @@ const MADE = new WeakSet();
  * is deleted, never reused: its clients would write to that project.
  * @param {string} projectId - The project the emulator booted with.
  * @param {object} ports - The resolved emulator ports (`database` read).
+ * @param {string} [storageBucket] - The brand's `cloud.config.storageBucket`, what `admin.storage().bucket()` opens.
  * @returns {Promise<object>} firebase-admin, its default app the emulator's.
  */
-async function emulatorAdmin(projectId, ports) {
+async function emulatorAdmin(projectId, ports, storageBucket) {
   const admin = require('firebase-admin');
   await Promise.all(admin.apps.map((app) => app.delete()));
-  MADE.add(admin.initializeApp({ projectId, databaseURL: emulatorDatabaseUrl(projectId, ports.database) }));
+  MADE.add(admin.initializeApp({ projectId, databaseURL: emulatorDatabaseUrl(projectId, ports.database), storageBucket }));
   return admin;
 }
 
@@ -36,11 +37,12 @@ async function emulatorAdmin(projectId, ports) {
  * already point (the emulator verb's boot seed, a CLI verb on the emulator).
  * @param {string} projectId - The project the emulator booted with.
  * @param {object} ports - The resolved emulator ports.
+ * @param {string} [storageBucket] - As emulatorAdmin takes it.
  * @returns {Promise<object>} firebase-admin, its default app the emulator's.
  */
-async function pointAtEmulator(projectId, ports) {
+async function pointAtEmulator(projectId, ports, storageBucket) {
   Object.assign(process.env, emulatorHostsEnv(ports), { GCLOUD_PROJECT: projectId });
-  return emulatorAdmin(projectId, ports);
+  return emulatorAdmin(projectId, ports, storageBucket);
 }
 
 // The app a step works through: firebase-admin's default one, or the app itself when a step is handed one.

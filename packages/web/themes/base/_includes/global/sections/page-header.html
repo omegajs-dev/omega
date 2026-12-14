@@ -4,12 +4,12 @@
   resolved.config.theme.header.{title, actions} render here.
 
   An `icon` (the title's, an action's, a dropdown item's) carries its OWN Font
-  Awesome classes (#619, #850, #903): `icon: 'fa-brands fa-github'`. Every icon
+  Awesome classes: `icon: 'fa-brands fa-github'`. Every icon
   site below emits that string verbatim and adds only its size and spacing.
 
   action.size is 'sm' | 'lg' (Bootstrap's button sizes) — anything else renders
   no size class. NEVER test it for truthiness: Liquid answers `.size` on a hash
-  with its KEY COUNT, so every action would "have" a size (#43).
+  with its KEY COUNT, so every action would "have" a size.
 {% endcomment %}
 {% unless resolved.config.theme.header.enabled == false %}
   <div class="page-header pb-3 mb-4 hairline-bottom">
@@ -40,7 +40,7 @@
                 {% else %}
                   {% capture action_btn %}btn-{{ action_color }}{% endcapture %}
                 {% endif %}
-                {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness (#43).{% endcomment %}
+                {% comment %}Liquid's `.size` on a hash is its KEY COUNT — test the value, never truthiness.{% endcomment %}
                 {% assign action_size = '' %}{% if action.size == 'sm' or action.size == 'lg' %}{% assign action_size = action.size %}{% endif %}
                 {% if action.dropdown %}
                   <!-- Dropdown Button -->

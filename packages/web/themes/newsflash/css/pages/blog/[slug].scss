@@ -2,7 +2,7 @@
 // The editorial article treatment for
 // (_layouts/frontend/pages/blog/post.html): reading-progress
 // bar, drop cap, serif crossheads with the vermilion dash, framed in-content
-// images, and the centered pullquote. NOTE: [slug] wildcard filename (spec §7)
+// images, and the centered pullquote. NOTE: [slug] wildcard filename
 // — the key blog/[slug] styles every /blog/<slug> post page, no frontmatter.
 // Compiles standalone, so it pulls in the theme tokens + mixins via loadPaths.
 @use 'config' as *;

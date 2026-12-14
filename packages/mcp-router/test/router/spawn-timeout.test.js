@@ -32,12 +32,10 @@ let client;
 let markerFile;
 
 const callTool = async (name, args) => {
-  const started = Date.now();
   const result = await client.callTool({ name, arguments: args });
   return {
     text: result.content.map((part) => part.text).join(''),
     isError: result.isError === true,
-    elapsed: Date.now() - started,
   };
 };
 
@@ -79,11 +77,8 @@ describe('spawn-timeout', () => {
     const result = await callTool('fixture-hang__ping', {});
 
     assert.strictEqual(result.isError, true);
+    // The text names the limit that ended the wait: the router's, not the SDK's own.
     assert.match(result.text, /Upstream "fixture-hang" failed: handshake did not finish within 1200ms/);
-    assert.ok(result.elapsed >= TIMEOUT_MS, `waited ${result.elapsed}ms, expected at least the timeout`);
-    // Generous, but far below the SDK's own 60s request timeout: what answered
-    // here was the router's timeout, not the client giving up.
-    assert.ok(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the timeout to answer`);
     assert.strictEqual(starts(), 1, 'one child was started');
   });
 
@@ -100,6 +95,5 @@ describe('spawn-timeout', () => {
     assert.strictEqual(starts(), 2, 'the second call started its own child');
     assert.strictEqual(result.isError, true);
     assert.match(result.text, /handshake did not finish within 1200ms/);
-    assert.ok(result.elapsed >= TIMEOUT_MS && result.elapsed < 15000, `waited ${result.elapsed}ms`);
   });
 });

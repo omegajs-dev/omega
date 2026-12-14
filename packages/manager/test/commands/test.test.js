@@ -5,12 +5,11 @@
  * aggregation are asserted from what actually got spawned.
  */
 const {
-  describe, test, mkTmp, writeTree, writeLinkedTree, marked, totals, start, runOk, alive, withEnv, verbEnv, SPAWN_TIMEOUT,
+  describe, test, mkTmp, writeTree, writeLinkedTree, marked, totals, start, runOk, alive, withEnv, verbEnv, askUntilEnded, SPAWN_TIMEOUT,
 } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 const jetpack = require('fs-jetpack');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 const { FANOUT_ENV } = require('@omega.js/devkit/test/scope');
@@ -58,6 +57,29 @@ if (fs.existsSync(path.join(brandRoot, 'FAIL-' + ${JSON.stringify(name)}))) proc
 // no-match code under the fan-out signal.
 if (fs.existsSync(path.join(brandRoot, 'NOMATCH-' + ${JSON.stringify(name)}))) process.exit(3);
 `;
+}
+
+/**
+ * Give each named target of a stageBrand brand a framework whose `omega test` runs the
+ * target's own suites through the real `runScopes`, its prepare recorded as `<name>-prepared`.
+ */
+function useRealRunner(brand, names) {
+  for (const name of names) {
+    fs.writeFileSync(path.join(brand, 'node_modules', '@omega.js', name, 'bin.js'), `#!/usr/bin/env node
+// This suite's own runner is no part of the target's run
+delete process.env.NODE_TEST_CONTEXT;
+require(${JSON.stringify(require.resolve('@omega.js/devkit/test/run-kit'))}).runScopes({
+  scope: 'brand',
+  targetRoot: process.cwd(),
+  frameworkRoot: __dirname,
+  log: console.log,
+  prepare: async () => {
+    require('fs').appendFileSync(${JSON.stringify(path.join(brand, 'calls.log'))}, JSON.stringify({ name: '${name}-prepared' }) + '\\n');
+    return {};
+  },
+}).then((code) => { process.exitCode = code; });
+`);
+  }
 }
 
 /**
@@ -193,7 +215,7 @@ const HOLDING = `
 /**
  * A brand of custom targets alone, each running real suites on the kit's runner. A case
  * adds its name to `<brand>/ran.txt`; one naming FAILS fails, one naming HOLDS runs
- * HOLDING, and one naming SHRUGS too ignores the signals that would end it.
+ * HOLDING, and one naming SHRUGS too only notes, in `<brand>/shrugged`, the signals that would end it.
  * @param {Object<string, {script?: string, suites: Object<string, string>}>} targets - Per target its `test`
  *   script, KIT_TEST when left off, and its suites: the file's name to its one case's.
  * @returns {string} The brand root
@@ -208,7 +230,7 @@ const brand = path.resolve(__dirname, '..', '..', '..');
 test(${JSON.stringify(title)}, async () => {
   fs.appendFileSync(path.join(brand, 'ran.txt'), ${JSON.stringify(`${title}\n`)});
   ${title.includes('FAILS') ? "throw new Error('asked to fail');" : ''}
-  ${title.includes('SHRUGS') ? "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});" : ''}
+  ${title.includes('SHRUGS') ? "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => fs.writeFileSync(path.join(brand, 'shrugged'), ''));" : ''}
   ${title.includes('HOLDS') ? HOLDING : ''}
 });
 `]),
@@ -476,6 +498,18 @@ describe('test-command', () => {
     assert.strictEqual(code, undefined, targetLog);
   });
 
+  test('a target that ran nothing a typed path picked says nothing matched, never that it holds no suites', async () => {
+    const { brand } = stageBrand();
+    for (const name of ['web', 'backend']) fs.writeFileSync(path.join(brand, `NOMATCH-${name}`), '');
+    const code = await runTestCommand(brand, ['targets/web/test', 'targets/backend/test']);
+
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.strictEqual(code, 1, log);
+    assert.match(log, /⊘ web \(no typed path matched\)/);
+    assert.match(log, /\[@omega\.js\/manager:test\] No typed path matched in any target\./);
+    assert.doesNotMatch(log, /\(holds no suites\)|No target holds a test file/);
+  });
+
   test('a target whose filter matched no case is a no-op when another target matched', async () => {
     const { brand } = stageBrand();
     fs.writeFileSync(path.join(brand, 'NOMATCH-web'), '');
@@ -505,6 +539,30 @@ describe('test-command', () => {
     const code = await runTestCommand(brand, [], { filter: 'refund' });
 
     assert.strictEqual(code, 1);
+  });
+
+  test('a target that holds no test file steps aside, named, and builds nothing: the run is green beside a green target', async () => {
+    const { brand } = stageBrand();
+    useRealRunner(brand, ['web', 'backend']);
+    fs.rmSync(path.join(brand, SUITES.web));
+    const code = await runTestCommand(brand, []);
+
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.strictEqual(code, undefined, log);
+    assert.match(log, /⊘ web \(holds no suites\)/);
+    assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['backend-prepared'], 'only the target with a suite did its slow work');
+  });
+
+  test('a brand whose targets all hold no test file answers 1 and says so', async () => {
+    const { brand } = stageBrand();
+    useRealRunner(brand, ['web', 'backend']);
+    for (const name of ['web', 'backend']) fs.rmSync(path.join(brand, SUITES[name]));
+    const code = await runTestCommand(brand, []);
+
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.strictEqual(code, 1, log);
+    assert.match(log, /\[@omega\.js\/manager:test\] No target holds a test file\./);
+    assert.deepStrictEqual(readCalls(brand), [], 'no target did its slow work');
   });
 
   test('outside any brand: errors with exit 1', async () => {
@@ -689,17 +747,22 @@ describe('test-command', () => {
     });
   }
 
-  test('a second stop to the brand root, over a suite that shrugs off signals, ends the run while the first\'s teardown still waits, and the suite with it', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
-    // Run by node alone, outside git, nothing forces the suite, so the first stop's teardown waits on it for good.
+  test('the brand root ended by force leaves nothing of the target running', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    const { root, held } = await holdingRoot(t, 'holds HOLDS');
+    process.kill(root.pid, 'SIGKILL');
+    await root.done;
+
+    await t.waitFor(() => assert.deepStrictEqual(held.filter(alive), [], 'the suite and the child it detached ended'), { timeout: SPAWN_TIMEOUT });
+  });
+
+  test('exactly one more stop to the brand root, over a suite that shrugs off signals, ends the run while the first\'s teardown still waits, and the suite with it', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+    // Run by node alone, outside git, the kit's runner is not there to end the suite.
     const { brand, root, held } = await holdingRoot(t, 'HOLDS and SHRUGS', { script: 'node test/holds.test.js', git: false });
     process.kill(root.pid, 'SIGTERM');
-    // Past the quarter second in which a copy of a signal is the same ask.
-    await delay(500);
-    assert.strictEqual(alive(held[0]), true, 'the first signal was shrugged off');
-    process.kill(root.pid, 'SIGTERM');
-    const { status, timedOut } = await root.done;
+    const { status, timedOut } = await askUntilEnded(t, root, () => assert.ok(fs.existsSync(path.join(brand, 'shrugged')), root.output()));
 
-    assert.deepStrictEqual({ status, timedOut }, { status: 143, timedOut: false }, root.output());
+    // 130 is the second ask's: the first one's own ending answers 143
+    assert.deepStrictEqual({ status, timedOut }, { status: 130, timedOut: false }, root.output());
     await t.waitFor(() => assert.deepStrictEqual(held.filter(alive), [], 'the suite and the child it detached ended'), { timeout: 10000 });
     assert.deepStrictEqual(ranCases(brand), ['HOLDS and SHRUGS'], root.output());
   });

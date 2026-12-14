@@ -9,7 +9,7 @@
 
   defaults: {},
 
-  // Showcase variants (spec §9)
+  // Showcase variants
   demo: [
     {
       label: 'Label only',

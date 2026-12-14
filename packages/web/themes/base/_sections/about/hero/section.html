@@ -2,7 +2,7 @@
   {% for stat in args.facts %}
     <div class="omega-facts__item">
       <span class="omega-micro omega-facts__label">{{ stat.label }}</span>
-      {%- comment %} A value is TEXT, never markup (#580). {% endcomment -%}
+      {%- comment %} A value is TEXT, never markup. {% endcomment -%}
       <span class="omega-facts__value omega-facts__value--num" data-omega-countup>{{ stat.number | escape_once }}</span>
     </div>
   {% endfor %}
@@ -14,7 +14,7 @@ them — an unauthored rail is the bare grid it has always been. {% endcomment %
   {% component "heading/section-head", superheadline: args.facts_head.superheadline.text, headline: args.facts_head.headline, headline_accent: args.facts_head.headline_accent, sub: args.facts_head.subheadline %}
 {% endcapture %}
 {% assign facts_head = facts_head | strip %}
-{% comment %} #467 (after #749): about/hero IS the about page's first viewport,
+{% comment %} This band IS the about page's first viewport,
 so the whole band paints with the document — data-omega-first-paint on the
 section, and no reveal attributes or stagger container inside it. The bands
 below keep the scroll lane. {% endcomment %}

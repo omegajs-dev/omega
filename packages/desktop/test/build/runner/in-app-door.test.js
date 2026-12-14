@@ -8,6 +8,7 @@ const { describe, test, inApp } = require('@omega.js/desktop/test');
 // Each helper the Contract names per layer, with the options that pick the frame.
 const HANDED = [
   ['main', {}, 'omega'],
+  ['main', {}, 'scratchDir'],
   ['renderer', {}, 'page'],
   ['boot', {}, 'omega'],
   ['boot', {}, 'projectRoot'],

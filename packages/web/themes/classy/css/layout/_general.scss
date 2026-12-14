@@ -24,7 +24,7 @@ $opener-clearance-lg: 12rem;
 main {
   > section,
   > article {
-    // Bronn-calibrated air (Ian 2026-07-16: "MORE EXPANDED") — sections
+    // Bronn-calibrated air: sections
     // breathe; density is the dashboard's job, not marketing's
     padding-top: 4.5rem;
     padding-bottom: 4.5rem;
@@ -44,7 +44,7 @@ main {
 
   // A blog post opens with its dotfield masthead INSIDE the <article>, so the
   // clearance has to travel one level down: held by the <article>, the band
-  // starts below the nav and its dots read detached from it (Ian 2026-07-31).
+  // starts below the nav and its dots read detached from it.
   // On the band, the dots run up behind the transparent nav, giving a post
   // the same opener every other page has.
   > article:first-of-type:has(> .omega-dotgrid:first-child) {
@@ -58,7 +58,7 @@ main {
 
 // A page carrying the fixed promo banner (/pricing) holds the banner's own
 // room in its opener, from first paint. The banner is NAV chrome: showing it
-// pushes the nav down and moves NOTHING else (#764), so the room has to be
+// pushes the nav down and moves NOTHING else, so the room has to be
 // there before it arrives, or the masthead opens under the pushed nav. The
 // opener already clears the 4rem nav by 6rem, which swallows the one-row
 // banner every width from 992px up; a phone wraps it onto three rows
@@ -72,7 +72,7 @@ main:has(#pricing-promo-banner) > section:first-of-type {
 
   // This rule outranks the mixin, so the desktop arm restates its value or
   // the phone padding wins at every width; the zero token keeps the two
-  // arms one shape (the #44 pin counts the mixin's own literals).
+  // arms one shape (the suite's pin counts the mixin's own literals).
   @media (min-width: 992px) {
     --omega-promo-headroom: 0rem;
 

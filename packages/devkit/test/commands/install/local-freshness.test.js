@@ -10,7 +10,7 @@
 // Staleness is driven with explicit utimes, never sleeps.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, start, withEnv, captureConsole, describeRun, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, start, alive, pidIn, withEnv, captureConsole, describeRun, escapeRegex, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -174,22 +174,26 @@ const DEP_NAME = '@omega.js/scratch-dep';
 const GRANDDEP_NAME = '@omega.js/scratch-granddep';
 const DEVDEP_NAME = '@omega.js/scratch-devdep';
 
-/** Write and run the wired CLI (freshnessBoot, then the "command") in consumer. */
-function runWiredCli(consumer, packageName) {
+/** The wired CLI (freshnessBoot, then the "command") written in consumer, as the kit's `run` and `start` take it. */
+function wiredCli(consumer, packageName) {
   const cliPath = path.join(consumer, 'cli.js');
   fs.writeFileSync(cliPath, [
     `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-    `const result = local.freshnessBoot({ packageName: ${JSON.stringify(packageName)}, fromDir: __dirname });`,
+    '(async () => {',
+    `const result = await local.freshnessBoot({ packageName: ${JSON.stringify(packageName)}, fromDir: __dirname });`,
     "console.log('STATUS ' + result.status);",
     "console.log('CLI_RAN reexec=' + (process.env.OMEGA_FRESH_REEXEC || '0'));",
-    '',
+    '})();',
   ].join('\n'));
 
   const env = Object.assign({}, process.env);
   delete env.OMEGA_SKIP_FRESHNESS;
   delete env.OMEGA_FRESH_REEXEC;
-  return run(process.execPath, [cliPath], { cwd: consumer, env });
+  return [process.execPath, [cliPath], { cwd: consumer, env }];
 }
+
+/** Write and run the wired CLI in consumer. */
+const runWiredCli = (consumer, packageName) => run(...wiredCli(consumer, packageName));
 
 // ---- the fan-out sweep: ONE check pass, before any lane spawns
 
@@ -220,9 +224,9 @@ function makeFanOut(scratch) {
 }
 
 /** Run fn with the case <t>'s console.error captured; returns the joined output. */
-function captureError(t, fn) {
+async function captureError(t, fn) {
   const lines = captureConsole(t, ['error']);
-  fn();
+  await fn();
   return lines.join('\n');
 }
 
@@ -240,9 +244,10 @@ function writeLaneBin(pkgDir, consumer) {
   fs.writeFileSync(binPath, [
     "require('../dist/index.js');",
     `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-    `local.freshnessBoot({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: ${JSON.stringify(consumer)} });`,
+    '(async () => {',
+    `await local.freshnessBoot({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: ${JSON.stringify(consumer)} });`,
     "console.log('LANE_OK');",
-    '',
+    '})();',
   ].join('\n'));
   return binPath;
 }
@@ -285,18 +290,18 @@ describe('local-freshness', () => {
   });
 
   // ---- env seams
-  freshTest('OMEGA_SKIP_FRESHNESS short-circuits to skipped', () => {
-    const result = withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, () => local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }));
+  freshTest('OMEGA_SKIP_FRESHNESS short-circuits to skipped', async () => {
+    const result = await withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, () => local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }));
     assert.strictEqual(result.status, 'skipped');
   });
 
-  freshTest('OMEGA_FRESH_REEXEC short-circuits to reexec-guard', () => {
-    const result = withEnv({ OMEGA_FRESH_REEXEC: '1' }, () => local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }));
+  freshTest('OMEGA_FRESH_REEXEC short-circuits to reexec-guard', async () => {
+    const result = await withEnv({ OMEGA_FRESH_REEXEC: '1' }, () => local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }));
     assert.strictEqual(result.status, 'reexec-guard');
   });
 
   // ---- resolution shapes
-  freshTest('a real registry install (realpath inside node_modules) is skipped', () => {
+  freshTest('a real registry install (realpath inside node_modules) is skipped', async () => {
     const scratch = mkTmp('omega-freshness-');
     const consumer = path.join(scratch, 'consumer');
     const installed = path.join(consumer, 'node_modules', '@scratch', 'pkg');
@@ -304,28 +309,28 @@ describe('local-freshness', () => {
     fs.writeFileSync(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'consumer', version: '0.0.0' })}\n`);
     makePkg(installed); // a REAL directory under node_modules, src+prepare and all
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'registry');
   });
 
-  freshTest('an unresolvable package (bootstrap dir) is skipped as registry', () => {
-    assert.strictEqual(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }).status, 'registry');
+  freshTest('an unresolvable package (bootstrap dir) is skipped as registry', async () => {
+    assert.strictEqual((await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') })).status, 'registry');
   });
 
-  freshTest('a linked package without src or prepare is not-buildable', () => {
+  freshTest('a linked package without src or prepare is not-buildable', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
     makePkg(pkgDir, { withPrepare: false });
     makeConsumer(consumer, pkgDir);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'not-buildable');
     assert.strictEqual(result.dir, pkgDir);
   });
 
   // ---- staleness
-  freshTest('dist newer than src is fresh — no rebuild', () => {
+  freshTest('dist newer than src is fresh — no rebuild', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -334,12 +339,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'fresh');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('src newer than dist triggers a real prepare and reports rebuilt', () => {
+  freshTest('src newer than dist triggers a real prepare and reports rebuilt', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -348,24 +353,24 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 1000);
     setTreeTimes(path.join(pkgDir, 'src'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
   });
 
-  freshTest('a missing dist is stale and rebuilds', () => {
+  freshTest('a missing dist is stale and rebuilds', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
     makePkg(pkgDir, { withDist: false });
     makeConsumer(consumer, pkgDir);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
   });
 
-  freshTest('a stale vendored copy (monorepo package) is stale even with a fresh own-src dist', () => {
+  freshTest('a stale vendored copy (monorepo package) is stale even with a fresh own-src dist', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -382,14 +387,14 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     // A monorepo link under a live watch: detected, reported, and left alone
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked');
     assert.strictEqual(result.reason, 'dist/vendor/devkit is older than packages/devkit/src');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   // ---- per-file evidence (the whole-tree mtime compare could be fooled)
-  freshTest('a newer vendor write inside dist no longer masks a src file dist never got', () => {
+  freshTest('a newer vendor write inside dist no longer masks a src file dist never got', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -405,12 +410,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
     setTreeTimes(path.join(pkgDir, 'dist', 'vendor', 'devkit'), 3000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'new.js')), true);
   });
 
-  freshTest('a src file missing its dist counterpart is stale regardless of mtimes', () => {
+  freshTest('a src file missing its dist counterpart is stale regardless of mtimes', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -421,12 +426,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 5000); // every existing dist file is newer
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'commands', 'setup.js')), true);
   });
 
-  freshTest('a dist leftover from a deleted src file is stale', () => {
+  freshTest('a dist leftover from a deleted src file is stale', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -436,12 +441,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'removed.js')), false);
   });
 
-  freshTest('runtime-mutable state under dist/test/fixtures/ is never an orphan', () => {
+  freshTest('runtime-mutable state under dist/test/fixtures/ is never an orphan', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -454,12 +459,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'fresh');
     assert.strictEqual(fs.existsSync(seeded), true);
   });
 
-  freshTest('the fixture-state exemption is narrow — an extra dist/test/ file outside fixtures is stale', () => {
+  freshTest('the fixture-state exemption is narrow — an extra dist/test/ file outside fixtures is stale', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -470,12 +475,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(leftover), false);
   });
 
-  freshTest('the extras prepare generates (vendor, declared assets) stay fresh', () => {
+  freshTest('the extras prepare generates (vendor, declared assets) stay fresh', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -489,12 +494,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'fresh');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a dist/docs or dist/package.json leftover is stale — nothing generates them in dist', () => {
+  freshTest('a dist/docs or dist/package.json leftover is stale — nothing generates them in dist', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -508,13 +513,13 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 1000);
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'package.json')), false);
     assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'docs')), false);
   });
 
-  freshTest('a vendorAssets source newer than its vendored dist copy is stale', () => {
+  freshTest('a vendorAssets source newer than its vendored dist copy is stale', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -531,13 +536,13 @@ describe('local-freshness', () => {
     setTreeTimes(sourcePkgDir(root), 3000); // the theme edited after the copy
     writeWatchLock(root);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked'); // a monorepo link under a live watch: reported, never built here
     assert.strictEqual(result.reason, `dist/assets/themes is older than ${ASSET_SOURCE}'s themes`);
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a vendorAssets source older than its vendored dist copy is fresh', () => {
+  freshTest('a vendorAssets source older than its vendored dist copy is fresh', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -553,12 +558,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 3000); // vendored after the source
     setTreeTimes(sourcePkgDir(root), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'fresh');
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a single-FILE vendorAssets entry compares that file, not a tree', () => {
+  freshTest('a single-FILE vendorAssets entry compares that file, not a tree', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -579,13 +584,13 @@ describe('local-freshness', () => {
     setTreeTimes(sourcePkgDir(root), 3000); // the one file edited after the copy
     writeWatchLock(root);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked');
     assert.strictEqual(result.reason, `dist/assets/js/app-shell.js is older than ${ASSET_SOURCE}'s core/js/core/app-shell.js`);
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a vendorAssets destination that was never vendored is stale', () => {
+  freshTest('a vendorAssets destination that was never vendored is stale', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -601,13 +606,13 @@ describe('local-freshness', () => {
     setTreeTimes(sourcePkgDir(root), 2000);
     writeWatchLock(root);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked');
     assert.strictEqual(result.reason, `dist/assets/themes was never vendored from ${ASSET_SOURCE}'s themes`);
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a foreign-scope vendorAssets entry is skipped, not mismapped', () => {
+  freshTest('a foreign-scope vendorAssets entry is skipped, not mismapped', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -624,12 +629,12 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000); // missing the copy AND older than the source
     setTreeTimes(sourcePkgDir(root), 3000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'fresh');
   });
 
   // ---- the live watch: bounded grace, then the verdict
-  freshTest('stale under a live watch lock is reported once the bounded recheck expires', () => {
+  freshTest('stale under a live watch lock is reported once the bounded recheck expires', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -641,13 +646,13 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale, and no watcher ever copies
     writeWatchLock(root);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'stale-linked'); // the grace expired, and a WATCHED monorepo link is still read-only
     assert.strictEqual(result.monorepoRoot, root); // the monorepo whose watch the message says to wait for
     assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
-  freshTest('a watcher copy landing inside the grace window is a heal by the watch (rebuilt/watch)', (t) => {
+  freshTest('a watcher copy landing inside the grace window is a heal by the watch (rebuilt/watch)', async (t) => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -671,7 +676,7 @@ describe('local-freshness', () => {
     const watcher = spawn(process.execPath, [watcherPath], { stdio: 'ignore' });
     t.after(() => watcher.kill());
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt'); // a heal is a heal — the caller re-execs
     assert.strictEqual(result.by, 'watch');
     assert.strictEqual(buildCount(pkgDir), 0); // the watch built it, not us
@@ -691,8 +696,8 @@ describe('local-freshness', () => {
     const cliPath = path.join(consumer, 'cli.js');
     fs.writeFileSync(cliPath, [
       `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-      `const result = local.ensureFreshLocalDist({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname });`,
-      "console.log('STATUS ' + result.status + ':' + result.by);",
+      `local.ensureFreshLocalDist({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname })`,
+      "  .then((result) => console.log('STATUS ' + result.status + ':' + result.by));",
       '',
     ].join('\n'));
 
@@ -714,7 +719,7 @@ describe('local-freshness', () => {
     });
   });
 
-  freshTest('a heal lock whose owner is gone is stolen, not waited on', () => {
+  freshTest('a heal lock whose owner is gone is stolen, not waited on', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -728,9 +733,37 @@ describe('local-freshness', () => {
     fs.mkdirSync(lockDir, { recursive: true });
     fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: deadPid, startedAt: new Date().toISOString() }));
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(fs.existsSync(lockDir), false);
+  });
+
+  test('a stop during the rebuild ends the prepare it started, releases the heal lock and runs no command', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {
+    const scratch = mkTmp('omega-freshness-');
+    const pkgDir = path.join(scratch, 'pkg');
+    const consumer = path.join(scratch, 'consumer');
+    const pidFile = path.join(scratch, 'prepare.pid');
+    makePkg(pkgDir);
+    fs.writeFileSync(path.join(pkgDir, 'build.js'), `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    makeConsumer(consumer, pkgDir);
+    setTreeTimes(path.join(pkgDir, 'dist'), 1000);
+    setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale
+
+    const cli = start(...wiredCli(consumer, PKG_NAME));
+    t.after(async () => {
+      if (alive(pidIn(pidFile))) process.kill(pidIn(pidFile), 'SIGKILL');
+      await cli.end('SIGKILL');
+    });
+    await t.waitFor(() => assert.ok(pidIn(pidFile) > 0, cli.output()), { timeout: SPAWN_TIMEOUT, interval: 50 });
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), true, 'the rebuild holds the lock');
+
+    cli.child.kill('SIGTERM');
+    const { status } = await cli.done;
+
+    assert.strictEqual(status, 143, cli.output());
+    assert.strictEqual(alive(pidIn(pidFile)), false, 'the prepare ended with the command');
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false, 'the next boot waits on no lock');
+    assert.strictEqual(cli.stdout().includes('CLI_RAN'), false, 'no command ran on a half-built dist');
   });
 
   // ---- watcher liveness
@@ -750,7 +783,7 @@ describe('local-freshness', () => {
     fs.writeFileSync(cliPath, [
       `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
       `const check = () => local.ensureFreshLocalDist({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname });`,
-      "console.log('STATUS ' + check().status + ' ' + check().status);",
+      "(async () => console.log('STATUS ' + (await check()).status + ' ' + (await check()).status))();",
       '',
     ].join('\n'));
 
@@ -779,7 +812,7 @@ describe('local-freshness', () => {
     const cliPath = path.join(consumer, 'cli.js');
     fs.writeFileSync(cliPath, [
       `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-      `console.log('STATUS ' + local.ensureFreshLocalDist({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname }).status);`,
+      `local.ensureFreshLocalDist({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname }).then(({ status }) => console.log('STATUS ' + status));`,
       '',
     ].join('\n'));
 
@@ -791,7 +824,7 @@ describe('local-freshness', () => {
     assert.strictEqual(result.stderr.includes('watch is not running'), false);
   });
 
-  freshTest('a failing prepare reports rebuild-failed and continues', () => {
+  freshTest('a failing prepare reports rebuild-failed and continues', async () => {
     const scratch = mkTmp('omega-freshness-');
     const pkgDir = path.join(scratch, 'pkg');
     const consumer = path.join(scratch, 'consumer');
@@ -801,16 +834,16 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 1000);
     setTreeTimes(path.join(pkgDir, 'src'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
     assert.strictEqual(result.status, 'rebuild-failed');
   });
 
   // ---- freshnessBoot
-  freshTest('freshnessBoot runs once per process (module-level once-flag)', () => {
+  freshTest('freshnessBoot runs once per process (module-level once-flag)', async () => {
     // The skip hatch is the safe path: it never rebuilds or re-execs in-process.
-    const [first, second] = withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, () => [
-      local.freshnessBoot({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }),
-      local.freshnessBoot({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }),
+    const [first, second] = await withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, async () => [
+      await local.freshnessBoot({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }),
+      await local.freshnessBoot({ packageName: PKG_NAME, fromDir: mkTmp('omega-freshness-') }),
     ]);
     assert.strictEqual(first.status, 'skipped');
     assert.strictEqual(second.status, 'already-checked');
@@ -831,9 +864,10 @@ describe('local-freshness', () => {
     const cliPath = path.join(consumer, 'cli.js');
     fs.writeFileSync(cliPath, [
       `const local = require(${JSON.stringify(require.resolve('../../../src/local'))});`,
-      `local.freshnessBoot({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname });`,
+      '(async () => {',
+      `await local.freshnessBoot({ packageName: ${JSON.stringify(PKG_NAME)}, fromDir: __dirname });`,
       "console.log('CLI_RAN reexec=' + (process.env.OMEGA_FRESH_REEXEC || '0'));",
-      '',
+      '})();',
     ].join('\n'));
 
     const env = Object.assign({}, process.env);
@@ -912,7 +946,7 @@ describe('local-freshness', () => {
     assert.strictEqual(list[0].fromDir, hostDir); // each dep resolves from ITS depender
   });
 
-  freshTest('a dep that resolves to a registry install is checked but not walked', () => {
+  freshTest('a dep that resolves to a registry install is checked but not walked', async () => {
     const scratch = mkTmp('omega-freshness-');
     const hostDir = path.join(scratch, 'host');
     const granddepDir = path.join(scratch, 'granddep');
@@ -927,7 +961,7 @@ describe('local-freshness', () => {
 
     const list = local.freshnessCheckList({ packageName: HOST_NAME, fromDir: consumer });
     assert.deepStrictEqual(list.map((entry) => entry.packageName), [DEP_NAME, HOST_NAME]); // no granddep
-    assert.strictEqual(local.ensureFreshLocalDist(list[0]).status, 'registry');
+    assert.strictEqual((await local.ensureFreshLocalDist(list[0])).status, 'registry');
   });
 
   freshTest('the walk is transitive through dependencies and never through devDependencies', () => {
@@ -956,7 +990,7 @@ describe('local-freshness', () => {
 
   // ---- linked into the monorepo is READ-ONLY to consumer builds WHILE THE WATCH
   // RUNS — and heals itself when it does not
-  freshTest('a stale monorepo-linked package under a live watch is reported, never rebuilt in place', () => {
+  freshTest('a stale monorepo-linked package under a live watch is reported, never rebuilt in place', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -969,7 +1003,7 @@ describe('local-freshness', () => {
     writeWatchLock(root); // and the watch that owns landing it is alive
     const distMtime = fs.statSync(path.join(pkgDir, 'dist', 'index.js')).mtimeMs;
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
 
     assert.strictEqual(result.status, 'stale-linked');
     assert.strictEqual(result.reason, 'dist/index.js is older than src/index.js');
@@ -982,7 +1016,7 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(path.join(pkgDir, '.omega')), false); // not even a lock is written
   });
 
-  freshTest('a stale monorepo link with the watch DOWN heals in place under the heal lock', () => {
+  freshTest('a stale monorepo link with the watch DOWN heals in place under the heal lock', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -993,7 +1027,7 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 1000);
     setTreeTimes(path.join(pkgDir, 'src'), 2000); // stale, and no watch lock: nothing else owns the rebuild
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
 
     assert.strictEqual(result.status, 'rebuilt');
     assert.strictEqual(result.by, 'self');
@@ -1023,7 +1057,7 @@ describe('local-freshness', () => {
     assert.strictEqual(run.stderr.includes('read-only to consumer builds'), false);
   });
 
-  freshTest('a watch-down heal whose prepare FAILS is heal-failed, not a continue-on-stale', () => {
+  freshTest('a watch-down heal whose prepare FAILS is heal-failed, not a continue-on-stale', async () => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1035,7 +1069,7 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 1000);
     setTreeTimes(path.join(pkgDir, 'src'), 2000);
 
-    const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
+    const result = await local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
 
     // The heal was this dist's ONLY chance — nothing else rebuilds it, so the
     // outcome is a stop for the boot, never a plain checkout's warn-and-continue
@@ -1065,7 +1099,7 @@ describe('local-freshness', () => {
     assert.strictEqual(run.stdout.includes('CLI_RAN'), false); // the command never ran
   });
 
-  freshTest('the sweep unions the lanes\' check lists and heals a shared dep ONCE', () => {
+  freshTest('the sweep unions the lanes\' check lists and heals a shared dep ONCE', async () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     for (const dir of [path.join(scratch, 'host-a'), path.join(scratch, 'host-b')]) {
@@ -1075,7 +1109,7 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(depDir, 'dist'), 1000);
     setTreeTimes(path.join(depDir, 'src'), 2000); // the shared dep is not
 
-    const sweep = local.freshnessSweep({ hosts });
+    const sweep = await local.freshnessSweep({ hosts });
 
     // The dep is in BOTH lanes' closures and is checked once — two lanes checking
     // it themselves is what let two prepares overlap
@@ -1086,32 +1120,32 @@ describe('local-freshness', () => {
     assert.strictEqual(fs.existsSync(builtSentinel(depDir)), true); // and the dist a lane spawned now would load is complete
   });
 
-  freshTest('the sweep still checks under the boot re-exec guard: a re-execed dev hands the lanes nothing', () => {
+  freshTest('the sweep still checks under the boot re-exec guard: a re-execed dev hands the lanes nothing', async () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     setTreeTimes(path.join(depDir, 'dist'), 1000);
     setTreeTimes(path.join(depDir, 'src'), 2000);
     // The guard is freshnessBoot's LOOP guard: `omega dev` that healed its own
     // host re-execs with it set, and that process is the one that spawns lanes.
-    const [sweep, guardAfter] = withEnv({ OMEGA_FRESH_REEXEC: '1' }, () => [local.freshnessSweep({ hosts }), process.env.OMEGA_FRESH_REEXEC]);
+    const [sweep, guardAfter] = await withEnv({ OMEGA_FRESH_REEXEC: '1' }, async () => [await local.freshnessSweep({ hosts }), process.env.OMEGA_FRESH_REEXEC]);
 
     assert.deepStrictEqual(sweep.healed, [DEP_NAME]);
     assert.strictEqual(buildCount(depDir), 1);
     assert.strictEqual(guardAfter, '1', 'and the guard is put back for whatever runs next');
   });
 
-  freshTest('the sweep honours OMEGA_SKIP_FRESHNESS: the test/CI hatch is not a fan-out loophole', () => {
+  freshTest('the sweep honours OMEGA_SKIP_FRESHNESS: the test/CI hatch is not a fan-out loophole', async () => {
     const scratch = mkTmp('omega-freshness-');
     const { depDir, hosts } = makeFanOut(scratch);
     setTreeTimes(path.join(depDir, 'dist'), 1000);
     setTreeTimes(path.join(depDir, 'src'), 2000);
-    const sweep = withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, () => local.freshnessSweep({ hosts }));
+    const sweep = await withEnv({ OMEGA_SKIP_FRESHNESS: '1' }, () => local.freshnessSweep({ hosts }));
 
     assert.deepStrictEqual(sweep.healed, []);
     assert.strictEqual(buildCount(depDir), 0);
   });
 
-  freshTest('a monorepo-linked stale dist under a live watch comes back from the sweep as the loud stop, nothing built', (t) => {
+  freshTest('a monorepo-linked stale dist under a live watch comes back from the sweep as the loud stop, nothing built', async (t) => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1124,8 +1158,8 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     let sweep;
-    const stderr = captureError(t, () => {
-      sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
+    const stderr = await captureError(t, async () => {
+      sweep = await local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     });
 
     assert.strictEqual(sweep.staleLinked.length, 1);
@@ -1134,7 +1168,7 @@ describe('local-freshness', () => {
     assert.strictEqual(buildCount(pkgDir), 0);
   });
 
-  freshTest('a monorepo-linked heal that FAILS comes back from the sweep as a loud stop too', (t) => {
+  freshTest('a monorepo-linked heal that FAILS comes back from the sweep as a loud stop too', async (t) => {
     const scratch = mkTmp('omega-freshness-');
     const root = path.join(scratch, 'monorepo');
     const pkgDir = path.join(root, 'packages', 'pkg');
@@ -1147,8 +1181,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 2000); // no watch lock: this boot's heal is the only one coming
 
     let sweep;
-    const stderr = captureError(t, () => {
-      sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
+    const stderr = await captureError(t, async () => {
+      sweep = await local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     });
 
     assert.strictEqual(sweep.healFailed.length, 1);
@@ -1175,7 +1209,7 @@ describe('local-freshness', () => {
   freshTest('swept first, both lanes boot on a complete dist and neither rebuilds', async () => {
     const { pkgDir, consumer, binPath } = stageLanes();
 
-    const sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
+    const sweep = await local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     const [laneOne, laneTwo] = await Promise.all([runLane(binPath, consumer), runLane(binPath, consumer)]);
 
     assert.deepStrictEqual(sweep.healed, [PKG_NAME]);

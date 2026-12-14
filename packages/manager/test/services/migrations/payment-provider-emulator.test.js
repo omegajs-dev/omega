@@ -1,25 +1,14 @@
 /**
- * The payment-provider backfill against a REAL Firestore emulator —
- * the verification lane the migration owes before it is ever pointed at a live
- * project. The fake-client suite in operations.test.js pins the PATCH the
- * migration constructs; this proves the patch, applied by an actual Firestore
- * server, lands the documents in the shape the renamed code reads.
+ * The payment-provider backfill against a REAL Firestore emulator. The
+ * fake-client suite in operations.test.js pins the PATCH the migration builds;
+ * this proves a real server lands it in the shape the code reads.
  *
- * Both halves of the write gate run here: the default AUDIT pass (counts what
- * it would change, and the server's own updateTime proves it wrote nothing),
- * then `--execute`, then a third pass proving the migration is idempotent.
+ * The client is a thin harness over production's own wire encoding
+ * (src/lib/firestore-rest.js), pointed at the emulator's REST endpoint, which
+ * takes `Bearer owner` in place of the service-account JWT.
  *
- * The client is a thin harness over the SAME wire encoding production uses —
- * `encodeFields`/`decodeFields` from src/lib/firestore-rest.js — pointed at
- * the emulator's REST endpoint, which takes `Bearer owner` in place of the
- * service-account JWT (the shape directory-emulator.test.js established).
- * Everything above it is the real service: the real setup gates, the real
- * runner, the real fix, the real updateMask.
- *
- * The emulator itself — boot, ready-watch, and the teardown that lets node
- * exit — is test/lib/emulator.js. The lane SKIPS (never fails) without
- * the firebase CLI or a JVM, matching how every other emulator-dependent lane
- * in this repo handles a missing tool.
+ * The emulator is test/lib/emulator.js. The lane SKIPS (never fails) without
+ * the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');

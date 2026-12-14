@@ -10,7 +10,10 @@
   "exports": {
     ".": "./dist/omega/index.js",
     "./config": "./dist/vendor/config/index.js",
-    "./test": "./dist/test/index.mjs",
+    "./test": {
+      "types": "./dist/test/index.d.mts",
+      "default": "./dist/test/index.mjs"
+    },
     "./lib/email-constants": "./dist/omega/libraries/email/constants.js",
     "./lib/mcp-utils": "./dist/mcp/utils.js",
     "./cli": "./dist/cli/run.js",

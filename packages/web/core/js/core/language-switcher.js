@@ -2,33 +2,17 @@
  * Language Switcher Module
  * Renders the footer's language menu from the page's OWN hreflang alternates.
  *
- * Those `<link rel="alternate" hreflang>` tags are the single source of truth:
- * the translate pass stitches them after a page's copies are written, so they
- * name only the languages actually produced (src/translate/index.js — "hreflang
- * never lies"). Reading them here means the menu can never offer a copy that
- * was skipped, and a page with no copies (an excluded route, a cold-cache miss)
- * shows no control at all — fewer than two languages is not a choice.
+ * The translate pass writes those tags last, so they name only the languages
+ * actually produced: the menu never offers a skipped copy, and a page with fewer
+ * than two languages shows no control (docs/shared/translation.md).
  *
- * Labels come from Intl.DisplayNames in each language's own locale, so a row
- * names itself the way its readers do ("Español", not "Spanish"). The
- * build-time native-name map (@omega.js/devkit/translate) never reaches the
- * browser bundle, and shipping a copy of it to every page would cost more than
- * the platform already gives for free; an engine or code with no display name
- * falls back to the upper-cased code.
- *
- * Flags (#129) come from the SAME core set the retired footer dropdown drew
- * (core/icons/flags), reached at its emitted path: src/language-flags.js writes
- * language-named copies into the `lang/` namespace beside the country-named set
- * (their own space — `ar` is Arabic AND Argentina), so a row needs only its own
- * code and this module carries no language→country map. Every supported
- * language has an alias (a country flag or the neutral lang-fallback.svg); the
- * failed-<img> removal below is a last-resort net no supported language hits
- * (docs/shared/icons.md).
+ * Labels come from Intl.DisplayNames: the build-time native-name map never reaches
+ * the browser bundle. Flags are the language-named copies src/language-flags.js
+ * writes, so no language→country map ships either (docs/shared/icons.md).
  */
+
 // Relative, not the __main_assets__ alias: the alias only resolves inside the
-// esbuild pass, and this module's logic is unit-tested by loading the file
-// directly (test/translate/language-switcher.test.js) — same reason modules/redirect.js
-// imports the logger relatively.
+// esbuild pass, and test/translate/language-switcher.test.js loads this file directly.
 import { createLogger } from '../libs/logger.js';
 import { siteUrl } from '../libs/path-prefix.js';
 

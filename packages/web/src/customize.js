@@ -250,7 +250,7 @@ function resolveCustomization({ url, consumerDir, siteData }) {
  */
 function headerFor(url, lane) {
   const shared = [
-    `# Materialized by \`omega customize ${url}\` (spec §8).`,
+    `# Materialized by \`omega customize ${url}\` (docs/web/omega-sections-spec.md § 8).`,
   ];
   if (lane === 'composition') {
     shared.push(

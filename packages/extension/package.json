@@ -12,7 +12,10 @@
     "./config": "./dist/vendor/config/index.js",
     "./gulp": "./dist/gulp/main.js",
     "./build": "./dist/build.js",
-    "./test": "./dist/test/index.mjs",
+    "./test": {
+      "types": "./dist/test/index.d.mts",
+      "default": "./dist/test/index.mjs"
+    },
     "./background": "./dist/background.js",
     "./content": "./dist/content.js",
     "./popup": "./dist/popup.js",

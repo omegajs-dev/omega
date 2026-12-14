@@ -9,10 +9,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { signalExitCode, hearStop, passStopTo } = require('../stop-signals.js');
+const { signalExitCode, hearStop } = require('../stop-signals.js');
+const { startProgram } = require('../start-program.js');
 const { makeTempDir } = require('../temp-dir.js');
-const { resolveTyped, respell, isGlob, isInside } = require('../typed-path.js');
+const { resolveTyped, respell, isGlob, isInside, shownPath } = require('../typed-path.js');
 const { noMatchExitCode, noMatchMessage } = require('./scope.js');
 const { withEnv } = require('./with-env.js');
 const { runInitSetups, InitHookError } = require('./init-hooks.js');
@@ -30,13 +30,10 @@ const TARGET_ROOT_ENV = 'OMEGA_TEST_TARGET_ROOT';
 // The folder every scope keeps its suites in: what a run with no path runs.
 const SUITE_DIR = 'test';
 
-// What the runner's node runs before the kit's bin: a verb gone, however it went,
-// closes the channel, which the runner hears as a SIGTERM; unref'd, so the channel
-// never holds a finished run open. The kit's workers end with the runner by theirs.
-// The bin is ESM and loads through import(), which a top-level await in it cannot break.
-const KEEPER = `process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
-process.channel.unref();
-import(require('node:url').pathToFileURL(process.argv[1]).href);`;
+// The runner's lines that name a suite: a file's heading, a skipped or a failed case, and the slowest files.
+const NAMES_SUITE = /^(▶ | {2}⊘ | {2}- (?:run )?)(.+?\.test\.[cm]?js)(?=$| › |: )/gm;
+const SLOWEST_LINE = /^slowest: .*$/gm;
+const SLOWEST_SUITE = /(: |, )(.+?\.test\.[cm]?js)(?= \d)/g;
 
 /**
  * A file of the installed kit by its path in the package: workkit-core exports
@@ -57,13 +54,30 @@ function kitBin() {
 }
 
 /**
+ * The runner's lines with each suite they name spelled from the folder the command was
+ * typed in, so it pastes back there. The runner names a suite from the folder it starts
+ * in, so only a run in this process's own folder is read.
+ * @param {string} text - Whole lines of the runner's output.
+ * @param {string} root - The folder the runner starts in.
+ * @returns {string}
+ */
+function suitesAsTyped(text, root) {
+  if (root !== process.cwd()) return text;
+  const spell = (line, lead, name) => `${lead}${fs.existsSync(path.join(root, name)) ? shownPath(name) : name}`;
+  return text
+    .replace(NAMES_SUITE, spell)
+    .replace(SLOWEST_LINE, (line) => line.replace(SLOWEST_SUITE, spell));
+}
+
+/**
  * This process's stdout behind the kit's painter, which colors a line by how it
  * starts, so each is written once its end arrives.
+ * @param {string} root - The folder the runner starts in.
  * @returns {{write: function(string): void, end: function(): void}} `end` writes a last line with no end of its own.
  */
-function paintedStdout() {
+function paintedStdout(root) {
   const { paint } = require(kitFile('test', 'lib', 'paint.js'));
-  const show = (text) => process.stdout.write(paint(text, process.stdout));
+  const show = (text) => process.stdout.write(paint(suitesAsTyped(text, root), process.stdout));
   let rest = '';
   return {
     write: (chunk) => {
@@ -219,8 +233,8 @@ function hintPath(typed, roots, from = process.cwd()) {
 /**
  * What a run runs, read before the verb prepares or boots anything. With no path
  * typed, each scope runs its `test/`, or says it holds no suites and runs nothing;
- * else each scope runs what the typed paths pick in it. A path picking no suite in
- * any scope is an error line naming it and ends the run.
+ * when none holds one, the run ends. Else each scope runs what the typed paths pick
+ * in it. A path picking no suite in any scope is an error line naming it and ends the run.
  * @param {Array<{scope: string, root: string, env: object}>} scopes - Where each scope's runner starts (scopeRoots).
  * @param {string[]} typed - The paths as typed.
  * @param {{log: function(string): void, error: function(string): void}} print - The verb's loggers, one line each.
@@ -233,13 +247,18 @@ function planRuns(scopes, typed, { log, error }) {
       log(`The ${each.scope} scope holds no suites under ${path.join(each.root, SUITE_DIR)}: nothing ran there.`);
       return false;
     });
-    return { runs: held.map((each) => ({ ...each, paths: [SUITE_DIR] })), exitCode: null };
+    // A run that would test nothing is never a pass, so it ends ahead of the build or the boot
+    return { runs: held.map((each) => ({ ...each, paths: [SUITE_DIR] })), exitCode: held.length === 0 ? noMatchExitCode() : null };
   }
 
   const picked = scopes.map((scope) => scopePaths(scope.root, typed));
   const unmatched = typed.filter((one, at) => picked.every((picks) => picks[at].length === 0));
   if (unmatched.length > 0) {
-    unmatched.forEach((one) => error(noMatchMessage(one, hintPath(one, scopes.map((scope) => scope.root)))));
+    for (const one of unmatched) {
+      const asTyped = shownPath(one);
+      const hint = hintPath(asTyped, scopes.map((scope) => scope.root));
+      error(noMatchMessage(asTyped, hint === null ? null : shownPath(hint)));
+    }
     return { runs: [], exitCode: noMatchExitCode() };
   }
   const runs = scopes.map((scope, at) => ({ ...scope, paths: [...new Set(picked[at].flat())] }));
@@ -287,14 +306,14 @@ async function initSetups(roots, targetRoot, error) {
 }
 
 /**
- * The one entry every `omega test` verb runs through: the typed paths checked across the chosen
- * scopes, then the verb's `prepare` awaited once, then each chosen scope's `test/_init.js` setup,
- * then each scope run, brand first, the run's facts in `RUN_FACTS_ENV`. `prepare(runs)` answers
- * `{exitCode}` to end the run there, else any of `runs` (the planned runs it narrows), `env`,
- * `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`) and `done(stopped)`,
- * awaited once the run ends however it ends, told whether a stop ended it: one that fails says so and changes no code.
- * A stop is heard from the prepare on: it ends the runner, then `done()`, then whatever is left.
- * @param {{scope: string, own?: boolean, targetRoot: string, frameworkRoot: string, paths?: string[], filter?: string|null, pool?: number|null, env?: object, log: function(string): void, error?: function(string): void, prepare?: function(Array<object>): Promise<object>}} options - What `readTestArgs` read, the paths read from the cwd;
+ * The one entry every `omega test` verb runs through: the typed paths checked across the chosen scopes, then the
+ * verb's `prepare` awaited once, then each chosen scope's `test/_init.js` setup, then each scope run, brand first,
+ * the run's facts in `RUN_FACTS_ENV`. `prepare(runs, { stop, handOver })` answers `{exitCode}` to end the run there,
+ * else any of `runs` (the planned runs it narrows), `env`, `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`) and `done(stopped)`, awaited once the run ends however it
+ * ends, told whether a stop ended it: one that fails says so and changes no code. A stop, heard through `stop` from the
+ * prepare on, ends the runner, then `done()`, then whatever is left. `handOver(done)` gives a teardown ahead of a boot,
+ * for a stop during it: one that may run again once the boot has settled.
+ * @param {{scope: string, own?: boolean, targetRoot: string, frameworkRoot: string, paths?: string[], filter?: string|null, pool?: number|null, env?: object, log: function(string): void, error?: function(string): void, prepare?: function(Array<object>, object): Promise<object>}} options - What `readTestArgs` read, the paths read from the cwd;
  *   `own` for a framework package's own run, the framework scope alone; the two roots, the pool width, the env every run gets, the verb's loggers, and its once-per-run work.
  * @returns {Promise<number>} The exit code, a stopped run's 128 plus the signal's number.
  */
@@ -304,17 +323,18 @@ async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths 
 
   const stop = hearStop();
   let prepared = {};
+  let handed = async () => {};
+  const handOver = (done) => { handed = done; };
   const runsOf = () => prepared.runs || planned.runs;
   const ready = (async () => {
-    prepared = await prepare(planned.runs);
+    prepared = await prepare(planned.runs, { stop, handOver });
     if (prepared.exitCode !== undefined || stop.ask() !== null) return prepared;
     const roots = runsOf().map((run) => ({ dir: path.join(run.root, SUITE_DIR), label: run.scope }));
     return prepared.setup ? prepared.setup(roots) : initSetups(roots, targetRoot, error);
   })();
-  // Once: a stopped prepare may answer its teardown only as it settles
+  // Once for the answered teardown: a stopped prepare may answer it only as it settles
   const tearDown = async () => {
-    const { done } = prepared;
-    if (!done) return;
+    const { done = handed } = prepared;
     prepared = { ...prepared, done: undefined };
     try {
       await done(stop.ask() !== null);
@@ -332,12 +352,7 @@ async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths 
         : set.exitCode;
     }
   } finally {
-    await tearDown();
-    if (stop.ask() !== null) {
-      await stop.endStep(ready);
-      await tearDown();
-    }
-    stop.unhear();
+    await stop.unwind(ready, tearDown);
   }
   return stop.ask() === null ? code : signalExitCode(stop.ask().signal);
 }
@@ -364,43 +379,32 @@ async function runReady(runs, { facts, env, ...options }) {
  * @param {{cwd: string, paths?: string[], filter?: string|null, env?: object, pool?: number|null, stop: object}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the env vars the runner and its suites get besides this process's, how many suites run at once (the kit's own width when null), and the run's hearStop.
  * @returns {Promise<{code: number, missed: boolean}>} Its exit code (a signal's own when one ended it), and whether its filter matched no case.
  */
-function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null, stop }) {
-  const args = ['-e', KEEPER, kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...(pool === null ? [] : [`--pool=${pool}`]), ...paths];
+async function startKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null, stop }) {
+  const args = [kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...(pool === null ? [] : [`--pool=${pool}`]), ...paths];
   const scratch = filter === null ? null : makeTempDir('omega-run-kit-');
   const noMatchFile = scratch === null ? null : scratch.path('no-match');
-  const stdout = paintedStdout();
+  const stdout = paintedStdout(cwd);
   const env = {
     ...process.env,
     ...extra,
     ...kitGitEnv(cwd),
     ...(noMatchFile === null ? {} : { [NO_MATCH_ENV]: noMatchFile }),
   };
-  return new Promise((resolve, reject) => {
-    // Its own group off Windows, as the kit's workers are, so a terminal's Ctrl+C reaches it once, from here;
-    // the channel ends it with this process when no signal does.
-    const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], detached: process.platform !== 'win32' });
-    const stopHeard = passStopTo(child, stop);
-    const settle = async () => {
-      await stopHeard();
-      const missed = noMatchFile !== null && fs.existsSync(noMatchFile);
-      // A root run that handed this process a no-match file of its own still hears the miss.
-      if (missed && process.env[NO_MATCH_ENV]) fs.appendFileSync(process.env[NO_MATCH_ENV], fs.readFileSync(noMatchFile));
-      if (scratch !== null) scratch.remove();
-      return missed;
-    };
+  try {
+    const { child, closed } = startProgram(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', stdout.write);
     child.stderr.on('data', (chunk) => process.stderr.write(chunk));
-    child.on('error', async (error) => {
-      await settle();
-      reject(error);
-    });
-    child.on('close', async (code, signal) => {
-      stdout.end();
-      resolve({ code: code === null ? signalExitCode(signal) : code, missed: await settle() });
-    });
-  });
+    child.on('close', stdout.end);
+    const { code } = await closed;
+    const missed = noMatchFile !== null && fs.existsSync(noMatchFile);
+    // A root run that handed this process a no-match file of its own still hears the miss.
+    if (missed && process.env[NO_MATCH_ENV]) fs.appendFileSync(process.env[NO_MATCH_ENV], fs.readFileSync(noMatchFile));
+    return { code, missed };
+  } finally {
+    if (scratch !== null) scratch.remove();
+  }
 }
 
 module.exports = { runScopes, scopePaths, pathsInto, hintPath, suitePaths, kitBin, NO_MATCH_ENV, SUMMARY_ENV, TARGET_ROOT_ENV };

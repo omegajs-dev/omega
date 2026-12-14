@@ -1,0 +1,53 @@
+/**
+ * What counts as a tracking mark, for `tracking-marks.test.js`: an issue number,
+ * a tag of the old plan board, or a trace of who asked for a thing and when.
+ */
+const { parseScript, walk } = require('./convert-suites-ast.js');
+
+const STYLESHEET = /\.s?css$/;
+
+const SHAPES = [
+  // This repo's issue, by its link or its `owner/repo`.
+  /\b(?:omegajs-dev|Omega-JS-Stack)\/[\w.-]+(?:#|\/(?:issues|pull)\/)\d+/g,
+  // Any number, one digit too, right after an opening bracket (no function call's) or the word.
+  /(?<=(?:^|[^\w\])-])[([]|\b(?:issue|friction) )#\d{1,4}(?!\w|-\w)|\bissue \d{3,4}\b/gi,
+  // Two to four digits anywhere else: no color, entity, order number or page anchor. A gray (one digit repeated) is a color anywhere.
+  /(?<![&"'`([]|[./][\w-]+|\D\/|\b(?:issue|friction|order|invoice) |\b(?:color|background|fill|stroke): ?)#(?!(\d)\1*(?!\w))\d{2,4}(?!\w|-\w)/gi,
+  // The board is closed, so its tags are a closed list; a checkpoint's number is not. An SVG path's `C2 4` is no tag.
+  /\b(?:C[234]|D(?:5|9|10|12|13|15)|N[67])\b(?![.,]?\d| -?\d)|\bcp\d{2,3}[a-z]?\b/g,
+  /(?<=[([](?:[^()[\]\n]* )?)(?:round|phase|wave)[ -]\d+[a-z]?\b/gi,
+  // The sections spec by its bare section number; with the page named before it, a reader can follow it.
+  /(?<!\.md )§ ?\d+/g,
+  // The owner's name, unless it is a quoted sample value.
+  /(?<!["'])\bIan\b(?!["'](?!s))/g,
+  /\b(?:reimagined|composition|since|ruled|ratified|narrowed) \(?20\d\d-\d\d-\d\d/gi,
+];
+
+/** Every mark in `text`, as `{ mark, index }`, in reading order. */
+function marksIn(text) {
+  return SHAPES.flatMap((shape) => [...text.matchAll(shape)])
+    .map((match) => ({ mark: match[0], index: match.index }))
+    .sort((a, b) => a.index - b.index);
+}
+
+/** Every mark a script's strings hold, as `line mark`; its comments, names and regexes are never printed. */
+function marksInStrings(file, text) {
+  const found = [];
+  walk(parseScript(text), (node) => {
+    const value = node.type === 'TemplateElement' ? node.value.cooked : node.type === 'Literal' && node.value;
+    if (typeof value === 'string') found.push(...marksIn(value).map(({ mark }) => `${node.loc.start.line} ${mark}`));
+  });
+  return found;
+}
+
+/** Every mark a written file holds, as `line mark`. A file with a null byte is no text; a stylesheet is read for its comments. */
+function marksInFile(file, text) {
+  if (text.includes('\0')) return [];
+  const parts = STYLESHEET.test(file)
+    ? [...text.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g)].map((comment) => ({ read: comment[0], at: comment.index }))
+    : [{ read: text, at: 0 }];
+  const lineAt = (index) => text.slice(0, index).split('\n').length;
+  return parts.flatMap(({ read, at }) => marksIn(read).map(({ mark, index }) => `${lineAt(at + index)} ${mark}`));
+}
+
+module.exports = { marksIn, marksInStrings, marksInFile };

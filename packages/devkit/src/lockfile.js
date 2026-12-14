@@ -30,9 +30,10 @@ const jetpack = require('fs-jetpack');
 const { safeInstall } = require('./safe-install.js');
 const { writeJson } = require('./write-json.js');
 const { brandLockfileDrift, staleLockPaths } = require('./brand-version.js');
+const { isInside } = require('./typed-path.js');
 
-/** A path equal to base, or nested beneath it. */
-const under = (value, base) => value === base || value.startsWith(`${base}/`);
+/** A lock path equal to base, or nested beneath it: a lock spells both from its root, not the cwd. */
+const under = (root, value, base) => isInside(path.resolve(root, base), path.resolve(root, value));
 
 /**
  * Drop every stale path entry (`staleLockPaths`), everything nested under it,
@@ -44,11 +45,11 @@ const under = (value, base) => value === base || value.startsWith(`${base}/`);
  */
 function dropStalePaths(lock, root) {
   const stale = staleLockPaths({ root, packages: lock.packages });
-  const outermost = stale.filter((key) => !stale.some((other) => other !== key && under(key, other)));
+  const outermost = stale.filter((key) => !stale.some((other) => other !== key && under(root, key, other)));
 
   for (const [key, entry] of Object.entries(lock.packages)) {
-    const pointsInto = entry && typeof entry.resolved === 'string' && outermost.some((base) => under(entry.resolved, base));
-    if (outermost.some((base) => under(key, base)) || pointsInto) delete lock.packages[key];
+    const pointsInto = entry && typeof entry.resolved === 'string' && outermost.some((base) => under(root, entry.resolved, base));
+    if (outermost.some((base) => under(root, key, base)) || pointsInto) delete lock.packages[key];
   }
 
   return outermost;
@@ -60,9 +61,10 @@ function dropStalePaths(lock, root) {
  *
  * @param {object} lock - The parsed lock (mutated).
  * @param {Array<{ key: string|null, entry: object|undefined }>} drift - What the gate refused.
+ * @param {string} root - The install root the keys are relative to.
  * @returns {string[]} The names whose entries were dropped.
  */
-function dropDrift(lock, drift) {
+function dropDrift(lock, drift, root) {
   const dropped = [];
 
   for (const { name, key, entry } of drift) {
@@ -75,7 +77,7 @@ function dropDrift(lock, drift) {
 
     if (entry.link && entry.resolved) {
       for (const other of Object.keys(lock.packages)) {
-        if (under(other, entry.resolved)) delete lock.packages[other];
+        if (under(root, other, entry.resolved)) delete lock.packages[other];
       }
     }
   }
@@ -102,7 +104,7 @@ function pruneLockfile({ root, log }) {
   if (!lock || !lock.packages) return;
 
   const pruned = dropStalePaths(lock, root);
-  const dropped = dropDrift(lock, drift);
+  const dropped = dropDrift(lock, drift, root);
 
   if (pruned.length || dropped.length) {
     writeJson(lockPath, lock);
@@ -118,9 +120,10 @@ function pruneLockfile({ root, log }) {
  * @param {object} options
  * @param {string} options.root - The install root whose lock is regenerated.
  * @param {function} [options.log] - Line sink (silent when omitted).
+ * @param {object} [options.stop] - The hearStop of the run this is one step of.
  * @returns {Promise<void>}
  */
-async function regenerateLockfile({ root, log }) {
+async function regenerateLockfile({ root, log, stop }) {
   const lockPath = path.join(root, 'package-lock.json');
   const original = jetpack.exists(lockPath) === 'file' ? jetpack.read(lockPath) : null;
 
@@ -136,7 +139,7 @@ async function regenerateLockfile({ root, log }) {
   try {
     await safeInstall(
       `npm install --package-lock-only --ignore-scripts --no-audit --no-fund --prefix "${prefix}"`,
-      { log: false, config: { cwd: prefix } },
+      { log: false, config: { cwd: prefix, stop } },
     );
   } catch (error) {
     if (original !== null) jetpack.write(lockPath, original);

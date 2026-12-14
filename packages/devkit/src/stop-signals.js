@@ -3,12 +3,14 @@
  * owns a child, a watcher or a loop it must unwind first) registers every signal
  * of STOP_SIGNALS for the one teardown: Ctrl+C (SIGINT), another program's stop
  * (SIGTERM), a closed terminal (SIGHUP). One with no listener ends this process
- * alone, and anything detached below it lives on.
+ * alone, and anything detached below it lives on. start-program.js passes a stop
+ * on to a program; this file is how one is heard.
  * Stdlib plus its siblings: a vendored module pushes no dependency onto its hosts.
  */
 
 const os = require('node:os');
 const { settlesWithin } = require('./settles-within.js');
+const { withoutGuards } = require('./guard.js');
 const { readProcessTable, descendantsOf, endProcesses, killNow, STOP_GRACE_MS } = require('./process-tree.js');
 
 /**
@@ -47,18 +49,32 @@ function tableForStop() {
 }
 
 /**
- * What a stopped run still has running: everything under this process now, and
- * each process that was under it at the ask and still runs the same command,
- * though its own parent has gone. A pid another command has taken since is a stranger's.
+ * Which of some processes of the ask still run, though their own parent may have gone, with
+ * everything under each now, no helper among them. A pid another command has taken since is a stranger's.
+ *
+ * @param {Array<object>} asked - The table as the ask read it.
+ * @param {number[]} pids - The processes, as they were then.
+ * @param {Array<object>} now - The table now.
+ * @returns {number[]} The pids.
+ */
+function survivorsOf(asked, pids, now) {
+  const command = new Map(asked.map((row) => [row.pid, row.command]));
+  const running = new Map(now.map((row) => [row.pid, row.command]));
+  const same = pids.filter((pid) => running.has(pid) && running.get(pid) === command.get(pid));
+  return withoutGuards([...new Set(same.flatMap((pid) => [pid, ...descendantsOf(now, pid)]))], now);
+}
+
+/**
+ * What a stopped run still has running: everything under this process now, and what was
+ * under it at the ask.
  *
  * @param {Array<object>} asked - The table as the ask read it.
  * @returns {number[]} The pids.
  */
 function leftRunning(asked) {
   const now = tableForStop();
-  const command = new Map(asked.map((row) => [row.pid, row.command]));
-  const before = descendantsOf(asked, process.pid).filter((pid) => now.some((row) => row.pid === pid && row.command === command.get(pid)));
-  return [...new Set([...before, ...descendantsOf(now, process.pid)])];
+  const under = withoutGuards(descendantsOf(now, process.pid), now);
+  return [...new Set([...survivorsOf(asked, descendantsOf(asked, process.pid), now), ...under])];
 }
 
 /**
@@ -79,6 +95,8 @@ function onStopAsk(first) {
   };
   const hear = (signal) => {
     if (rows === null) {
+      // A closed terminal fails every line written from here on, and the teardown still has some to write
+      if (signal === 'SIGHUP') [process.stdout, process.stderr].forEach((stream) => stream.on('error', () => {}));
       rows = tableForStop();
       first(signal, rows, () => endNow(signal));
       // The window opens once this handler is done: a busy machine can hold it longer than the window, with the copy waiting behind it
@@ -93,64 +111,74 @@ function onStopAsk(first) {
 
 /**
  * One stop, heard from here until `unhear`, for a run of several steps.
- *
- * @returns {{asked: Promise<object>, ask: function(): (object|null), endStep: function(Promise): Promise<void>, unhear: function(): void}}
+ * @returns {{asked: Promise<object>, ask: function(): (object|null), throwIfAsked: function(): Promise<void>, unwind: function(Promise, function(): Promise<void>): Promise<void>, unhear: function(): void}}
  *   `asked` settles on the first ask, `{signal, rows, endNow}` as onStopAsk hands them, and `ask()` answers it, null before one.
- *   `endStep(step)`, after an ask, ends what is left running, gives the step the ask cut short a grace to settle, and ends what it started in it.
+ *   `throwIfAsked()` throws stopError's for an ask, one that came while a step blocked this process heard first: it stands
+ *   ahead of a step that no stopped run starts.
+ *   `unwind(step, takeDown)`, however the run ended, takes down what it booted. After an ask it then ends what is left running,
+ *   gives the step the ask cut short a grace to settle, ends what that started, and takes down again what it went on to boot.
+ *   `unhear()` does nothing after an ask: a late copy of the signal must not cut the command's own end short.
  */
 function hearStop() {
   let ask = null;
   let settle;
   const asked = new Promise((resolve) => { settle = resolve; });
-  const unhear = onStopAsk((signal, rows, endNow) => {
+  const release = onStopAsk((signal, rows, endNow) => {
     ask = { signal, rows, endNow };
     settle(ask);
   });
-
-  const endStep = async (step) => {
-    await endProcesses(leftRunning(ask.rows));
-    await settlesWithin(step.catch(() => {}), STOP_GRACE_MS);
-    await endProcesses(leftRunning(ask.rows));
+  const unhear = () => {
+    if (ask === null) release();
   };
 
-  return { asked, ask: () => ask, endStep, unhear };
+  // Node has nothing to ask for a waiting signal by: its loop reads them in the poll phase alone, right ahead of the
+  // immediates. A step that blocked in that phase meets one immediate before the next read, so the second is the one
+  // that a whole read is certain to have come before.
+  const throwIfAsked = async () => {
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    if (ask !== null) throw stopError(ask.signal);
+  };
+
+  const unwind = async (step, takeDown) => {
+    await takeDown();
+    if (ask !== null) {
+      await endProcesses(leftRunning(ask.rows));
+      await settlesWithin(step.catch(() => {}), STOP_GRACE_MS);
+      await endProcesses(leftRunning(ask.rows));
+      await takeDown();
+    }
+    unhear();
+  };
+
+  return { asked, ask: () => ask, throwIfAsked, unwind, unhear };
 }
 
 /**
- * Pass a stop on to a child this process waits for, as a terminal does a Ctrl+C
- * whatever the ask was: a SIGINT to the child's whole group, since a plain shell
- * passes no signal to the command it waits for, and the kit's script shell
- * leaves its run going on any other.
+ * hearStop for a command that runs until it is stopped, a dev server say: an ask ends what it
+ * started, then the process, with the signal's code, whatever else holds it open.
  *
- * @param {import('child_process').ChildProcess} child - The child, just started, leading its
- *   own group off Windows (`detached`), so a terminal's own Ctrl+C reaches it through here alone.
- * @param {object} [run] - The hearStop of a run this child is one step of; its own, for a child alone.
- * @returns {function(): Promise<string|null>} Called once the child has closed: ends what a
- *   stopped child left running, and answers the stop signal, null for none.
+ * @param {function(): Promise<*>} [takeDown] - Ends what the command booted; it runs twice, as `unwind` says.
+ * @returns {object} hearStop's.
  */
-function passStopTo(child, run = null) {
-  const stop = run || hearStop();
-  let stopped = null;
-  let closed = false;
-  stop.asked.then(({ signal }) => {
-    if (closed) return;
-    stopped = signal;
-    try {
-      process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGINT');
-    } catch {
-      // The child had ended, and its close is on the way
-    }
+function exitOnStop(takeDown = async () => {}) {
+  const stop = hearStop();
+  stop.asked.then(async ({ signal }) => {
+    await stop.unwind(Promise.resolve(), takeDown);
+    process.exit(signalExitCode(signal));
   });
-  return async () => {
-    closed = true;
-    if (stopped !== null) {
-      const { rows } = stop.ask();
-      const under = descendantsOf(rows, child.pid);
-      await endProcesses(leftRunning(rows).filter((pid) => under.includes(pid)));
-    }
-    if (run === null) stop.unhear();
-    return stopped;
-  };
+  return stop;
 }
 
-module.exports = { STOP_SIGNALS, signalExitCode, onStopAsk, hearStop, passStopTo };
+/**
+ * What a stopped run throws to end the command: each step on the way up runs its
+ * cleanup, and the CLI answers `exitCode` with nothing printed.
+ *
+ * @param {string} signal - The stop signal.
+ * @returns {Error} `stopped` the signal, `exitCode` its code.
+ */
+function stopError(signal) {
+  return Object.assign(new Error(`stopped by ${signal}`), { stopped: signal, exitCode: signalExitCode(signal) });
+}
+
+module.exports = { STOP_SIGNALS, signalExitCode, tableForStop, survivorsOf, onStopAsk, hearStop, exitOnStop, stopError };

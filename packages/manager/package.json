@@ -25,7 +25,10 @@
     "./run-summary": "./dist/lib/run-summary.js",
     "./brand": "./dist/lib/brand.js",
     "./manage": "./dist/manage.js",
-    "./test": "./dist/test/index.mjs"
+    "./test": {
+      "types": "./dist/test/index.d.mts",
+      "default": "./dist/test/index.mjs"
+    }
   },
   "scripts": {
     "start": "npm run prepare:watch",

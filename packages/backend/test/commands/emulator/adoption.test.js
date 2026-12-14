@@ -144,6 +144,16 @@ describe('omega test adopt-or-bump decision for a running emulator', () => {
     });
   });
 
+  test('a-stack-omega-booted-publishes-its-locator-in-its-own-temp-folder-and-is-still-named', async () => {
+    await withTmpDir(async (dir) => {
+      jetpack.write(path.join(dir, 'oemu-a1B2c3', `hub-${OURS}.json`), locator(HUB_PORT, process.pid));
+      assert.strictEqual(readHubLocatorProjectId(HUB_PORT, dir), OURS);
+
+      jetpack.write(path.join(dir, `hub-${THEIRS}.json`), locator(HUB_PORT, process.pid));
+      assert.strictEqual(readHubLocatorProjectId(HUB_PORT, dir), null, 'one more live claim beside it is ambiguous');
+    });
+  });
+
   test('a-locator-published-on-another-port-is-a-different-hub', async () => {
     // A bumped run's hub is a hub, just not the one on the port we probed.
     await withTmpDir(async (dir) => {

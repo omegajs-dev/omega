@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { resolveMonorepoRoot } = require('../src/local.js');
+const { isInside } = require('../src/typed-path.js');
 const Logger = require('../src/logger');
 
 const logger = new Logger('devkit-vendor-docs');
@@ -53,10 +54,10 @@ function rewriteDocLinks(contents, relativeFile) {
     const anchor = hash === -1 ? '' : target.slice(hash);
     const resolved = path.posix.normalize(path.posix.join(fromDir, bare));
 
-    if (resolved === DOCS_DIR || resolved.startsWith(`${DOCS_DIR}/`)) {
+    if (isInside(DOCS_DIR, resolved)) {
       return link;
     }
-    if (!resolved.startsWith('packages/')) {
+    if (resolved === 'packages' || !isInside('packages', resolved)) {
       return text;
     }
     const shipped = resolved.slice('packages/'.length);

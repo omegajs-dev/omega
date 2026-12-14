@@ -1,7 +1,7 @@
 ---
 layout: frontend/core/cover
 
-# ═══ Payment confirmation — reimagined 2026-07-16: the receipt moment.
+# ═══ Payment confirmation: the receipt moment.
 # Serif headline + ok-chip, the order as a RECEIPT panel (mono order id,
 # hairline rows), next steps as the numbered ritual, quiet support foot.
 # Bindings: confirmation.order.*, subscription.*;
@@ -15,10 +15,10 @@ layout: frontend/core/cover
       <!-- The moment — one of three. The redirect is the provider's CLAIM;
            entitlement is granted by the webhook, which lands after the browser
            does, so the page opens in `processing` and only the confirmed block
-           is allowed to say the payment went through (#232). -->
+           is allowed to say the payment went through. -->
       <div class="text-center mb-5">
         <!-- The wait is real work, so it MOVES: the chip holds the framework's
-             spinner idiom instead of a still clock (Ian's QA, 2026-08-15). A
+             spinner idiom instead of a still clock. A
              reduced-motion visitor gets the same chip held still, labeled by
              the headline and line below it (docs/shared/theming.md). -->
         <div data-omega-bind="@show confirmation.verification.processing">
@@ -50,7 +50,7 @@ layout: frontend/core/cover
 
       <!-- The receipt — part of the ANSWER, not of the wait. It starts hidden
            and reveals with the confirmed (or timed-out) moment, so the order
-           numbers never sit on screen beside "Confirming your payment" (#232).
+           numbers never sit on screen beside "Confirming your payment".
            A timeout DOES reveal it: the order number is what support asks for. -->
       <div class="omega-receipt__panel mb-5" data-omega-bind="@hide confirmation.verification.processing" hidden>
         <div class="omega-receipt__row omega-binding-skeleton" data-omega-bind="@show confirmation">
@@ -73,7 +73,7 @@ layout: frontend/core/cover
         </div>
 
         <!-- A one-time buy renews nothing, so it gets its own note instead of
-             the subscription sentence with empty cycle slots (#282) -->
+             the subscription sentence with empty cycle slots -->
         <div data-omega-bind="@show confirmation.purchase.show" hidden>
           <div class="omega-receipt__note small" data-omega-bind="@text confirmation.purchase.infoText"></div>
         </div>
@@ -91,7 +91,7 @@ layout: frontend/core/cover
           </div>
           <!-- "Your plan" is subscription language, so the row branches with
                the notes above: plan copy for subscriptions, purchase copy for
-               a one-time buy (#282). Both gates already include `confirmed`. -->
+               a one-time buy. Both gates already include `confirmed`. -->
           <div class="omega-rowlist__item" data-omega-bind="@show confirmation.subscription.show" hidden>
             <span class="d-inline-flex align-items-center gap-3">
               <span class="omega-icon-chip omega-icon-chip--neutral"><i class="fa-solid fa-unlock fa-sm"></i></span>

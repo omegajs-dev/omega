@@ -26,6 +26,9 @@ const { loadConfig, loadEnv, targetNameFromDir, FUNCTIONS_REGION } = require('@o
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
 const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
+const { hearStop } = require('@omega.js/devkit/stop-signals');
+const { runProgram, assertEnded } = require('@omega.js/devkit/start-program');
+const { spawnShell } = require('../utils/spawn-shell');
 const { deployPrecheck } = require('../utils/deploy-precheck');
 
 class DeployCommand extends BaseCommand {
@@ -180,6 +183,11 @@ class DeployCommand extends BaseCommand {
     const logPath = this.getLogsPath('deploy.log');
     const detachLog = attachLogFile(logPath);
     let staging = null;
+    let functionsDeployed = false;
+
+    // One stop for every step, asked for ahead of each: a step of this process's own ends by itself,
+    // and one that blocked it, the stage say, left a stop waiting to be heard
+    const stop = hearStop();
 
     // Opened at the attach, so a refusal anywhere below still takes this layer off.
     try {
@@ -207,12 +215,14 @@ class DeployCommand extends BaseCommand {
         production: true,
       })).status;
       this.log(chalk.gray(`  License: ${licenseStatus}\n`));
+      await stop.throwIfAsked();
 
       // dist/ is staged output (src/dist pillar): a fresh stage carries the
       // composed config + public/ hosting boilerplate across the upload boundary.
       // The upload is composed for PRODUCTION: base .env + `.env.production`,
       // and no other environment's overlay ever rides along (#586).
       await this.ensureStaged({ environment: 'production', licenseStatus });
+      await stop.throwIfAsked();
 
       // --only above passes through (e.g. `omega deploy --only hosting` deploys
       // hosting on Spark plans where functions would demand Blaze).
@@ -228,47 +238,65 @@ class DeployCommand extends BaseCommand {
       // after a successful functions deploy, and the post-steps below (public
       // invoker) never run. Ensure it up front.
       if (deployingFunctions) {
-        await this.ensureArtifactCleanupPolicy();
+        await this.ensureArtifactCleanupPolicy(stop);
+        await stop.throwIfAsked();
       }
 
       staging = deployingFunctions
-        ? await stageLocalPackages({ dir: functionsPath, log: (message) => this.log(message) })
+        ? await stageLocalPackages({ dir: functionsPath, log: (message) => this.log(message), stop })
         : null;
 
-      await powertools.execute(`firebase deploy${only}`, {
-        log: false,
-        config: {
-          cwd: self.firebaseProjectPath,
-          stdio: ['inherit', 'pipe', 'pipe'],
-          env: { ...process.env, FORCE_COLOR: '1' },
-        },
-      }, (child) => {
-        child.stdout.on('data', (data) => process.stdout.write(data));
-        child.stderr.on('data', (data) => process.stderr.write(data));
+      // The publish step: a stop lets it go on to its end, then the cleanup below runs and nothing further starts
+      await stop.throwIfAsked();
+      const command = `firebase deploy${only}`;
+      const { child, closed } = spawnShell(command, {
+        cwd: self.firebaseProjectPath,
+        stdio: ['inherit', 'pipe', 'pipe'],
+        env: { ...process.env, FORCE_COLOR: '1' },
+        finishes: true,
+        stop,
       });
+      child.stdout.on('data', (data) => process.stdout.write(data));
+      child.stderr.on('data', (data) => process.stderr.write(data));
+      const end = await closed;
 
-      require('@omega.js/devkit/deploy-record').recordDeploy({ dir: self.firebaseProjectPath, target: targetNameFromDir(self.firebaseProjectPath) || 'backend', detail: { method: 'firebase' } });
+      if (end.code === 0) {
+        functionsDeployed = deployingFunctions;
+        require('@omega.js/devkit/deploy-record').recordDeploy({ dir: self.firebaseProjectPath, target: targetNameFromDir(self.firebaseProjectPath) || 'backend', detail: { method: 'firebase' } });
+      }
+      assertEnded(command, end);
 
       // After successful deploy, ensure HTTP functions are publicly invocable
-      await this.ensurePublicInvoker();
+      await this.ensurePublicInvoker(stop);
+      await stop.throwIfAsked();
+    } catch (error) {
+      // The stop came ahead of the step that makes each function public, or cut it short
+      if (error.stopped && functionsDeployed) {
+        this.logWarning('  The functions deployed, but the stop came before they were made public: new functions may answer 403 until you run the deploy again.');
+      }
+      throw error;
     } finally {
       if (staging) {
         await staging.restore();
       }
       detachLog();
+      stop.unhear();
     }
   }
 
   /**
    * Ensure the Artifact Registry cleanup policy exists (old container images
-   * auto-delete). Best-effort: Spark plans, a disabled API, or a first-ever
-   * deploy (no gcf-artifacts repo yet) just skip — deploy proceeds either way.
+   * auto-delete). Best-effort: on a Spark plan, a disabled API, or a first-ever
+   * deploy (no gcf-artifacts repo yet) the deploy goes on without it.
+   * @param {object} [stop] - The deploy's hearStop.
    */
-  async ensureArtifactCleanupPolicy() {
+  async ensureArtifactCleanupPolicy(stop) {
     try {
-      await powertools.execute('firebase functions:artifacts:setpolicy --force', {
-        log: false,
-        config: { cwd: this.main.firebaseProjectPath },
+      await runProgram('firebase functions:artifacts:setpolicy --force', {
+        cwd: this.main.firebaseProjectPath,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        ownGroup: true,
+        stop,
       });
       this.log(chalk.gray('  Artifact cleanup policy ensured\n'));
     } catch (e) {
@@ -285,8 +313,9 @@ class DeployCommand extends BaseCommand {
    *
    * Dynamically discovers all deployed functions via gcloud and fixes any
    * HTTP-triggered function missing the allUsers invoker binding.
+   * @param {{throwIfAsked: function(): Promise<void>}} [stop] - The deploy's hearStop, so a stopped one fixes no further function.
    */
-  async ensurePublicInvoker() {
+  async ensurePublicInvoker(stop = { throwIfAsked: async () => {} }) {
     const projectId = this.getProjectId();
 
     if (!projectId) {
@@ -306,6 +335,7 @@ class DeployCommand extends BaseCommand {
         .filter((fn) => fn.httpsTrigger)
         .map((fn) => fn.name.split('/').pop());
     } catch (e) {
+      await stop.throwIfAsked();
       // On a laptop this is the ordinary "no gcloud here" and the deploy speaks
       // for itself. On a RUNNER the workflow installed and authenticated gcloud
       // itself, so a listing that fails is a broken deploy: every HTTP function
@@ -327,6 +357,7 @@ class DeployCommand extends BaseCommand {
     let ok = 0;
 
     for (const fnName of httpFunctions) {
+      await stop.throwIfAsked();
       try {
         const policyOutput = await powertools.execute(
           `gcloud functions get-iam-policy ${fnName} --project ${projectId} --region ${FUNCTIONS_REGION} --format=json`,

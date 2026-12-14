@@ -4,6 +4,7 @@
  * signs in with, read back once they exist.
  */
 
+const crypto = require('node:crypto');
 const { mapLimited } = require('@omega.js/devkit/map-limited');
 const { assertEmulator } = require('./emulator-admin.js');
 const { GOOGLE_ACCOUNTS, getAccountDefinitions } = require('./account-table.js');
@@ -18,6 +19,14 @@ const TEST_ACCOUNT_PASSWORD = 'omega-test-password';
 // one runtime worker per in-flight auth trigger and never caps the pool, so the
 // runner's memory bounds how many it can hold.
 const SEED_CONCURRENCY = 4;
+
+// How long one auth trigger gets to write its doc. The functions emulator gives
+// a cold worker 30s to load its code, and the event still has to run after that.
+const TRIGGER_LIMIT_MS = 60000;
+
+// How long recreateAccount's two waits get together. Its caller is a request, and
+// the hosting emulator ends one at 60s, before a later error could be answered.
+const RECREATE_LIMIT_MS = 50000;
 const ON_CREATE_NEVER_COMPLETED = 'seed/on-create-never-completed';
 
 /**
@@ -74,97 +83,88 @@ async function fetchPrivateKeys(admin, domain, config, extraAccounts) {
 }
 
 /**
- * Create a single test account
+ * Create a single test account: its Auth user, the doc auth:on-create writes
+ * for it, then the test properties merged over that doc. One try, and no
+ * delete: a delete's auth:on-delete runs late and takes a newer record with it.
  * Assumes deleteTestUsers() was called first to ensure clean state
- * Creates Firebase Auth user, waits for auth:on-create, then merges test properties
+ * @param {object} admin - Firebase admin instance
+ * @param {object} account - Account definition with uid, email, properties
+ * @param {number} [limit] - How long auth:on-create gets, in ms
+ * @returns {Promise<object>} Result { uid, email }
+ */
+async function createAccount(admin, account, limit = TRIGGER_LIMIT_MS) {
+  assertEmulator(admin, { firestore: true, auth: true });
+  const userRef = admin.firestore().doc(`users/${account.uid}`);
+
+  // The deterministic password is the manual-signin surface (see TEST_ACCOUNT_PASSWORD).
+  await admin.auth().createUser({
+    uid: account.uid,
+    email: account.email,
+    password: TEST_ACCOUNT_PASSWORD,
+    emailVerified: true,
+  });
+
+  // The api keys are the fields the tests require, so a doc without them is no finished on-create.
+  const left = await docReaches(userRef, (data) => data?.metadata?.tag === 'auth:on-create' && data.api?.clientId && data.api?.privateKey, limit);
+
+  // A persona that never completed means the trigger is not running: reporting it
+  // created would hide a dead backend behind a green seed.
+  if (left === 0) {
+    const error = new Error(`auth:on-create never completed for ${account.email} within ${Math.round(limit / 1000)}s: the functions emulator loaded no functions, or the trigger failed (see dist/emulator.log)`);
+    error.code = ON_CREATE_NEVER_COMPLETED;
+    throw error;
+  }
+
+  // Merge test-specific properties (roles, subscription, etc.)
+  await userRef.set(account.properties, { merge: true });
+
+  return { uid: account.uid, email: account.email };
+}
+
+/**
+ * Put one existing account back to its definition, for `POST /test/reset-account`:
+ * delete it, wait for auth:on-delete to take its doc, and create it again. A doc
+ * still there at the limit throws, since that on-delete would take the new one.
  * @param {object} admin - Firebase admin instance
  * @param {object} account - Account definition with uid, email, properties
  * @returns {Promise<object>} Result { uid, email }
  */
-async function createAccount(admin, account) {
+async function recreateAccount(admin, account) {
   assertEmulator(admin, { firestore: true, auth: true });
-  const userRef = admin.firestore().doc(`users/${account.uid}`);
 
-  // A stale auth:on-delete from the wipe can land AFTER this create's on-create
-  // and wipe the fresh doc, leaving no api keys. So: create, wait for the keys,
-  // merge props, re-verify the keys survived, and recreate from scratch if a
-  // late on-delete clobbered the doc.
-  const maxAttempts = 3;
+  // A reset that gave up waiting has deleted the user already: its on-delete is still the one to wait for.
+  await admin.auth().deleteUser(account.uid).catch((error) => {
+    if (error.code !== 'auth/user-not-found') throw error;
+  });
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    // Create Firebase Auth user - triggers auth:on-create. The deterministic
-    // password is the manual-signin surface (see TEST_ACCOUNT_PASSWORD).
-    await admin.auth().createUser({
-      uid: account.uid,
-      email: account.email,
-      password: TEST_ACCOUNT_PASSWORD,
-      emailVerified: true,
-    }).catch(async (e) => {
-      // A retry may find the Auth user already present (its doc was clobbered, not the
-      // user). Delete it first so the fresh createUser re-fires a clean on-create.
-      if (e.code === 'auth/uid-already-exists') {
-        await admin.auth().deleteUser(account.uid);
-        await waitForDocGone(userRef);
-        await admin.auth().createUser({
-          uid: account.uid,
-          email: account.email,
-          password: TEST_ACCOUNT_PASSWORD,
-          emailVerified: true,
-        });
-      } else {
-        throw e;
-      }
-    });
-
-    // Wait for auth:on-create to COMPLETE. Poll on the api keys themselves (the fields the
-    // tests actually require), not just metadata.tag, which on its own doesn't prove the
-    // doc wasn't subsequently clobbered.
-    const ready = await waitForAccountReady(userRef);
-
-    // Merge test-specific properties (roles, subscription, etc.)
-    await userRef.set(account.properties, { merge: true });
-
-    // Re-verify after the merge: a late on-delete could have struck between the poll and
-    // here. If the api keys survived, the account is good. Otherwise loop and recreate.
-    const finalDoc = await userRef.get();
-    const data = finalDoc.data() || {};
-    if (ready && data.api?.clientId && data.api?.privateKey) {
-      return { uid: account.uid, email: account.email };
-    }
-
-    // Clobbered (or never completed). Tear down the Auth user so the next attempt starts
-    // from a clean slate, then retry.
-    if (attempt < maxAttempts) {
-      await admin.auth().deleteUser(account.uid);
-      await waitForDocGone(userRef);
-    }
+  const left = await docReaches(admin.firestore().doc(`users/${account.uid}`), (data) => data === undefined, RECREATE_LIMIT_MS);
+  if (left === 0) {
+    throw new Error(`auth:on-delete never removed users/${account.uid} within ${RECREATE_LIMIT_MS / 1000}s (see dist/emulator.log)`);
   }
 
-  // A persona that never completed means the trigger is not running: reporting it
-  // created would hide a dead backend behind a green seed.
-  const error = new Error(`auth:on-create never completed for ${account.email} after ${maxAttempts} attempts: the functions emulator loaded no functions, or the trigger failed (see dist/emulator.log)`);
-  error.code = ON_CREATE_NEVER_COMPLETED;
-  throw error;
+  return createAccount(admin, account, left);
+}
+
+/**
+ * Prove the auth functions answer: create one throwaway account and wait for
+ * its record. The wipe that follows clears it with the rest.
+ * @param {object} admin - Firebase admin instance
+ * @throws {Error} The same ON_CREATE_NEVER_COMPLETED a persona's dead trigger throws.
+ */
+async function waitForAuthTriggers(admin) {
+  const id = crypto.randomBytes(4).toString('hex');
+  await createAccount(admin, { uid: `_test-seed-ready-${id}`, email: `_test.seed-ready-${id}@example.com`, properties: {} });
 }
 
 /**
  * Import a FRESH auth record carrying a google.com provider so the Auth
  * emulator's Google sign-in picker lists it (the emulator refuses imports
- * over an existing uid; these accounts exist only via this import).
+ * over an existing uid, so the wipe's bulk clear comes first; these accounts
+ * exist only via this import).
  * @param {object} admin - Firebase admin instance
  * @param {object} account - Definition with uid, resolved email, name
  */
 async function importGoogleAccount(admin, account) {
-  // Clear the uid first: the emulator refuses an import over an existing localId,
-  // and the wipe never reaches these doc-less personas, so a warm emulator failed
-  // the whole seed here. Deleting rather than skipping keeps the import
-  // authoritative: the record that lands is always the definition.
-  await admin.auth().deleteUser(account.uid).catch((e) => {
-    if (e.code !== 'auth/user-not-found') {
-      throw e;
-    }
-  });
-
   const result = await admin.auth().importUsers([{
     uid: account.uid,
     email: account.email,
@@ -184,50 +184,28 @@ async function importGoogleAccount(admin, account) {
 }
 
 /**
- * Poll until a user doc reflects a COMPLETE auth:on-create write (api keys present).
- * Returns true if it became ready within the window, false on timeout.
+ * Poll a user doc until an auth trigger has left it as `reached` wants it.
+ * @param {object} userRef - The user's doc
+ * @param {function(object|undefined): *} reached - Reads the doc's data, undefined when it is gone
+ * @param {number} limit - How long it gets, in ms
+ * @returns {Promise<number>} What is left of `limit` once the doc got there, 0 when it never did
  */
-async function waitForAccountReady(userRef) {
-  const maxWait = 15000;
-  const pollInterval = 500;
-  let waited = 0;
-
-  while (waited < maxWait) {
-    const doc = await userRef.get();
-    const data = doc.exists ? doc.data() : null;
-    if (
-      data?.metadata?.tag === 'auth:on-create'
-      && data.api?.clientId
-      && data.api?.privateKey
-    ) {
-      return true;
-    }
-    await new Promise(resolve => setTimeout(resolve, pollInterval));
-    waited += pollInterval;
-  }
-
-  return false;
-}
-
-/**
- * Poll until a user doc is gone (on-delete settled). Bounded; best-effort.
- */
-async function waitForDocGone(userRef) {
-  const maxWait = 10000;
+async function docReaches(userRef, reached, limit) {
   const pollInterval = 200;
-  let waited = 0;
+  let left = limit;
 
-  while (waited < maxWait) {
-    const doc = await userRef.get();
-    if (!doc.exists) {
-      return;
+  while (left > 0) {
+    const start = Date.now();
+    if (reached((await userRef.get()).data())) {
+      return left;
     }
     await new Promise(resolve => setTimeout(resolve, pollInterval));
-    waited += pollInterval;
+
+    // A look costs its real length, so slow reads on a busy machine never stretch the limit
+    left -= Math.max(pollInterval, Date.now() - start);
   }
 
-  // Fallback: force-delete the lingering doc so the next create starts clean.
-  await userRef.delete();
+  return 0;
 }
 
 /**
@@ -282,6 +260,8 @@ module.exports = {
   ON_CREATE_NEVER_COMPLETED,
   fetchPrivateKeys,
   createAccount,
+  recreateAccount,
+  waitForAuthTriggers,
   importGoogleAccount,
   createTestAccounts,
 };

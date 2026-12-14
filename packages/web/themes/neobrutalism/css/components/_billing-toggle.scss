@@ -3,8 +3,8 @@
 // pricing page's Monthly|Annually switch AND the account page's change-plan
 // modal (`core/js/pages/dashboard/account/sections/billing.js`) build the same
 // markup, so the skin lives in the MAIN bundle — page-scoped, the modal wore
-// the undressed classy floor while the pricing page was themed ([#236] QA
-// round 3). Structure comes from the classy floor partial imported in
+// the undressed classy floor while the pricing page was themed.
+// Structure comes from the classy floor partial imported in
 // _theme.scss; these rules land after and win.
 
 .omega-billing-toggle {

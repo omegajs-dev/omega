@@ -220,18 +220,18 @@
 }
 
 // ============================================
-// Gradient ring — the deliberate gradient exception (Ian 2026-07-16): an
+// Gradient ring — the deliberate gradient exception: an
 // iridescent OUTLINE for the few surfaces that earn it (recommended plan
 // card, trial CTA, nav signup). Two-layer paint: the inner layer fills
 // padding-box with the surface/button bg, the gradient paints only the
-// border-box ring. Per Ian's refs (2026-07-16): a PASTEL spectrum that
+// border-box ring: a PASTEL spectrum that
 // wraps the perimeter (conic), not a diagonal sweep — modern rainbow,
 // deliberately brand-agnostic. Stops are hand-mixed and unique to v2:
 // legacy classy gradients (aurora/sunset/rainbow) are retired, and every
 // obvious Tailwind hex collides with legacy semantic tokens — never
 // reintroduce either. First stop repeats last so the wrap is seamless.
 //
-// ONE rainbow formula (Ian 2026-07-31): the hand-mixed PASTEL stops below
+// ONE rainbow formula: the hand-mixed PASTEL stops below
 // are it — a generic HSL ramp is not (it reads too generic and wrecks the
 // card border). The omega dotfield mirrors this exact palette in canvas
 // (`@omega.js/client` src/modules/motion.js, RAINBOW_STOPS), interpolating

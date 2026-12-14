@@ -1,26 +1,33 @@
 // Build-layer tests for the time-limited command runner. The real limit is
-// minutes; the mechanism is proven with a one-second one against a real child
-// that would sit for 30s.
+// minutes; the mechanism is proven with a one-second one, on a clock the case
+// moves, against a real child that never ends by itself.
 
 const path = require('path');
+const childProcess = require('child_process');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/desktop/test');
+const { describe, test, endTree, SPAWN_TIMEOUT } = require('@omega.js/desktop/test');
 
 const { execWithLimit } = require(path.join(__dirname, '..', '..', '..', 'dist', 'lib', 'sign-helpers', 'exec-with-limit.js'));
 
 describe('exec-with-limit: a child that never returns is rejected at the limit and terminated', () => {
-  test('the limit rejects on its own timer, naming the label and the seconds', async () => {
-    const started = Date.now();
+  test('the limit rejects on its own timer, naming the label and the seconds, and the child is ended', async (t) => {
+    const spawned = t.mock.method(childProcess, 'spawn');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let threw = null;
+    const rejected = execWithLimit('node -e "setInterval(function () {}, 1000)"', { limitMs: 1000, label: 'signtool' }).catch((e) => { threw = e; });
+    const child = spawned.mock.calls[0].result;
+    const ended = () => child.exitCode !== null || child.signalCode !== null;
+    t.after(() => { if (!ended()) endTree(child.pid, 'SIGKILL'); });
 
-    let threw;
-    try {
-      await execWithLimit('node -e "setTimeout(function () {}, 30000)"', { limitMs: 1000, label: 'signtool' });
-    } catch (e) { threw = e; }
+    t.mock.timers.tick(999);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(threw, null, 'nothing is said before the limit');
 
-    assert.notStrictEqual(threw, undefined);
+    t.mock.timers.tick(1);
+    await rejected;
     assert.strictEqual(threw.message, 'signtool produced no verdict within 1s and was terminated');
-    // Rejected at the limit, not at the child's leisure.
-    assert.ok((Date.now() - started) < (5000));
+    assert.strictEqual(ended(), false, 'the rejection never waits for the child to end');
+    await t.waitFor(() => assert.ok(ended(), 'a child that never ends by itself is gone'), { timeout: SPAWN_TIMEOUT });
   });
 
   test('a child that returns in time is untouched, output and all', async () => {

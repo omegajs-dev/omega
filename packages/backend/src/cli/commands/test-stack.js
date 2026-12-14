@@ -28,11 +28,12 @@ const stackMethods = {
    * own), the lane's forwarder on its resolved ports.
    * @param {Array<{root: string, paths: string[]}>} runs - The planned runs runScopes hands its prepare.
    * @param {string[]} paths - The paths as typed.
+   * @param {object} [run] - runScopes' own, as bootEmulator takes it.
    * @returns {Promise<object>} runScopes' prepare answer: an exit code, or the runs
    *   with a lane's folder or the package's own suites, the stack's env, the seed
    *   standing in for the setups, and the teardown.
    */
-  async prepareStack(runs, paths) {
+  async prepareStack(runs, paths, run) {
     const self = this.main;
     const argv = self.argv;
 
@@ -97,12 +98,12 @@ const stackMethods = {
       custom: isCustomProject(projectDir),
     };
 
-    const stack = await this.upStack(testConfig, publishedPorts);
+    const stack = await this.upStack(testConfig, publishedPorts, run);
     if (stack.exitCode !== undefined) return stack;
 
     let lane;
     try {
-      lane = await this.startLane(stack.config);
+      lane = await this.startLane(stack.config, run);
     } catch (error) {
       await stack.done();
       throw error;
@@ -127,10 +128,11 @@ const stackMethods = {
    * emulator when it proves it is this project's, else this project's own.
    * @param {object} config - The run's config, its ports the expected ones.
    * @param {object|null} publishedPorts - The port map a running emulator published.
+   * @param {object} [run] - runScopes' own, as bootEmulator takes it.
    * @returns {Promise<{exitCode: number}|{config: object, done: function(boolean=): Promise<void>}>} The run's
    *   config, its ports the ones the stack took, and the stack's teardown, told whether a stop ended the run; or the code to end on.
    */
-  async upStack(config, publishedPorts) {
+  async upStack(config, publishedPorts, run) {
     const { projectDir, emulatorPorts } = config;
     const kept = { config, done: async () => {} };
 
@@ -169,7 +171,7 @@ const stackMethods = {
 
     this.log(chalk.cyan('Starting emulator and running tests...'));
     // The run's ports are resolved INSIDE bootEmulator, after boot: allocation may bump them
-    return this.bootEmulator(config);
+    return this.bootEmulator(config, run);
   },
 
   /**
@@ -202,9 +204,10 @@ const stackMethods = {
    * start the forwarder, handing back the env the runner child needs and the stop
    * the caller owes it. No lane opened is an inert session, so every run path calls this.
    * @param {object} testConfig - The run's config, `emulatorPorts` the port map the run actually took
+   * @param {{stop?: object}} [run] - The run's hearStop.
    * @returns {Promise<{ env: object, stop: function }>}
    */
-  async startLane(testConfig) {
+  async startLane(testConfig, run = {}) {
     const { emulatorPorts } = testConfig;
     const inert = { env: {}, stop: () => {} };
 
@@ -233,6 +236,7 @@ const stackMethods = {
     });
 
     const { stop } = await laneModule.startForwarding({
+      run: run.stop,
       apiKey: decision.key,
       forwardUrl: laneModule.forwardUrl({ hostingPort: emulatorPorts.hosting, webhookKey: testConfig.webhookKey }),
       log: (line) => this.log(chalk.gray(`  [Stripe] ${line}`)),
@@ -395,36 +399,44 @@ const stackMethods = {
    * Boot this project's own emulator for the run; its teardown shuts it down.
    * The emulator's output lands in `emulator.log` (EmulatorCommand).
    * @param {object} config - The run's config.
+   * @param {{stop?: object, handOver?: function(Function): void}} [run] - runScopes' own: the teardown is handed
+   *   over before the boot, so a stop during it waits for the same cleanup.
    * @returns {Promise<{exitCode: number}|{config: object, done: function(boolean=): Promise<void>}>} The run's
    *   config on the ports the boot took, and the teardown, told whether a stop ended the run; 1 when the stack never came up.
    */
-  async bootEmulator(config) {
+  async bootEmulator(config, { stop, handOver = () => {} } = {}) {
     if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'test', ['java', 'firebase'])) {
       return { exitCode: 1 };
     }
 
     this.log(chalk.gray('  Starting Firebase emulator...\n'));
 
+    const emulator = new EmulatorCommand(this.main);
+    let said = false;
+    // runScopes hears the run's stop signals, and awaits this however the run ends
+    const done = async (stopped) => {
+      if (stopped && !said) this.log(chalk.gray('\n  Shutting down emulator...'));
+      said = true;
+      await emulator.takeDown();
+    };
+    handOver(done);
+
     let started;
     try {
-      started = await new EmulatorCommand(this.main).startEmulators({ environment: 'testing' });
+      started = await emulator.startEmulators({ environment: 'testing', stop });
     } catch (error) {
-      this.logError(`Emulator error: ${error.message || error}`);
+      // The boot a stop cut short is no failure of its own
+      if (!stop?.ask()) this.logError(`Emulator error: ${error.message || error}`);
       return { exitCode: 1 };
     }
 
-    const { shutdown, exitPromise, emulatorPorts } = started;
+    const { emulatorPorts } = started;
 
     this.log('');
     this.logPorts(emulatorPorts);
     return {
       config: { ...config, apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`, emulatorPorts },
-      // runScopes hears the run's stop signals, and awaits this however the run ends
-      done: async (stopped) => {
-        if (stopped) this.log(chalk.gray('\n  Shutting down emulator...'));
-        await shutdown();
-        await exitPromise;
-      },
+      done,
     };
   },
 };

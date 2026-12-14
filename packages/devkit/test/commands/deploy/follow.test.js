@@ -10,10 +10,11 @@
  * Offline by construction: `fetchFn` is scripted per URL and `sleepFn` is a
  * no-op, so a follow of a whole run costs no network and no wall clock.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, start, verbEnv, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
-const { followRun, jobSymbol, MAX_TRANSIENT_POLLS } = require('../../../src/deploy-follow.js');
+const FOLLOW = require.resolve('../../../src/deploy-follow.js');
+const { followRun, jobSymbol, MAX_TRANSIENT_POLLS } = require(FOLLOW);
 
 const OWNER = 'acme';
 const REPO = 'acme-omega';
@@ -262,5 +263,26 @@ describe('deploy-follow', () => {
 
     assert.strictEqual(result.conclusion, 'success');
     assert.ok(logger.lines.some((line) => line === 'Run started: https://github.com/acme/acme-omega/actions/runs/2 (head d09a588)'), `the line says which tree the run is building (got ${JSON.stringify(logger.lines)})`);
+  });
+
+  test('followRun: a stop ends the watching alone, and says that the run goes on in GitHub', { skip: process.platform === 'win32' && 'no signal reaches a process on Windows' }, async (t) => {
+    // A process of its own over a run that never completes: each request it makes is printed with its method.
+    const watching = `const { followRun } = require(${JSON.stringify(FOLLOW)});
+const run = { id: 2, status: 'in_progress', conclusion: null, created_at: '2026-09-13T00:00:04.000Z', html_url: 'https://github.com/acme/acme-omega/actions/runs/2' };
+followRun({
+  owner: 'acme', repo: 'acme-omega', workflow: 'desktop-build.yml', since: new Date('2026-09-13T00:00:00.000Z'), token: 'tok',
+  logger: { log: (line) => console.log(line), warn: (line) => console.log(line) },
+  fetchFn: async (url, { method = 'GET' } = {}) => { console.log('request ' + method); return Response.json(url.includes('/runs?') ? { workflow_runs: [run] } : url.includes('/jobs') ? { jobs: [] } : run); },
+}).catch((error) => { process.exitCode = error.exitCode; });`;
+    const child = start(process.execPath, ['-e', watching], { env: verbEnv(), timeout: SPAWN_TIMEOUT });
+    t.after(() => child.end('SIGKILL'));
+    await t.waitFor(() => assert.match(child.output(), /in_progress/), { timeout: SPAWN_TIMEOUT });
+
+    child.child.kill('SIGINT');
+    const { status } = await child.done;
+
+    assert.strictEqual(status, 130, child.output());
+    assert.match(child.stdout(), /goes on in GitHub: https:\/\/github\.com\/acme\/acme-omega\/actions\/runs\/2/);
+    assert.deepStrictEqual([...new Set(child.stdout().match(/request \w+/g))], ['request GET'], 'nothing was asked of the run but its state');
   });
 });

@@ -36,7 +36,7 @@ $shell-breakpoint: 1200px; // keep in lockstep with the core shell cutover
 // is only its body: the cap above supplies the top inset, the top frame and
 // the top corners. A page that turns the topbar off (`topbar.enabled: false`)
 // has no cap, so main is the whole card and keeps the full frame it declares
-// above ([#719]).
+// above.
 .omega-shell:has(> .omega-shell__topbar) .omega-shell__main {
   margin-top: 0;
   border-top: 0;
@@ -157,7 +157,7 @@ $shell-breakpoint: 1200px; // keep in lockstep with the core shell cutover
 }
 
 // Nav items — transparent border at rest so the ACTIVE state never shifts
-// geometry (binding constraint #5).
+// geometry.
 .omega-side__item {
   display: flex;
   align-items: center;

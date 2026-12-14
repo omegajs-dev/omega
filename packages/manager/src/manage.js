@@ -76,6 +76,9 @@ async function runService(serviceName, brand, options = {}) {
       options,
     });
   } catch (error) {
+    // A stop is the walk's end, never this service's failure
+    if (error?.stopped) throw error;
+
     // A consent gate thrown at setup time is a pending HUMAN step, not a
     // failure (#228) — warned keeps the walk going and lands the item in the
     // summary's ⚑ list instead of stopping the cycle (and any dev boot on it)

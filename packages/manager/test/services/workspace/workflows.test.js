@@ -1,12 +1,10 @@
-// Tests for the workspace `workflows` ensure op — the reconcile half of the
-// brand root's composed CI:
-// a target the brand's config no longer enables loses the
-// `.github/workflows/<target>-*.yml` files a previous manage composed for it.
+// Tests for the workspace `workflows` ensure op: a target the brand's config does not
+// enable loses the `.github/workflows/<target>-*.yml` files an earlier manage composed
+// for it.
 //
-// The DELETION rules (the GENERATED header + composed-naming double lock) are
-// devkit's and pinned in packages/devkit/test/commands/deploy/ci-workflows.test.js; what these
-// hold is the manage-lane framing this op owns — which targets count as live,
-// the dir surviving the key, and the dry run.
+// The DELETION rules (the GENERATED header + composed-naming double lock) are devkit's,
+// pinned in packages/devkit/test/commands/deploy/ci-workflows.test.js. These hold what
+// this op owns: which targets count as live, the dir surviving the key, the dry run.
 
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');

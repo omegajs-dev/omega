@@ -5,10 +5,10 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { launchBrowser, closeChrome, chromeMissing, CLOSE_GRACE_MS } = require('../../../src/test/browser');
+const { launchBrowser, closeChrome, chromeMissing } = require('../../../src/test/browser');
 
 describe('close-chrome', { skip: chromeMissing(__dirname) }, () => {
-  test('a Chrome that cannot answer its close is killed once the grace runs out', { timeout: 30000 }, async (t) => {
+  test('a Chrome that cannot answer its close is killed once the grace runs out', async (t) => {
     const browser = await launchBrowser({ from: __dirname });
     const proc = browser.process();
     const exited = new Promise((resolve) => proc.once('exit', (code, signal) => resolve(signal)));
@@ -16,10 +16,19 @@ describe('close-chrome', { skip: chromeMissing(__dirname) }, () => {
     t.after(() => { if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL'); });
     proc.kill('SIGSTOP');
 
-    const started = Date.now();
-    await closeChrome(browser);
+    const kill = t.mock.method(proc, 'kill');
+    const kills = () => kill.mock.calls.map((call) => call.arguments);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const closed = closeChrome(browser);
 
-    assert.ok(Date.now() - started < CLOSE_GRACE_MS + 5000, 'the close ends within its grace');
-    assert.strictEqual(await exited, 'SIGKILL');
+    t.mock.timers.tick(4999);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(kills(), [], 'the Chrome has its whole five seconds to exit by itself');
+
+    t.mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(kills(), [['SIGKILL']], 'and no longer');
+    assert.strictEqual(await exited, 'SIGKILL', 'only that kill can end a stopped Chrome');
+    await closed;
   });
 });

@@ -3,14 +3,11 @@
  * FormManager (managed states, validation, success/error alerts) and posts
  * the address to the backend's public subscribe endpoint
  * (`POST /omega/marketing/contact` — email validation, reCAPTCHA, rate
- * limiting, provider add server-side). The §7 presence init calls this once
+ * limiting, provider add server-side). The presence init calls this once
  * per rendered instance with the section's root element, so the binding
- * works on ANY page that composes the band.
- *
- * reCAPTCHA loads lazily on first interaction with the form (not at page
- * load — the band rides most pages and passive visitors shouldn't pay for
- * the Google script). No site key configured → the request still sends;
- * the backend decides.
+ * works on ANY page that composes the band. reCAPTCHA loads on the first
+ * interaction with the form, so a passive visitor never pays for it; with no
+ * site key the request still sends, and the backend decides.
  */
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
@@ -33,8 +30,7 @@ export default (el, { omega }) => {
   // The backend warms on that same first interaction, and not on load: this
   // band rides most pages, so a passive visitor would ping a function they are
   // never going to POST to. A focus IS the intent, and the submit behind it is
-  // `/omega/marketing/contact`
-  // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+  // `/omega/marketing/contact`.
   $form.addEventListener('focusin', () => {
     omega.request(WAKEUP_ROUTE, { wakeup: true });
     warmup();

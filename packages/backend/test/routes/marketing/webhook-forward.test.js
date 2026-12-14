@@ -1,18 +1,11 @@
 /**
- * Test: POST /marketing/webhook/forward (parent forwarder)
+ * Test: POST /marketing/webhook/forward (parent forwarder), the GATE only
  *
- * This route is gated to the webhook ROOT: a brand that names no company, or
- * names itself as one (`company: { id: 'self' }`). Most test runs happen
- * on a brand that BELONGS to a company (its config names
- * `company: { id: 'itw-creative-works' }`), so the route should return 404.
+ * The route answers only on the webhook ROOT: a brand that names no company, or
+ * names itself as one (`company: { id: 'self' }`). On a brand that BELONGS to a
+ * company it returns 404; on a root brand these cases skip.
  *
- * The actual fan-out behavior (reading brands collection, derive API URLs,
- * POST to each child) is verified by unit-style tests in webhook-forward-fan-out.test.js
- * which exercise the forwarder logic against a mock admin + mock fetch — no emulator
- * round-trip required.
- *
- * This file only verifies the GATE: on a brand that belongs to a company, the
- * route is invisible.
+ * The fan-out itself is webhook-forward-fan-out.test.js.
  */
 
 const { describe, test, emulator, assertError } = require('@omega.js/backend/test');

@@ -6,9 +6,7 @@ meta:
   description: "Manage your email preferences for {{ resolved.config.brand.name }}."
   breadcrumb: "Email preferences"
   # A per-recipient utility page reached from an email link, never from search.
-  # #564 makes this ONE decision with the sitemap opt-out below, which is also
-  # the only half a built page carries (#468's orphan check reads it there).
-  index: false
+  index: false      # noindex, and out of sitemap.xml with it
 
 ---
 

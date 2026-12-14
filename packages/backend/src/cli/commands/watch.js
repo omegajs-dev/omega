@@ -84,8 +84,10 @@ class WatchCommand extends BaseCommand {
 
   /**
    * Start watcher in background (called from other commands)
+   * @param {{stop?: object}} [options] - The command's hearStop
+   * @returns {{child: object, closed: Promise<object>}|null} startProgram's answer for nodemon, null when none started
    */
-  startBackground() {
+  startBackground({ stop } = {}) {
     const config = this.getConfig();
 
     if (!this.hasNodemon()) {
@@ -113,7 +115,7 @@ class WatchCommand extends BaseCommand {
     // --delay 1: debounce multiple rapid changes into one trigger
     const devLogResetPath = this.getTempPath('dev.log.reset');
     const emulatorLogResetPath = this.getTempPath('emulator.log.reset');
-    const nodemon = spawnOnPath('nodemon', [
+    const watcher = spawnOnPath('nodemon', [
       '--on-change-only',
       '--delay', '1',
       '--watch', config.bemSrcDir,
@@ -125,11 +127,12 @@ class WatchCommand extends BaseCommand {
       }),
     ], {
       stdio: 'inherit',
-      detached: false,
       cwd: config.bemDir,
+      stop,
     });
+    watcher.closed.catch((error) => this.logError(`  Nodemon error: ${error.message}`));
 
-    return nodemon;
+    return watcher;
   }
 
   /**
@@ -164,7 +167,7 @@ class WatchCommand extends BaseCommand {
     // The same trigger rewrite the background lane runs, with this lane's own line.
     const devLogResetPath = this.getTempPath('dev.log.reset');
     const emulatorLogResetPath = this.getTempPath('emulator.log.reset');
-    const nodemon = spawnOnPath('nodemon', [
+    const { closed } = spawnOnPath('nodemon', [
       '--watch', config.bemSrcDir,
       '--ext', 'js,json',
       '--exec', reloadTriggerExec({
@@ -177,18 +180,9 @@ class WatchCommand extends BaseCommand {
       cwd: config.bemDir,
     });
 
-    nodemon.on('error', (error) => {
-      this.logError(`  Nodemon error: ${error.message}`);
-    });
-
-    nodemon.on('close', (code) => {
-      if (code !== 0 && code !== null) {
-        this.logError(`  Nodemon exited with code ${code}`);
-      }
-    });
-
-    // Keep the process running
-    await new Promise(() => {});
+    const { code, stopped } = await closed;
+    if (code !== 0 && stopped === null) this.logError(`  Nodemon exited with code ${code}`);
+    return code;
   }
 }
 

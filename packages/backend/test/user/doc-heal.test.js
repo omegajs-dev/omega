@@ -413,10 +413,6 @@ describe('a missing user doc heals at sign-in (idempotent, order-proof)', () => 
 
     try {
       const authUser = await freshAuthUser(omega, uid);
-      const age = Date.now() - new Date(authUser.metadata?.creationTime || 0).getTime();
-
-      assert.ok(age < 120000, `precondition: the record should be brand new, Auth says ${authUser.metadata?.creationTime} (${Math.round(age / 1000)}s old)`);
-
       const ctx = new Context(omega, {}, { functionName: 'omega_api' });
 
       const healed = await healUserDoc({

@@ -2,11 +2,9 @@
  * The shared esbuild stub for `@firebase/auth`, for suites that drive REAL auth
  * modules through esbuild (auth/oauth.test.js, auth/policy.test.js).
  *
- * The modules import the SDK lazily, so a harness bundle must carry something
- * at that specifier — and bundling the real SDK to watch a redirect decision
- * buys nothing. Every member forwards to `globalThis.__firebaseAuth` at CALL
- * time, so a test swaps the whole SDK by assigning that global; the providers
- * are bare classes because the modules only ever `new` them.
+ * Every member forwards to `globalThis.__firebaseAuth` at CALL time, so a test
+ * swaps the whole SDK by assigning that global; the providers are bare classes
+ * because the modules only ever `new` them.
  *
  * The member list is the union of what the suites stub: a member nobody imports
  * is inert, and one list beats two that drift apart.

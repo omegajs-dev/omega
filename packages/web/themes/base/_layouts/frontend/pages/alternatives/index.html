@@ -1,7 +1,7 @@
 ---
 layout: frontend/core/base
 
-# Trial copy DERIVES from the catalog (#273): `resolved.pricing.trialDays` is
+# Trial copy DERIVES from the catalog: `resolved.pricing.trialDays` is
 # the number the catalog's paid plans agree on (0 = none). A trial is never a
 # framework default, so with no trial the CTA speaks in neutral words.
 
@@ -74,7 +74,7 @@ cta:
 ---
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -121,7 +121,7 @@ bands below keep the reveal lane. {% endcomment %}
               {% endif %}
               <a href="{{ item.url }}" class="omega-rowlist__item omega-rowlist__item--link" data-omega-reveal>
                 {%- comment %} The competitor's own description rides UNDER the
-                row title (#563): every _alternatives doc
+                row title: every _alternatives doc
                 authors it, and the hub was the only place it could land.
                 Unauthored, the row is exactly what it always was. {% endcomment -%}
                 <span>

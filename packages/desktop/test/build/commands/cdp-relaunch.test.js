@@ -1,6 +1,6 @@
 // `omega cdp relaunch` run whole in a scratch target, as a brand root starts it:
 // the `npm start` it spawns is a stand-in on PATH answering the app's DevTools
-// port. Beside it, the count of an app's processes the quit step waits on.
+// port. What the quit step waits on is cdp-quit.test.js.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,12 +25,6 @@ function pathWith(name, source) {
   return `${dir}${path.delimiter}${process.env.PATH}`;
 }
 
-/** The quit step's count of the app's processes, in a node of its own whose `pgrep` is this shell script. */
-function countOn(pgrep) {
-  const source = `console.log(require(${JSON.stringify(path.join(CDP_DIR, 'quit.js'))}).devProcsAlive())`;
-  return run(process.execPath, ['-e', source], { env: verbEnv({ PATH: pathWith('pgrep', `#!/bin/sh\n${pgrep}\n`) }) });
-}
-
 describe('omega cdp relaunch', { skip: process.platform !== 'darwin' && 'relaunch and quit are macOS-only' }, () => {
   test('at a brand root, the log it points at is spelled from the folder the user typed in', { timeout: SPAWN_TIMEOUT * 2 }, async (t) => {
     const brand = writeTree({
@@ -49,18 +43,5 @@ describe('omega cdp relaunch', { skip: process.platform !== 'darwin' && 'relaunc
 
     assert.strictEqual(status, 0, output);
     assert.ok(output.includes('(targets/desktop/logs/dev.log)'), output);
-  });
-});
-
-describe('the app processes a quit waits on', { skip: process.platform === 'win32' && 'no pgrep on Windows' }, () => {
-  test('pgrep\'s own exit 1 is none running, and the pids it prints are counted', () => {
-    assert.strictEqual(countOn('exit 1').stdout.trim(), '0');
-    assert.strictEqual(countOn('echo 11; echo 12').stdout.trim(), '2');
-  });
-
-  test('any other failure is thrown with its reason, never read as none running', () => {
-    const { status, stderr } = countOn("echo 'pgrep: bad pattern' >&2; exit 2");
-    assert.strictEqual(status, 1, stderr);
-    assert.match(stderr, /the app's processes could not be read: [^]*bad pattern/);
   });
 });

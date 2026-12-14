@@ -1,12 +1,12 @@
 ---
 layout: frontend/core/base
 
-# ═══ /extension — reimagined 2026-07-16 (family DNA with /download): the
+# ═══ /extension (family DNA with /download): the
 # detected browser's button leads, every browser card sits in the open with
 # its REAL brandmark, and "coming soon" is a designed state, not a warning
 # banner. Data contract preserved: resolved.downloads.browsers + the
 # detection JS; site.targets.extension.listings[browser.id].url supplies the
-# store URLs (#610 — the curated targets view is the ONE home).
+# store URLs (the curated targets view is the ONE home).
 
 # Hero Section
 hero:
@@ -73,7 +73,7 @@ setup:
       icon: "fa-solid fa-user-check"
 
 # Highlights Section — named `highlights`, not `features`: `features` is a
-# CONFIG section now (the feature catalog, #647) and a page key may not shadow one
+# CONFIG section now (the feature catalog) and a page key may not shadow one
 highlights:
   superheadline:
     text: "Included"
@@ -130,7 +130,7 @@ cta:
 ---
 
 <!-- ═══ Hero: the page already picked your browser ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -164,7 +164,7 @@ bands below keep the reveal lane. {% endcomment %}
 <!-- ═══ Browser grid: real marks, buttons in hand ═══ -->
 <section id="browsers" class="pt-5">
   <div class="container">
-    <!-- The visible section-head is gone (Ian QA); the h2 stays for heading
+    <!-- No visible section-head; the h2 stays for heading
          order — the cards' h3 names need a parent level under the h1 -->
     <h2 class="visually-hidden">Supported browsers</h2>
     <div class="row g-4 justify-content-center" data-omega-reveal-stagger="70">

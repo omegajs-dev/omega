@@ -215,7 +215,7 @@ function rewire(options) {
   // far, and only an installed checkout has the fs-jetpack the writer needs.
   const { writeJson } = require('../src/write-json');
   writeJson(manifestPath, manifest);
-  console.log(`omega: restored ${manifest.name}'s prepare gate — prepare-package rewrites scripts.prepare on every build (#350).`);
+  console.log(`omega: restored ${manifest.name}'s prepare gate — prepare-package rewrites scripts.prepare on every build.`);
   return true;
 }
 
@@ -246,7 +246,7 @@ function ensureGuarded(options) {
   const guarded = prepare === GUARDED_PREPARE;
   const warning = guarded
     ? undefined
-    : `omega: ${packageName(packageDir)}'s scripts.prepare is not the #350 gate after its prepare (it reads ${JSON.stringify(prepare)}). Put it back by hand: ${GUARDED_PREPARE}`;
+    : `omega: ${packageName(packageDir)}'s scripts.prepare should be ${JSON.stringify(GUARDED_PREPARE)}, and its build left ${JSON.stringify(prepare)}. Put the first one back by hand.`;
   if (warning) {
     // Only rewire's narrow refusal reaches here (a prepare string nobody owns),
     // so it is a broken invariant, not a condition to fall back on: say it.

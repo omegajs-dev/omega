@@ -20,6 +20,7 @@ const { afterExit } = require('./boot-child.js');
 const { scrubCredentialEnv } = require('./credential-scrub.js');
 const { targetOfType } = require('./target-of-type.js');
 const { resolvePackageRealDir } = require('../local.js');
+const { isInside } = require('../typed-path.js');
 const processTree = require('../process-tree.js');
 const { makeTempDir } = require('../temp-dir.js');
 const { missingMachineTools, machineToolLine } = require('../machine-tools.js');
@@ -247,7 +248,7 @@ class JourneyRun {
       for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) {
         if (!name.startsWith('@omega.js/')) continue;
         const real = resolvePackageRealDir(name, dir);
-        if (!real || !real.startsWith(this.monorepoRoot)) {
+        if (!real || !isInside(this.monorepoRoot, real)) {
           misses.push(`${path.basename(dir)}:${name} → ${real || 'unresolved'}`);
         }
       }

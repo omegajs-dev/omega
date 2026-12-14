@@ -23,9 +23,10 @@
  * --direct (build + store-publish from this machine: the ONE command CI runs).
  */
 const path = require('node:path');
-const { execSync } = require('node:child_process');
 const build = require('../build.js');
 const logger = build.logger('deploy');
+const { stopError } = require('@omega.js/devkit/stop-signals');
+const { startProgram, assertEnded } = require('@omega.js/devkit/start-program');
 const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
@@ -147,38 +148,45 @@ module.exports = async function (options) {
 };
 
 /**
- * The direct lane, asked for by a human (`--direct`,
- * [#872](https://github.com/Omega-JS-Stack/omega/issues/872)): build +
- * store-publish from THIS machine, with whatever frameworks are linked here
- * bundled in. It used to select itself whenever the tree carried a `file:`
- * spec, which took the CI lane away from the brands that need it most; a
- * linked brand now packs its frameworks into the snapshot the runner installs.
- *
- * ONE command, the one CI runs ([#865](https://github.com/Omega-JS-Stack/omega/issues/865)):
- * the build already ENDS in the publish task (`gulp/main.js`'s `exports.build`),
- * so the `npm run build && npm run publish` script this used to run entered
- * that task twice and published the same version to every store twice over.
- * The publish flag rides the env the way the workflow sets it, so the local
- * lane and the CI lane are the same one process.
- *
+ * The direct lane, asked for by a human (`--direct`): build + store-publish from
+ * THIS machine, with whatever frameworks are linked here bundled in.
+ * ONE command, the one CI runs, the publish flag in its env as the workflow sets
+ * it: the build already ENDS in the publish task (`gulp/main.js`'s
+ * `exports.build`), and a second run of it publishes the version twice.
  * @param {object} [options]
  * @param {boolean} [options.dryRun] - Print what would run, run nothing.
  * @param {function} [options.exec] - Injectable shell (tests).
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function deployDirect(options) {
+async function deployDirect(options) {
   options = options || {};
-  const exec = options.exec || execSync;
+  const exec = options.exec || runPublish;
+  const dir = process.cwd();
 
   if (options.dryRun) {
     return logger.log(`DRY RUN, would run: ${PUBLISH_COMMAND} with OMEGA_IS_PUBLISH=true (local build + store publish)`);
   }
 
   logger.log('Building + publishing LOCALLY (store credentials must be available in this shell)...');
-  exec(PUBLISH_COMMAND, { stdio: 'inherit', env: { ...process.env, OMEGA_IS_PUBLISH: 'true' } });
-  require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'extension', detail: { method: 'direct' } });
+  const end = await exec(PUBLISH_COMMAND, { stdio: 'inherit', env: { ...process.env, OMEGA_IS_PUBLISH: 'true' } });
+  require('@omega.js/devkit/deploy-record').recordDeploy({ dir, target: targetNameFromDir(dir) || 'extension', detail: { method: 'direct' } });
+  if (end?.stopped) throw stopError(end.stopped);
 
   return logger.log('Deployed from the LOCAL build.');
+}
+
+/**
+ * The build and publish as one publish step: a stop during it lets an upload under way finish, and
+ * the publish task, which asks first, sends nothing once the stop came ahead of it.
+ * @param {string} command - The command line.
+ * @param {object} options - spawn's options.
+ * @returns {Promise<{code: number, stopped: string|null}>} startProgram's end, for one that published.
+ * @throws {Error} assertEnded's, for one that did not.
+ */
+async function runPublish(command, options) {
+  const end = await startProgram(command, [], { ...options, shell: true, finishes: true }).closed;
+  if (end.code !== 0) assertEnded(command, end);
+  return end;
 }
 
 module.exports.deployDirect = deployDirect;

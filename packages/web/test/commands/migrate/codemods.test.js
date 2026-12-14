@@ -1396,7 +1396,7 @@ describe('migrate', () => {
     for (const key of ['enabled', 'units']) {
       const note = notes.find((entry) => entry.includes(`advertising.providers.adsense.${key}`));
       assert.ok(note, `the drop is announced, not silent: ${notes.join(' | ')}`);
-      assert.match(note, /#527/, '…and names the ruling that deleted the gate');
+      assert.match(note, /`client` presence is the ONE adsense switch/, '…and names the switch that answers instead');
     }
   });
 
@@ -1415,7 +1415,7 @@ describe('migrate', () => {
     for (const key of ['favicon', 'manifest', 'icons', 'currency']) {
       assert.strictEqual(omega.targets.web[key], undefined, `targets.web.${key} is a retired path, so nothing writes it`);
       assert.strictEqual(omega[key], undefined, `${key} never lands at the root either`);
-      const note = notes.find((entry) => entry.includes(`\`${key}\``) && entry.includes('#850'));
+      const note = notes.find((entry) => entry.includes(`\`${key}\` ${key === 'currency' ? 'moved to `payment.currency`' : 'dropped'}`));
       assert.ok(note, `the move is announced, not silent: ${notes.join(' | ')}`);
     }
 

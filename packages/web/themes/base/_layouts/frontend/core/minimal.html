@@ -12,13 +12,13 @@ config:
 ---
 
 <!-- ═══ Masthead (document pages: legal, plain-markdown content) ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and no reveal attribute on the hand-rolled h1/p below. The
 bands after it keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
-    {% comment %} #491: the h1 is gated on its own arg. Rendered
+    {% comment %} The h1 is gated on its own arg. Rendered
     unconditionally it shipped a BLANK first h1 on every page that authors no
     breadcrumb — and a body carrying its own title then shipped two, the first
     empty (the checklist's one-h1 rule). {% endcomment %}

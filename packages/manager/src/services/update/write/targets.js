@@ -29,6 +29,7 @@ const jetpack = require('fs-jetpack');
 const { envLayerFiles, ENV_ENVIRONMENTS, resolveCompany, targetType } = require('@omega.js/config');
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { stopError } = require('@omega.js/devkit/stop-signals');
 
 const { runCommand } = require('../../../lib/run-command.js');
 const { npmInstall } = require('../../../lib/npm-install.js');
@@ -179,6 +180,8 @@ module.exports = async ({ brandRoot, targets, options }) => {
       }
       console.log(`      ${chalk.dim('→')} ${entry.name}: npm ${buildArgs.join(' ')}`);
       const result = await runCommand('npm', buildArgs, entry.path);
+      // The walk ends here, and the command with it: no later target builds
+      if (result.stopped) throw stopError(result.stopped);
       steps.push({ phase: 'build', ...result });
 
       if (result.success) {

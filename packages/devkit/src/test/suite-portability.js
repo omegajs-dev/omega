@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isBuiltin } = require('node:module');
 const { MODULE_FILE, packageName, stripComments, stripStrings } = require('../load-forms.js');
+const { isInside } = require('../typed-path.js');
 
 // A require or require.resolve with a quoted specifier, and the same with a backtick
 // one: everything before its first `${` is static, and the folder that names must ship.
@@ -91,21 +92,20 @@ function portabilityBreaks(packageDir, { monorepoOnly = [] } = {}) {
   const files = manifest.files || [];
   const runtime = { ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies };
   const testDir = path.join(packageDir, 'test');
-  const under = (at, dirs) => dirs.some((dir) => at === dir || at.startsWith(`${dir}${path.sep}`));
+  const under = (at, dirs) => dirs.some((dir) => isInside(dir, at));
   const skipped = monorepoOnly.map((each) => path.join(testDir, each));
   const madeHere = MADE_HERE.map((each) => path.join(packageDir, each));
   const breaks = SUITE_ENTRIES.filter((entry) => !files.includes(entry)).map((entry) => `package.json files does not list ${entry}`);
 
   const relative = (absolute) => path.relative(packageDir, absolute).split(path.sep).join('/');
 
-  // `files` is the shipped set: an entry ships what is under it, and the package root counts.
+  // `files` is the shipped set: an entry ships what is under it and the folders above
+  // it up to the package root, which counts itself.
+  const shipped = files.map((entry) => path.join(packageDir, entry));
   const ships = (absolute) => {
-    const from = relative(absolute);
-    if (from === '' || ALWAYS_SHIPPED.test(from)) return true;
-    return files.some((entry) => {
-      const root = entry.replace(/\/$/, '');
-      return from === root || from.startsWith(`${root}/`) || root.startsWith(`${from}/`);
-    });
+    if (!isInside(packageDir, absolute)) return false;
+    if (absolute === packageDir || ALWAYS_SHIPPED.test(relative(absolute))) return true;
+    return shipped.some((root) => isInside(root, absolute) || isInside(absolute, root));
   };
 
   const suites = fs.readdirSync(testDir, { recursive: true })

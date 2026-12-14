@@ -91,9 +91,7 @@ describe('Reset a seeded persona back to its seed (development/testing only)', (
     const uid = '_test-reset-outsider';
     const email = `_test.reset-outsider@${domain}`;
 
-    // Not a seeded persona, so the pre-run wipe never deletes it: delete
-    // first so the create is idempotent across runs.
-    await admin.auth().deleteUser(uid).catch(() => {});
+    // Not a seeded persona. The run's reset cleared the whole auth store, so the uid is free.
     await admin.auth().createUser({ uid, email, password: uuid.v4(), emailVerified: true });
 
     // auth:on-create materializes the doc and its api keys: the credential

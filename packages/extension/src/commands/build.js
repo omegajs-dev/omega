@@ -1,5 +1,5 @@
 // Libraries
-const { execute } = require('node-powertools');
+const { runProgram } = require('@omega.js/devkit/start-program');
 const build = require('../build.js');
 const logger = build.logger('build');
 const { ensureTarget } = require('./lib/ensure-target.js');
@@ -30,7 +30,7 @@ function gulpCommand(task, args = []) {
 // record the order without running a real gulp build.
 const RUNNERS = {
   clean: (options) => require('./clean.js')(options),
-  gulp: (options, step) => execute(gulpCommand(step.task, step.args), { log: true }),
+  gulp: (options, step) => runProgram(gulpCommand(step.task, step.args)),
 };
 
 async function runPlan(plan, options, runners) {

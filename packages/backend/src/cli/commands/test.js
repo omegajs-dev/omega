@@ -12,6 +12,7 @@
 const BaseCommand = require('./base-command');
 const jetpack = require('fs-jetpack');
 const { setEnvironment } = require('@omega.js/config/environment');
+const { shownPath } = require('@omega.js/devkit/typed-path');
 const { runScopes, pathsInto } = require('@omega.js/devkit/test/run-kit');
 const { readTestArgs } = require('@omega.js/devkit/test/scope');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
@@ -90,7 +91,7 @@ class TestCommand extends BaseCommand {
     if (argv.lane && !isSelfTest) {
       const own = pathsInto(self.firebaseProjectPath, paths);
       if (own.length > 0) {
-        this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.join(' ')} in its own omega test`);
+        this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.map((one) => shownPath(one)).join(' ')} in its own omega test`);
         return 1;
       }
     }
@@ -115,7 +116,7 @@ class TestCommand extends BaseCommand {
       pool: POOL,
       log: (line) => this.log(line),
       error: (line) => this.logError(line),
-      prepare: (runs) => this.prepareStack(runs, paths),
+      prepare: (runs, run) => this.prepareStack(runs, paths, run),
     });
   }
 }

@@ -12,6 +12,7 @@
 // Libraries
 const fs = require('node:fs');
 const path = require('node:path');
+const { LOADING_FILE } = require('@omega.js/devkit/load-forms');
 const { PRIVATE_REFERENCE } = require('../packages/devkit/tools/vendor');
 
 // Every match in a file, not just the first
@@ -19,8 +20,8 @@ const PRIVATE_REFERENCE_ALL = new RegExp(PRIVATE_REFERENCE.source, 'g');
 
 /**
  * Scan a package tree for raw private @omega.js references. Walks
- * .js/.cjs/.mjs files, skipping nested node_modules, and matches whole file
- * contents so a reference split across lines still counts.
+ * .js/.cjs/.mjs and .d.mts files, skipping nested node_modules, and matches
+ * whole file contents so a reference split across lines still counts.
  * @param {string} dir - Installed package root.
  * @returns {{ hits: string[], files: number, bytes: number }}
  */
@@ -39,7 +40,7 @@ function scanTree(dir) {
       }
       files += 1;
       bytes += fs.statSync(full).size;
-      if (!/\.(js|cjs|mjs)$/.test(entry.name)) continue;
+      if (!LOADING_FILE.test(entry.name)) continue;
       const contents = fs.readFileSync(full, 'utf8');
       for (const match of contents.matchAll(PRIVATE_REFERENCE_ALL)) {
         const line = contents.slice(0, match.index).split('\n').length;

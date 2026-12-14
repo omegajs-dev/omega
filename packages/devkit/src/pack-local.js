@@ -45,7 +45,7 @@
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const powertools = require('node-powertools');
+const { runProgram } = require('./start-program.js');
 const chalk = require('chalk').default;
 const { regenerateLockfile } = require('./lockfile.js');
 const { writeJson } = require('./write-json.js');
@@ -241,10 +241,11 @@ function collectTargets({ dir, manifests }) {
  * @param {string} options.dir - The install root: a brand root, a target, or a
  *   generated functions folder.
  * @param {Function} [options.log] - One line per step (silent by default).
+ * @param {object} [options.stop] - The hearStop of the deploy this is one step of.
  * @returns {Promise<{ staged: string[], restore: Function }>} The packed names,
  *   and the restore that puts the tree back exactly as it was found.
  */
-async function stageLocalPackages({ dir, log = () => {} }) {
+async function stageLocalPackages({ dir, log = () => {}, stop }) {
   const root = path.resolve(dir);
   const lockPath = path.join(root, 'package-lock.json');
   const stagingPath = path.join(root, STAGING_DIR);
@@ -309,9 +310,9 @@ async function stageLocalPackages({ dir, log = () => {} }) {
 
       log(`  ${chalk.dim('→')} Packing local package ${chalk.cyan(source.name)}...`);
 
-      const output = await powertools.execute(
+      const output = await runProgram(
         `npm pack --pack-destination "${stagingPath}" --foreground-scripts=false`,
-        { log: false, config: { cwd: source.from } },
+        { cwd: source.from, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop },
       );
 
       const filename = String(output).trim().split('\n').pop().trim();
@@ -353,11 +354,12 @@ async function stageLocalPackages({ dir, log = () => {} }) {
     // dir's lock, never an enclosing workspace root's).
     log(`  ${chalk.dim('→')} Regenerating package-lock.json for the staged shape...`);
     jetpack.remove(lockPath);
-    await regenerateLockfile({ root });
+    await regenerateLockfile({ root, stop });
   } catch (error) {
     // Loud and clean: the deploy stops here, and the tree goes back exactly as
     // it was rather than sitting half-staged.
     await restore();
+    if (error.stopped) throw error;
     throw new Error(`Local-package staging failed, nothing deployed and ${path.basename(root)}/ restored:\n${error.message}`);
   }
 

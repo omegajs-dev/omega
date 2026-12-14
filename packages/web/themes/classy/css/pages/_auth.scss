@@ -6,7 +6,7 @@
   width: 100%;
   margin-inline: auto;
 
-  // Breakpoint contract (Ian 2026-07-16): full width on small screens,
+  // Breakpoint contract: full width on small screens,
   // "not quite full" through md, the fixed card from lg up
   @media (min-width: 768px) {
     max-width: 82%;

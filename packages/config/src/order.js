@@ -1,40 +1,23 @@
 /**
- * Canonical top-level key order for brand omega.json5 files — "omega
- * reorders the keys so the order is consistent" (Ian), with comments
- * traveling alongside their keys. Applied on every config writeback and
- * exposed standalone.
+ * Canonical top-level key order for brand omega.json5 files, applied on every
+ * config writeback. Unknown keys keep their relative order after the known ones,
+ * and nested layout stays exactly as authored.
  *
- * The order is the legacy omega-manager brand-config order extended with
- * the new-world sections. Unknown keys keep their relative order after the
- * known ones. Only the TOP level is ordered — nested layout stays exactly
- * as authored.
- *
- * Loss-proof by construction: the root object's inner region is cut into
- * contiguous TILES, one per top-level entry — each tile runs from the end
- * of the previous entry's last line to the end of its own last line, so
- * leading comment blocks, blank lines, and same-line trailing comments all
- * belong to exactly one tile. Reordering permutes whole tiles and never
- * synthesizes text (beyond trailing commas, which JSON5 allows everywhere).
- * The result must JSON5-parse to data deep-equal to the input or this
- * throws and the caller writes nothing.
+ * Loss-proof by construction: the root object is cut into contiguous TILES, one
+ * per top-level entry, each from the end of the previous entry's last line to the
+ * end of its own, so every comment and blank line belongs to exactly one tile.
+ * Reordering permutes whole tiles and adds nothing but trailing commas. A result
+ * that does not parse deep-equal to the input throws, and the caller writes nothing.
  */
 const { isDeepStrictEqual } = require('node:util');
 const JSON5 = require('json5');
 
 const { parseRoot } = require('./edit.js');
 
-// `targets` goes LAST (Ian 2026-07-14) — it's the per-target override layer,
-// so it reads best after every shared section it can override.
-// The de-branding rekey (#23) collapsed several vendor-named top-level keys
-// into role-shaped homes — `repo`, `edge`, `captcha`, `search`, `forms`,
-// `inbound` — and folded `firebase`/`gcp` into `cloud`. Only the TOP level is
-// ordered, so each fold is one entry here; the nesting under it is authored.
-// Every SHARED_SCHEMA top-level key belongs here — the drift guard in
-// test/load/order.test.js fails the moment the schema grows one this list misses
-// (#503: socials, github, directory, ports, client had drifted out), and its
-// REVERSE guard fails on a key that is neither schema-known nor a named
-// manager-owned block (#484 retired `testing`: no schema rule, and the testing
-// service reads no config at all, so converters were carrying a dead key).
+// `targets` goes LAST: the per-target override layer reads best after every shared
+// section it can override. Every SHARED_SCHEMA top-level key belongs here, and no
+// key that is neither schema-known nor a named manager-owned block: the two drift
+// guards in test/load/order.test.js fail on either.
 const CANONICAL_TOP_LEVEL_ORDER = [
   'enabled', 'brand', 'url', 'type', 'company', 'socials', 'account', 'local', 'ports',
   'repo', 'domain',

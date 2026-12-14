@@ -67,6 +67,7 @@ describe('runner command: Windows EV-token signing runner', () => {
       // Read-only verbs are not the danger and stay usable.
       assert.strictEqual(runner.isScratchRunnerHome(SCRATCH_HOME), true);
       assert.strictEqual(runner.isScratchRunnerHome(realish), false);
+      assert.strictEqual(runner.isScratchRunnerHome(os.tmpdir()), false);
       assert.strictEqual(runner.isScratchRunnerHome(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'))), true);
 
       // BOTH homes are checked, and the refusal names the one that is real:

@@ -59,7 +59,7 @@ const VERBS = Object.freeze([
     fanout: 'none', order: null, dryRun: false, readOnly: false, passThrough: [], paths: null },
   // none: signs one artifact on the box, from any directory
   { name: 'sign-windows', aliases: ['--sign-windows'], scope: 'box', owners: [DESKTOP],
-    fanout: 'none', order: null, dryRun: false, readOnly: false, passThrough: [], paths: { at: [], flags: ['in', 'out'], switches: ['smoke', 'verify-only'] } },
+    fanout: 'none', order: null, dryRun: false, readOnly: false, passThrough: [], paths: { at: [], flags: ['in', 'out', 'target'], switches: ['smoke', 'verify-only'] } },
 
   // ─── brand-root fan-outs ──────────────────────────────────────────────────
   { name: 'deploy', aliases: ['-d', '--deploy'], scope: 'root', owners: ALL,

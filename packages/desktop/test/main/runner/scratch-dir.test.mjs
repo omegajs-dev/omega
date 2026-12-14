@@ -1,17 +1,17 @@
-// The app door's scratchDir(): each call answers a fresh folder of the in-app
-// call's own, and the call's runner removes every one when the call ends.
+// The scratchDir() a main call is handed, here in an ES suite: each call answers a
+// fresh folder of the in-app call's own, and its runner removes every one when the call ends.
 
-const fs = require('fs');
-const assert = require('node:assert/strict');
-const { describe, after, inApp, scratchDir } = require('@omega.js/desktop/test');
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { describe, after, inApp } from '@omega.js/desktop/test';
 
-describe('the app door hands a scratch folder (main)', () => {
+describe('a main call is handed a scratch folder', () => {
   const made = [];
   after(() => {
     assert.deepEqual(made.filter((dir) => fs.existsSync(dir)), [], 'scratch folders left after the call');
   });
 
-  inApp('main', ({ test }) => {
+  inApp('main', ({ test, scratchDir }) => {
     test('each scratchDir() is a new empty folder', () => {
       const first = scratchDir();
       const second = scratchDir();

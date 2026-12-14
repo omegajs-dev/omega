@@ -91,7 +91,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
  * @param {boolean} [input.dryRun] - Stop at each lane's plan where the verb's row says so.
  * @param {Function} [input.run] - The runner (runCommand unless a test seams it).
  * @param {Function} [input.resolve] - entry to its run; a fan-out verb's `resolveTargetRun` unless given.
- * @returns {Promise<number|undefined>} 1 when any target failed, else nothing
+ * @returns {Promise<number|undefined>} 1 when any target failed, a stop's own code once one ended a target, else nothing
  */
 async function walkTargets({ verb, selected, forwarded, dryRun = false, run = runCommand, resolve }) {
   const summary = [];
@@ -124,6 +124,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${resolved.framework || 'custom'})`)} — ${resolved.label}`.trimEnd()} ───`));
     const result = await run(resolved.command, resolved.args, entry.path);
+    if (result.stopped) return result.code;
 
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
   }

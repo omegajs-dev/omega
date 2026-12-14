@@ -1,6 +1,6 @@
 /**
  * POST /admin/backup - Backup Firestore
- * Admin-only endpoint to export Firestore to Cloud Storage
+ * Admin-only endpoint to export Firestore to Cloud Storage, in production alone
  */
 import moment from 'moment';
 import powertools from 'node-powertools';
@@ -19,6 +19,13 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Require admin (allow in dev)
   if (!user.roles.admin && ctx.isProduction()) {
     return ctx.respond('Admin required.', { code: 403 });
+  }
+
+  // The export's client reads no emulator variable: outside production it would
+  // have the live project export its own documents into its live bucket
+  if (!ctx.isProduction()) {
+    ctx.log(`admin/backup: Skipping the export (OMEGA_ENVIRONMENT=${ctx.getEnvironment()})`);
+    return ctx.respond({ skipped: true, reason: 'No backup outside production: the export always runs on the live project' });
   }
 
   // Parse deletion regex if provided

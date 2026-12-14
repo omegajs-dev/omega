@@ -5,15 +5,8 @@
  * ports. Unproven falls through to the bump path, which relocates around it.
  */
 const os = require('os');
-const path = require('path');
-const jetpack = require('fs-jetpack');
-const { isAlive } = require('@omega.js/devkit/process-tree');
-
-// Where a running hub publishes WHO it is: firebase-tools writes
-// `${os.tmpdir()}/hub-<projectId>.json` ({version, origins, pid}) for the life
-// of the stack. The file name IS the identity: the hub's own `GET /emulators` carries no project id.
-const HUB_LOCATOR_PREFIX = 'hub-';
-const HUB_LOCATOR_SUFFIX = '.json';
+const { hubLocators } = require('./hub-locator.js');
+const { stackFolders } = require('./stack-env.js');
 
 /**
  * The project id of the emulator whose HUB is listening on `hubPort`, read
@@ -27,40 +20,18 @@ const HUB_LOCATOR_SUFFIX = '.json';
  * @returns {string|null} The project id, or null when unproven.
  */
 function readHubLocatorProjectId(hubPort, tmpDir) {
-  const dir = tmpDir || os.tmpdir();
-  const claimants = new Set();
+  const root = tmpDir || os.tmpdir();
+  // A stack omega booted publishes in a temp folder of its own, any other in the shared one
+  const published = [root, ...stackFolders(root)].flatMap(hubLocators);
 
-  for (const name of jetpack.list(dir) || []) {
-    if (!name.startsWith(HUB_LOCATOR_PREFIX) || !name.endsWith(HUB_LOCATOR_SUFFIX)) {
-      continue;
-    }
-
-    const projectId = name.slice(HUB_LOCATOR_PREFIX.length, -HUB_LOCATOR_SUFFIX.length);
-    if (!projectId) {
-      continue;
-    }
-
-    let locator;
+  const onThisPort = (origin) => {
     try {
-      locator = jetpack.read(path.join(dir, name), 'json');
+      return Number(new URL(origin).port) === Number(hubPort);
     } catch (error) {
-      continue; // Not a locator, or half-written
+      return false;
     }
-
-    const onThisPort = (locator?.origins || []).some((origin) => {
-      try {
-        return Number(new URL(origin).port) === Number(hubPort);
-      } catch (error) {
-        return false;
-      }
-    });
-
-    // A pid of 0 or 1 is never a hub's, and signalling 0 would test this process's own group
-    const pid = Number(locator.pid);
-    if (onThisPort && Number.isInteger(pid) && pid > 1 && isAlive(pid)) {
-      claimants.add(projectId);
-    }
-  }
+  };
+  const claimants = new Set(published.filter(({ alive, origins }) => alive && origins.some(onThisPort)).map(({ projectId }) => projectId));
 
   return claimants.size === 1 ? [...claimants][0] : null;
 }

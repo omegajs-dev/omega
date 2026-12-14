@@ -33,7 +33,7 @@ const DROPPED_JEKYLL_KEYS = [
 const RETIRED_WEB_SECTIONS = {
   favicon: 'the build ships the target\'s own src/assets/images/favicon/, else derives the set from the brand\'s assets/logo/brandmark.svg; change that source image, and the browser chrome color comes from `brand.color`',
   manifest: 'nothing reads it: the web app manifest that ships is the favicon set\'s own site.webmanifest',
-  icons: 'a link carries its own Font Awesome classes now (#619), e.g. `icon: \'fa-brands fa-github\'`, so there is no name-to-markup map',
+  icons: 'a link carries its own Font Awesome classes now, e.g. `icon: \'fa-brands fa-github\'`, so there is no name-to-markup map',
 };
 
 
@@ -134,7 +134,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
       delete translation.exclude;
       translation.include = excludeToInclude(excluded);
       notes.push(
-        '`translation.exclude` → `translation.include` (#858): the route list says what to TRANSLATE now, '
+        '`translation.exclude` → `translation.include`: the route list says what to TRANSLATE now, '
         + `so the skip list became \`${JSON.stringify(translation.include)}\` (the same pages as before). `
         + "The framework default is ['**', '!blog/**'] for a brand that states none",
       );
@@ -195,7 +195,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
         delete providers.adsense[key];
         dropped = true;
         notes.push(
-          `_config.yml adsense \`${key}\` dropped (#527) — there is no \`advertising.providers.adsense.${key}\`: `
+          `_config.yml adsense \`${key}\` dropped: there is no \`advertising.providers.adsense.${key}\`; `
           + '`client` presence is the ONE adsense switch (the managed account, the rendered units and the ads.txt '
           + 'record together). Omit the block to serve no ads and manage the account by hand',
         );
@@ -233,7 +233,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
 
     if (!isEmpty(omega.payment.processors)) {
       omega.payment = renameKeys(omega.payment, { processors: 'providers' });
-      notes.push('`payment.processors` renamed to `payment.providers` (#425 — one provider shape per role)');
+      notes.push('`payment.processors` renamed to `payment.providers` (one provider shape per role)');
     }
 
     // Legacy "disabled" idiom: credential keys set to `false` (somiibo ships
@@ -264,7 +264,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     monitoring.providers = { sentry: legacySentry.config || {} };
 
     omega.monitoring = monitoring;
-    notes.push('`web_manager.sentry` → `monitoring.providers.sentry` (#485) — the one error-reporting contract\'s config seam, which the manager\'s monitoring service reconciles');
+    notes.push('`web_manager.sentry` → `monitoring.providers.sentry`, the one error-reporting contract\'s config seam, which the manager\'s monitoring service reconciles');
 
     // The two `enabled` flags do NOT mean the same thing: the legacy one gated
     // the client module, while `monitoring.enabled` is only the manager's skip
@@ -294,20 +294,20 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     if (!isEmpty(position)) consent.config = { position };
 
     if (!isEmpty(consent)) legacyWebManager.consent = consent;
-    notes.push('`web_manager.cookieConsent` → `client.consent` (#383); palette/theme/type and the banner copy are gone — the panel paints from tokens and the visitor\'s region picks opt-in vs opt-out');
+    notes.push('`web_manager.cookieConsent` → `client.consent`; palette/theme/type and the banner copy are gone — the panel paints from tokens and the visitor\'s region picks opt-in vs opt-out');
   }
 
   const connections = take('oauth2');
   if (!isEmpty(connections)) {
     omega.connections = connections;
-    notes.push('`oauth2` → `connections` (#788) — the per-provider block is unchanged; rename the `OAUTH2_<PROVIDER>_CLIENT_ID`/`_SECRET` pair in the .env to `CONNECTIONS_<PROVIDER>_*`, move `targets/backend/src/oauth2/` to `src/connections/`, and register `<site>/connections/callback` as the redirect URI at each provider');
+    notes.push('`oauth2` → `connections`: the per-provider block is unchanged; rename the `OAUTH2_<PROVIDER>_CLIENT_ID`/`_SECRET` pair in the .env to `CONNECTIONS_<PROVIDER>_*`, move `targets/backend/src/oauth2/` to `src/connections/`, and register `<site>/connections/callback` as the redirect URI at each provider');
   }
 
   // ---- the UJM page maps #610 retired — dropped with the block that replaced them
   for (const [key, replacement] of Object.entries(RETIRED_PAGE_MAPS)) {
     const value = take(key);
     if (isEmpty(value)) continue;
-    notes.push(`_config.yml \`${key}\` dropped (#610) — the page and its shortlinks derive from \`${replacement}\`; declare the target and delete the hand-written links`);
+    notes.push(`_config.yml \`${key}\` dropped: the page and its shortlinks derive from \`${replacement}\`; declare the target and delete the hand-written links`);
   }
 
   // ---- Jekyll collections DROPPED, one note each (#589). A Jekyll collection
@@ -325,7 +325,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     const names = Array.isArray(collections) ? collections.map(String) : Object.keys(collections);
     for (const name of names) {
       notes.push(
-        `_config.yml \`collections.${name}\` dropped (#589) — a Jekyll collection carries no grouping field and `
+        `_config.yml \`collections.${name}\` dropped: a Jekyll collection carries no grouping field and `
         + `\`targets.${targetName}.collections\` requires one. Declare \`targets.${targetName}.collections.${name}\` by hand with its `
         + '`field` (the dotted frontmatter path its category pages group on, e.g. `doc.category`), then move the '
         + `documents to \`src/_${name}/\``,
@@ -340,7 +340,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   const legacyMeta = take('meta');
   if (!isEmpty(legacyMeta)) {
     notes.push(
-      '_config.yml `meta` dropped (#607) — omega.json5 has no meta section. Put the site-wide title/description in '
+      '_config.yml `meta` dropped: omega.json5 has no meta section. Put the site-wide title/description in '
       + '`brand.name` / `brand.description` (the head falls back to them), and anything per-page in that page\'s own `meta:` frontmatter',
     );
   }
@@ -349,13 +349,13 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   for (const [key, replacement] of Object.entries(RETIRED_WEB_SECTIONS)) {
     const value = take(key);
     if (isEmpty(value)) continue;
-    notes.push(`_config.yml \`${key}\` dropped (#850): ${replacement}`);
+    notes.push(`_config.yml \`${key}\` dropped: ${replacement}`);
   }
 
   const legacyCurrency = take('currency');
   if (!isEmpty(legacyCurrency)) {
     omega.payment = { ...(omega.payment || {}), currency: legacyCurrency };
-    notes.push('`currency` moved to `payment.currency` (#850): the price currency belongs to the payment section every surface reads it from');
+    notes.push('`currency` moved to `payment.currency`: the price currency belongs to the payment section every surface reads it from');
   }
 
   // ---- the client blob, web-scoped
@@ -377,7 +377,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   // so a brand's changelog can record it instead of filing it as a regression.
   notes.push(
     'sitemap.xml shrinks: the blog taxonomy (/blog/tags/*, /blog/categories/*) and every listing\'s /page/N '
-    + 'are noindex AND unlisted in OMEGA (#564 — one flag, both signals); posts, pages and /blog itself stay listed',
+    + 'are noindex AND unlisted in OMEGA (one flag, both signals); posts, pages and /blog itself stay listed',
   );
 
   // ---- ultimate-jekyll-manager.json → build settings

@@ -15,6 +15,7 @@ const { spawnSync } = require('node:child_process');
 const { missingEnvKeys, loadEnvRoots, resolveCompany, resolveConfigPath } = require('@omega.js/config');
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { missingMachineTools } = require('@omega.js/devkit/machine-tools');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 const { resolveBrandRoot, loadBrand, discoverTargets, APPS_SHAPE } = require('./brand.js');
 const { buildScaffoldPlan } = require('./scaffold.js');
@@ -122,9 +123,9 @@ function brandGaps(brandRoot, brand) {
   missing.targets = answers.targets.map((entry) => entry.name).filter((name) => !exists(`targets/${name}`));
 
   // A target with no folder is listed once, as a target, never again as its files
-  const absent = missing.targets.map((name) => `targets/${name}/`);
+  const absent = missing.targets.map((name) => `targets/${name}`);
   const gone = buildScaffoldPlan(answers).map((file) => file.path)
-    .filter((relative) => !exists(relative) && !absent.some((prefix) => relative.startsWith(prefix)));
+    .filter((relative) => !exists(relative) && !absent.some((dir) => isInside(dir, relative)));
   const ignored = ignoredPaths(brandRoot, gone);
   missing.files = gone.filter((relative) => !ignored.has(relative));
 

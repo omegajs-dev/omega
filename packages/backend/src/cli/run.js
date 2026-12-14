@@ -9,7 +9,7 @@
 async function run() {
   // Local-dist freshness guard: a stale locally-linked dist rebuilds and the
   // invocation re-execs once, so no command ever runs stale framework code
-  require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/backend' });
+  await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/backend' });
 
   // Boot preludes: the cheap, non-interactive checks every verb passes through,
   // filtered by the verb about to run (#890)
@@ -20,6 +20,9 @@ async function run() {
   try {
     return await Main.process(process.argv);
   } catch (e) {
+    // A stopped run ended what it started and cleaned up on the way here: its code is the whole answer
+    if (e && e.stopped) process.exit(e.exitCode);
+
     // A crafted refusal (devkit scaffold-guard.js) prints its message alone, the
     // same way every other framework's CLI prints it — one presentation for a
     // refused command, never a failure's ✗ on one surface and plain lines on the

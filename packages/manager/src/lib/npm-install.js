@@ -3,6 +3,7 @@
  * single install at the root brings every target's dependencies. It runs
  * under the directory's own Node (./run-command.js).
  */
+const { stopError } = require('@omega.js/devkit/stop-signals');
 const commands = require('./run-command.js');
 
 /**
@@ -11,9 +12,12 @@ const commands = require('./run-command.js');
  * @param {string} dir - The brand root
  * @param {Function} [runCommand] - The command runner, run-command.js's shape (a caller's test seam)
  * @returns {Promise<{ success: boolean, error?: string, code?: number }>} runCommand's answer
+ * @throws {Error} stopError's, for an install a stop ended: the command ends with it
  */
-function npmInstall(dir, runCommand = commands.runCommand) {
-  return runCommand('npm', ['install', '--no-audit', '--no-fund'], dir);
+async function npmInstall(dir, runCommand = commands.runCommand) {
+  const result = await runCommand('npm', ['install', '--no-audit', '--no-fund'], dir);
+  if (result.stopped) throw stopError(result.stopped);
+  return result;
 }
 
 module.exports = { npmInstall };

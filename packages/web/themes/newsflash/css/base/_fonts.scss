@@ -1,10 +1,10 @@
-// Vendored webfonts (D5): Fraunces (optical-sized display serif) + Schibsted
+// Vendored webfonts: Fraunces (optical-sized display serif) + Schibsted
 // Grotesk (UI grotesk), both OFL — safe to redistribute inside the published
 // theme. Variable fonts, latin + latin-ext subsets; the files ship in the
 // theme's fonts/ dir and the asset pipeline copies every layer's fonts/ to
 // /assets/fonts (first-wins), so a consumer theme can override the files OR
 // just re-point the --omega-font-* tokens (see _root.scss) at different
-// families. Replaces the cp71-era Google Fonts CDN link in base.html.
+// families. No page loads a font CDN.
 
 /* fraunces italic latin-ext */
 @font-face {

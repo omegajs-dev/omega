@@ -28,7 +28,7 @@ newsletter_cta:
   story splash, an editorial tile grid for the rest of the page's posts, pill
   pagination, category/tag chips, and the vermilion newsletter slab (the
   shared marketing/newsletter-cta band — the nf override inherits classy's
-  §7 FormManager section.js). Preserves classy's contracts: paginator, the
+  FormManager section.js). Preserves classy's contracts: paginator, the
   client-side search wiring (#blog-search + #blog-search-results +
   [data-blog-listing]), the form-manager dialect, and the verts/unit section.
 {% endcomment %}
@@ -89,10 +89,10 @@ newsletter_cta:
             {% if lead.post.categories[0] %}
               <span class="newsflash-kicker mb-2">{{ lead.post.categories[0] | omega_title_case }}</span>
             {% endif %}
-            {% comment %} Generated-content tell (#208): the lead splash is its
+            {% comment %} Generated-content tell: the lead splash is its
               own layout-owned form, not the story-card component, so it
-              carries the badge itself. Kicker line, above the headline
-              (#322). {% endcomment %}
+              carries the badge itself. Kicker line, above the
+              headline. {% endcomment %}
             {% if lead.generated %}<span class="omega-chip omega-generated-badge mb-2">TEST</span>{% endif %}
             <h3 class="h1 my-2">{{ lead.post.title }}</h3>
             {% capture lead_rt %}{% omega_readtime lead.content %}{% endcapture %}

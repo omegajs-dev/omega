@@ -7,6 +7,7 @@
  * page. A fatal goes to stderr and exits 1.
  */
 
+const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { registerHooks } = require('node:module');
@@ -53,7 +54,7 @@ async function bootOmega() {
   // before whenReady resolves.
   for (let i = 0; i < 20; i += 1) {
     try {
-      const port = Number(require('fs').readFileSync(path.join(devtoolsPortDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+      const port = Number(fs.readFileSync(path.join(devtoolsPortDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
       if (port > 0) {
         process.env.OMEGA_CDP_PORT = String(port);
         break;
@@ -68,7 +69,6 @@ async function bootOmega() {
   // Test mode: load default config from @omega.js/desktop defaults (since the harness CWD won't have
   // one), resolved for the desktop target via @omega.js/config, and skip window creation
   // so we don't pop a UI during tests.
-  const fs = require('fs');
   const JSON5 = require('json5');
   const { loadConfig } = require('@omega.js/config');
   const defaultConfig = loadConfig(path.join(__dirname, '..', '..', 'defaults'), 'desktop', { record: false }).config;
@@ -126,12 +126,12 @@ function writeLine(line) {
 // The suite file loads whole here: its door (app-door.js) hands call number `spec.call` its real `fn`.
 async function runMainFile(spec, omega) {
   const runInApp = vm.runInThisContext(spec.engine, { filename: 'in-app-engine.js' });
+  // A new empty folder at each call, in the spec's own, which runners/electron.js removes when the call ends.
+  const scratchDir = () => fs.mkdtempSync(path.join(path.dirname(process.env.OMEGA_TEST_SPEC), 'scratch-'));
   let started = null;
   global[IN_APP_GLOBAL] = {
     call: spec.call,
-    start: (fn) => { started = runInApp(fn, handedValues({ omega }, spec.helpers), writeLine); },
-    // The spec's own folder, which runners/electron.js removes when the call ends.
-    scratchRoot: path.dirname(process.env.OMEGA_TEST_SPEC),
+    start: (fn) => { started = runInApp(fn, handedValues({ omega, scratchDir }, spec.helpers), writeLine); },
   };
   // The door the suite imports or requires answers the app's words, never the kit's.
   const door = pathToFileURL(require.resolve('../index.mjs')).href;

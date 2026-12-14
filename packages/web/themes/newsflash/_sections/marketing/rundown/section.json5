@@ -11,7 +11,7 @@
 
   defaults: {},
 
-  // Showcase variants (spec §9)
+  // Showcase variants
   demo: [
     {
       label: 'Three-step playbook',

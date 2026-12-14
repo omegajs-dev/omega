@@ -148,6 +148,8 @@ function createCliRouter(config) {
       const code = await Command(options);
       return typeof code === 'number' ? code : 0;
     } catch (e) {
+      // A stopped run ended what it started and cleaned up on the way here: its code is the whole answer
+      if (e && e.stopped) return e.exitCode;
       // The command's own error is the only surface — no wrapper prefix, no
       // rethrow (which double-printed via the unhandled-rejection handler).
       // A crafted refusal (devkit scaffold-guard.js) prints its message alone:

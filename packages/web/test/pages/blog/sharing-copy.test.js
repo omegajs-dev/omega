@@ -1,19 +1,12 @@
 /**
  * The social sharing bar's "Copy Link" confirmation.
  *
- * The confirmation swap guarded on `img[data-icon-type="share"]`, which
- * matches NOTHING: the share icon is an `<i>` the module builds itself, and
- * that attribute appears nowhere in the package. So copying a link only
- * changed the label, and the dead branch behind the guard reached for an
- * `ICON_BASE_URL` that was never defined — a ReferenceError, had it ever run.
- * The swap now moves the `<i>`'s own name class to `fa-check`, which the
- * runtime icon watcher
- * re-renders on a class change.
+ * The share icon is an `<i>` the module builds itself, so the swap moves that
+ * `<i>`'s own name class to `fa-check` and the runtime icon watcher re-renders it
+ * on the class change. A guard that matches nothing changes only the label.
  *
- * Browser code behind the `@omega.js/client` alias, so the harness drives the
- * REAL module through esbuild with the client stubbed, over a hand-rolled
- * document that is only what it touches (node has no DOM and web pulls in no
- * jsdom) — the convention dev-palette/panel.test.js set.
+ * The REAL module through esbuild with the client stubbed, over a hand-rolled
+ * document that is only what it touches. Harness: dev-palette/panel.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test, after, loadModule } = require('@omega.js/web/test');

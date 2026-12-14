@@ -1,13 +1,12 @@
 /**
- * Test: POST /admin/email — the `data.content.html` boundary
+ * Test: POST /admin/email: the `data.content.html` boundary
  *
  * The raw-HTML passthrough is internal-caller only: this route is the API lane (and the
- * surface behind the MCP `send_email` tool), so an admin-authenticated caller — human or
- * AI — must be turned away with a coded 400 instead of bypassing the escaped lane.
+ * surface behind the MCP `send_email` tool), so an admin caller, human or AI, must be
+ * turned away with a coded 400 instead of bypassing the escaped lane.
  *
- * Lives outside email.test.js because that group is gated behind TEST_EXTENDED_MODE
- * (it sends for real). These probes are rejected before SendGrid is ever touched, so
- * they run in normal mode.
+ * Outside email.test.js because that group sends for real (TEST_EXTENDED_MODE); these
+ * probes are rejected before SendGrid is touched, so they run in normal mode.
  *
  * The policy itself is unit-tested in test/email/content/html-policy.test.js.
  */

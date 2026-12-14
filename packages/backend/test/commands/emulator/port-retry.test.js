@@ -1,7 +1,8 @@
 /**
- * Test: a port taken between the allocator's probe and firebase-tools' bind bumps and retries ONCE, against the
- * real firebase-tools child on a throwaway project far from the classic ports. Node's own EADDRINUSE wording is
- * parse-level only: firebase-tools' pre-bind check always reports first.
+ * Test: a port taken between the allocator's probe and firebase-tools' bind bumps and retries ONCE, on a throwaway
+ * project far from the classic ports. A port the failed boot names is proven against the real firebase-tools; a boot
+ * that names none needs Firestore to lose its port at one exact moment, so a stand-in `firebase` script dies for it.
+ * Node's own EADDRINUSE wording is parse-level only: firebase-tools' pre-bind check always reports first.
  */
 const fs = require('fs');
 const net = require('net');

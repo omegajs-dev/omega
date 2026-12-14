@@ -81,7 +81,7 @@ function retirementReport(context, source) {
   const pages = github.getPages(source.owner, source.name);
   if (!pages) return { status: 'success' };
 
-  const reason = `${source.slug} still serves GitHub Pages: the website moved to its own repo (#883)`;
+  const reason = `${source.slug} still serves GitHub Pages: the website moved to its own repo`;
   console.log(`      ${chalk.yellow('⚠')} ${reason}`);
   console.log(`      ${chalk.dim(`Retire it by hand, in this order: remove the custom domain, then \`gh api -X DELETE repos/${source.slug}/pages\`, then delete the gh-pages branch`)}`);
 

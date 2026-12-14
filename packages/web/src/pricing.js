@@ -72,7 +72,7 @@ function composeFeatures(product, catalog) {
   // readers that reach the composer without it).
   if (Array.isArray(values)) {
     throw new Error(
-      `payment.products "${(product && product.id) || 'unnamed'}" carries the pre-#647 features LIST — `
+      `payment.products "${(product && product.id) || 'unnamed'}" carries the old features LIST: `
       + 'write `features: { requests: 100, support: true }` and define each feature ONCE in the '
       + 'top-level `features` catalog (docs/shared/breaking-changes.md § Plan limits become the features catalog)',
     );

@@ -331,7 +331,7 @@ function validateFeatures(config) {
 
     if (Array.isArray(values)) {
       errors.push(
-        `${label} features must be a map of values, not a list (#647) — `
+        `${label} features must be a map of values, not a list: `
         + `write \`features: { saves: 100, support: true }\` and define each feature ONCE in the top-level \`features\` catalog`,
       );
       return;

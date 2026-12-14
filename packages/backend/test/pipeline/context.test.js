@@ -1,21 +1,10 @@
 /**
- * Test: the Context: its shape outside HTTP, and the response door, report()
- * plus respond()'s one-door error path
+ * Test: the Context: its shape outside HTTP (an event, a cron job), and the
+ * response door, report() plus respond()'s one-door error path
  *
- * Covers:
- *   - A Context built with no req/res (an event, a cron job) has `request`
- *     null, a signed-out `User` as `ctx.user`, and `data` undefined until the
- *     pipeline sets it.
- *   - authenticate() settles ONCE per request: a second call is the same
- *     answer, never a second token verification.
- *   - report(e, {code}) decorates WITHOUT sending: returns an Error carrying
- *     code/tag/usage/schema, clamps codes into 400-599, works with no res
- *     (trigger/cron contexts).
- *   - The Sentry rule: server faults (>= 500) capture automatically; client
- *     faults (4xx) never do. No per-call flags exist.
- *   - respond(error) routes through the same machinery (one door): the wire
- *     side (status, body, omega-properties header) is pinned by the route
- *     round-trip suites; this file pins the factory/capture semantics.
+ * The Sentry rule: server faults (>= 500) capture automatically, client faults
+ * (4xx) never do, and no per-call flag exists. The wire side of respond(error)
+ * (status, body, omega-properties header) is the route round-trip suites'.
  *
  * Every case builds its Context on a REAL Omega instance booted from the
  * bundled fixture (test/lib/_boot-omega.js), so the file runs with or

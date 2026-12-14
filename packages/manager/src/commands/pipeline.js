@@ -42,9 +42,9 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
+const { startProgram } = require('@omega.js/devkit/start-program');
 
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../lib/brand.js');
 const { TARGET_TYPE_ROWS, targetType } = require('@omega.js/config');
@@ -215,14 +215,9 @@ module.exports = async (argv = {}) => {
   // Non-interactive by construction: stdin detached AND the explicit env
   // switch (google-auth counts stdout-TTY as a watching human — the env
   // beats it, so consent flows fail fast instead of opening browsers).
-  const exitCode = await new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...childArgs], {
-      cwd: brandRoot,
-      stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...process.env, OMEGA_NON_INTERACTIVE: '1' },
-    });
-    child.on('close', (code) => resolve(code ?? 1));
-  });
+  const unattended = { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, OMEGA_NON_INTERACTIVE: '1' }, ownGroup: true };
+  const { code: exitCode, stopped } = await startProgram(process.execPath, [bin, ...childArgs], { cwd: brandRoot, ...unattended }).closed;
+  if (stopped !== null) return exitCode;
 
   const found = findRunRecord(brandRoot, started);
   if (!found) {
@@ -264,14 +259,9 @@ module.exports = async (argv = {}) => {
     }
 
     console.log(chalk.bold(`\n🧪 Deploy leg: ${target} ${chalk.dim(`(${leg.join(' ')} in ${entry.dir})`)}`));
-    const legExit = await new Promise((resolve) => {
-      const child = spawn(leg[0], leg.slice(1), {
-        cwd: entry.path,
-        stdio: ['ignore', 'inherit', 'inherit'],
-        env: { ...process.env, OMEGA_NON_INTERACTIVE: '1' },
-      });
-      child.on('close', (code) => resolve(code ?? 1));
-    });
+    const ended = await startProgram(leg[0], leg.slice(1), { cwd: entry.path, ...unattended }).closed;
+    if (ended.stopped !== null) return ended.code;
+    const legExit = ended.code;
 
     found.record.services.push({
       service: `deploy:${target}`,

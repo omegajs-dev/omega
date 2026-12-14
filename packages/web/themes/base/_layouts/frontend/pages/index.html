@@ -5,13 +5,13 @@ layout: frontend/core/base
 # Page sections: extracted to _sections/marketing/* (hero, trusted-by, bento,
 # product-demo, showcase, stats — each section.json5 owns the defaults;
 # consumers override by owning the composition in their page BODY — page
-# frontmatter is meta-only since 2026-07-19; directory data remains the
+# frontmatter is meta-only; directory data remains the
 # site-wide lane — docs/web/omega-sections-spec.md).
 
 # Testimonials + CTA — page copy stays HERE: marketing/testimonials and
 # marketing/cta are SHARED bands (pricing/alternatives/about/team/... pass
 # their own), so their json5 defaults stay neutral and every page owns its
-# copy (spec §6 shared-band ruling).
+# copy.
 testimonials:
   superheadline: "Testimonials"
   items:
@@ -46,7 +46,7 @@ config:
 {% section "marketing/trusted-by", data: resolved.trusted_by %}
 <!-- ═══ Bento ═══ -->
 {% section "marketing/bento", data: resolved.bento %}
-<!-- ═══ Plan cards (#493) — the catalog itself, right under the WHY band.
+<!-- ═══ Plan cards — the catalog itself, right under the WHY band.
      plans/annual bridge from resolved.pricing: ONE pricing source, and a
      brand with no published catalog renders no band. ═══ -->
 {% section "marketing/pricing-cards", data: resolved.pricing_cards, plans: resolved.pricing.plans, annual: resolved.pricing.billing.annually %}

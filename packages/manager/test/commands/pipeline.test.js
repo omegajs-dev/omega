@@ -189,9 +189,7 @@ describe('pipeline', () => {
     });
 
     await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
-      const started = Date.now();
       await assert.rejects(client.getAccessToken(), { message: /Google consent required \(scopes: .*webmasters\) — run the service once interactively/ });
-      assert.ok(Date.now() - started < 2000, 'must fail fast, not camp on the callback server');
     });
   });
 

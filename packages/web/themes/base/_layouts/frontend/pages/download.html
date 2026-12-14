@@ -1,12 +1,12 @@
 ---
 layout: frontend/core/base
 
-# ═══ /download — reimagined 2026-07-16 (manus-grade: the page knows your
+# ═══ /download (the page knows your
 # platform and leads with YOUR button; everything else is one scroll away).
 # Data contract preserved: resolved.downloads.platforms drives cards + the
 # detection JS; site.targets.desktop.downloads[platform][format] supplies the
-# desktop URLs (#610 — the curated targets view is the ONE home). Each is a
-# DIRECT download of a versionless asset (#620), so a button hands over the
+# desktop URLs (the curated targets view is the ONE home). Each is a
+# DIRECT download of a versionless asset, so a button hands over the
 # file and a desktop release never touches this page. A desktop card's links
 # ARE that map's formats, in offer order: the first is the main button, the
 # rest sit in its menu, so a format the brand ships (the snap included) gets a
@@ -87,7 +87,7 @@ downloads:
           icon: "fa-brands fa-android"
 
 # What travels with you — hairline rows. Named `highlights`, not `features`:
-# `features` is a CONFIG section now (the feature catalog, #647) and a page key
+# `features` is a CONFIG section now (the feature catalog) and a page key
 # may not shadow one
 highlights:
   superheadline:
@@ -170,7 +170,7 @@ cta:
 
 {% include core/brandmark-src.html %}
 <!-- ═══ Hero: the page already picked your button ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -204,7 +204,7 @@ bands below keep the reveal lane. {% endcomment %}
 <!-- ═══ Desktop: three cards, buttons in hand ═══ -->
 <section id="platforms" class="pt-5">
   <div class="container">
-    <!-- The visible section-head is gone (Ian QA); the h2 stays for heading
+    <!-- No visible section-head; the h2 stays for heading
          order — the cards' h3 names need a parent level under the h1 -->
     <h2 class="visually-hidden">Desktop downloads</h2>
     <div class="row g-4 justify-content-center" data-omega-reveal-stagger="90">
@@ -290,14 +290,14 @@ bands below keep the reveal lane. {% endcomment %}
 
           {% assign has_download = false %}
           {% for type in platform.types %}
-            {% assign config_url = "" %}{% comment %}MAM is parked (#610): site.targets carries no mobile fact{% endcomment %}
+            {% assign config_url = "" %}{% comment %}No mobile target exists: site.targets carries no mobile fact{% endcomment %}
             {% iftruthy config_url %}{% assign has_download = true %}{% break %}{% endiftruthy %}
           {% endfor %}
 
           {% if has_download %}
             <div class="omega-dl-store" data-download-card data-platform="{{ platform.id }}" data-omega-reveal>
               {% for type in platform.types %}
-                {% assign config_url = "" %}{% comment %}MAM is parked (#610): site.targets carries no mobile fact{% endcomment %}
+                {% assign config_url = "" %}{% comment %}No mobile target exists: site.targets carries no mobile fact{% endcomment %}
                 {% iftruthy config_url %}
                   <a href="{{ config_url }}" class="omega-dl-store__badge" data-download="true" data-download-name="{{ type.name }}" aria-label="{{ platform.name }}: {{ type.name }}">
                     {% omega_logo platform.store_badge, "brandmarks" %}
@@ -314,7 +314,7 @@ bands below keep the reveal lane. {% endcomment %}
           {% endif %}
         {% endfor %}
 
-        <!-- ONE notify-me form for every unshipped mobile store (Ian #14): the
+        <!-- ONE notify-me form for every unshipped mobile store: the
              address is the same address whichever store lands first. -->
         {% if pending_mobile > 0 %}
           <div class="omega-dl-store__soon" data-omega-reveal>
@@ -323,7 +323,7 @@ bands below keep the reveal lane. {% endcomment %}
                 {% unless platform.id == 'ios' or platform.id == 'android' %}{% continue %}{% endunless %}
                 {% assign has_download = false %}
                 {% for type in platform.types %}
-                  {% assign config_url = "" %}{% comment %}MAM is parked (#610): site.targets carries no mobile fact{% endcomment %}
+                  {% assign config_url = "" %}{% comment %}No mobile target exists: site.targets carries no mobile fact{% endcomment %}
                   {% iftruthy config_url %}{% assign has_download = true %}{% break %}{% endiftruthy %}
                 {% endfor %}
                 {% unless has_download %}
@@ -687,7 +687,7 @@ bands below keep the reveal lane. {% endcomment %}
                 <h5 class="step-title" id="linux-step-3-label">Install the package</h5>
               <!-- <p class="text-muted mb-3">Run the appropriate command for your distribution</p> -->
               <!-- The command installs the file the button just handed over:
-                   the basename of the SAME derived URL (#620), never a second
+                   the basename of the SAME derived URL, never a second
                    hand-spelled rule. Debian is the only install step there is —
                    the pipeline builds a .deb and an AppImage (which needs no
                    install), and never an .rpm. -->

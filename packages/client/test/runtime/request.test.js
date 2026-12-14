@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 require('../lib/setup.js');
 const http = require('node:http');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('../lib/helpers.js');
@@ -33,6 +33,39 @@ function fetchStub(t, queue) {
     };
   });
   return calls;
+}
+
+// The url of a real server `answer` handles, closed with every connection when the case ends.
+async function unansweredUrl(t, answer) {
+  const server = http.createServer(answer);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  return `http://127.0.0.1:${server.address().port}/never`;
+}
+
+// What a request ends with at its own limit, in a browser with no AbortSignal.timeout: on a clock
+// the case moves, once `pending` holds, so it is still open at the last millisecond before the limit.
+async function abortedAtLimit(t, url, { pending, onProperties }) {
+  const limit = 200;
+  const native = AbortSignal.timeout;
+  t.after(() => { AbortSignal.timeout = native; });
+  delete AbortSignal.timeout;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  let ended = null;
+  const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null, onProperties });
+  request(url, { auth: false, timeout: limit }).then(() => { ended = new Error('RESOLVED'); }, (error) => { ended = error; });
+  await t.waitFor(pending, { timeout: SPAWN_TIMEOUT });
+
+  t.mock.timers.tick(limit - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(ended, null, 'the request is still open before its limit');
+  t.mock.timers.tick(1);
+  await t.waitFor(() => assert.notStrictEqual(ended, null, 'the limit ended the request'), { timeout: SPAWN_TIMEOUT });
+  return ended;
 }
 
 describe('request', () => {
@@ -209,64 +242,37 @@ describe('request', () => {
       await request('/omega/payments/intent', { wakeup: true });
     });
 
-    test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request, on time', async () => {
+    test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request at its limit', async (t) => {
       await beforeHook();
       await beforeEachHook();
       // A real server that takes the request and never answers it.
       const received = [];
-      const server = http.createServer((req) => received.push(req.url));
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const url = `http://127.0.0.1:${server.address().port}/never`;
+      const url = await unansweredUrl(t, (req) => received.push(req.url));
 
-      const original = AbortSignal.timeout;
-      delete AbortSignal.timeout;
-      try {
-        const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null });
-        const started = Date.now();
-        const error = await request(url, { auth: false, timeout: 200 }).catch((e) => e);
-        const elapsed = Date.now() - started;
+      const error = await abortedAtLimit(t, url, {
+        pending: () => assert.deepStrictEqual(received, ['/never'], 'the request reached the server'),
+      });
 
-        assert.ok(error instanceof Error, 'the request rejected');
-        assert.ok(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not a ${error.name}: ${error.message}`);
-        assert.deepStrictEqual(received, ['/never'], 'the request reached the server before it aborted');
-        assert.ok(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`);
-      } finally {
-        AbortSignal.timeout = original;
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-      }
+      assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
     });
 
-    test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes, on time', async () => {
+    test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes at its limit', async (t) => {
       await beforeHook();
       await beforeEachHook();
       // Headers at once, then a body that never ends: the fetch resolves, and
       // only the signal still armed through the body read can end the request.
-      const server = http.createServer((req, res) => {
-        res.writeHead(200, { 'content-type': 'text/plain' });
+      const url = await unansweredUrl(t, (req, res) => {
+        res.writeHead(200, { 'content-type': 'text/plain', 'omega-properties': '{}' });
         res.write('partial');
       });
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const url = `http://127.0.0.1:${server.address().port}/stalled`;
+      let answered = false;
 
-      const original = AbortSignal.timeout;
-      delete AbortSignal.timeout;
-      let hang;
-      try {
-        const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null });
-        const started = Date.now();
-        const stalled = new Promise((resolve) => { hang = setTimeout(() => resolve(new Error('HUNG')), 3000); });
-        const error = await Promise.race([request(url, { auth: false, timeout: 200 }).then(() => new Error('RESOLVED'), (e) => e), stalled]);
-        const elapsed = Date.now() - started;
+      const error = await abortedAtLimit(t, url, {
+        onProperties: () => { answered = true; },
+        pending: () => assert.strictEqual(answered, true, 'the headers arrived, and the body is being read'),
+      });
 
-        assert.ok(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not ${error.name}: ${error.message}`);
-        assert.ok(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`);
-      } finally {
-        clearTimeout(hang);
-        AbortSignal.timeout = original;
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-      }
+      assert.deepStrictEqual([error.name, error.message], ['TimeoutError', 'signal timed out']);
     });
 
     test('Request Module > should throw on non-ok responses with code, message, and data attached', async (t) => {

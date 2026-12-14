@@ -353,25 +353,32 @@ describe('machine-wide reap of orphaned emulator-family processes', () => {
     assert.deepStrictEqual(result.reaped.map((entry) => entry.pid).sort(), [73529, 74155]);
   });
 
-  test('a-sweep-naming-no-grace-waits-the-one-stop-grace', async () => {
+  test('a-sweep-naming-no-grace-waits-the-one-stop-grace', async (t) => {
     const table = processTable({
       73529: { ppid: ORPHANED, command: FIRESTORE_JAR },
     }, {
       afterTerm: () => {},
     });
     const seams = { ...table.seams };
-    const sent = {};
-    const kill = seams.kill;
-
-    seams.kill = (pid, signal) => { sent[signal] = Date.now(); kill(pid, signal); };
     delete seams.graceMs;
-    seams.pollIntervalMs = 10;
-    await reapMachineOrphans(seams);
 
-    const waited = sent.SIGKILL - sent.SIGTERM;
+    // The case moves the clock, a step short enough that no poll of the sweep is skipped.
+    const step = 50;
+    const forward = async (ms) => {
+      for (let moved = 0; moved < ms; moved += step) {
+        t.mock.timers.tick(step);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const swept = reapMachineOrphans(seams);
 
-    assert.ok(waited >= STOP_GRACE_MS, 'SIGTERM gets the whole stop grace before SIGKILL');
-    assert.ok(waited < (STOP_GRACE_MS + 1000), 'and no longer than one more second');
+    await forward(STOP_GRACE_MS - step);
+    assert.deepStrictEqual(table.signalled(73529), ['SIGTERM'], 'SIGTERM gets the whole stop grace');
+
+    await forward(step);
+    assert.deepStrictEqual(table.signalled(73529), ['SIGTERM', 'SIGKILL'], 'and no longer');
+    await swept;
   });
 
   test('a-recycled-pid-is-spared-on-the-re-read', async () => {

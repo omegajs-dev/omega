@@ -11,6 +11,7 @@ const cleanCSS = require('gulp-clean-css');
 const rename = require('gulp-rename');
 const filter = require('gulp-filter').default;
 const { composeBrandTokens, renderBrandScss } = require('@omega.js/devkit/brand-tokens');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const { resolveThemeId } = require('../../lib/theme.js');
 
 // Load package
@@ -167,7 +168,7 @@ function sass(complete) {
         // components/pages/pricing.scss -> components/pages/pricing.bundle.css
 
         // Add components/ prefix if not already there
-        if (!file.dirname.startsWith('components/') && !file.dirname.startsWith('components\\')) {
+        if (file.dirname === 'components' || !isInside('components', file.dirname)) {
           file.dirname = `components/${file.dirname}`;
         }
       }

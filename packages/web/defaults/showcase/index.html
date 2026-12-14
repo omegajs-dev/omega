@@ -20,7 +20,7 @@ meta:
 ---
 
 {% comment %}
-  The gallery index (spec §9), one page per library: sections at
+  The gallery index, one page per library: sections at
   /test/sections, components at /test/components, each listing only its own
   kind and linking the other. An index, one page per entry, frames beside it:
   the two libraries share every template, so they can never read differently.
@@ -33,7 +33,7 @@ meta:
 
   Development builds only (the engine gates the whole `defaults/showcase/`
   dir): production never renders every section at once, which is what keeps
-  PurgeCSS §7 self-trimming meaningful. Neutral Bootstrap vocabulary on
+  PurgeCSS self-trimming meaningful. Neutral Bootstrap vocabulary on
   purpose: this page renders under whichever theme is active.
 {% endcomment %}
 

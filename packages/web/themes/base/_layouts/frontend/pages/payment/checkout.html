@@ -1,25 +1,25 @@
 ---
 layout: frontend/core/cover
 
-# ═══ Checkout — the classy redesign (round 18). The commitment moment now
+# ═══ Checkout — the commitment moment
 # sits on real surfaces: the left column as two hairline PANELS (plan,
 # account) each led by an icon chip, then the pay zone BARE beneath them, and
 # the order summary as a receipt CARD on the right (product identity,
 # discount, then the money rows in the shared receipt vocabulary). Reveals
 # stagger the zones in; every color is a token, both modes.
-# The pay buttons live OUTSIDE any card and under NO head, both viewports
-# (Ian 2026-08-19, #374): the commitment moment is the one zone with no chrome
+# The pay buttons live OUTSIDE any card and under NO head, both viewports:
+# the commitment moment is the one zone with no chrome
 # around it, and a "Payment" label over a Credit/Debit button and a PayPal mark
 # names nothing the buttons do not already say. The trust chips AND the help
 # line ride the buttons' own capture, centered right under the terms line — the
 # page foot below the form is empty.
-# The HEADER is one brand lockup and nothing else (#373): the brandmark and
+# The HEADER is one brand lockup and nothing else: the brandmark and
 # the brand name on one line, left, linking home, and it is the page's h1.
 # A checkout page is got THROUGH, not read — an eyebrow, a serif display
 # title and a second copy of the mark were three voices for a page that
 # needs one. It reads its brand facts from config; never type them here.
-# The mobile one-screen contract (cp179) is DELIBERATE and stays (Ian
-# 2026-08-19, #370): EVERY card collapses to a one-line row showing the value
+# The mobile one-screen contract is DELIBERATE and stays:
+# EVERY card collapses to a one-line row showing the value
 # it hides, so the pay buttons sit above the fold. Billing cycle and Account
 # start closed; the Order summary starts OPEN, and its folded row carries the
 # total due today (the old "never fold the numbers" note is retired). What the
@@ -46,8 +46,8 @@ config:
 <!-- The pay buttons captured once and rendered by both column positions (the
      phone puts payment after the summary), so neither viewport carries its own
      copy of this markup — and both stack them the same way: one full-width
-     column, one height per button (#370). The capture is the WHOLE commitment
-     block (#374): buttons, terms, trust chips, help line — every one of them
+     column, one height per button. The capture is the WHOLE commitment
+     block: buttons, terms, trust chips, help line — every one of them
      centered, so the assurance always sits directly under the buttons and the
      two viewports can never drift apart. -->
 {% capture payment_buttons_content %}
@@ -96,7 +96,7 @@ config:
     <span class="fw-semibold">Google Pay</span>
   </button>
 
-  <!-- Crypto Button — Coinbase Commerce (#642). One-time purchases only, so it
+  <!-- Crypto Button — Coinbase Commerce. One-time purchases only, so it
        shows on the crypto provider's own switch and never on a subscription. -->
   <button type="submit" class="btn btn-outline-adaptive payment-button d-flex align-items-center justify-content-center"
           data-payment-method="crypto"
@@ -112,9 +112,9 @@ config:
   </p>
 
   <!-- Trust chips — centered inside the pay stack, right under the terms line,
-       both viewports (Ian 2026-08-19, #374): at the page foot they were a
+       both viewports: at the page foot they were a
        footnote two zones away from the thing they reassure. The refund chip
-       rides the brand's `pricing.guarantee` gate (#273); the other two state
+       rides the brand's `pricing.guarantee` gate; the other two state
        facts the framework owns. No "Encrypted" chip joins them — "SSL
        encrypted" already says it, with the same lock. The gap above is the
        sheet's, not a utility: one home for the pay stack's rhythm. -->
@@ -126,7 +126,7 @@ config:
     <span><i class="fa-solid fa-handshake fa-xs"></i> Secure payments</span>
   </div>
 
-  <!-- Help — the stack's last line, in the stack (Ian 2026-08-19, #374): the
+  <!-- Help — the stack's last line, in the stack: the
        one line a stalled buyer reaches for belongs where the stall happens, not
        at a page foot below the form. Its rhythm is the sheet's too, so the
        capture carries no utility margins to drift between viewports. -->
@@ -158,7 +158,7 @@ config:
 
 <!-- Checkout Section (visible by default, hidden only when error is shown) -->
 <section id="checkout-content" class="col-12 col-xl-10 omega-checkout" data-omega-bind="@hide checkout.error.show">
-  <!-- Header: ONE brand lockup, left, and nothing else (#373 — Shopify's
+  <!-- Header: ONE brand lockup, left, and nothing else (Shopify's
        checkout leads with the store's mark). It is the page's h1, so it links
        home and reads its facts from config; the right of the row stays empty.
        Cover pages carry no nav, which is why the mark lives here at all. -->
@@ -181,8 +181,8 @@ config:
         <div class="omega-checkout__panel" data-omega-reveal data-omega-bind="@show checkout.product.isSubscription">
           <!-- Mobile: collapsed one-line row showing the current selection. The
                row IS the panel's title on phones, so it is labeled with the
-               word desktop uses — "Billing cycle", never a phone-only "Plan"
-               (#370): one vocabulary, both viewports. -->
+               word desktop uses — "Billing cycle", never a phone-only "Plan":
+               one vocabulary, both viewports. -->
           <button class="omega-checkout__rowtoggle d-lg-none collapsed" type="button"
                   data-bs-toggle="collapse" data-bs-target="#collapse-billing" aria-expanded="false">
             <span class="omega-micro">Billing cycle</span>
@@ -272,7 +272,7 @@ config:
                 Billed <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">$-- monthly</span>
               </div>
 
-              <!-- The trial spot (#637). Which of the two notes below belongs
+              <!-- The trial spot. Which of the two notes below belongs
                    here is a question only the server can answer, so the spot
                    holds a SKELETON until it does and then renders once — never
                    the guarantee flipping into the trial line a moment later.
@@ -284,7 +284,7 @@ config:
                 <span>Checking your plan</span>
               </div>
 
-              <!-- Subscription note — the BRAND's guarantee copy (#273: a
+              <!-- Subscription note — the BRAND's guarantee copy (a
                    refund window is a policy the framework cannot know), shown
                    when no trial replaces it. No stated guarantee, no note. -->
               {% iftruthy resolved.pricing.guarantee %}
@@ -321,7 +321,7 @@ config:
             <!-- The expanded content is ONE block: the head is desktop's title
                  row, and on phones (where that title is the row above) the CSS
                  orders the switch link under the "Paying as" line rather than
-                 leaving it floating alone over a gap (#370). -->
+                 leaving it floating alone over a gap. -->
             <div class="omega-checkout__account-block">
               <div class="omega-panel-head omega-checkout__panel-head">
                 <h2 class="omega-checkout__panel-title d-none d-lg-flex mb-0">
@@ -338,10 +338,10 @@ config:
         </div>
 
         <!-- Pay zone (desktop only — the phone's copy sits after the summary).
-             NOT a card and NOT headed (#374): the buttons sit in open space
+             NOT a card and NOT headed: the buttons sit in open space
              with nothing labeling them, on this viewport exactly like the
              phone's. The reveal rides this wrapper, so the whole stack inside
-             it — buttons, terms, chips, help — animates in as one zone (#326). -->
+             it — buttons, terms, chips, help — animates in as one zone. -->
         <div class="omega-checkout__pay d-none d-lg-block" data-omega-reveal>
           <div class="d-grid gap-2 omega-binding-skeleton" data-omega-bind="@show checkout.paymentMethods">
             {{ payment_buttons_content }}
@@ -353,8 +353,8 @@ config:
       <div class="col-12 col-lg-5 order-2">
         <div class="omega-checkout__sticky">
           <div class="omega-checkout__summary" data-omega-reveal>
-            <!-- Mobile: the summary folds like the two rows above it (#370 —
-                 parity across all cards), with one difference: it starts OPEN,
+            <!-- Mobile: the summary folds like the two rows above it (parity
+                 across all cards), with one difference: it starts OPEN,
                  so the numbers are still what the phone lands on. Folded, the
                  row keeps the total due today on screen. -->
             <button class="omega-checkout__rowtoggle d-lg-none" type="button"
@@ -443,7 +443,7 @@ config:
       </div>
 
       <!-- Zone 3: Payment (mobile only — headless and out of any card, exactly
-           like desktop's (#374), and the SAME full-width stack desktop
+           like desktop's, and the SAME full-width stack desktop
            renders: one width, one height, every button) -->
       <div class="col-12 order-3 d-lg-none">
         <div class="omega-checkout__pay">

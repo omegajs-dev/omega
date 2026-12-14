@@ -5,6 +5,7 @@
 // the task fresh.
 const path = require('path');
 const { writeTree } = require('@omega.js/devkit/test');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 const SRC       = path.join(__dirname, '..', '..');
 const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'package.js');
@@ -26,7 +27,7 @@ async function inProject(dir, fn, taskPath = TASK_PATH) {
   const oldCwd = process.cwd();
   const flush = () => {
     for (const key of Object.keys(require.cache)) {
-      if (key.startsWith(SRC + path.sep)) delete require.cache[key];
+      if (isInside(SRC, key)) delete require.cache[key];
     }
   };
 

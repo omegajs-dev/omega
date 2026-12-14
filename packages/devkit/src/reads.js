@@ -43,6 +43,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { isInside } = require('./typed-path.js');
 
 // The active capture scope: { consumerDir, dirs: Map<string, entry>, handler,
 // rescan }. An entry is { kind, reruns: Set<function> }; `rescan` is the
@@ -185,8 +186,7 @@ function covering(dir, dirs) {
 function record(dir) {
   if (!scope) return;
   const abs = path.resolve(dir);
-  const inConsumer = scope.consumerDir
-    && (abs === scope.consumerDir || abs.startsWith(scope.consumerDir + path.sep));
+  const inConsumer = scope.consumerDir && isInside(scope.consumerDir, abs);
   const key = inConsumer ? abs : resolved(abs);
   const kind = scope.rescan ? 'rescan' : 'reset';
   const entry = scope.dirs.get(key) || { kind, reruns: new Set() };

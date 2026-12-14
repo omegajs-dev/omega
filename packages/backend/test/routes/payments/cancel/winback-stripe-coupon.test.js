@@ -1,17 +1,12 @@
 /**
  * Test: what the Stripe winback provider asks Stripe to do with the save offer.
  *
- * The route suite proves the guards and the claim; this proves the one call that
- * actually discounts somebody's next invoice. Stripe is the only real provider
- * that applies the offer, and it does it by attaching a coupon to a LIVE
- * subscription — a coupon id derived from the offer, and an update whose
- * `discounts` array REPLACES whatever discounts the subscription already had.
- * Neither is visible from the route's answer, so nothing else can catch them
- * going wrong.
+ * The coupon id derived from the offer, and the update whose `discounts` array
+ * REPLACES whatever the subscription already had, are invisible in the route's
+ * answer, so nothing else can catch them going wrong.
  *
- * The provider SDK seam is the ONE thing stubbed — attaching a coupon needs a
- * live Stripe subscription. The offer resolution, the coupon id derivation and
- * the update params are the real code paths. Same technique as
+ * The provider SDK seam is the ONE thing stubbed, because attaching a coupon
+ * needs a live Stripe subscription. Same technique as
  * routes/payments/checkout/discount-coupons.test.js.
  */
 const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');

@@ -19,6 +19,7 @@ function startContractServer() {
   const state = {
     apps: new Map(),                 // id → payload
     counts: { register: 0, deregister: 0, health: 0 },
+    silent: false,                   // a deregister is taken and never answered
     server: null,
     port: null,
   };
@@ -46,6 +47,7 @@ function startContractServer() {
         return json(200, { ok: true });
       }
       if (req.method === 'POST' && req.url === protocol.ENDPOINTS.deregister) {
+        if (state.silent) return undefined;
         state.counts.deregister++;
         const check = protocol.validateDeregisterPayload(parsed);
         if (!check.valid) return json(400, { ok: false, errors: check.errors });
@@ -80,7 +82,7 @@ function writeRuntime(root, port, overrides) {
 }
 
 describe('restart-manager (main)', () => {
-  inApp('main', ({ test, after, steps, omega }) => {
+  inApp('main', ({ test, after, steps, waitFor, omega }) => {
     const step = steps();
     // The protocol-v1 server the round-trip cases share.
     let contract;
@@ -251,16 +253,30 @@ describe('restart-manager (main)', () => {
       assert.strictEqual(heartbeat, 'number');
     });
 
-    test('quit flush: capped deregister lands under the 1s budget', step(async () => {
+    test('quit flush: the quit waits until the deregister has settled', step(async () => {
       const rm = omega.restartManager;
-      const started = Date.now();
-      await rm._quitFlush();
-      return { elapsed: Date.now() - started, apps: contract.apps.size, registered: rm.getStatus().registered };
-    }), ({ elapsed, apps, registered }) => {
-      assert.ok(elapsed < 1000 + 250);
-      assert.strictEqual(apps, 0);
-      assert.strictEqual(registered, false);
+      const before = rm.getStatus().registered;
+      // A cap that never comes, so nothing but the deregister can end the wait.
+      await rm._quitFlush(new Promise(() => {}));
+      return { before, after: rm.getStatus().registered };
+    }), ({ before, after }) => {
+      assert.strictEqual(before, true);
+      assert.strictEqual(after, false);
     });
+
+    test('quit flush: a deregister nobody answers is cut off at the cap, still unsettled', step(async () => {
+      const rm = omega.restartManager;
+      await rm.register();
+      contract.silent = true;
+      await rm._quitFlush();
+      // The request's own limit is the longer one, and once it settles the app reads unregistered.
+      const registered = rm.getStatus().registered;
+
+      contract.silent = false;
+      contract.server.closeAllConnections();
+      await waitFor(() => !rm.getStatus().registered, { timeout: Infinity });
+      return registered;
+    }), (registered) => assert.strictEqual(registered, true));
 
     test('_handleBeforeQuit: not-registered path returns without touching the event', step(() => {
       // Only the safe branch is drivable in the harness (the flush branch ends

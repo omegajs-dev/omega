@@ -193,7 +193,7 @@ describe('pricing', () => {
   test('composePricing: a per-product features LIST fails loudly, never a silently empty matrix', () => {
     assert.throws(() => composePricing({
         products: [{ id: 'basic', name: 'Basic', features: [{ id: 'requests', name: 'Requests', value: 100 }] }],
-      }, FEATURES), { message: /"basic" carries the pre-#647 features LIST.*define each feature ONCE in the top-level `features` catalog/s }, 'the message names the product and the migration');
+      }, FEATURES), { message: /"basic" carries the old features LIST.*define each feature ONCE in the top-level `features` catalog/s }, 'the message names the product and the migration');
   });
 
   test('composePricing: common/extra split + comparison inheritance', () => {

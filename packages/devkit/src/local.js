@@ -25,9 +25,12 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const { createRequire } = require('module');
 const { safeInstall } = require('./safe-install');
+const { startProgram } = require('./start-program');
+const { stopError } = require('./stop-signals');
+const { isInside } = require('./typed-path');
 const { isReadOnlyVerb } = require('./verbs');
 const Logger = require('./logger');
 const { writeJson } = require('./write-json');
@@ -801,34 +804,19 @@ function awaitRunningWatchReady(options) {
 }
 
 /**
- * Spawn the monorepo's src→dist watch (`npm start` at the monorepo root) as a
- * SESSION-SCOPED child, unless one is already running (lock held by a live
- * process — the watch script itself takes the lock).
- *
- * Session-scoped means the watch dies with the process that started it: the
- * `exit` hook below fires on every ordinary end, including the deliberate
- * `process.exit()` a caller's own Ctrl-C shutdown makes. Callers keep their own
- * signal policy (a dev server exits on SIGINT, the brand-root orchestrator
- * stops its legs first) — the watch's death is wired HERE, once, so no caller
- * re-implements it ([#587](https://github.com/Omega-JS-Stack/omega/issues/587)).
- *
- * A FRESH watch rewrites every package's dist as it runs its initial prepare
- * pass, so `ready` gates that pass: a caller awaits it before booting anything
- * that loads those dists ([#670](https://github.com/Omega-JS-Stack/omega/issues/670)).
- * It resolves when every watched package has reported ready, when the watch
- * child exits before reporting, or after WATCH_READY_TIMEOUT_MS with one
- * warning naming the stragglers — it never rejects, and resolves with which of
- * the three settled it ('ready' | 'exit' | 'timeout') so a caller only claims
- * success on 'ready'. An ALREADY-RUNNING watch gates too — the same three
- * outcomes, read from its log instead of a child's stdout
- * (awaitRunningWatchReady, [#622](https://github.com/Omega-JS-Stack/omega/issues/622)).
+ * Start the monorepo's src→dist watch (`npm start` at its root), unless one is running: the watch
+ * script holds a lock. It ends with the command that started it. Its first pass rewrites every dist,
+ * and `ready`, for a caller that loads them, is that pass's end: 'ready' once every package reported,
+ * 'exit' for a watch that ended first, 'timeout' after WATCH_READY_TIMEOUT_MS, the stragglers named.
+ * It never rejects, and a watch found running answers the same three from its log.
  * @param {object} options
  * @param {string} options.monorepoRoot - Monorepo root path.
  * @param {object} [options.logger] - Logger with log (silent when omitted).
+ * @param {object} [options.stop] - The command's hearStop.
  * @returns {{alreadyRunning: boolean, pid: number|null, child: object|null, ready: Promise<'ready'|'exit'|'timeout'>}}
  */
 function startMonorepoWatch(options) {
-  const { monorepoRoot, logger } = options;
+  const { monorepoRoot, logger, stop } = options;
 
   const livePid = readLiveWatchPid(monorepoRoot);
   if (livePid) {
@@ -836,7 +824,7 @@ function startMonorepoWatch(options) {
     return { alreadyRunning: true, pid: livePid, child: null, ready: awaitRunningWatchReady({ monorepoRoot, pid: livePid, logger }) };
   }
 
-  const child = spawn('npm', ['start'], { cwd: monorepoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+  const { child, closed } = startProgram('npm', ['start'], { cwd: monorepoRoot, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop });
   // Forwarded child output keeps its OWN identity — these lines come from the
   // monorepo watch, not from whatever command spawned it, so they stamp
   // `[@omega.js/<host>:watch]` instead of borrowing the caller's logger (#12).
@@ -886,18 +874,14 @@ function startMonorepoWatch(options) {
   // A watch that dies before it reports — a lost lock race, a spawn that never
   // ran — has no pass left to wait for, so its exit settles the wait instead of
   // parking a boot on the full timeout.
-  child.on('exit', () => {
+  const gone = () => {
     clearTimeout(readyTimer);
     settleReady('exit');
-  });
-
-  // Session-scoped: no orphaned watcher outlives the session that spawned it.
-  process.on('exit', () => {
-    try {
-      child.kill('SIGTERM');
-    } catch (e) {
-      // Already gone
-    }
+  };
+  child.on('exit', gone);
+  closed.catch((error) => {
+    watchLogger.warn(`Watch did not start: ${error.message}`);
+    gone();
   });
 
   logger && logger.log(`Monorepo watch started (pid ${child.pid}) — src→dist rebuilds are live`);
@@ -943,31 +927,24 @@ function startVendorPropagation(options) {
   // it writes the same dist a booting CLI's heal rebuilds, so the two must
   // never run at once. The wait is async — the watcher keeps serving its other
   // watches while a peer's prepare finishes.
-  const runPrepare = options.runPrepare || ((dependent) => acquireHealLock(dependent.dir).then((release) => new Promise((resolve) => {
-    const done = () => {
-      release();
-      resolve();
-    };
-    const child = spawn('npm', ['run', 'prepare'], { cwd: dependent.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const runPrepare = options.runPrepare || (async (dependent) => {
+    const release = await acquireHealLock(dependent.dir);
+    const { child, closed } = startProgram('npm', ['run', 'prepare'], { cwd: dependent.dir, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true });
 
-    // Quiet on success — surface output only when the prepare fails
+    // Quiet on success: the output is surfaced only when the prepare fails
     let output = '';
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
 
-    child.on('error', (error) => {
+    try {
+      const { code } = await closed;
+      log(code === 0 ? `re-prepared ${dependent.name}` : `prepare exited ${code} in ${dependent.name}:\n${output.trim()}`);
+    } catch (error) {
       log(`prepare failed to spawn in ${dependent.name}: ${error.message}`);
-      done();
-    });
-    child.on('exit', (code) => {
-      if (code !== 0) {
-        log(`prepare exited ${code} in ${dependent.name}:\n${output.trim()}`);
-      } else {
-        log(`re-prepared ${dependent.name}`);
-      }
-      done();
-    });
-  })));
+    } finally {
+      release();
+    }
+  });
 
   // The monorepo root by construction: packagesDir IS <root>/packages, so the
   // marker lands beside the watch lock, where a booting brand looks for it.
@@ -1115,15 +1092,6 @@ const HEAL_LOCK_ORPHAN_MS = 5000;
 // Bounded grace for an in-flight watcher copy before the boot heals anyway.
 const WATCH_GRACE_MS = 2000;
 const WATCH_POLL_MS = 100;
-
-/**
- * Synchronous wait — this whole path is sync by design (it runs before a CLI's
- * first await, and freshnessBoot may re-exec the process).
- * @param {number} ms - Milliseconds to block.
- */
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 
 /**
  * Newest mtime (ms) of any file or directory under dir, recursive — skipping
@@ -1288,12 +1256,9 @@ function distStaleReason(options) {
     }
   }
 
-  const extras = allowedDistExtras(pkg);
+  const expected = [DIST_FIXTURE_STATE, ...allowedDistExtras(pkg)];
   for (const relative of distFiles.keys()) {
-    if (srcFiles.has(relative) || relative.startsWith(DIST_FIXTURE_STATE)) {
-      continue;
-    }
-    if (!extras.some((extra) => relative === extra || relative.startsWith(`${extra}/`))) {
+    if (!srcFiles.has(relative) && !expected.some((dir) => isInside(dir, relative))) {
       return `dist/${relative} has no src counterpart (deleted source)`;
     }
   }
@@ -1439,40 +1404,22 @@ function healLockReleaser(lockDir) {
  * prepare can run for minutes), an abandoned lock is stolen, and a wait that
  * outlives the deadline proceeds unlocked rather than failing the boot.
  * @param {string} realDir - The package directory.
- * @param {function} fn - Critical section.
- * @returns {*} fn's result.
+ * @param {function(): Promise<*>} fn - Critical section.
+ * @returns {Promise<*>} fn's result.
  */
-function withHealLock(realDir, fn) {
-  const lockDir = path.join(realDir, HEAL_LOCK);
-  const deadline = Date.now() + HEAL_LOCK_WAIT_MS;
-  let release = null;
-
-  if (ensureHealLockParent(lockDir)) {
-    while (true) {
-      if (tryHealLock(lockDir)) {
-        release = healLockReleaser(lockDir);
-        break;
-      }
-      if (Date.now() >= deadline) {
-        break;
-      }
-      sleepSync(HEAL_LOCK_POLL_MS);
-    }
-  }
-
+async function withHealLock(realDir, fn) {
+  const release = await acquireHealLock(realDir);
   try {
-    return fn();
+    return await fn();
   } finally {
-    if (release) {
-      release();
-    }
+    release();
   }
 }
 
 /**
- * The same heal lock, awaited WITHOUT blocking: the watch process takes it
- * around its own `npm run prepare` spawn, and must keep serving its other
- * watchers while a peer's prepare finishes (never sleepSync here).
+ * Take the heal lock WITHOUT blocking: the watch process takes it around its
+ * own `npm run prepare`, and must keep serving its other watchers while a
+ * peer's prepare finishes.
  * @param {string} realDir - The package directory.
  * @returns {Promise<function>} Resolves to a release function — always safe to
  *   call, including when the wait timed out and the caller proceeds unlocked.
@@ -1652,40 +1599,18 @@ function keepPrepareGuarded(options) {
 }
 
 /**
- * Check that a locally-linked framework's dist is at least as new as its src —
- * reporting or rebuilding it when a src edit landed without a prepare, so
- * consumers never run stale dist code just because nobody remembered to
- * rebuild (Ian's ask, 2026-07-20).
- *
- * Only acts on SOURCE CHECKOUTS: a registry install (real path still inside
- * node_modules) is untouched. Staleness is PER-FILE evidence (distStaleReason),
- * never a whole-tree mtime compare. A live monorepo watch buys a bounded grace
- * for its in-flight copy — then the check reports anyway, because a watcher that
- * silently died is exactly what let a stale dist serve for a day (#195).
- *
- * A link into the OMEGA MONOREPO is read-only here WHILE ITS WATCH RUNS (#281,
- * narrowed by #398): that checkout is shared (a fleet of agents, several brands,
- * the monorepo's own processes), so a consumer build never prepares out from
- * under the process that owns the build — a prepare purges the dist a sibling is
- * mid-require on, and refetches network caches, all of it invisible to git.
- * Those come back 'stale-linked' and freshnessBoot stops the invocation loudly.
- * With the watch DOWN nothing else owns that rebuild, so it heals like any other
- * checkout — the heal lock still serializes the CLIs booting on it, and the
- * largest concurrent writer is by definition not running. Every heal takes the
- * package's cross-process lock, so N booting CLIs produce one build. When THAT
- * heal fails it comes back 'heal-failed', another loud stop: no watch is coming
- * to land the build, so there is no stale dist to fall back onto. A plain
- * checkout's failed rebuild stays 'rebuild-failed' and continues — its dist is
- * the developer's own to fix, and nothing shared depends on this boot stopping.
- * @param {object} options
- * @param {string} options.packageName - The package to check (e.g. '@omega.js/web').
- * @param {string} [options.fromDir] - Resolution origin (default process.cwd()).
- * @returns {{status: 'skipped'|'reexec-guard'|'registry'|'not-buildable'|'fresh'|'rebuilt'|'stale-linked'|'rebuild-failed'|'heal-failed', by?: 'self'|'watch'|'peer', packageName: string, dir?: string, reason?: string, failure?: string, monorepoRoot?: string}}
+ * Rebuild a source checkout's dist that its src has moved past, under the package's heal lock; a
+ * registry install is left alone. A monorepo link whose watch runs is that watch's to rebuild
+ * ('stale-linked', after a short grace for a copy in flight), and with the watch down a rebuild
+ * that fails is 'heal-failed': nothing else will land one. A plain checkout's is 'rebuild-failed',
+ * and the boot goes on. A stop during the rebuild throws stopError's.
+ * @param {{packageName: string, fromDir?: string}} options - The package, and where to resolve it from (the cwd).
+ * @returns {Promise<{status: 'skipped'|'reexec-guard'|'registry'|'not-buildable'|'fresh'|'rebuilt'|'stale-linked'|'rebuild-failed'|'heal-failed', by?: 'self'|'watch'|'peer', packageName: string, dir?: string, reason?: string, failure?: string, monorepoRoot?: string}>}
  *   Every HEALED outcome is 'rebuilt' — `by` only says who built it — because
  *   whoever built it, this process booted from the pre-heal dist and must
  *   re-exec.
  */
-function ensureFreshLocalDist(options) {
+async function ensureFreshLocalDist(options) {
   const { packageName, fromDir = process.cwd() } = options;
 
   // Env seams: test/CI hatch, and the loop guard freshnessBoot sets on re-exec
@@ -1732,7 +1657,7 @@ function ensureFreshLocalDist(options) {
   if (watchPid) {
     const deadline = Date.now() + WATCH_GRACE_MS;
     while (Date.now() < deadline) {
-      sleepSync(WATCH_POLL_MS);
+      await delay(WATCH_POLL_MS);
       reason = staleness();
       if (!reason) {
         console.error(`\x1b[2momega: local ${packageName} dist was stale — the monorepo watch rebuilt it\x1b[0m`);
@@ -1749,7 +1674,7 @@ function ensureFreshLocalDist(options) {
     return { status: 'stale-linked', packageName, dir: realDir, reason, monorepoRoot };
   }
 
-  return withHealLock(realDir, () => {
+  return withHealLock(realDir, async () => {
     // The lock loser arrives after the winner's prepare: re-check instead of
     // building again — running twice equals running once. Still a HEAL, so it
     // re-execs like any other: this process's modules came from the stale dist
@@ -1760,17 +1685,18 @@ function ensureFreshLocalDist(options) {
 
     console.error(`omega: local ${packageName} dist is stale (${reason}) — rebuilding…`);
     // The rebuild's output goes to stderr, so a `--reporter=json` stdout stays one document.
-    const result = spawnSync('npm', ['run', 'prepare'], {
+    const { code, stopped } = await startProgram('npm', ['run', 'prepare'], {
       cwd: realDir,
       stdio: ['inherit', 2, 'inherit'],
       shell: process.platform === 'win32',
-    });
+    }).closed.catch((error) => ({ code: error.message, stopped: null }));
 
     // Whatever that prepare did, it does not get to leave the gate off (#870)
     const guarded = inMonorepo ? keepPrepareGuarded({ monorepoRoot, packageDir: realDir }) : true;
+    if (stopped !== null) throw stopError(stopped);
 
-    if (result.status !== 0) {
-      const failure = `npm run prepare exited ${result.status === null ? String(result.error && result.error.message || 'spawn error') : result.status}`;
+    if (code !== 0) {
+      const failure = `npm run prepare exited ${code}`;
       if (inMonorepo) {
         // The watch is down (a live one never reaches this heal), so this
         // prepare was the dist's only chance — the boot stops on it (#398)
@@ -1789,7 +1715,7 @@ function ensureFreshLocalDist(options) {
         packageName,
         dir: realDir,
         reason,
-        failure: 'npm run prepare left scripts.prepare off the #350 gate',
+        failure: 'npm run prepare did not put the guarded script back in scripts.prepare',
         monorepoRoot,
       };
     }
@@ -1851,30 +1777,16 @@ function freshnessCheckList(options) {
 let freshnessBootRan = false;
 
 /**
- * CLI-boot wiring for ensureFreshLocalDist: every framework run() calls this
- * first, naming the HOST package — and the boot checks the host's whole
- * `@omega.js/*` runtime dependency closure (freshnessCheckList), deps first,
- * because the host's dist is not the only code this invocation serves (#198).
- * On a rebuild ANYWHERE in that list, the running process booted from the STALE
- * dist — so the same invocation re-execs ONCE (OMEGA_FRESH_REEXEC guards the
- * loop) and this process exits with the child's status. That is EVERY heal,
- * whoever built it (`by: self|watch|peer`): a dist the watch or a peer CLI
- * rebuilt leaves this process just as stale as one it rebuilt itself.
- *
- * A 'stale-linked' entry is the LOUD STOP (#281): the package lives in the
- * shared monorepo with its watch mid-build, nothing here may build over it, and
- * running on a dist nobody built is the silent fallback the ruling forbids — so
- * the boot prints what is unbuilt and exits 1 before the verb runs. With that
- * watch down the entry heals instead (#398) and re-execs like any other — and a
- * heal that FAILS ('heal-failed') is the same loud stop for the same reason:
- * with no watch coming, the stale dist is not something to fall back onto. Every
- * other outcome returns the HOST's result and the boot continues. A verb the
- * verb table marks `readOnly` (the first argument as typed) skips the check:
- * a heal writes a dist and prints, and that verb leaves every file as it was.
+ * ensureFreshLocalDist for a CLI's boot, which awaits it first: the host package and its whole
+ * `@omega.js/*` runtime closure, deps first. A rebuild anywhere in it, whoever built it, leaves this
+ * process on the stale dist, so the same invocation is started again, once (OMEGA_FRESH_REEXEC guards
+ * the loop), and this process ends with its code: the promise it answers then never settles. A dist
+ * nobody built ('stale-linked', a failed heal) prints why and exits 1 before the verb runs. A verb
+ * the table marks `readOnly` skips the check: it leaves every file as it was.
  * @param {object} options - Same as ensureFreshLocalDist (packageName = the host).
- * @returns {{status: string, by?: string, packageName: string, dir?: string}}
+ * @returns {Promise<{status: string, by?: string, packageName: string, dir?: string}>} The host's result.
  */
-function freshnessBoot(options) {
+async function freshnessBoot(options) {
   if (isReadOnlyVerb(process.argv[2])) {
     return { status: 'read-only', packageName: options.packageName };
   }
@@ -1888,7 +1800,11 @@ function freshnessBoot(options) {
   let result = null;
   let healed = false;
   for (const entry of freshnessCheckList(options)) {
-    const entryResult = ensureFreshLocalDist(entry);
+    // A stop during a rebuild ends the command here: no verb runs on a half-built dist
+    const entryResult = await ensureFreshLocalDist(entry).catch((error) => {
+      if (error.stopped) process.exit(error.exitCode);
+      throw error;
+    });
     if (entryResult.status === 'stale-linked') {
       console.error(staleLinkedMessage(entryResult));
       process.exit(1);
@@ -1907,49 +1823,23 @@ function freshnessBoot(options) {
     return result;
   }
 
-  const child = spawnSync(process.execPath, process.argv.slice(1), {
+  return startProgram(process.execPath, process.argv.slice(1), {
     stdio: 'inherit',
     env: Object.assign({}, process.env, { OMEGA_FRESH_REEXEC: '1' }),
-  });
-  process.exit(child.status === null ? 1 : child.status);
+  }).closed.then(({ code }) => process.exit(code));
 }
 
 /**
- * ONE freshness pass for a FAN-OUT, run BEFORE it (#340): the brand-root
- * `omega dev` sweeps every lane's host closure in this process, then spawns the
- * lanes — each lane's own freshnessBoot then finds nothing to do.
- *
- * Why it must be hoisted: a heal runs `npm run prepare`, which PURGES dist
- * before recopying, and a lane's framework bin opens by loading its own built
- * dist entry. Two lanes checking themselves in parallel means one lane's purge
- * window is the other lane's require — the backend lane died MODULE_NOT_FOUND
- * dispatching through the web package the web lane was mid-rebuild on. The heal lock does
- * not help: it serializes BUILDS, and the casualty is a bystander require.
- *
- * The lanes' closures overlap almost entirely (they share the brand's
- * node_modules), so entries are deduped by the package DIRECTORY they resolve
- * to — one check per real package, deps-first per host (freshnessCheckList).
- *
- * Nothing here re-execs, unlike freshnessBoot: what this pass heals is the
- * LANES' code, which no lane has loaded yet — this process's own closure was
- * settled by its CLI-boot freshnessBoot. That is also why the re-exec loop
- * guard is lifted for the pass: a dev boot that re-execed after healing its own
- * host must still hoist the lanes' check, or the fan-out races exactly as before.
- *
- * A 'stale-linked' entry (a monorepo link whose watch is mid-build, read-only
- * here — #281) is REPORTED, message and all, and returned: the caller stops the
- * boot before any lane spawns, instead of each lane discovering it separately,
- * half-booted. A 'heal-failed' entry (a monorepo link whose watch-down heal
- * broke — #398) comes back the same way, for the same reason.
- * @param {object} options
- * @param {Array<{packageName: string, fromDir: string}>} options.hosts - One entry
- *   per lane: the framework package that lane runs, and the target dir it resolves from.
- * @returns {{checked: object[], healed: string[], staleLinked: object[], healFailed: object[], failed: string[]}}
- *   checked = every ensureFreshLocalDist result, in check order; staleLinked and
- *   healFailed are the caller's two stop conditions, failed is the plain
- *   checkouts that warned and carried on.
+ * ONE freshness pass ahead of a fan-out: a rebuild purges a dist before it recopies it, so two lanes
+ * that each checked themselves could load one mid-purge, which the heal lock does not cover. One check
+ * per package directory, deps first. Nothing is started again, since no lane has loaded this code yet,
+ * so the re-exec guard is lifted for the pass. A 'stale-linked' or 'heal-failed' package is printed
+ * and returned, for the caller to stop the boot on before any lane starts.
+ * @param {{hosts?: Array<{packageName: string, fromDir: string}>}} options - Per lane, its framework and where it resolves from.
+ * @returns {Promise<{checked: object[], healed: string[], staleLinked: object[], healFailed: object[], failed: string[]}>}
+ *   Every result in check order, then the packages by outcome; `failed` are the plain checkouts that went on.
  */
-function freshnessSweep(options) {
+async function freshnessSweep(options) {
   const { hosts = [] } = options;
 
   const entries = [];
@@ -1974,7 +1864,7 @@ function freshnessSweep(options) {
   const checked = [];
   try {
     for (const entry of entries) {
-      checked.push(ensureFreshLocalDist(entry));
+      checked.push(await ensureFreshLocalDist(entry));
     }
   } finally {
     if (priorReexec !== undefined) {

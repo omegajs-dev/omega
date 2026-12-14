@@ -13,9 +13,9 @@
   {% iftruthy args.kicker %}
     <span class="newsflash-kicker mb-1">{{ args.kicker }}</span>
   {% endiftruthy %}
-  {% comment %} Generated-content tell (#208): callers pass the document's
+  {% comment %} Generated-content tell: callers pass the document's
     `generated` flag straight through, so every story row of a sample post
-    says what it is. It sits on the kicker line above the headline (#322), a
+    says what it is. It sits on the kicker line above the headline, a
     chip beside it rather than a band of its own. {% endcomment %}
   {% iftruthy args.generated %}
     <span class="omega-chip omega-generated-badge mb-1">TEST</span>

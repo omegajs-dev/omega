@@ -8,9 +8,8 @@
  * in its run, mapped, and is listed as a hand line with its reason.
  */
 const vm = require('node:vm');
-const acorn = require('acorn');
 const {
-  Left, walk, parentMap, isFunction, topBindings, shadowAt,
+  parseScript, Left, walk, parentMap, isFunction, topBindings, shadowAt,
 } = require('./convert-suites-ast.js');
 const { HELPERS, unhanded } = require('./convert-suites-doors.js');
 
@@ -391,7 +390,7 @@ function finish({ text, cases, notes }, hands, ast) {
     if (!lines.has(index)) throw new Error(`convert-suites-inapp: hand line ${index} (${hand.why}) has no place in the written file`);
     return { line: lines.get(index), why: hand.why };
   });
-  const tree = acorn.parse(clean, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, locations: true });
+  const tree = parseScript(clean);
   const [written, read] = [checkCount(tree), checkCount(ast)];
   if (written < read) throw new Error(`convert-suites-inapp: the written file holds ${written} checks of ${read}`);
   const handLines = new Set(listed.map((hand) => hand.line));

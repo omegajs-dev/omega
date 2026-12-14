@@ -2,13 +2,13 @@
   description: 'Serif display hero — rotating italic second line, ink CTA + mono command, optional stat cards, floating product frame, optional demo capture (input/form/video/custom). The classy homepage opener.',
 
   // Top-level arg contract (validation is warn-only; names are API — renames
-  // follow deprecation discipline, spec §6)
+  // follow deprecation discipline)
   args: {
-    breadcrumb: 'array', // ordered [{ label, href }] rendered as the nav above the headline — the LAST crumb is the current page and never links; absent renders nothing (#513). Pair it with the BreadcrumbList JSON-LD foot.html emits: the arg is the on-page trail, not the structured data
+    breadcrumb: 'array', // ordered [{ label, href }] rendered as the nav above the headline — the LAST crumb is the current page and never links; absent renders nothing. Pair it with the BreadcrumbList JSON-LD foot.html emits: the arg is the on-page trail, not the structured data
     badge: 'object',
     headline: 'string',
     headline_accent: 'string',
-    heading_level: 'number', // the headline's heading tag (default 1) — a hero-shaped band BELOW the page's opener authors 2, so one page never ships two h1s (#500)
+    heading_level: 'number', // the headline's heading tag (default 1) — a hero-shaped band BELOW the page's opener authors 2, so one page never ships two h1s
     rotating: 'array',
     description: 'string',
     primary_button: 'object', // { text, href, enabled, icon?, class? } — an authored class replaces btn-adaptive; an authored icon (the full Font Awesome class string) leads the label INSTEAD of the arrow nudge
@@ -17,15 +17,15 @@
     secondary_button: 'object', // { text, href, enabled, icon?, class? } — same contract over btn-outline-adaptive
     meta: 'array',
     cards: 'array', // stat cards under the hero ({ number, label, icon? }) — the marketing/stats vocabulary, no default: brand content is never a theme's voice
-    frame: 'object', // { enabled, title } — the centred product mock; a demo that IS the hero visual suppresses it: a side demo of any type (#496), and a video demo in any placement (#486)
-    // demo.type 'video' (legacy parity, #486) carries its knobs in the same
+    frame: 'object', // { enabled, title } — the centred product mock; a demo that IS the hero visual suppresses it: a side demo of any type, and a video demo in any placement
+    // demo.type 'video' (legacy parity) carries its knobs in the same
     // options object: { src, poster, autoplay, loop, muted, controls, class,
     // subtext }. The player rides omega_video, so the file lazy-loads like
     // every other media; controls default ON (an unauthored video plays only
     // on click) and an authored autoplay is ALWAYS muted.
     // A `custom` demo has TWO fills: `name` points at a consumer animation
     // folder — src/_hero/<name>/{index.html, style.scss, script.js}, resolved
-    // through the layer chain, its css and js bundled like a section's (#441) —
+    // through the layer chain, its css and js bundled like a section's —
     // and `options.content` is finished markup authored at the call site. A
     // name wins over content. The framework ships `orbit` as the reference one.
     demo: 'object', // { enabled, type, placement, name, options } — type: input | form | video | custom; placement: 'side' sets the demo BESIDE the copy; anything else (the default) centres it under the CTAs
@@ -87,7 +87,7 @@
     },
   },
 
-  // Showcase variants (spec §9) — args ride the data bridge over the
+  // Showcase variants — args ride the data bridge over the
   // defaults above, exactly like a consumer composition.
   demo: [
     { label: 'Default' },
@@ -131,7 +131,7 @@
             },
           },
         },
-        // The legacy button contract (#476): an authored class replaces
+        // The legacy button contract: an authored class replaces
         // btn-adaptive and an authored icon takes the arrow nudge's place.
         primary_button: {
           text: 'Get started free',
@@ -212,7 +212,7 @@
     },
     {
       // No frame authored off: a video demo IS the hero visual, so the
-      // centred product frame suppresses itself (#486).
+      // centred product frame suppresses itself.
       label: 'Video',
       args: {
         headline: 'See the platform in',
@@ -256,7 +256,7 @@
       },
     },
     {
-      // The named-folder lane (#441): the framework's own reference animation,
+      // The named-folder lane: the framework's own reference animation,
       // resolved out of themes/base/_hero/orbit/ the way a consumer's
       // src/_hero/<name>/ resolves. No frame — the animation IS the visual.
       label: 'Custom animation',
@@ -289,7 +289,7 @@
             // caller's scope (omega_* tags work) and lands in the demo slot as
             // is. Anchors are welcome — the route guard skips escaped code
             // display, so the gallery's copyable args block no longer reads a
-            // demo's href= as a link the page emits (#521).
+            // demo's href= as a link the page emits.
             content: '<div class="row g-3 text-start">\
               <div class="col-12">\
                 <label for="demo-brand-color" class="form-label fw-bold"><i class="fa-solid fa-palette me-1"></i>Choose your brand color:</label>\
@@ -307,7 +307,7 @@
       // The deep-page shape: a page inside a hub says where it sits before it
       // says anything else. No frame — the trail carries the page, not a mock.
       // The crumb hrefs are REAL default routes: a variant's rendered frame
-      // rides the #427 route guard like every other default page.
+      // rides the route guard like every other default page.
       label: 'Breadcrumb',
       args: {
         breadcrumb: [

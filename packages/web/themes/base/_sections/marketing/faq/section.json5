@@ -1,5 +1,5 @@
 {
-  description: 'FAQ accordion band — aside head + Bootstrap accordion in the asymmetric duo layout by default; variant: "center" stacks a centered head over a narrowed accordion (col-lg-8). A SHARED band (contact, download, extension, alternatives) — defaults stay NEUTRAL and every page passes its own copy over the data bridge (spec §6 shared-band ruling). Pricing keeps its own inline copy: its aside embeds the bespoke billing-guarantee object.',
+  description: 'FAQ accordion band — aside head + Bootstrap accordion in the asymmetric duo layout by default; variant: "center" stacks a centered head over a narrowed accordion (col-lg-8). A SHARED band (contact, download, extension, alternatives) — defaults stay NEUTRAL and every page passes its own copy over the data bridge. Pricing keeps its own inline copy: its aside embeds the bespoke billing-guarantee object.',
 
   args: {
     superheadline: 'object', // { text } — the micro label is words only
@@ -12,12 +12,12 @@
   },
 
   defaults: {
-    // Mechanical knob only (§6): Bootstrap collapse wires by DOM id; a second
+    // Mechanical knob only: Bootstrap collapse wires by DOM id; a second
     // instance on one page passes its own namespace.
     dom_id: 'faq',
   },
 
-  // Showcase variants (spec §9) — a SHARED band keeps neutral defaults, so
+  // Showcase variants — a SHARED band keeps neutral defaults, so
   // the demo carries its own generic copy. Both variants render on one page,
   // so each passes its own dom_id (exactly what the knob is for).
   demo: [

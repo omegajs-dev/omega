@@ -32,6 +32,16 @@ describe('the test runner child is told which project it is testing', () => {
     assert.strictEqual(env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
   });
 
+  test('both-storage-clients-are-pointed-at-the-local-emulator', () => {
+    // The plain @google-cloud/storage client reads a URL, firebase-admin a bare host.
+    for (const [storage, port] of [[undefined, 9199], [9200, 9200]]) {
+      const env = runEnv({ ...TEST_CONFIG, emulatorPorts: { ...TEST_CONFIG.emulatorPorts, storage } });
+
+      assert.strictEqual(env.STORAGE_EMULATOR_HOST, `http://127.0.0.1:${port}`);
+      assert.strictEqual(env.FIREBASE_STORAGE_EMULATOR_HOST, `127.0.0.1:${port}`);
+    }
+  });
+
   test('bumped-ports-and-the-project-id-travel-together', () => {
     // After a boot the run reads the RESOLVED ports; the project id is the same either way.
     const env = runEnv({ ...TEST_CONFIG, emulatorPorts: { firestore: 8081, auth: 9100, hosting: 5003 } });

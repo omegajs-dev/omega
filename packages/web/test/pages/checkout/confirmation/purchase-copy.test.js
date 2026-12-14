@@ -1,21 +1,13 @@
 /**
- * /payment/confirmation — a one-time purchase is a PURCHASE, not a subscription.
+ * /payment/confirmation: a one-time purchase is a PURCHASE, not a subscription.
  *
- * The bug this pins: `buildBindingsState()` read `isSubscription = !!state.frequency`,
- * and a one-time buy arrives from checkout as `frequency=once`. Every one-time
- * receipt therefore rendered the SUBSCRIPTION sentence with its cycle slots
- * empty: "Your  subscription is now active. You'll be charged automatically
- * each ." The slots come from a cadence map that has no `once` in it, because
- * `once` is not a cadence.
+ * A one-time buy arrives from checkout as `frequency=once`, which is no cadence,
+ * so a truthy `frequency` renders the SUBSCRIPTION sentence with its cycle slots
+ * empty. The checkout state module's `FREQUENCIES` decides what may say
+ * "subscription".
  *
- * The cadences checkout actually sells are `FREQUENCIES` (the checkout state
- * module owns that list, and verify.js already reads it to decide what can be
- * polled for) — so the same list decides what may say "subscription".
- *
- * The modules are browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so the harness drives the REAL state module through
- * esbuild — the convention verify.test.js sets — with the client
- * stubbed. The layout assertions run against the real build.
+ * The REAL state module runs through esbuild with the client stubbed (harness:
+ * verify.test.js); the layout assertions run against the real build.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

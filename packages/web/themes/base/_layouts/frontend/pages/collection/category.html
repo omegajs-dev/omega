@@ -1,7 +1,7 @@
 ---
 layout: frontend/core/base
 
-# ═══ One category of a brand's own collection (#207). The term rides the
+# ═══ One category of a brand's own collection. The term rides the
 # page's `category` pagination alias and carries its own documents.
 
 category_empty: "Nothing in this category yet."
@@ -10,9 +10,9 @@ category_empty: "Nothing in this category yet."
 <!-- ═══ Masthead ═══ -->
 {% comment %} The term as it DISPLAYS: the aggregation keeps the documents' own
    spelling ("guides"), and the generated page's meta title-cases the same way
-   — one presentation of one term (#312). {% endcomment %}
+   — one presentation of one term. {% endcomment %}
 {% assign category_name = category.name | omega_title_case %}
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}

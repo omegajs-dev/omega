@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const { consumerPaths } = require('../consumer.js');
 
 const logger = new Logger('audit');
@@ -226,7 +227,7 @@ function resolveFile(outDir, pathname) {
 
   for (const candidate of candidates) {
     const resolved = path.resolve(root, `.${candidate}`);
-    if (!resolved.startsWith(root + path.sep)) {
+    if (resolved === root || !isInside(root, resolved)) {
       continue;
     }
     if (jetpack.exists(resolved) === 'file') {

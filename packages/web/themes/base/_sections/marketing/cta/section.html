@@ -21,7 +21,7 @@
           {% endiftruthy %}
           {% iftruthy args.command %}
             <a href="{{ args.command_href | default: '/download' }}" class="btn btn-cmd btn-lg">
-              {%- comment %} A shell command is TEXT, never markup (#580). {% endcomment -%}
+              {%- comment %} A shell command is TEXT, never markup. {% endcomment -%}
               <span class="omega-cmd-prompt">$</span>{{ args.command | escape_once }}
             </a>
           {% endiftruthy %}

@@ -10,11 +10,12 @@ const { emulatorAdmin } = require('./emulator-admin.js');
 
 /**
  * Boot firebase-admin and the instance for a run.
- * @param {{projectDir: string, emulatorPorts: object, cloud: {config: {projectId: string}}}} config - The run's config.
+ * @param {{projectDir: string, emulatorPorts: object, cloud: {config: {projectId: string, storageBucket: string}}}} config - The run's config.
  * @returns {Promise<{admin: object, omega: object, ctx: object}>} firebase-admin, the instance and a Context on it.
  */
 async function bootRunnerHost(config) {
-  const admin = await emulatorAdmin(config.cloud.config.projectId, config.emulatorPorts);
+  const { projectId, storageBucket } = config.cloud.config;
+  const admin = await emulatorAdmin(projectId, config.emulatorPorts, storageBucket);
 
   // Config and the services load; the Firebase init, the function wiring, the server and Sentry stay off
   const omega = require('../omega/index.js').initialize({ cwd: path.join(config.projectDir, 'dist'), runnerHost: true });

@@ -15,6 +15,7 @@ const path = require('node:path');
 const chalk = require('chalk').default;
 const { resolvePackageDir } = require('@omega.js/devkit/local');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 const { serviceAskedKeys, targetType } = require('@omega.js/config');
 const { REQUIRES, serviceInputs, describeServiceInputs } = require('../config.js');
@@ -305,8 +306,9 @@ function runPreflight({ services, brandConfig, brandRoot, company = null, option
  * @returns {string|null} The installed package dir, or null when nothing is installed.
  */
 function findInstalled(fromDir, brandRoot, packageName) {
+  const root = path.resolve(brandRoot);
   const installed = resolvePackageDir(packageName, fromDir);
-  return installed && installed.startsWith(`${path.resolve(brandRoot)}${path.sep}`) ? installed : null;
+  return installed && installed !== root && isInside(root, installed) ? installed : null;
 }
 
 /**
@@ -458,7 +460,7 @@ function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSIO
   if (unreadable.length > 0) {
     const lines = unreadable.map((entry) => `  ${entry.dir}: ${entry.manifest} ${entry.problem}`);
     throw refusal(
-      `an installed @omega.js package cannot be read (#794):\n${lines.join('\n')}\n`
+      `an installed @omega.js package cannot be read:\n${lines.join('\n')}\n`
       + '  fix: reinstall the brand — `npm install` at the brand root',
     );
   }
@@ -466,7 +468,7 @@ function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSIO
   if (mismatched.length > 0) {
     const lines = mismatched.map((entry) => `  ${entry.dir}: ${entry.packages.map((pkg) => `${pkg.name} ${pkg.version}`).join(', ')}`);
     throw refusal(
-      `the @omega.js family ships ONE version — this brand is mixed (#794):\n${lines.join('\n')}\n`
+      `the @omega.js family ships ONE version — this brand is mixed:\n${lines.join('\n')}\n`
       + `  this manager is ${version}\n`
       + '  fix: run `omega update` at the brand root — it moves every target together',
     );

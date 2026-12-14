@@ -12,7 +12,7 @@ meta:
   >
   {%- for item in collections.allByUrl -%}
     {%- unless item.url -%}{%- continue -%}{%- endunless -%}
-    {%- comment -%}#564: the index posture is ONE decision and this is the ONLY test any
+    {%- comment -%}The index posture is ONE decision and this is the ONLY test any
     machine file makes. The engine resolves it per page (engine.js `resolved`): the site
     default `targets.web.meta.index`, then the layout's `meta.index`, then the page's own,
     then the framework's automatic exclusions (drafts, the /test dev surfaces, /admin/,

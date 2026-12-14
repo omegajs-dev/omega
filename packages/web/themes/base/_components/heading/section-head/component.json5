@@ -10,7 +10,7 @@
 
   defaults: {},
 
-  // Showcase variants (spec §9) — stage_class supplies the wrapper the
+  // Showcase variants — stage_class supplies the wrapper the
   // caller normally owns, so the demo renders in its natural shell.
   demo: [
     {

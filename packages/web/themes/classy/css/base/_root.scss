@@ -29,7 +29,7 @@
   --bs-border-color: var(--omega-line);
   --bs-border-color-translucent: var(--omega-line);
 
-  // Status (#13): Bootstrap compiles ONE hex per level at build time, so
+  // Status: Bootstrap compiles ONE hex per level at build time, so
   // `bg-success` kept the light green in dark mode while every token-painted
   // glyph followed --omega-ok. Pointing both halves at the token gives the
   // whole site one green (one amber, one red) that flips with the scheme.

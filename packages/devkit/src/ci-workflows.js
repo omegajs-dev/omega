@@ -29,6 +29,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { escapeRegex } = require('./escape-regex.js');
+const { isInside } = require('./typed-path.js');
 
 // The ONE pinned Socket Firewall action. A workflow installs the firewall
 // through Socket's own action rather than through npm ([#871](https://github.com/Omega-JS-Stack/omega/issues/871)):
@@ -94,7 +95,7 @@ const SCOPED_ACTION_INPUTS = {
  */
 function renderInstallFirewall(contents) {
   return contents.replace(new RegExp(`^([ \\t]*)${escapeRegex(FIREWALL_TOKEN)}[ \\t]*$`, 'gm'), (full, indent) => [
-    `${indent}# The firewall binary comes through Socket's own action (#871): it downloads`,
+    `${indent}# The firewall binary comes through Socket's own action: it downloads`,
     `${indent}# with the job's token, so the shared anonymous GitHub API quota of a hosted`,
     `${indent}# runner never fails the step, and it caches the binary between runs.`,
     `${indent}- name: Install Socket Firewall`,
@@ -572,11 +573,17 @@ function isFrameworkGeneration(existing, rendered) {
   return true;
 }
 
-// Remove now-empty ancestor dirs of a swept file, stopping at (never removing) rootDir.
+/**
+ * Remove the now-empty ancestor dirs of a removed file, stopping at (never
+ * removing) rootDir. It lives here, not in defaults-engine.js, because the manager
+ * vendors this module and declares no `minimatch`.
+ * @param {string} dir - The removed file's folder.
+ * @param {string} rootDir - The folder that stays.
+ */
 function pruneEmptyDirs(dir, rootDir) {
   const root = path.resolve(rootDir);
   let current = path.resolve(dir);
-  while (current !== root && current.startsWith(root + path.sep)) {
+  while (current !== root && isInside(root, current)) {
     if ((jetpack.list(current) || []).length > 0) return;
     jetpack.remove(current);
     current = path.dirname(current);
@@ -629,4 +636,4 @@ function header(targetPath) {
   ].join('\n');
 }
 
-module.exports = { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, composedWorkflowOwner, reconcileComposedWorkflows, renderInstallFirewall, renderInstallWorkspace, FIREWALL_ACTION, FIREWALL_STEP_ID, FIREWALL_TOKEN, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG };
+module.exports = { composeWorkflow, composeTargetWorkflows, composedWorkflowName, composedWorkflowNameFor, composedWorkflowOwner, reconcileComposedWorkflows, pruneEmptyDirs, renderInstallFirewall, renderInstallWorkspace, FIREWALL_ACTION, FIREWALL_STEP_ID, FIREWALL_TOKEN, INSTALL_WORKSPACE_TOKEN, INSTALL_WORKSPACE_FLAG };

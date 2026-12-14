@@ -1,17 +1,12 @@
 /**
- * The dev palette (`core/js/core/dev-palette.js`) — the DEV pull-tab's panel:
- * the persona dropdown it offers, the reset-to-seed control that puts
- * the account you are signed in as back to its seeded shape, and the
- * page-scoped section seam (`core/js/core/dev-sections.js`) that lets a
- * page module hand the palette its own controls. What a page owns lives with
- * the page: the checkout's decline toggle is pages/checkout/dev-section.test.js.
+ * The dev palette (`core/js/core/dev-palette.js`), the DEV pull-tab's panel, and
+ * the section seam (`core/js/core/dev-sections.js`) a page hands its own controls
+ * through. What a page owns lives with the page: the checkout's decline toggle is
+ * pages/checkout/dev-section.test.js.
  *
- * The module is browser code behind the `@omega.js/client` bundler alias, so
- * the harness drives the REAL file through esbuild with the client stubbed —
- * the convention auth/policy.test.js set — over a hand-rolled document that is
- * only what the palette touches (node has no DOM and web pulls in no jsdom).
- * The assertion is the rendered panel: which controls exist, and what using
- * one actually does.
+ * The harness drives the REAL file through esbuild with the client stubbed, as
+ * auth/policy.test.js does, over a hand-rolled document that is only what the
+ * palette touches (node has no DOM and web pulls in no jsdom).
  */
 const assert = require('node:assert/strict');
 const {

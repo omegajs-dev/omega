@@ -75,6 +75,14 @@ function deadPid() {
   throw new Error('every probed pid is taken — this machine is busier than any test expects');
 }
 
+/** This watch's verdict on <root>'s log when it comes with no turn of the event loop, else `waiting`. */
+function answeredAtOnce(root) {
+  return Promise.race([
+    local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }),
+    new Promise((resolve) => setImmediate(resolve, 'waiting')),
+  ]);
+}
+
 // The timeout a propagation pass has to raise or clear its marker.
 const PASS_TIMEOUT = 2000;
 
@@ -139,9 +147,7 @@ describe('watch-ready', () => {
   test('a long-idle watch answers from its log at once — no boot pays for a settled watch', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] }));
 
-    const started = Date.now();
-    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
-    assert.ok(Date.now() - started < 100, 'the verdict comes off the log already on disk, not off a poll');
+    assert.strictEqual(await answeredAtOnce(root), 'ready', 'the verdict comes off the log already on disk, not off a poll');
   });
 
   test('the gate holds while a package is still preparing, and settles when its ready line lands', async () => {
@@ -214,9 +220,7 @@ describe('watch-ready', () => {
     // previous run's file: unreadable state, and never a reason to wait 120s.
     const root = stageWatchRoot(watchLog({ pid: deadPid(), packages: ['backend', 'web'], reported: [] }));
 
-    const started = Date.now();
-    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
-    assert.ok(Date.now() - started < 100);
+    assert.strictEqual(await answeredAtOnce(root), 'ready');
   });
 
   test('no log at all — the boot goes straight through instead of waiting on a missing file', async () => {

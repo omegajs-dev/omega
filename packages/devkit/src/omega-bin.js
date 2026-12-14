@@ -2,21 +2,20 @@
  * omega-bin: the context-aware dispatcher behind every framework's `omega`/`omg`/`mgr`
  * bin. npm links one arbitrary winner of those bins, so this resolves the ROOT that owns
  * the cwd (a brand root, a standalone target, the monorepo root) and runs THAT root's CLI.
- * Below a root, a verb runs in place only inside a target of one of its owner frameworks;
- * any other verb refuses and prints the root form. A verb that needs no brand and that
- * only the manager owns runs the manager wherever it is typed. Stdlib plus its
- * siblings, loading the test runner's only to run one: it is vendored into every
+ * Below a root, a verb runs only inside a target of one of its owner frameworks, at that
+ * target's root; any other verb refuses and prints the root form. A verb that needs no
+ * brand and that only the manager owns runs the manager wherever it is typed. Stdlib plus
+ * its siblings, loading the test runner's only to run one: it is vendored into every
  * framework dist. The contract: docs/devkit/index.md.
  */
 
 const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
-const { spawnSync } = require('child_process');
 const { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, tokensOf, findVerb } = require('./verbs.js');
 const { PICKER_FLAG, takePicker } = require('./target-picker.js');
 const { isMonorepoRoot } = require('./monorepo-root.js');
-const { respell, mapPathArgs, respellArgs } = require('./typed-path.js');
+const { respell, isInside, mapPathArgs, respellArgs, typedFromEnv, shownPath } = require('./typed-path.js');
 
 // The framework packages, in the type rows' order: a multi-framework manifest
 // dispatches the first framework in this order among those it declares.
@@ -29,11 +28,10 @@ const MANAGER = '@omega.js/manager';
 // on top of one (#757).
 const OMEGA_SCOPE = '@omega.js/';
 
-// Dirs that are a VIEW of the target one level up, never a context of their own:
-// a backend's runtime cwd (functions/) and its staged build output (dist/,
-// which carries a COMPOSED config/omega.json5 that would otherwise read as a
-// brand root). Stdlib twin of @omega.js/config's TARGET_SUBDIRS — that module is
-// the canonical list ([#307](https://github.com/Omega-JS-Stack/omega/issues/307)).
+// A backend's runtime cwd (functions/) and its staged output (dist/): a VIEW of the target one
+// level up, never a context of its own, though dist/ carries a composed config/omega.json5 and a
+// generated manifest that would read as a brand root and a target. Stdlib twin of
+// @omega.js/config's TARGET_SUBDIRS, the canonical list.
 const TARGET_SUBDIRS = ['functions', 'dist'];
 
 // The verbs that run with NO target context, every spelling (a flag-style alias
@@ -150,7 +148,7 @@ function findTarget(startDir) {
     if (isOmegaPackage) {
       omegaPackage = omegaPackage || { name: pkg.name, dir };
     } else {
-      const matches = frameworksOf(pkg);
+      const matches = TARGET_SUBDIRS.includes(path.basename(dir)) ? [] : frameworksOf(pkg);
       if (matches.length > 1) {
         // Targets are one-framework-per-target by design: a multi-framework
         // manifest dispatches by FRAMEWORK_NAMES order, which must never be silent.
@@ -205,6 +203,42 @@ function rootOf(context, cwd) {
   return { dir: context.dir, kind: 'brand', target: top === 'targets' && name ? name : null };
 }
 
+/**
+ * The folder this command was typed in. In a workspace `npx` starts the bin at the workspace's
+ * root and names that folder in INIT_CWD alone; an npm script's line is read from the root,
+ * npm's own rule, and a parent that handed a folder on spelled the paths already.
+ * @returns {string}
+ */
+function typedFolder() {
+  const cwd = process.cwd();
+  const { npm_command: npmCommand, INIT_CWD: initCwd } = process.env;
+  const handed = shownPath('.') !== '.';
+  return !handed && npmCommand === 'exec' && initCwd && isInside(cwd, initCwd) ? initCwd : cwd;
+}
+
+/**
+ * Stand at the target's root before its framework's CLI starts, so a command typed in any
+ * folder inside the target acts on the target: the typed paths spelled from that root, and
+ * the folder they were typed in handed on, for the paths the command prints.
+ * @param {string} dir - The target's root.
+ * @param {string[]} argv - Arguments after the bin name.
+ * @param {string|null} verb - The token that selects the verb.
+ */
+function enterTarget(dir, argv, verb) {
+  const from = typedFolder();
+  if (from === dir) return;
+
+  const row = verb === null ? null : findVerb(verb);
+  if (row && row.paths) {
+    // Words are counted after the verb, so it is left out of the reading and put back in its place
+    const at = argv.indexOf(verb);
+    const rest = respellArgs(argv.filter((arg, index) => index !== at), row.paths, from, dir);
+    process.argv = [...process.argv.slice(0, 2), ...rest.slice(0, at), verb, ...rest.slice(at)];
+  }
+  Object.assign(process.env, typedFromEnv(from, dir));
+  process.chdir(dir);
+}
+
 /** Does the verb this token selects run in place below its root? */
 function ownsInPlace(context, token) {
   // Only in a TARGET of one of its owner frameworks (a brand target or a standalone project); framework source is never a target
@@ -215,14 +249,15 @@ function ownsInPlace(context, token) {
 
 /** Refuse a verb run below its root, printing the one command that runs it, its paths spelled from there. */
 function refuseOutsideRoot(verb, argv, root, row) {
-  const rest = respellArgs(argv.filter((arg, index) => index !== argv.indexOf(verb)), row && row.paths, process.cwd(), root.dir);
+  const from = typedFolder();
+  const rest = respellArgs(argv.filter((arg, index) => index !== argv.indexOf(verb)), row && row.paths, from, root.dir);
   // A brand-wide verb (only the manager owns it) runs once for the whole brand, so it picks no target
   const brandWide = root.kind === 'brand' && !!row && row.owners.every((owner) => owner === MANAGER);
   const picker = root.target && !brandWide ? ` --${PICKER_FLAG}=${root.target}` : '';
   const form = root.kind === 'monorepo'
     ? monorepoForm(root.dir, verb, rest, root.target)
     : [`npx omega ${verb}${picker}`, ...rest].join(' ');
-  console.error(`omega: refusing to run "${verb}" in ${process.cwd()}: this verb runs at the ${root.kind} root. Run: cd ${root.dir} && ${form}`);
+  console.error(`omega: refusing to run "${verb}" in ${from}: this verb runs at the ${root.kind} root. Run: cd ${root.dir} && ${form}`);
   process.exit(1);
 }
 
@@ -369,9 +404,9 @@ function monorepoRuns({ root, picked, npmOnly, rest, typed, paths }) {
  * through its own CLI file, never the dispatcher (which refuses inside a package),
  * in the package dir, stopping at the first failure; every other verb is a root npm
  * script and refuses naming it.
- * @returns {number} The exit code: the first failing package's, else 0
+ * @returns {Promise<number>} The exit code: the first failing package's, else 0
  */
-function runMonorepoRoot({ root, argv, verb, spawn }) {
+async function runMonorepoRoot({ root, argv, verb, spawn }) {
   const entry = findVerb(verb);
   if (!entry || entry.name !== 'test') {
     console.error(`omega: the monorepo root runs only \`npx omega test [--${PICKER_FLAG}=<package>] [paths]\`; for "${verb}" run the root npm script: ${monorepoForm(root, verb, [])}`);
@@ -420,23 +455,30 @@ function runMonorepoRoot({ root, argv, verb, spawn }) {
     }
 
     console.error(`omega: ${pkg.manifest.name}: omega test ${args.join(' ')}`.trimEnd());
-    const result = spawn(process.execPath, [cliPath, 'test', ...args], {
+    const { status } = await spawn(process.execPath, [cliPath, 'test', ...args], {
       cwd: pkg.dir,
       stdio: 'inherit',
     });
-
-    // A child killed by a signal (or never spawned) has no status, and failed all the same
-    const code = typeof result.status === 'number' ? result.status : 1;
-    if (code !== 0) return code;
+    if (status !== 0) return status;
   }
   return 0;
+}
+
+/**
+ * One package's suite to its end, through the one way a program starts. Loaded
+ * here alone: no other verb the dispatcher routes starts one itself.
+ * @returns {Promise<{status: number}>} Its exit code, a stop's own for one a stop ended.
+ */
+async function runToEnd(command, args, options) {
+  const { startProgram } = require('./start-program.js');
+  return { status: (await startProgram(command, args, options).closed).code };
 }
 
 /**
  * Dispatch one invocation to the CLI that owns the cwd's root.
  * @returns {Promise<number|undefined>} The exit code that CLI's run() answers
  */
-async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = spawnSync }) {
+async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = runToEnd }) {
   const cwd = process.cwd();
   const target = findTarget(cwd);
   const verb = verbOf(argv);
@@ -531,6 +573,8 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = sp
     }
     return require(cliPath).run();
   }
+
+  enterTarget(target.dir, argv, verb);
 
   // The bin that won npm's .bin link belongs to this target's framework: run it directly.
   if (target.name === hostName) {

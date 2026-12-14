@@ -6,7 +6,7 @@
 // dist/firestore.rules: the artifact firebase.json points the emulator AND
 // `firebase deploy` at (src/cli/utils/compile-rules.js).
 //
-// MERGE-BY-MATCH ([#353](https://github.com/Omega-JS-Stack/omega/issues/353)):
+// MERGE-BY-MATCH:
 // Firestore ORs `allow` across sibling match blocks, so a brand's own
 // `match /users/{uid}` could only ever WIDEN what this file allows. So the
 // compiler MERGES it instead: a brand block whose path matches one below
@@ -56,7 +56,7 @@ service cloud.firestore {
         && (getIncomingData().owner == null || (isAuthenticated() && getIncomingData().owner == getAuthUid()));
       // `getIncomingData().token == token` is the malformed-doc guard: a legacy-era
       // doc whose stored token never matched its id is client-read-only, never
-      // updatable ([#288](https://github.com/Omega-JS-Stack/omega/issues/288)).
+      // updatable.
       // The `== getExistingData().token` clause keeps the field immutable.
       allow update: if getIncomingData().token == token
         && getIncomingData().token == getExistingData().token
@@ -168,13 +168,12 @@ service cloud.firestore {
     // `usage` covers `usage.overrides` too (the admin-granted extra credits a
     // counted feature's limit resolves against), and `owns` names the documents
     // a feature's counters mirror onto, so a client that could write either
-    // would be granting itself quota or aiming another account's counters
-    // ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+    // would be granting itself quota or aiming another account's counters.
     // `connections` is a CREDENTIAL STORE, not a record: the account page renders
     // whatever sits there as a live connection, and the status route hands
     // `connections.<provider>.<id>.token.refresh_token` straight to the provider, so a
     // client write forges a connection AND plants a token the server then
-    // spends ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)).
+    // spends.
     // `activity` is the sign-in/security trail (IP, user agent, locale) the
     // before-signin auth event writes; a client that could write it would be
     // editing its own audit record.

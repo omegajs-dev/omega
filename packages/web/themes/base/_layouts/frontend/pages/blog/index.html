@@ -20,7 +20,7 @@ newsletter_cta:
 ---
 
 <!-- ═══ Masthead — mono eyebrow, huge serif, one dek line, search right ═══ -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -121,9 +121,9 @@ bands below keep the reveal lane. {% endcomment %}
             <span>{% omega_readtime _featured.content %} min read</span>
 
             {% comment %} The featured slot is the listing's first row and does not
-              go through post-card.html, so it carries the #208 badge itself —
+              go through post-card.html, so it carries the TEST badge itself —
               otherwise the most prominent sample post is the one row with no
-              tell. Same meta-line placement as the card (#322). {% endcomment %}
+              tell. Same meta-line placement as the card. {% endcomment %}
             {% if _featured.generated %}<span class="omega-chip omega-generated-badge">TEST</span>{% endif %}
           </div>
           <h2 class="omega-featured-post__title">
@@ -142,7 +142,7 @@ bands below keep the reveal lane. {% endcomment %}
       </article>
     {% endif %}
 
-    {% comment %} The grid's heading (#315): the cards' names are h3s, and page 1
+    {% comment %} The grid's heading: the cards' names are h3s, and page 1
       covers them with the featured post's h2 — a paginated page renders no
       feature, so it needs its own. Visually hidden, the term-page idiom
       (frontend/pages/blog/tags/tag.html). {% endcomment %}

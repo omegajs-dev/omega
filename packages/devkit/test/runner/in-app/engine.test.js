@@ -220,15 +220,20 @@ describe('runInApp', () => {
   test('waitFor with { interval } pauses that long between polls', async () => {
     const [waited] = await eventsOf(({ test, waitFor }) => {
       test('polls slowly', async () => {
+        // The app's own timer, recording each pause it is asked for and ending it at once.
+        const pauses = [];
+        const native = globalThis.setTimeout;
+        globalThis.setTimeout = (fn, ms) => {
+          pauses.push(ms);
+          return native(fn, 0);
+        };
         let calls = 0;
-        const started = Date.now();
-        await waitFor(() => { calls += 1; }, { timeout: 50, interval: 300 }).catch(() => {});
-        return { calls, elapsed: Date.now() - started };
+        await waitFor(() => { calls += 1; return calls === 3; }, { timeout: Infinity, interval: 300 });
+        return { calls, pauses };
       });
     });
 
-    assert.equal(waited.value.calls, 1);
-    assert.ok(waited.value.elapsed >= 300, `the one pause lasted ${waited.value.elapsed}ms`);
+    assert.deepEqual(waited.value, { calls: 3, pauses: [300, 300] });
   });
 
   test('thrownBy answers the message a call throws, null when it returns, and a thrown non-error as text', async () => {

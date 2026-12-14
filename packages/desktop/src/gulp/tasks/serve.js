@@ -6,7 +6,8 @@
 
 const build = require('../../build.js');
 const logger = build.logger('serve');
-const { spawn } = require('child_process');
+const { exitOnStop } = require('@omega.js/devkit/stop-signals');
+const { startProgram } = require('@omega.js/devkit/start-program');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 
 const projectRoot = build.getRootPath('project');
@@ -139,11 +140,17 @@ function start(ports, done) {
   // Pipe stdio (instead of 'inherit') so our parent-process attach-log-file tee can capture
   // electron's stdout/stderr too. We forward each chunk to process.stdout/stderr.write, which
   // is the function the tee already wraps.
-  const child = spawn(electronBin, electronArgs, {
+  //
+  // In this command's process group (build-pipeline.js says why); a stop ends the app, then this process.
+  const stop = exitOnStop(() => ended);
+  const { child, closed } = startProgram(electronBin, electronArgs, {
     cwd:   projectRoot,
     stdio: ['inherit', 'pipe', 'pipe'],
     env:   childEnv,
+    stop,
   });
+  // Its 'error' below reports a spawn that failed
+  const ended = closed.catch(() => {});
 
   child.stdout.on('data', (chunk) => process.stdout.write(chunk));
   child.stderr.on('data', (chunk) => process.stderr.write(chunk));

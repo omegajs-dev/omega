@@ -112,10 +112,10 @@ const EXTENSION_SUITE = 'packages/extension/test/build/commands/dispatch.test.js
  * Run the dispatcher as a real process (a refusal exits it), wired to a host
  * that only announces itself.
  */
-function invokeBin({ scratch, hostName, cwd, args }) {
+function invokeBin({ scratch, hostName, cwd, args, env = {} }) {
   const runner = path.join(scratch, 'runner.js');
   fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).main({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`);
-  return runChild(process.execPath, [runner, ...args], { cwd });
+  return runChild(process.execPath, [runner, ...args], { cwd, env: { ...process.env, ...env } });
 }
 
 /**
@@ -784,6 +784,17 @@ describe('omega-bin', () => {
       const command = out.stderr.split('\n').find((line) => line.includes(`Run: cd ${root} && `));
       assert.ok(command !== undefined && form.test(command), out.stderr);
     }
+  });
+
+  test('run(): through npx, which starts the bin at the package\'s root, a refusal spells the path from the folder it was typed in', () => {
+    const { root } = stageMonorepo();
+    const extension = path.join(root, 'packages', 'extension');
+    const typed = path.join(extension, 'test', 'build');
+    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: extension, args: ['test', 'commands/dispatch.test.js'], env: { npm_command: 'exec', INIT_CWD: typed } });
+
+    assert.strictEqual(out.status, 1, describeRun(out));
+    assert.ok(out.stderr.includes(`refusing to run "test" in ${typed}:`), out.stderr);
+    assert.ok(out.stderr.includes(`Run: cd ${root} && npx omega test --target=extension ${EXTENSION_SUITE}`), out.stderr);
   });
 
   test('run(): a verb the package does not own refuses with the monorepo root form', () => {

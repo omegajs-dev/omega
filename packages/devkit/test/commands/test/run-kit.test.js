@@ -6,9 +6,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { setTimeout: delay } = require('node:timers/promises');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals, verbEnv } = require('@omega.js/devkit/test');
+const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals, verbEnv, askUntilEnded } = require('@omega.js/devkit/test');
 const { suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
 const { FANOUT_ENV } = require('@omega.js/devkit/test/scope');
 
@@ -192,17 +191,14 @@ describe('the kit runner runScopes starts', () => {
   }
 
   test('a second stop signal ends a run whose suite shrugs off the first while the teardown is still going, with nothing of it left running', { skip: process.platform === 'win32' && 'no process groups on Windows' }, async (t) => {
-    // The kit forces such a suite in the end, so the verb's own teardown is one that never ends.
-    const endless = 'async () => ({ done: () => new Promise(() => setInterval(() => {}, 1000)) })';
+    // The kit forces such a suite in the end, so the verb's own teardown is one that says it began and never ends.
+    const endless = "async () => ({ done: () => new Promise(() => setInterval(() => console.log('tearing down'), 1000)) })";
     const { verb, runner, worker, held } = await holdingVerb(t, "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});", endless);
     verb.child.kill('SIGTERM');
-    // Past the quarter second in which a copy of a signal is the same ask.
-    await delay(500);
-    assert.strictEqual(alive(held), true, 'the first signal was shrugged off');
-    verb.child.kill('SIGTERM');
-    const { status, timedOut } = await verb.done;
+    const { status, timedOut } = await askUntilEnded(t, verb, () => assert.match(verb.output(), /tearing down/));
 
-    assert.deepStrictEqual({ status, timedOut }, { status: 143, timedOut: false }, verb.output());
+    // 130 is the second ask's: the first one's own ending answers 143
+    assert.deepStrictEqual({ status, timedOut }, { status: 130, timedOut: false }, verb.output());
     await t.waitFor(() => assert.deepStrictEqual([runner, worker, held].filter(alive), [], 'the runner, the worker and the suite ended'), { timeout: 30000, interval: 100 });
   });
 

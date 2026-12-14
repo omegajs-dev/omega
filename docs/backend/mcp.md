@@ -50,7 +50,7 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `create_post` | admin | `POST /omega/admin/post` | Create a blog post |
 | `update_post` | admin | `PUT /omega/admin/post` | Update an existing blog post |
 | `get_post` | public | `GET /omega/content/post` | Fetch a post's markdown + frontmatter by URL (pairs with `update_post`) |
-| `create_backup` | admin | `POST /omega/admin/backup` | Create a Firestore backup |
+| `create_backup` | admin | `POST /omega/admin/backup` | Create a Firestore backup, in production alone |
 | `run_hook` | admin | `POST /omega/admin/hook` | Execute a custom hook |
 | `generate_uuid` | admin | `POST /omega/general/uuid` | Generate a UUID |
 | `health_check` | public | `GET /omega/health` | Check server health |

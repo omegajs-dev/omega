@@ -177,7 +177,7 @@ class E2eHarness {
     // Boot the emulator (persona seeding happens inside `mgr emulator` by
     // default; the ready marker fires AFTER it, so steps never race the wipe)
     if (this.targets.backend) {
-      await bootLeg('emulator boots + personas seed (functions, firestore, auth, database, hosting, pubsub)', async () => {
+      await bootLeg('emulator boots + personas seed', async () => {
         this.emulator = startChild({
           bin: resolveLocalBin('mgr', this.targets.backend),
           args: ['emulator'],

@@ -7,15 +7,17 @@
 
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 /**
- * Make a fresh folder named `<prefix><random>` under the real (symlink-free) temp folder.
+ * Make a fresh folder named `<prefix><random>` under the real (symlink-free) temp folder. The random
+ * part is Node's own six characters, so a program can still open a unix socket in the folder.
  * @param {string} prefix - The folder's name prefix
  * @returns {import('fs-jetpack').FSJetpack} The handle: `.path()` is the folder, `.remove()` deletes it
  */
 function makeTempDir(prefix) {
-  return jetpack.tmpDir({ prefix, basePath: fs.realpathSync(os.tmpdir()) });
+  return jetpack.cwd(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix)));
 }
 
 module.exports = { makeTempDir };

@@ -6,13 +6,12 @@
  * naming their replacement lane; the verbs scaffold no Firebase-only artifact
  * and leave an authored one alone; `omega build` is unchanged; `omega test`
  * runs the suites with no emulator boot. Real temp targets, the real omega and
- * command classes; the one seam is `powertools.execute`, mocked to a recorder.
+ * command classes, over stand-in cloud tools on PATH that note how they were run.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
-const powertools = require('node-powertools');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 
 const { resolveProjectType, isCustomProject, FIREBASE_ONLY_VERBS, FIREBASE_ONLY_SCAFFOLD, FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-type.js');
@@ -28,6 +27,7 @@ const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
 const { describe, test, mkTmp, withEnv, captureConsole, VERB_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb } = require('../lib/_backend-target.js');
+const { recordTools } = require('../lib/_recorded-tools.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const Context = require('../../dist/omega/context.js');
@@ -64,17 +64,13 @@ function fakeMain(dir, argv = {}) {
   };
 }
 
-/**
- * Run a command with console.log/error captured and `powertools.execute`
- * mocked to a recorder for the case: nothing this suite runs may reach a real shell.
- */
+/** Run a command over stand-in cloud tools, with console.log/error captured and what it ran of those tools in `shell`. */
 async function runCommand(t, CommandClass, dir, argv) {
   const lines = captureConsole(t, ['log', 'error']);
-  const shell = [];
-  t.mock.method(powertools, 'execute', async (command) => { shell.push(command); return ''; });
+  const ran = recordTools(t);
 
   const exitCode = await new CommandClass(fakeMain(dir, argv)).execute();
-  return { output: lines.join('\n'), shell, exitCode };
+  return { output: lines.join('\n'), shell: ran(), exitCode };
 }
 
 /**

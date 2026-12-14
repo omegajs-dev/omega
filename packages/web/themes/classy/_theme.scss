@@ -8,7 +8,7 @@
 @forward 'config';
 @use 'config' as *;
 
-// Vendored webfonts (Inter + Newsreader — D5)
+// Vendored webfonts (Inter + Newsreader)
 @import 'css/base/fonts';
 
 // Token bridge + root defaults
@@ -51,7 +51,7 @@
 // Must come AFTER Bootstrap is loaded via config to use @extend
 @import '../bootstrap/overrides';
 
-// The no-raise opt-out (#686). LAST on purpose: it cancels the hover lifts
+// The no-raise opt-out. LAST on purpose: it cancels the hover lifts
 // declared above it — core's motion idiom and the floor partials other themes
 // import — so it has to outlive every one of them.
 @import 'css/base/no-raise';

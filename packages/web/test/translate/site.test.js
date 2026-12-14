@@ -19,11 +19,10 @@ const translateCommand = require('../../dist/commands/translate.js');
 const { scaffoldDefaults } = require('../../dist/scaffold.js');
 const { hashKey, CONTROL } = require('../../dist/vendor/devkit/translate/index.js');
 
-// This file is about the PROVIDER pass. The framework's own default pages ride
-// a second, PACKAGED cache that would otherwise put copies under
-// /es/signin here — every run below points at a packaged root that does not
-// exist, so what these tests assert stays theirs alone.
-// packaged-defaults.test.js owns that lane.
+// This file is about the PROVIDER pass. The framework's own default pages ride a
+// second, PACKAGED cache that would put copies under /es/signin here, so every run
+// points at a packaged root that does not exist. packaged-defaults.test.js owns
+// that lane.
 const NO_PACKAGED = path.join(mkTmp('omega-packaged-'), 'absent');
 // A runner makes every pass cache-only, so a case that expects live calls runs with the CI flags lifted.
 const translate = (options) => withoutCI(() => translateSite({ packagedRoot: NO_PACKAGED, ...options }));

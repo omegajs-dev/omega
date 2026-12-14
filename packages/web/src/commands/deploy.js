@@ -26,8 +26,10 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execSync, execFileSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const Logger = require('@omega.js/devkit/logger');
+const { hearStop, stopError } = require('@omega.js/devkit/stop-signals');
+const { startProgram, runProgram, assertEnded } = require('@omega.js/devkit/start-program');
 const { deployViaDispatch, dispatchTarget, laneLabel, resolveToken } = require('@omega.js/devkit/deploy');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
@@ -255,7 +257,7 @@ function buildDirectPlan(config, options) {
  * first deploy of a fresh `<brand.id>-<name>` repo configures its own Pages
  * instead of waiting for the next manage walk.
  */
-function deployDirect({ dryRun }) {
+async function deployDirect({ dryRun }) {
   // Fatal BEFORE anything is planned, printed or pushed — including a dry run,
   // whose whole job is to say what a real run would do (#426).
   const config = loadDeployConfig(process.cwd());
@@ -276,31 +278,40 @@ function deployDirect({ dryRun }) {
   // it is the lane that must hand `omega build` the mount point.
   logger.log('Building (production, cached-only translation)...');
   const env = { ...process.env, OMEGA_PATH_PREFIX: plan.pathPrefix };
-  execSync('npm run build -- --cached-only', { stdio: 'inherit', env });
-
-  if (!fs.existsSync(path.join(dist, 'index.html')) && !fs.existsSync(path.join(dist, '404.html'))) {
-    throw new Error(`Build produced no site in ${dist} — refusing to push an empty branch`);
-  }
-
-  logger.log(`Pushing dist → ${plan.repo}#${plan.branch} (${plan.cname ? `CNAME ${plan.cname}` : 'project site — no CNAME'})...`);
-  // A project site has no custom domain to claim, and an empty CNAME file
-  // would claim one: the step belongs to the domain shape only.
-  if (plan.cname) {
-    fs.writeFileSync(path.join(dist, 'CNAME'), plan.cname);
-  }
-  fs.writeFileSync(path.join(dist, '.nojekyll'), '');
-  fs.rmSync(path.join(dist, '.git'), { recursive: true, force: true });
-
+  const stop = hearStop();
   // Config-derived values (pushUrl/branch/cname) pass as their own argv
-  // elements — no shell parses them.
+  // elements: no shell parses them.
   const git = (...args) => execFileSync('git', args, { cwd: dist, stdio: ['ignore', 'pipe', 'inherit'] });
+  // Records key per target NAME: this target deploys itself, so a
+  // targets/admin deploy lands under admin and targets/web stays web
+  const { targetNameFromDir } = require('@omega.js/config');
   try {
+    await runProgram('npm run build -- --cached-only', { env, stop });
+
+    if (!fs.existsSync(path.join(dist, 'index.html')) && !fs.existsSync(path.join(dist, '404.html'))) {
+      throw new Error(`Build produced no site in ${dist}: refusing to push an empty branch`);
+    }
+
+    logger.log(`Pushing dist → ${plan.repo}#${plan.branch} (${plan.cname ? `CNAME ${plan.cname}` : 'project site, no CNAME'})...`);
+    // A project site has no custom domain to claim, and an empty CNAME file
+    // would claim one: the step belongs to the domain shape only.
+    if (plan.cname) {
+      fs.writeFileSync(path.join(dist, 'CNAME'), plan.cname);
+    }
+    fs.writeFileSync(path.join(dist, '.nojekyll'), '');
+    fs.rmSync(path.join(dist, '.git'), { recursive: true, force: true });
+
     git('init', '-q', '-b', plan.branch);
     git('add', '-A');
     git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `Deploy ${plan.cname || plan.url} (omega deploy --direct)`);
-    pushDist(plan, { cwd: dist });
+    // A stop that came while the git steps above blocked comes ahead of the push
+    await stop.throwIfAsked();
+    const { stopped } = await pushDist(plan, { cwd: dist, stop });
+    require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'web', detail: { method: 'direct' } });
+    if (stopped !== null) throw stopError(stopped);
   } finally {
     fs.rmSync(path.join(dist, '.git'), { recursive: true, force: true });
+    stop.unhear();
   }
 
   // Pages serves what was just pushed: idempotent, and a no-op on a repo
@@ -318,52 +329,42 @@ function deployDirect({ dryRun }) {
     logger.warn(`Could not configure Pages on ${plan.repo} (run \`omega manage\` to reconcile it): ${error.message}`);
   }
 
-  // Records key per target NAME: this target deploys itself, so a
-  // targets/admin deploy lands under admin and targets/web stays web
-  const { targetNameFromDir } = require('@omega.js/config');
-  require('@omega.js/devkit/deploy-record').recordDeploy({ dir: process.cwd(), target: targetNameFromDir(process.cwd()) || 'web', detail: { method: 'direct' } });
   logger.log(`Deployed — ${plan.url} serves once Pages picks up the push.`);
   return purgeAfterPublish(config);
 }
 
 /**
- * Push the built branch to the website repo. The repo this lane pushes to is
- * NOT the repo it was run from, so neither lane arrives authenticated for it: a
- * runner's checkout credentials are local to the checkout, and the fresh repo
- * in dist/ carries no config at all.
- *
- * The token reaches git through the config ENV of this one process, and a
- * failure is rethrown scrubbed, both from the ONE devkit rule the snapshot push
- * shares (`@omega.js/devkit/git-auth`): a push url with credentials in it is
- * printed by git's own error output, is visible in the process list of every
- * other user on the machine, and rides the thrown message of a failed
- * `execFileSync` (which carries the whole argv) straight into a CI log, outside
- * Actions' masking.
- *
+ * Push the built branch to the website repo: the publish step, which a stop lets go on to its end.
+ * The fresh repo in dist/ is authenticated for nothing, so the token reaches git through the config
+ * ENV of this one process, and a failure is rethrown scrubbed, both from `@omega.js/devkit/git-auth`:
+ * a credential in a push url is in git's own error output and in the machine's process list.
  * @param {object} plan - The direct-deploy plan (`pushUrl`, `branch`, `repo`).
- * @param {object} [options]
- * @param {string} [options.cwd] - The dist repo to push from.
- * @param {object} [options.env] - Environment to read the token from and extend (defaults to process.env).
- * @param {string|null} [options.token] - The token to authenticate with (defaults to the resolved one).
- * @param {function} [options.execFn] - execFileSync seam (tests).
- * @returns {*} Whatever the exec seam returns.
- * @throws {Error} When the push fails, with the token scrubbed out of the message.
+ * @param {object} [options] - `cwd`, the dist repo to push from; `env`, read for the token and extended
+ *   (process.env); `token` (the resolved one); `stop`, the deploy's hearStop; `execFn`, execFileSync's seam (tests).
+ * @returns {Promise<{code: number, stopped: string|null}|*>} startProgram's end, or what the seam returns.
+ * @throws {Error} When the push fails, with the token scrubbed out of the message; stopError's, untouched, for a stop.
  */
-function pushDist(plan, options) {
+async function pushDist(plan, options) {
   const { resolveToken } = require('@omega.js/devkit/deploy');
   const { gitAuthEnv, scrubbedFailure } = require('@omega.js/devkit/git-auth');
   const opts = options || {};
-  const execFn = opts.execFn || execFileSync;
+  const push = async (file, args, spawnOptions) => {
+    const end = await startProgram(file, args, { ...spawnOptions, finishes: true, stop: opts.stop }).closed;
+    if (end.code !== 0) assertEnded(`Pushing to ${plan.repo}`, end);
+    return end;
+  };
+  const execFn = opts.execFn || push;
   const env = opts.env || process.env;
   const token = opts.token === undefined ? resolveToken({ env }) : opts.token;
 
   try {
-    return execFn('git', ['push', '-q', '-f', plan.pushUrl, plan.branch], {
+    return await execFn('git', ['push', '-q', '-f', plan.pushUrl, plan.branch], {
       cwd: opts.cwd,
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['ignore', 'ignore', 'inherit'],
       env: { ...env, ...gitAuthEnv(token) },
     });
   } catch (error) {
+    if (error.stopped) throw error;
     // Belt and braces: the token is in no argv here, but a future caller's
     // error text is never trusted with it.
     throw scrubbedFailure(`Pushing to ${plan.repo}`, error, token);
@@ -421,7 +422,7 @@ module.exports = async function (options) {
 
   if (options.local) {
     logger.log('Building (local only — no dispatch)...');
-    execSync('npm run build', { stdio: 'inherit' });
+    await runProgram('npm run build');
     return;
   }
 

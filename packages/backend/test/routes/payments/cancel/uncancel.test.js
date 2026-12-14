@@ -1,17 +1,10 @@
 /**
- * Test: POST /payments/uncancel — guards and the per-provider capability gate.
+ * Test: POST /payments/uncancel: guards and the per-provider capability gate.
  *
- * Uncancel is an OWNED route next to cancel, cross-provider and capability-gated:
- * a provider that can resume a subscription EXPORTS `uncancel`, one that cannot
- * simply lacks the export, and the route refuses BEFORE dispatch rather than
- * letting the caller discover it as a provider error.
- *
- * Two layers:
- *  - the route, called directly against a real ctx (the _route-harness technique),
- *    so one test can choose a provider and a subscription shape without minting a
- *    persona per permutation;
- *  - the provider modules themselves, asserted as a capability TABLE — the export
- *    list IS the contract the route reads.
+ * A provider that can resume a subscription EXPORTS `uncancel`; for one that
+ * lacks the export the route refuses BEFORE dispatch. That export list IS the
+ * contract, so the provider modules are asserted as a capability TABLE, and the
+ * route is called directly against a real ctx (test/lib/_route-harness.js).
  *
  * The full end-to-end pipeline run lives in
  * test/events/payments/cancel/journey-uncancel.test.js.

@@ -366,7 +366,7 @@ describe('repo', () => {
     const result = await run(brandConfig(), client(execFn));
 
     assert.strictEqual(result.status, 'warned');
-    assert.deepStrictEqual(result.warned, [{ operation: 'repo', reason: `${SOURCE} still serves GitHub Pages: the website moved to its own repo (#883)` }]);
+    assert.deepStrictEqual(result.warned, [{ operation: 'repo', reason: `${SOURCE} still serves GitHub Pages: the website moved to its own repo` }]);
     assert.deepStrictEqual(execFn.mutations(), [], 'the walk never retires Pages on its own');
   });
 

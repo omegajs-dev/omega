@@ -36,7 +36,7 @@ const jetpack = require('fs-jetpack');
 const { execute } = require('node-powertools');
 const { certificateExpiry, EXPIRY_WARN_DAYS } = require('@omega.js/devkit/certs');
 const { signingPathCandidates } = require('@omega.js/devkit/signing-env');
-const { shownPath } = require('@omega.js/devkit/typed-path');
+const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS, windowsCloudProviderKeys, missingEnvKeys } = require('@omega.js/config');
 
 const build = require('../build.js');
@@ -373,8 +373,7 @@ function checkWindows(issues, strategy, config) {
  * @returns {string}
  */
 function pathLabel(projectRoot, filePath) {
-  const rel = path.relative(projectRoot, filePath);
-  return rel.startsWith('..') ? filePath : shownPath(rel);
+  return isInside(projectRoot, filePath) ? shownPath(path.relative(projectRoot, filePath)) : filePath;
 }
 
 /**

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, writeTree, run, start, verbEnv, askUntilEnded, alive, endTree, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
-const { readProcessTable, readProcessRow, descendantsOf, endProcesses } = require('../../src/process-tree.js');
+const { readProcessTable, readProcessRow, readProcessStart, descendantsOf, endProcesses } = require('../../src/process-tree.js');
 
 // A case's cleanup: force each of its processes still standing.
 const endAlive = (pids) => {
@@ -175,8 +175,8 @@ describe('process tree', () => {
   });
 });
 
-// A `ps` whose first read a Ctrl+C ends, every later one the machine's own.
-const CUT_ONCE = `if [ ! -e "$0.cut" ]; then : > "$0.cut"; kill -INT $$; fi
+// A `ps` whose first read of each kind, the whole table or one process, a Ctrl+C ends, every later one the machine's own.
+const CUT_ONCE = `if [ ! -e "$0.cut$1" ]; then : > "$0.cut$1"; kill -INT $$; fi
 PATH="\${PATH#*:}"
 exec ps "$@"`;
 
@@ -193,11 +193,8 @@ function pathWithPs(body) {
 
 // A verb waiting on the three-level tree, its root leading a group: level 2 sits outside it, so a passed-on stop never reaches level 1.
 const WAITING = `
-const { spawn } = require('node:child_process');
-const { passStopTo, signalExitCode } = require(${JSON.stringify(require.resolve('../../src/stop-signals.js'))});
-const child = spawn(process.execPath, ['-e', process.env.TREE_LEVEL, process.argv[1], '3'], { detached: true, stdio: 'ignore' });
-const stopHeard = passStopTo(child);
-child.on('close', async () => process.exit(signalExitCode(await stopHeard())));
+const { startProgram } = require(${JSON.stringify(require.resolve('../../src/start-program.js'))});
+startProgram(process.execPath, ['-e', process.env.TREE_LEVEL, process.argv[1], '3'], { ownGroup: true, stdio: 'ignore' }).closed.then(({ code }) => process.exit(code));
 `;
 
 // A verb over the same tree whose first stop only says it was heard, so a second ends it.
@@ -205,7 +202,7 @@ const SHRUGGING = `
 const { spawn } = require('node:child_process');
 const { onStopAsk } = require(${JSON.stringify(require.resolve('../../src/stop-signals.js'))});
 spawn(process.execPath, ['-e', process.env.TREE_LEVEL, process.argv[1], '3'], { detached: true, stdio: 'ignore' });
-onStopAsk(() => console.log('heard'));
+onStopAsk(() => setTimeout(() => console.log('heard'), 10));
 `;
 
 // A verb whose first stop takes a moment to finish its teardown, then exits 0.
@@ -222,8 +219,9 @@ const SLOW = `PATH="\${PATH#*:}"
 sleep 1
 exec ps "$@"`;
 
-// A `ps` whose reads after the first show level 1's pid as a stranger's: another command, no parent of the tree's.
+// A `ps` whose tables after the first show level 1's pid as a stranger's: another command, no parent of the tree's.
 const RECYCLED = `PATH="\${PATH#*:}"
+[ "$1" = -A ] || exec ps "$@"
 if [ ! -e "$0.asked" ]; then : > "$0.asked"; exec ps "$@"; fi
 pid=$(sed -n 's/^1://p' "$TREE_FILE")
 ps "$@" | awk -v pid="$pid" '$1 == pid { $0 = $1 " 1 " $3 " /usr/bin/a-stranger" } { print }'`;
@@ -232,7 +230,7 @@ ps "$@" | awk -v pid="$pid" '$1 == pid { $0 = $1 " 1 " $3 " /usr/bin/a-stranger"
  * A run of a verb on a stand-in `ps`, sent a SIGTERM once its tree stands, read to its end.
  * @param {object} t - The case, whose end ends what is left of the tree
  * @param {string} ps - The stand-in's body, `TREE_FILE` the tree's record in its reach
- * @param {string} [source] - The verb; SHRUGGING is sent SIGTERM again until it ends
+ * @param {string} [source] - The verb; SHRUGGING is sent one more SIGTERM
  * @returns {Promise<{status: number|null, stderr: string, levels: object}>} How it ended, and the tree's pids by level
  */
 async function stopWaiting(t, ps, source = WAITING) {
@@ -241,10 +239,7 @@ async function stopWaiting(t, ps, source = WAITING) {
   t.after(() => endAlive(Object.values(recorded(out))));
   await t.waitFor(() => assert.ok(allLevels(out), `all three levels recorded their pids\n${verb.output()}`), { timeout: SPAWN_TIMEOUT });
   verb.child.kill('SIGTERM');
-  if (source === SHRUGGING) {
-    await t.waitFor(() => assert.match(verb.output(), /heard/), { timeout: SPAWN_TIMEOUT });
-  }
-  const { status } = await (source === SHRUGGING ? askUntilEnded(verb, 'SIGTERM') : verb.done);
+  const { status } = await (source === SHRUGGING ? askUntilEnded(t, verb, () => assert.match(verb.output(), /heard/), 'SIGTERM') : verb.done);
   return { status, stderr: verb.stderr(), levels: allLevels(out) };
 }
 
@@ -315,6 +310,23 @@ describe('a read of one process', { skip: process.platform === 'win32' && 'no ps
     child.kill('SIGKILL');
     await t.waitFor(() => assert.ok(ended(child), 'the child ended'), { timeout: SPAWN_TIMEOUT });
     assert.strictEqual(readProcessRow(child.pid), null);
+  });
+
+  test('answers one start for a live pid on every read, and null for one that ended, collected or not', async (t) => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    t.after(() => endAlive([child.pid]));
+    const start = readProcessStart(child.pid);
+    assert.ok(start);
+    assert.strictEqual(readProcessStart(child.pid), start);
+
+    // No turn of the loop from here to its read, so this process, its parent, cannot collect it
+    child.kill('SIGKILL');
+    let looks = 0;
+    while (!/defunct/.test(readProcessRow(child.pid).command)) assert.ok(looks++ < 1000, 'the child ended');
+    assert.strictEqual(readProcessStart(child.pid), null);
+
+    await t.waitFor(() => assert.ok(ended(child), 'the child was collected'), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(readProcessStart(child.pid), null);
   });
 
   test('a read a signal cut short is made again', () => {

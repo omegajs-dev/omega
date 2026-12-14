@@ -113,8 +113,8 @@
   --omega-speed-first-paint: 300ms; // the first viewport's reveal, see motion/_index.scss
   --omega-ease: cubic-bezier(0.25, 0.5, 0.35, 1);
 
-  // Type stacks (D5: system stacks until Ian picks vendored faces — the
-  // token seam makes that swap a values-only change).
+  // Type stacks: system faces, so core loads no webfont. A theme vendors its faces
+  // in its own sheet and re-points these tokens, a values-only change.
   --omega-font-ui: -apple-system, blinkmacsystemfont, 'Segoe UI', roboto, 'Helvetica Neue', arial, sans-serif;
   --omega-font-serif: ui-serif, georgia, 'Times New Roman', times, serif;
   --omega-font-mono: ui-monospace, 'SF Mono', sfmono-regular, menlo, consolas, 'Liberation Mono', monospace;

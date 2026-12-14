@@ -3,15 +3,12 @@
  * the deploy fan-out's parallel group pipes each child instead of inheriting
  * the terminal, and writes every line behind `[<target>] ` so three concurrent
  * targets read as one log. Real processes, real pipes: the run happens in a
- * driver process of its own, and the assertion is the bytes it emitted. Beside it,
- * what a stop signal does to a command started with no `passStop`.
+ * driver process of its own, and the assertion is the bytes it emitted.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {
-  describe, test, mkTmp, run, start, alive, pidIn, describeRun, SPAWN_TIMEOUT,
-} = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 
 const RUN_COMMAND = require.resolve('../../../src/lib/run-command.js');
 
@@ -56,21 +53,6 @@ describe('run-command', () => {
     assert.ok(stdout.includes('[web] second\n'), 'stdout line two is prefixed');
     assert.ok(stdout.includes('[web] no trailing newline\n'), 'the partial last line is flushed at exit');
     assert.ok(stderr.includes('[web] warned\n'), `stderr lands on the parent stderr, prefixed the same way (got: ${JSON.stringify(stderr)})`);
-  });
-
-  test('a command started with no passStop leaves a stop signal to end this process alone, its child running on', { skip: process.platform === 'win32' && 'no signals on Windows' }, async (t) => {
-    const dir = mkTmp('mgr-run-command-stop-');
-    const pidFile = path.join(dir, 'child.pid');
-    const child = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
-    const driver = start(process.execPath, ['-e', `require(${JSON.stringify(RUN_COMMAND)}).runCommand(process.execPath, ['-e', ${JSON.stringify(child)}], ${JSON.stringify(dir)});`], { cwd: dir, detached: true });
-    t.after(() => { if (alive(pidIn(pidFile))) process.kill(pidIn(pidFile), 'SIGKILL'); });
-    await t.waitFor(() => assert.ok(pidIn(pidFile) > 0, `the child started\n${driver.output()}`), { timeout: SPAWN_TIMEOUT });
-
-    process.kill(driver.pid, 'SIGTERM');
-    const { status, signal } = await driver.done;
-
-    assert.deepStrictEqual({ status, signal }, { status: null, signal: 'SIGTERM' });
-    assert.strictEqual(alive(pidIn(pidFile)), true, 'the child runs on');
   });
 
   test('prefixed mode gives the child NO stdin, so a step that would prompt refuses', async () => {

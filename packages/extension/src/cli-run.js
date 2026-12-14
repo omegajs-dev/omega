@@ -9,7 +9,7 @@ const BOOLEAN_FLAGS = ['direct', 'dry-run', 'secrets', 'major', 'force-fresh'];
 async function run() {
   // Local-dist freshness guard: a stale locally-linked dist rebuilds and the
   // invocation re-execs once, so no command ever runs stale framework code
-  require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/extension' });
+  await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/extension' });
 
   // Boot preludes: the cheap, non-interactive checks every verb passes through,
   // filtered by the verb about to run (#890)

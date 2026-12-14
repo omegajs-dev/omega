@@ -245,4 +245,14 @@ describe('dev-watch-targets', () => {
       assert.ok(!form.startsWith('..'), `${form} escapes cwd: an escaping relative target re-roots Eleventy's watcher and kills every reset`);
     }
   });
+
+  test('a folder of cwd whose name starts with two dots registers both path forms', (t) => {
+    const fixture = app(t);
+    const consumerDir = path.join(fixture.root, '..site');
+    fs.renameSync(fixture.consumerDir, consumerDir);
+    const registered = new Set(registeredForms({ ...fixture, consumerDir }).map((entry) => entry.target));
+
+    assert.ok(registered.has(path.join(consumerDir, '_layouts')), 'the absolute form');
+    assert.ok(registered.has(path.join('..site', '_layouts')), 'the relative form');
+  });
 });

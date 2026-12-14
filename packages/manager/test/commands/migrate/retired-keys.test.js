@@ -164,7 +164,7 @@ describe('migrate-retired', () => {
 
     const mirror = { ...VALID, targets: { desktop: { downloads: { enabled: true, owner: 'Acme-Org', repo: 'download-server', tag: 'installer' } } } };
     for (const key of ['enabled', 'owner', 'repo', 'tag']) {
-      assert.ok(fired(mirror, `targets.desktop.downloads.${key}`, '#799'), `downloads.${key} names the releases repo`);
+      assert.ok(fired(mirror, `targets.desktop.downloads.${key}`, 'one public releases repo per brand'), `downloads.${key} names the releases repo`);
     }
   });
 
@@ -190,7 +190,7 @@ describe('migrate-retired', () => {
   test('the retired adsense gates name the one switch', () => {
     for (const key of ['enabled', 'units']) {
       const config = { ...VALID, advertising: { providers: { adsense: { client: 'ca-pub-1', [key]: false } } } };
-      assert.ok(fired(config, `advertising.providers.adsense.${key}`, 'advertising.providers.adsense', '#527'), `adsense.${key}`);
+      assert.ok(fired(config, `advertising.providers.adsense.${key}`, 'advertising.providers.adsense', 'adsense has ONE switch'), `adsense.${key}`);
     }
   });
 
@@ -230,7 +230,7 @@ describe('migrate-retired', () => {
     assert.ok(fired(config, 'targets.web.meta.title', 'brand.name'));
     assert.ok(fired(config, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect'));
     assert.ok(fired(config, 'targets.community.meta.title', 'brand.name'), 'the second web target fires at its real path');
-    assert.ok(fired(config, 'targets.app.downloads.enabled', '#799'), 'the renamed desktop target fires too');
+    assert.ok(fired(config, 'targets.app.downloads.enabled', 'one public releases repo per brand'), 'the renamed desktop target fires too');
 
     // A type that owns no such row stays clean
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' } } } }), []);
@@ -445,7 +445,7 @@ describe('migrate-retired', () => {
   test('the test-lane pair is retired outright, naming the mechanism', () => {
     for (const name of ['OMEGA_TEST_FIREBASE_ADMIN_KEY', 'OMEGA_TEST_USER_UID']) {
       assert.strictEqual(RETIRED_ENV_KEYS[name].replacement, null);
-      assert.ok(RETIRED_ENV_KEYS[name].why.includes('#904'), `${name}: names the seeded persona`);
+      assert.ok(RETIRED_ENV_KEYS[name].why.includes('a seeded persona from the backend emulator'), `${name}: names the seeded persona`);
     }
   });
 

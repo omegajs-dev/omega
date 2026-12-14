@@ -11,8 +11,8 @@ pagination:
   size: 6
   generatePageOnEmptyData: true
 
-# NO eleventyExcludeFromCollections here, unlike every other paginated default
-# (#564): /blog is the canonical blog listing and belongs in sitemap.xml, and
+# NO eleventyExcludeFromCollections here, unlike every other paginated default:
+# /blog is the canonical blog listing and belongs in sitemap.xml, and
 # a page cannot be listed in a walk it is not part of. Eleventy adds only page
 # 0 of a paginated template to collections (TemplateMap: `counter === 0`), so
 # this exposes /blog and never /blog/page/N — and a SUPPRESSED default (a

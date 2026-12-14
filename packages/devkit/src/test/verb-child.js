@@ -2,12 +2,13 @@
  * verbEnv(extra, drop), startTestVerb and runTestVerb: a framework's real
  * `omega test` run as a child in a scratch target, leading its own process group,
  * on an env free of the outer run's runner context, CI flag and run mode, with a
- * scratch machine home. askUntilEnded: a second Ctrl+C. runKitFixture: the kit's own runner as such a child, over
- * a suite's fixture folder.
+ * scratch machine home. askUntilEnded: the one second ask that ends a run.
+ * runKitFixture: the kit's own runner as such a child, over a suite's fixture folder.
  */
 
 const { stripVTControlCharacters } = require('node:util');
-const { start, run, mkTmp } = require('workkit-core/test');
+const { setTimeout: delay } = require('node:timers/promises');
+const { start, run, mkTmp, SPAWN_TIMEOUT } = require('workkit-core/test');
 const { kitBin } = require('./run-kit.js');
 
 // What a verb child never inherits: a CI flag, a run mode, and by prefix an outer run's runner context and facts.
@@ -59,20 +60,21 @@ async function runTestVerb(cli, cwd, args, options) {
 const NEXT_ASK_MS = 500;
 
 /**
- * Press Ctrl+C on a child that was asked to stop once already, again and again
- * until it ends, as a person does. One press on a timer can land while a busy
- * machine still holds the first, where it counts as a copy of it.
+ * Ask a child that was asked to stop once already exactly one time more, and wait
+ * for its end. The window of a copy opens once the first ask's handler is done, so
+ * the second goes out that long after the run did something only a handled ask does.
+ * @param {object} t - The case
  * @param {object} started - The kit's started child
- * @param {string} [signal] - The signal of each press
+ * @param {function(): void} handled - A look that throws until the run shows it handled the first ask: its teardown's
+ *   first step, or a program it ended. What the handler itself does is too early, since it may still be going
+ * @param {string} [signal] - The second ask; another signal than the first tells the two endings apart
  * @returns {Promise<object>} How the child ended, as its `done` says it
  */
-async function askUntilEnded(started, signal = 'SIGINT') {
-  const presses = setInterval(() => started.child.kill(signal), NEXT_ASK_MS);
-  try {
-    return await started.done;
-  } finally {
-    clearInterval(presses);
-  }
+async function askUntilEnded(t, started, handled, signal = 'SIGINT') {
+  await t.waitFor(handled, { timeout: SPAWN_TIMEOUT, interval: 50 });
+  await delay(NEXT_ASK_MS);
+  started.child.kill(signal);
+  return started.done;
 }
 
 /**

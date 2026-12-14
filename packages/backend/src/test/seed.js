@@ -96,8 +96,8 @@ function loadSeedAccounts({ projectDir, config, omega }) {
 }
 
 /**
- * Seed the emulator with test personas: wipe, create accounts, fetch keys. The
- * hooks' `setup` functions are not run here: their caller runs them.
+ * Seed the emulator with test personas: wait for the auth functions, wipe, create
+ * accounts, fetch keys. The hooks' `setup` functions are not run here: their caller runs them.
  * @param {object} options
  * @param {object} options.admin       - Firebase Admin SDK from emulatorAdmin (any other is refused)
  * @param {string} options.domain      - Brand domain (for email templates)
@@ -112,12 +112,27 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   const log = quiet ? () => {} : (msg) => process.stdout.write(msg);
   const logLn = quiet ? () => {} : (msg) => console.log(msg);
 
+  // A step the emulator can refuse: its line ends on ✗ and the caller prints the
+  // reason (the test verb's error line, the emulator verb's warning)
+  const step = async (label, work) => {
+    log(chalk.gray(`  ${label}... `));
+    try {
+      return await work();
+    } catch (error) {
+      logLn(chalk.red('✗'));
+      throw error;
+    }
+  };
+
   const extraAccounts = hookAccounts(hooks);
 
-  // 1. Wipe emulator + delete auth users
-  log(chalk.gray('  Wiping emulator + deleting test users... '));
-  const deleteResult = await testAccounts.deleteTestUsers(admin, extraAccounts);
-  logLn(chalk.green(`✓ (${deleteResult.deleted} deleted, ${deleteResult.skipped} skipped)`));
+  // 1. Wait for the auth functions to answer, then wipe emulator + auth users. The
+  // wait comes first so the wipe clears its throwaway account too, and no auth event
+  // of the reset is left to run once the accounts are created.
+  await step('Waiting for the auth functions', () => testAccounts.waitForAuthTriggers(admin));
+  logLn(chalk.green('✓'));
+  await step('Wiping emulator + deleting test users', () => testAccounts.deleteTestUsers(admin));
+  logLn(chalk.green('✓'));
 
   // 2. Ensure meta/stats has a baseline `users` counter (required for user
   // count increments + the admin stats route). MUST run AFTER the wipe: the
@@ -137,15 +152,7 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   logLn(chalk.green('✓'));
 
   // 3. Create test accounts
-  log(chalk.gray('  Creating test accounts... '));
-  let result;
-  try {
-    result = await testAccounts.createTestAccounts(admin, domain, config, extraAccounts);
-  } catch (error) {
-    // The caller prints the reason: the test verb's Pre-flight line, the emulator verb's warning
-    logLn(chalk.red('✗'));
-    throw error;
-  }
+  const result = await step('Creating test accounts', () => testAccounts.createTestAccounts(admin, domain, config, extraAccounts));
 
   if (!result.success) {
     logLn(chalk.red(`\n  ✗ Failed to setup accounts: ${result.errors?.map((e) => e.error).join(', ')}`));

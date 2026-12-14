@@ -16,13 +16,14 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
+const emulatorOrphans = require('../../../dist/cli/commands/emulator-orphans.js');
 const WatchCommand = require('../../../dist/cli/commands/watch.js');
 const assert = require('node:assert/strict');
 const { describe, test, start, alive, mkTmp, withEnv, applyEnv, freePort, askUntilEnded, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { replaceEnv } = require('../../../dist/vendor/devkit/test/replace-env.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
-const { isStoppableEmulatorProcess, listListeningPids, PORT_LOOKUP_TIMEOUT_MS } = EmulatorCommand;
+const { isStoppableEmulatorProcess, listListeningPids } = EmulatorCommand;
 
 const OURS = 'demo-sandbox-brand';
 
@@ -156,15 +157,20 @@ async function bootableCommand(t, script) {
 }
 
 /**
- * Run `fn` with an `lsof` on PATH that never answers, a network-mount stall made
- * deterministic. `exec` in the shim is the point: the hung process must BE the
- * one the lookup spawned, so the bound's kill lands on what holds its stdout.
+ * Run `fn` with an `lsof` on PATH that stalls as on a network mount, then names a pid no
+ * process has: a caller that waited for its answer says so. `exec` is the point: the stalled
+ * process must BE the one the lookup spawned, so the bound's kill lands on what holds its stdout.
+ * @returns {Promise<{value: *, reached: boolean, answered: boolean}>} What `fn` answered, and whether the stand-in started and got to answer.
  */
-function withHungLsof(fn) {
+async function withHungLsof(fn) {
   const binDir = mkTmp('omega-lsof-');
-  jetpack.file(path.join(binDir, 'lsof'), { content: '#!/bin/sh\nexec sleep 600\n', mode: '755' });
+  const mark = (name) => path.join(binDir, name);
+  const answer = `setTimeout(() => { require('fs').writeFileSync('${mark('answered')}', ''); console.log(424242); }, ${SPAWN_TIMEOUT})`;
+  jetpack.file(mark('lsof'), { content: `#!/bin/sh\n: > '${mark('reached')}'\nexec '${process.execPath}' -e "${answer}"\n`, mode: '755' });
 
-  return withEnv({ PATH: `${binDir}${path.delimiter}${process.env.PATH}` }, fn);
+  const value = await withEnv({ PATH: `${binDir}${path.delimiter}${process.env.PATH}` }, fn);
+
+  return { value, reached: jetpack.exists(mark('reached')) === 'file', answered: jetpack.exists(mark('answered')) === 'file' };
 }
 
 /**
@@ -184,7 +190,7 @@ function realWatcherStandIn(t) {
     child.unref();
     watchers.push(child);
 
-    return child;
+    return { child, closed: new Promise((resolve) => { child.on('close', resolve); }) };
   });
   t.after(() => stopAll(watchers.map((child) => child.pid)));
 
@@ -231,7 +237,7 @@ WatchCommand.prototype.startBackground = function () {
   child.unref();
   fs.writeFileSync(statePath, String(child.pid));
 
-  return child;
+  return { child, closed: new Promise((resolve) => { child.on('close', resolve); }) };
 };
 
 const command = new EmulatorCommand({
@@ -315,7 +321,7 @@ async function bootedRun(t, { step = 'ready', reapMs = 0, stageMs = 0 } = {}) {
  * Every process signalled here is one this case started.
  * @param {object} t - The case's context.
  * @param {string} signal - The stop signal under test.
- * @param {{step?: string, reapMs?: number, stageMs?: number, copied?: boolean, pressed?: boolean}} [options] - bootedRun's options, whether a copy of the signal follows it, and whether it is sent again until the run ends.
+ * @param {{step?: string, reapMs?: number, stageMs?: number, copied?: boolean, pressed?: boolean}} [options] - bootedRun's options, whether a copy of the signal follows it, and whether one more ask does once the first is handled.
  * @returns {Promise<{status: number|null, reaps: number, booted: boolean}>} The run's exit code, how many reaps ran to their end, and whether its firebase ever started.
  */
 async function stopsEverything(t, signal, { copied = false, pressed = false, ...options } = {}) {
@@ -323,7 +329,8 @@ async function stopsEverything(t, signal, { copied = false, pressed = false, ...
 
   process.kill(run.pid, signal);
   if (copied) process.kill(run.pid, signal);
-  if (pressed) await askUntilEnded(run, signal);
+  // The teardown's first work is the group's signal, so a group gone is a first ask handled
+  if (pressed) await askUntilEnded(t, run, () => assert.deepStrictEqual(pids().stub.filter(alive), [], run.output()), signal);
 
   await t.waitFor(() => assert.ok(exited(run.child), `the run must take its stop path on ${signal}: ${run.output()}`), { timeout: SPAWN_TIMEOUT });
   // Read once the run has ended: a stop during the stage may come ahead of the spawn
@@ -414,13 +421,11 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     // synchronous, so an unbounded one blocks the event loop: nothing
     // downstream, not even a test's own timeout, could cut it short.
     const port = await freePort();
-    const startedAt = Date.now();
-    const pids = await withHungLsof(() => listListeningPids(port));
-    const elapsed = Date.now() - startedAt;
+    const lookup = await withHungLsof(() => listListeningPids(port));
 
-    assert.deepStrictEqual(pids, [], 'a lookup that never answered names nobody: no ownership, so no kill order');
-    assert.strictEqual(elapsed >= 1000, true, `the hung stub really was reached (a missing lsof returns at once), took ${elapsed}ms`);
-    assert.strictEqual(elapsed < PORT_LOOKUP_TIMEOUT_MS * 2, true, `the lookup must return inside its bound, took ${elapsed}ms`);
+    assert.strictEqual(lookup.reached, true, 'the hung stub really was reached: a missing lsof names nobody too');
+    assert.strictEqual(lookup.answered, false, 'the lookup was cut off at its bound, before any answer');
+    assert.deepStrictEqual(lookup.value, [], 'a lookup that never answered names nobody: no ownership, so no kill order');
   });
 
   test('a-stop-path-whose-lookup-hangs-still-finishes-and-kills-nothing', async (t) => {
@@ -432,14 +437,12 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
     const { command, lines } = commandWithRecord([]);
-    const startedAt = Date.now();
 
-    await withHungLsof(() => command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP));
-    const elapsed = Date.now() - startedAt;
+    const lookup = await withHungLsof(() => command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP));
 
     assert.strictEqual(server.listening, true, 'a holder the sweep could not identify keeps its port');
     assert.ok(lines.join('\n').includes(`still in use after shutdown: ${port}`), 'the held port is reported');
-    assert.strictEqual(elapsed < 30000, true, `the stop path must stay bounded end to end, took ${elapsed}ms`);
+    assert.deepStrictEqual([lookup.reached, lookup.answered], [true, false], 'the stop path went on without the answer it asked lsof for');
   });
 
   test('the-orphan-sweep-runs-before-the-port-verdict', async (t) => {
@@ -451,21 +454,21 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
     const { command, lines } = commandWithRecord([]);
-    let swept = false;
+    const portWait = t.mock.method(emulatorOrphans, 'waitForPortsReleased');
+    let waitsBeforeSweep = null;
 
     // The sweep's own kill decision is proven elsewhere; what is under test is
     // WHEN it runs, so it stands in as what it would do to a squatter it owns.
     command.terminateOrphanedEmulatorProcesses = () => {
-      swept = true;
+      waitsBeforeSweep = portWait.mock.callCount();
       server.close();
     };
 
-    const startedAt = Date.now();
     await command.terminateRecordedEmulatorProcesses({ hosting: port }, NO_SHARED_SWEEP);
 
-    assert.strictEqual(swept, true, 'the stop path runs the owned-orphan sweep itself');
+    assert.strictEqual(waitsBeforeSweep, 0, 'the stop path runs the owned-orphan sweep itself, with no wait on the ports before it');
+    assert.strictEqual(portWait.mock.callCount(), 1, 'and waits on them once, after it');
     assert.strictEqual(lines.join('\n').includes('still in use'), false, `a port the sweep freed is not somebody else's: ${lines.join(' | ')}`);
-    assert.strictEqual(Date.now() - startedAt < 2000, true, 'no full release-window stall for a port the sweep already freed');
   });
 
   test('the-run-that-shut-down-cleanly-reports-nothing', async (t) => {
@@ -579,7 +582,7 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
     // npm sends each signal on right behind the terminal's own.
     const { status, reaps } = await stopsEverything(t, 'SIGINT', { copied: true, reapMs: LATE_MS });
 
-    assert.deepStrictEqual({ status, reaps }, { status: 0, reaps: 1 });
+    assert.deepStrictEqual({ status, reaps }, { status: 130, reaps: 1 });
   });
 
   test('a-second-ask-ends-everything-at-once-whatever-the-teardown-waits-on', async (t) => {
@@ -591,18 +594,18 @@ describe('emulator stop path: the recorded stack goes down with it', () => {
   test('a-stop-while-the-stack-still-boots-waits-its-reap-out-past-the-step-grace', async (t) => {
     const answer = await stopsEverything(t, 'SIGTERM', { step: 'booting', reapMs: STOP_GRACE_MS + 1000 });
 
-    assert.deepStrictEqual(answer, { status: 0, reaps: 1, booted: true });
+    assert.deepStrictEqual(answer, { status: 143, reaps: 1, booted: true });
   });
 
   test('a-stop-while-the-target-stages-takes-down-the-stack-that-comes-up-after-it', async (t) => {
     const answer = await stopsEverything(t, 'SIGTERM', { step: 'staging', stageMs: STOP_GRACE_MS / 2 });
 
-    assert.deepStrictEqual(answer, { status: 0, reaps: 1, booted: true });
+    assert.deepStrictEqual(answer, { status: 143, reaps: 1, booted: true });
   });
 
   test('a-stop-over-a-stage-that-never-ends-still-ends-the-run', async (t) => {
     const answer = await stopsEverything(t, 'SIGTERM', { step: 'staging', stageMs: SPAWN_TIMEOUT * 4 });
 
-    assert.deepStrictEqual(answer, { status: 0, reaps: 0, booted: false });
+    assert.deepStrictEqual(answer, { status: 143, reaps: 0, booted: false });
   });
 });

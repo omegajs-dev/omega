@@ -79,7 +79,7 @@ function readBrandVersion({ dir }) {
 
   if (!version) {
     throw refusal(
-      `${manifest} carries no "version", and the brand root is the one version every target follows (#869).\n`
+      `${manifest} carries no "version", and the brand root is the one version every target follows.\n`
       + `  fix: add "version" to ${manifest}, then run \`omega bump\` at the brand root`,
     );
   }
@@ -253,7 +253,7 @@ function assertBrandVersion({ dir }) {
   if (found !== version) {
     throw refusal(
       `targets/${name} ${found ? `is ${found}` : 'has no version'} but the brand is ${version}; `
-      + 'run `omega bump` at the brand root (#869).',
+      + 'run `omega bump` at the brand root.',
     );
   }
 
@@ -386,7 +386,7 @@ function brandLockfileDrift({ root }) {
  */
 function assertBrandLockfile({ root }) {
   const { lockPath, lock, drift } = brandLockfileDrift({ root });
-  const fix = '  fix: run `omega i live` in the brand, which regenerates the brand\'s own lockfile from its manifests (#938)';
+  const fix = '  fix: run `omega i live` in the brand, which regenerates the brand\'s own lockfile from its manifests';
 
   if (!lock) {
     throw refusal(
@@ -397,8 +397,7 @@ function assertBrandLockfile({ root }) {
   if (drift.length) {
     throw refusal(
       `${lockPath} disagrees with the manifests, and the deploy runner's \`npm ci\` installs the lock:\n`
-      + drift.map((item) => `  ${item.manifest}: ${item.name} ${item.spec} ${item.reason}\n`).join('')
-      + fix,
+      + `${drift.map((item) => `  ${item.manifest}: ${item.name} ${item.spec} ${item.reason}\n`).join('')}${fix}`,
     );
   }
 }

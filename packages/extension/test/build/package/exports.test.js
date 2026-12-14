@@ -23,7 +23,9 @@ const BROWSER_CONTEXT_KEYS = new Set([
 ]);
 
 describe('package.json#exports: node-safe entries resolve', () => {
-  for (const [key, relDistPath] of Object.entries(pkg.exports || {}).filter(([entry]) => !BROWSER_CONTEXT_KEYS.has(entry))) {
+  for (const [key, target] of Object.entries(pkg.exports || {}).filter(([entry]) => !BROWSER_CONTEXT_KEYS.has(entry))) {
+    // A door that ships types is an object naming them beside its module.
+    const relDistPath = target.default ?? target;
     test(`${key} → ${relDistPath}`, () => {
       // relDistPath looks like "./dist/lib/logger-lite.js": strip the leading
       // "./dist/" and resolve against the package's dist root.

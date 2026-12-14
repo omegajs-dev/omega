@@ -38,6 +38,7 @@ const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
 const { shortSha } = require('@omega.js/devkit/deploy-snapshot');
+const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
 
 const { runManage } = require('../manage.js');
 const { resolveBrandRoot, discoverTargets, loadBrand } = require('../lib/brand.js');
@@ -170,6 +171,7 @@ module.exports = async (options = {}) => {
         warn: (line) => console.warn(chalk.yellow(`  [${entry.name}] ${line}`)),
       });
     } catch (error) {
+      if (error.stopped) throw error;
       console.error(chalk.red(`\n✗ ${entry.name} scaffold failed (${error.message}): nothing was pushed and nothing deployed.`));
       return 1;
     }
@@ -202,6 +204,9 @@ module.exports = async (options = {}) => {
   // ─── Execute: backend alone, then the rest together ────────────────────
   const summary = [];
   let failed = false;
+  // One stop for every target's deploy: each ends, or finishes what it is publishing, and no other starts
+  const stop = hearStop();
+  const stopCode = () => (stop.ask() === null ? null : signalExitCode(stop.ask().signal));
 
   /**
    * Run one target's deploy and report what it did. A prefixed run pipes the
@@ -235,7 +240,7 @@ module.exports = async (options = {}) => {
     }
 
     console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework || 'custom'})`)} — ${run.label}`.trimEnd()} ───`));
-    const result = await runCommand(run.command, run.args, entry.path, undefined, prefixed ? { prefix: entry.name } : {});
+    const result = await runCommand(run.command, run.args, entry.path, undefined, { stop, ...(prefixed ? { prefix: entry.name } : {}) });
 
     return { name: entry.name, ok: result.success, detail: result.error };
   };
@@ -246,36 +251,42 @@ module.exports = async (options = {}) => {
   const group = selected.filter((entry) => entry.target !== 'backend');
   let stopped = false;
 
-  for (const entry of gate) {
-    const record = await runTarget(entry, false);
-    summary.push(record);
-    if (!record.ok) {
-      failed = true;
-      if (!continueOnError) {
-        console.error(chalk.red(`\n✗ ${entry.name} deploy failed: stopping before the rest (the surfaces point at this API; --continue-on-error overrides)`));
-        stopped = true;
-        break;
+  try {
+    for (const entry of gate) {
+      const record = await runTarget(entry, false);
+      if (stopCode() !== null) return stopCode();
+      summary.push(record);
+      if (!record.ok) {
+        failed = true;
+        if (!continueOnError) {
+          console.error(chalk.red(`\n✗ ${entry.name} deploy failed: stopping before the rest (the surfaces point at this API; --continue-on-error overrides)`));
+          stopped = true;
+          break;
+        }
       }
     }
-  }
 
-  // Web, desktop, extension and any custom target depend on nothing but the
-  // backend, so they publish TOGETHER (#901), each line of their output behind
-  // the name of the target it came from. Every one of them runs to completion:
-  // a sibling's failure never leaves another target half published.
-  if (!stopped && group.length > 0) {
-    console.log(chalk.cyan(`\n─── ${group.length > 1 ? `${group.map((entry) => entry.name).join(', ')} deploy together` : `${group[0].name} deploys`} ───`));
-    const records = await Promise.all(group.map((entry) => runTarget(entry, true)));
+    // Web, desktop, extension and any custom target depend on nothing but the
+    // backend, so they publish TOGETHER, each line of their output behind
+    // the name of the target it came from. Every one of them runs to completion:
+    // a sibling's failure never leaves another target half published.
+    if (!stopped && group.length > 0) {
+      console.log(chalk.cyan(`\n─── ${group.length > 1 ? `${group.map((entry) => entry.name).join(', ')} deploy together` : `${group[0].name} deploys`} ───`));
+      const records = await Promise.all(group.map((entry) => runTarget(entry, true)));
+      if (stopCode() !== null) return stopCode();
 
-    for (const record of records) {
-      summary.push(record);
-      if (!record.ok) failed = true;
+      for (const record of records) {
+        summary.push(record);
+        if (!record.ok) failed = true;
+      }
+
+      const fell = records.filter((record) => !record.ok).map((record) => record.name);
+      if (fell.length > 0) {
+        console.error(chalk.red(`\n✗ ${fell.join(', ')} failed: every other target of the group still ran to the end`));
+      }
     }
-
-    const fell = records.filter((record) => !record.ok).map((record) => record.name);
-    if (fell.length > 0) {
-      console.error(chalk.red(`\n✗ ${fell.join(', ')} failed: every other target of the group still ran to the end`));
-    }
+  } finally {
+    stop.unhear();
   }
 
   // ─── Summary + aggregate exit ──────────────────────────────────────────────

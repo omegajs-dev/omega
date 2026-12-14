@@ -9,12 +9,12 @@
     author: 'string',
     date: 'string',
     readtime: 'string',
-    generated: { description: 'the document\'s `generated` frontmatter flag — truthy renders the #208 TEST badge (sample content only)' },
+    generated: { description: 'the document\'s `generated` frontmatter flag — truthy renders the TEST badge (sample content only)' },
   },
 
   defaults: {},
 
-  // No demo (spec §9, deliberate): the tile resolves its art through omega_post
+  // No demo (deliberate): the tile resolves its art through omega_post
   // (and its byline through omega_member) against live site content — a
   // showcase page can't fabricate those lookups, so the entry documents
   // args only.

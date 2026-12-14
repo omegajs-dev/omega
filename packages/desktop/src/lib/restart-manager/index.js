@@ -535,9 +535,10 @@ const restartManager = {
     restartManager._quitFlush().finally(() => omega.quit({ force: true }));
   },
 
-  async _quitFlush() {
+  // `cap` ends the wait for a deregister nobody answers; a test hands in one it holds.
+  async _quitFlush(cap = sleep(QUIT_FLUSH_CAP_MS)) {
     try {
-      await Promise.race([restartManager.unregister(), sleep(QUIT_FLUSH_CAP_MS)]);
+      await Promise.race([restartManager.unregister(), cap]);
     } catch (_) { /* quitting regardless */ }
   },
 

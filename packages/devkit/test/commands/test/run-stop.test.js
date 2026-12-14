@@ -27,6 +27,9 @@ const HOLD = 'await new Promise((resolve) => setTimeout(resolve, 100000));';
 // A teardown that takes 10 ms, then says it ran.
 const DONE = "done: async () => { await new Promise((resolve) => setTimeout(resolve, 10)); fs.writeFileSync(root + '/done', 'done'); }";
 
+// One that says it began and never ends, so only a second ask can end the run that has it.
+const ENDLESS = `done: async () => { await new Promise((resolve) => setTimeout(resolve, 10)); fs.writeFileSync(root + '/tearing', ''); ${HOLD} }`;
+
 /**
  * A verb running runScopes over one suite.
  * @param {object} t - The case; its end ends whatever of the run is left
@@ -77,14 +80,15 @@ describe('a stop signal to a verb', { skip: process.platform === 'win32' && 'no 
       await allGone(t, children());
     });
 
-    test(`${where}, then a second one, ends the run at once with nothing left running`, { timeout: SPAWN_TIMEOUT * 2 }, async (t) => {
-      // A teardown that never ends, so only the second ask can end the run that has one.
-      const endless = { ...steps, prepare: steps.prepare.replace(DONE, `done: async () => { ${HOLD} }`) };
-      const { verb, children, started } = startRun(t, endless);
+    test(`${where}, then exactly one more, ends the run at once with nothing left running`, { timeout: SPAWN_TIMEOUT * 2 }, async (t) => {
+      const endless = { ...steps, prepare: steps.prepare.replace(DONE, ENDLESS) };
+      const { verb, root, children, started } = startRun(t, endless);
       await started();
 
       verb.child.kill('SIGTERM');
-      const { status } = await askUntilEnded(verb);
+      // The first ask's work: the run's teardown, or with none the child that goes when it is asked
+      const [, polite] = children();
+      const { status } = await askUntilEnded(t, verb, () => assert.ok(tearsDown ? fs.existsSync(path.join(root, 'tearing')) : !alive(polite), verb.output()));
 
       // The first ask's own ending answers 143, so 130 is the second one's
       assert.strictEqual(status, 130, verb.output());

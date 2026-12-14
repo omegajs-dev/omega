@@ -35,20 +35,20 @@ const RETIRED_ENV_KEYS = {
   OAUTH2_GOOGLE_CLIENT_ID: {
     home: 'env',
     replacement: 'CONNECTIONS_GOOGLE_CLIENT_ID',
-    why: '#788 renamed the oauth2 feature to connections, the env family included; the backend reads only CONNECTIONS_<PROVIDER>_CLIENT_ID now',
+    why: 'the oauth2 feature is named connections, the env family included; the backend reads only CONNECTIONS_<PROVIDER>_CLIENT_ID now',
   },
   OAUTH2_GOOGLE_CLIENT_SECRET: {
     home: 'env',
     replacement: 'CONNECTIONS_GOOGLE_CLIENT_SECRET',
-    why: '#788 renamed the oauth2 feature to connections, the env family included; the backend reads only CONNECTIONS_<PROVIDER>_CLIENT_SECRET now',
+    why: 'the oauth2 feature is named connections, the env family included; the backend reads only CONNECTIONS_<PROVIDER>_CLIENT_SECRET now',
   },
   OMEGA_TEST_FIREBASE_ADMIN_KEY: {
     replacement: null,
-    why: 'retired: desktop, extension and web test their own sign-in through a seeded persona from the backend emulator (#904), so no suite mints a custom token from a service account any more',
+    why: 'retired: desktop, extension and web test their own sign-in through a seeded persona from the backend emulator, so no suite mints a custom token from a service account any more',
   },
   OMEGA_TEST_USER_UID: {
     replacement: null,
-    why: 'retired: desktop, extension and web test their own sign-in through a seeded persona from the backend emulator (#904), and the roster names the persona, so no uid is configured anywhere',
+    why: 'retired: desktop, extension and web test their own sign-in through a seeded persona from the backend emulator, and the roster names the persona, so no uid is configured anywhere',
   },
 };
 

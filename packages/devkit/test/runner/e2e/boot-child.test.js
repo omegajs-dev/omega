@@ -6,7 +6,7 @@
 // exists at that boundary. A stubbed spawn would prove none of it.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, alive, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
@@ -125,17 +125,20 @@ describe('boot-child', () => {
     assert.match(fs.readFileSync(logFile, 'utf8'), /port 8080 is taken/, 'the reason is on disk, not only in the rejection');
   });
 
-  test('a grandchild holding the pipes open does not stall the early-exit rejection', async () => {
+  test('a grandchild holding the pipes open does not stall the early-exit rejection', async (t) => {
     const dir = mkTmp('boot-child-');
     const logFile = path.join(dir, 'emulator.log');
+    const pidFile = path.join(dir, 'grandchild.pid');
     // The emulator shape: the child spawns a longer-lived process that
     // inherits its stdout, then dies. Its pipes reach no EOF until the
     // grandchild ends, so the rejection is bounded by the drain grace instead.
     const script = `process.stdout.write("port 8080 is taken\\n");`
-      + `require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }).unref();`
+      + `const held = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });`
+      + `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`
       + `process.exit(3);`;
+    const grandchild = () => Number(fs.readFileSync(pidFile, 'utf8'));
+    t.after(() => { if (alive(grandchild())) process.kill(grandchild(), 'SIGKILL'); });
 
-    const started = Date.now();
     const { ready } = startChild({
       bin: process.execPath,
       args: ['-e', script],
@@ -147,7 +150,7 @@ describe('boot-child', () => {
     });
 
     await assert.rejects((() => ready)(), { message: /exited early \(code 3, log: emulator\.log\)/ });
-    assert.ok(Date.now() - started < 3000, 'the rejection came within the drain grace, not after the grandchild');
+    assert.strictEqual(alive(grandchild()), true, 'the rejection came while the grandchild still held the pipes');
     assert.match(fs.readFileSync(logFile, 'utf8'), /port 8080 is taken/);
   });
 

@@ -10,14 +10,14 @@
 
 // Libraries
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { findTarget } = require('@omega.js/devkit/omega-bin');
 const { freshnessSweep, linkLocalPackages, resolveLinkedMonorepo, resolveMonorepoRoot, startMonorepoWatch } = require('@omega.js/devkit/local');
 const { mkcertCaRootPem } = require('@omega.js/devkit/local-https');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-const { hearStop } = require('@omega.js/devkit/stop-signals');
+const { exitOnStop } = require('@omega.js/devkit/stop-signals');
+const { startProgram } = require('@omega.js/devkit/start-program');
 const { TARGET_TYPE_ROWS } = require('@omega.js/config');
 
 // Local
@@ -47,25 +47,6 @@ function devLeg(options) {
   const forwarded = buildForwardedFlags(options, DEV_CONSUMED);
   return forwarded.length > 0 ? [...DEV_LEG, '--', ...forwarded] : DEV_LEG;
 }
-
-/**
- * Stop one dev leg. A leg is a CHAIN (npm run <leg> → the real server), so the
- * SIGTERM goes to the leg's process group — signaling only the direct npm
- * child leaves the grandchild (a firebase emulator) orphaned on pid 1, still
- * holding its ports (#690). The direct kill is the fallback for a leg whose
- * group is already gone.
- */
-const stopChild = (child, killGroup = (pid, signal) => process.kill(pid, signal)) => {
-  try {
-    killGroup(-child.pid, 'SIGTERM');
-  } catch {
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // already gone
-    }
-  }
-};
 
 // Booted without flags: the local web loop, the rows marked devDefault. Matched
 // as target NAMES, so a brand that names its web target something else boots
@@ -235,7 +216,7 @@ module.exports = async (options = {}) => {
       hosts.push({ packageName: found.name, fromDir: found.dir });
     }
   }
-  const sweep = freshnessSweep({ hosts });
+  const sweep = await freshnessSweep({ hosts });
   if (sweep.healed.length > 0) {
     console.log(chalk.dim(`   ✔ rebuilt ${sweep.healed.join(', ')} before booting — the legs start on a complete dist`));
   }
@@ -294,15 +275,22 @@ module.exports = async (options = {}) => {
   // holds the lock (#281/#398), so starting one first would change the answer
   // it just gave.
   const linkedMonorepo = resolveLinkedMonorepo(brandRoot);
+  // Exit only when every leg is GONE: the backend leg's own teardown logs through
+  // this process' pipes, and exiting under it cuts its sweep off mid-run
+  const legs = [];
+  const stop = exitOnStop(() => Promise.all(legs));
+  const untilExit = new Promise(() => {});
+  stop.asked.then(() => console.log(chalk.dim('\n⏹ omega dev: stopping all targets… (Ctrl-C again ends everything at once; the next boot clears what that leaves)')));
   if (linkedMonorepo) {
-    const watch = startMonorepoWatch({ monorepoRoot: linkedMonorepo, logger: { log: (line) => console.log(chalk.dim(`   ${line}`)) } });
+    const watch = startMonorepoWatch({ monorepoRoot: linkedMonorepo, stop, logger: { log: (line) => console.log(chalk.dim(`   ${line}`)) } });
 
     // A watch's prepare rewrites every package's dist, and a target booting
     // into that rewrite loads a half-written CLI (#670). The legs wait for the
     // pass to land — a FRESH watch's initial one, and an ALREADY-RUNNING
     // watch's, which is the branch a brand normally takes (Ian keeps the root
     // `npm start` up) and the one that skipped the wait entirely (#622).
-    const outcome = await watch.ready;
+    const outcome = await Promise.race([watch.ready, stop.asked]);
+    if (stop.ask() !== null) return untilExit;
     if (outcome === 'ready') {
       console.log(chalk.dim(`   monorepo watch: ${watch.alreadyRunning ? 'nothing in flight' : 'initial prepare done'}`));
     }
@@ -339,8 +327,6 @@ module.exports = async (options = {}) => {
 
   const pad = Math.max(...selected.map((name) => name.length));
   const leg = devLeg(options);
-  const children = [];
-  let shuttingDown = false;
 
   // One deduper per stream, so the legs never collapse against each other.
   // Terminal and file see the SAME collapsed stream: the tee patches this
@@ -367,7 +353,7 @@ module.exports = async (options = {}) => {
 
     console.log(chalk.dim(`   ${name.padEnd(pad)} → ${leg.join(' ')} in ${entry.dir}${node ? ` (node ${node.major})` : ''}`));
 
-    const child = spawn(leg[0], leg.slice(1), {
+    const { child, closed } = startProgram(leg[0], leg.slice(1), {
       cwd: entry.path,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Legs pipe their output — keep chalk colors when the parent's terminal
@@ -378,40 +364,19 @@ module.exports = async (options = {}) => {
         FORCE_COLOR: process.stdout.isTTY ? '1' : process.env.FORCE_COLOR || '0',
         ...(caPem ? { NODE_EXTRA_CA_CERTS: caPem } : {}),
       },
-      // Own process group per leg (#690): a leg is a chain (npm run <leg> →
-      // the real server), and shutdown signals the GROUP — a same-group leg
-      // would get only npm killed, orphaning the emulator on its ports.
-      detached: true,
+      ownGroup: true,
+      stop,
     });
     forward(child.stdout, console.log, name);
     forward(child.stderr, console.error, name);
-    child.on('close', (code) => {
-      if (shuttingDown) return;
-      console.error(chalk.red(`✖ ${name} exited (code ${code}): siblings stay up; Ctrl-C stops everything`));
-    });
-    children.push(child);
+    legs.push(closed.then(({ code, stopped }) => {
+      if (stopped === null) console.error(chalk.red(`✖ ${name} exited (code ${code}): siblings stay up; Ctrl-C stops everything`));
+    }, (error) => console.error(chalk.red(`✖ ${name} did not start: ${error.message}`))));
   }
 
-  // The legs are detached (their own process groups), so no signal reaches them
-  // but through here. The first ask stops each leg; a second ends everything
-  // under this process at once, the emulator in a group of its own too.
-  const { endNow } = await hearStop().asked;
-  shuttingDown = true;
-  console.log(chalk.dim('\n⏹ omega dev: stopping all targets… (Ctrl-C again ends everything at once; the next boot clears what that leaves)'));
-  children.forEach((child) => stopChild(child));
-  // Exit only when every leg is GONE: the backend leg's own teardown logs through
-  // this process' pipes, and exiting under it cuts its sweep off mid-run. The cap
-  // is the 20s the journey/e2e harnesses allow that teardown: a leg past it is wedged.
-  const cap = setTimeout(endNow, 20000);
-  await Promise.all(children.map((child) => new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode) return resolve();
-    child.once('close', resolve);
-  })));
-  clearTimeout(cap);
-  process.exit(0);
+  return untilExit;
 };
 
 module.exports.selectDevTargets = selectDevTargets;
 module.exports.createLineDeduper = createLineDeduper;
-module.exports.stopChild = stopChild;
 module.exports.DEV_LEG = DEV_LEG;

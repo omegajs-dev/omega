@@ -1,26 +1,16 @@
 /**
  * The disposable-domain seed and cache (libraries/email/disposable-domains.js): a refresh
- * never dirties the git tree. Only the network fetch is stubbed. Two cases ask git about
- * the framework checkout, so they need one: an installed copy has no repo to ask.
+ * writes the cache alone, never the committed seed. Only the network fetch is stubbed.
+ * That git ignores the cache is omega's own promise: its scripts/gitignore-shape.test.js.
  */
-const { execFileSync } = require('child_process');
-const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const dataset = require('../../../dist/omega/libraries/email/disposable-domains.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
-const PACKAGE_DIR = path.resolve(__dirname, '../../..');
-
 // Upstream's format: one lowercase domain per line.
 const STUBBED_LIST = 'zzz-stub-refresh.example\nAAA-Stub-Refresh.example\n\nzzz-stub-refresh.example\n';
-
-// `git status` scoped to this package — other packages may be dirty for reasons
-// that are not ours.
-function gitStatus() {
-  return execFileSync('git', ['status', '--porcelain', '--', PACKAGE_DIR], { cwd: PACKAGE_DIR, encoding: 'utf8' });
-}
 
 // Swap the cache aside for the duration of fn, restoring exactly what was there.
 async function withCacheStashed(fn) {
@@ -38,16 +28,14 @@ async function withCacheStashed(fn) {
 }
 
 describe('Disposable-domain dataset (seed + gitignored refresh cache)', () => {
-  test('refresh-writes-the-cache-and-dirties-nothing-under-git', async () => {
+  test('refresh-writes-the-cache-and-never-touches-the-seed', async () => {
     const seedBefore = jetpack.read(dataset.SEED_PATH);
     const seedMtimeBefore = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
-    const statusBefore = gitStatus();
 
     const originalFetch = global.fetch;
     let fetchedUrl = null;
     let seedAfter = null;
     let seedMtimeAfter = null;
-    let statusAfter = null;
 
     try {
       await withCacheStashed(async () => {
@@ -60,7 +48,6 @@ describe('Disposable-domain dataset (seed + gitignored refresh cache)', () => {
 
         seedAfter = jetpack.read(dataset.SEED_PATH);
         seedMtimeAfter = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
-        statusAfter = gitStatus();
 
         assert.strictEqual(fetchedUrl, dataset.SOURCE_URL, 'refresh fetches the upstream list');
         assert.strictEqual(result.path, dataset.CACHE_PATH, 'refresh reports the cache path');
@@ -78,15 +65,6 @@ describe('Disposable-domain dataset (seed + gitignored refresh cache)', () => {
 
     assert.strictEqual(seedAfter, seedBefore, 'the committed seed is byte-identical after a refresh');
     assert.strictEqual(seedMtimeAfter, seedMtimeBefore, 'the committed seed was not even opened for writing');
-    assert.strictEqual(statusAfter, statusBefore, 'a refresh leaves git status unchanged');
-  });
-
-  test('cache-path-is-gitignored', async () => {
-    // check-ignore exits 1 when the path is NOT ignored: the whole contract
-    // rests on this, so ask git rather than trusting the .gitignore text.
-    const ignored = execFileSync('git', ['check-ignore', '--', dataset.CACHE_PATH], { cwd: PACKAGE_DIR, encoding: 'utf8' });
-
-    assert.ok(ignored.trim().length > 0, 'git reports the refresh cache path as ignored');
   });
 
   test('lookups-serve-the-seed-when-no-cache-exists', async () => {

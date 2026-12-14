@@ -4,10 +4,10 @@
  * Realtime Database `_test` namespace removed, each guarded to the emulator.
  */
 
-const { mapLimited } = require('@omega.js/devkit/map-limited');
 const { assertEmulator } = require('./emulator-admin.js');
-const { getAccountTable } = require('./account-table.js');
-const { SEED_CONCURRENCY } = require('./account-create.js');
+
+// The code of the error a refused bulk clear throws, as account-create.js names its own.
+const AUTH_CLEAR_REFUSED = 'seed/auth-clear-refused';
 
 /**
  * Flush the ENTIRE emulator Firestore: every top-level collection, recursively.
@@ -63,104 +63,36 @@ function resolveWipeProjectId(admin, env) {
 /**
  * Delete all test users (both Auth and Firestore), before a run, for a clean
  * slate: flushes the ENTIRE emulator Firestore (100% test data), then clears the
- * Auth test users of TEST_ACCOUNTS plus any project-defined accounts.
- * `test/_init.js`'s `setup()` reseeds fixtures afterward.
+ * project's whole auth store. `test/_init.js`'s `setup()` reseeds fixtures afterward.
  * @param {object} admin - Firebase admin instance
- * @param {object} [extraAccounts] - Project-defined accounts from test/_init.js
- * @returns {Promise<object>} Result with deleted count
+ * @throws {Error} When any part is refused: a seed over a half-wiped emulator is no clean slate.
  */
-async function deleteTestUsers(admin, extraAccounts) {
+async function deleteTestUsers(admin) {
   assertEmulator(admin, { firestore: true, auth: true, database: admin.database(), ownApp: true });
-  const results = { deleted: [], skipped: [], failed: [] };
-  const allAccounts = getAccountTable(extraAccounts);
 
   // Wipe the entire emulator Firestore up front (guarded to emulator-only).
   await flushEmulatorFirestore(admin);
 
-  // Clear auth users through the emulator's bulk-clear REST API, which fires no
-  // event handlers. Individual deleteUser() calls each fire auth:on-delete
-  // asynchronously, and a late one can clobber a doc createTestAccounts() just wrote.
-  const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
-
-  if (authHost) {
-    // Resolved OUTSIDE the try: an unresolvable/disagreeing project id must
-    // abort the wipe, not fall through to the individual deletes below. The URL
-    // is a no-op against any other project and the emulator answers 200 to it anyway.
-    const projectId = resolveWipeProjectId(admin);
-
-    try {
-      const url = `http://${authHost}/emulator/v1/projects/${projectId}/accounts`;
-      const response = await fetch(url, { method: 'DELETE' });
-
-      // A refused clear is not a clear. Falling through to the individual
-      // deletes below is the same recovery a transport error gets.
-      if (!response.ok) {
-        throw new Error(`Auth bulk-clear for project "${projectId}" answered ${response.status}`);
-      }
-
-      // Count all known accounts as deleted (the bulk API doesn't return per-user results)
-      results.deleted = Object.values(allAccounts).map(a => a.uid);
-    } catch (e) {
-      // Bulk clear failed: fall back to individual deletes. Say why out loud:
-      // the individual path races auth:on-delete (the documented flake), so a
-      // silent downgrade turns a loud HTTP refusal into an unexplained flaky run.
-      console.warn(`Auth bulk-clear failed (${e.message}); falling back to individual deletes, which can race auth:on-delete`);
-      await _deleteAccountsIndividually(admin, allAccounts, results);
-    }
+  // The emulator's bulk-clear REST API is the one way to clear accounts here: it
+  // fires no event. A deleteUser() fires auth:on-delete, which runs late on a cold
+  // emulator and takes the record createTestAccounts() just wrote.
+  const projectId = resolveWipeProjectId(admin);
+  const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/emulator/v1/projects/${projectId}/accounts`, { method: 'DELETE' });
+  if (!response.ok) {
+    const error = new Error(`The Auth emulator refused to clear the accounts of project "${projectId}": ${response.status} ${await response.text()}`);
+    error.code = AUTH_CLEAR_REFUSED;
+    throw error;
   }
 
   // Realtime Database: wipe the `_test` namespace in full. The guard above proved
   // it is the emulator's, and emulatorAdmin always gives the app a database URL,
   // so a failed remove is a broken wipe and throws.
   await admin.database().ref('_test').remove();
-
-  return {
-    success: results.failed.length === 0,
-    deleted: results.deleted.length,
-    skipped: results.skipped.length,
-    failed: results.failed.length,
-    errors: results.failed,
-  };
-}
-
-async function _deleteAccountsIndividually(admin, allAccounts, results) {
-  assertEmulator(admin, { firestore: true, auth: true, ownApp: true });
-  await mapLimited(Object.values(allAccounts), SEED_CONCURRENCY, async (account) => {
-    try {
-      await admin.auth().deleteUser(account.uid);
-
-      const maxWait = 10000;
-      const interval = 200;
-      let waited = 0;
-
-      while (waited < maxWait) {
-        const doc = await admin.firestore().doc(`users/${account.uid}`).get();
-        if (!doc.exists) {
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, interval));
-        waited += interval;
-      }
-
-      if (waited >= maxWait) {
-        await admin.firestore().doc(`users/${account.uid}`).delete();
-      }
-
-      results.deleted.push(account.uid);
-    } catch (error) {
-      if (error.code === 'auth/user-not-found') {
-        await admin.firestore().doc(`users/${account.uid}`).delete();
-        results.skipped.push(account.uid);
-      } else {
-        results.failed.push({ uid: account.uid, error: error.message });
-      }
-    }
-  });
 }
 
 module.exports = {
+  AUTH_CLEAR_REFUSED,
   flushEmulatorFirestore,
   resolveWipeProjectId,
   deleteTestUsers,
-  _deleteAccountsIndividually,
 };

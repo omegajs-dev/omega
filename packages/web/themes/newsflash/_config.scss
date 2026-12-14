@@ -76,7 +76,7 @@ $nf-shadow-pop: 0 18px 40px -18px rgba(23, 19, 16, .35) !default;
 // Typography
 // ============================================
 // Fraunces (optical-sized serif) for display; Schibsted Grotesk for body/UI.
-// Both VENDORED in the theme's fonts/ dir (D5 — css/base/_fonts.scss); the
+// Both VENDORED in the theme's fonts/ dir (css/base/_fonts.scss); the
 // runtime reads the --omega-font-* tokens, which _root.scss re-points.
 $font-family-sans-serif: 'Schibsted Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !default;
 $nf-font-display: 'Fraunces', Georgia, 'Times New Roman', serif !default;

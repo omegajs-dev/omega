@@ -45,6 +45,7 @@ const { resolveThemeId } = require('../../lib/theme.js');
 const { CLASSIC_PORTS, CLASSIC_DEV_ORIGIN, readSiblingPorts, envPorts, clientConfig, targetNameFromDir, missingEnvKeys } = require('@omega.js/config');
 const { bakeKeys } = require('@omega.js/config/env-delivery');
 const { resolveLicenseStamp } = require('@omega.js/devkit/license');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const buildJsonKit = require('@omega.js/devkit/build-json');
 
 // Load package
@@ -488,8 +489,7 @@ function updateEntryPoints(inputArray) {
 
   // Sort: main files first
   files.sort((a, b) => {
-    const aIsMain = a.startsWith(rootPathPackage);
-    const bIsMain = b.startsWith(rootPathPackage);
+    const [aIsMain, bIsMain] = [a, b].map((file) => isInside(rootPathPackage, file));
     return aIsMain === bIsMain ? 0 : aIsMain ? -1 : 1;
   });
 

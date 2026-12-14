@@ -140,8 +140,8 @@
   }
 }
 
-// Search pill — the topbar ⌘K field: promoted to the core component sheet in
-// #303, because the BASE app chrome renders it on every theme
+// Search pill — the topbar ⌘K field: it lives in the core component sheet,
+// because the BASE app chrome renders it on every theme
 // (core/css/components/_index.scss).
 
 // ============================================

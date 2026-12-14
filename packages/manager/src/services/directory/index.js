@@ -42,7 +42,7 @@ module.exports.run = createServiceRunner({
     }
 
     if (!brandConfig.company?.id) {
-      return { skip: true, reason: 'the brand names no company (#677): there is no parent directory to push into' };
+      return { skip: true, reason: 'the brand names no company: there is no parent directory to push into' };
     }
 
     const projectId = brandConfig.cloud?.config?.projectId;

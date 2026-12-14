@@ -54,7 +54,7 @@ function auditCheckFailures(options) {
     ...audit.meta.offenders.map((entry) => `missing page meta: ${entry}; set it in the page's meta: frontmatter`),
     ...audit.fragments.offenders.map((entry) => `dead anchor fragment: ${entry}; add the id to the page or fix the link`),
     ...audit.alt.offenders.map((entry) => `image without alt: ${entry}; add alt (alt="" for a decorative image)`),
-    ...audit.sitemap.offenders.map((entry) => `page missing from sitemap.xml: ${entry}; a page kept out of the sitemap must also be noindex (meta.index: false, one decision per #564), or declare 'sitemap: true' for it in config/link-exceptions.json5`),
+    ...audit.sitemap.offenders.map((entry) => `page missing from sitemap.xml: ${entry}; a page kept out of the sitemap must also be noindex (meta.index: false, one decision for both), or declare 'sitemap: true' for it in config/link-exceptions.json5`),
     ...['meta', 'fragments', 'alt', 'sitemap'].flatMap((check) => audit[check].stale
       .map((entry) => `stale ${check} exception in ${EXCEPTIONS_FILE}: ${entry} passes now; drop it`)),
   ];

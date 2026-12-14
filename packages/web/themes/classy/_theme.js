@@ -16,7 +16,7 @@ window.bootstrap = bootstrap;
 // Nav glassiness, marquees, reveals, count-ups, and rotators all ride the
 // shared motion engine (core/js/core/motion.js), so no theme JS is needed.
 
-// Import tooltip initialization (the shared core-layer helper, #99)
+// Import tooltip initialization (the shared core-layer helper)
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 // Import hero demo form initialization
 import initHeroDemoForm from './js/hero-demo-form.js';

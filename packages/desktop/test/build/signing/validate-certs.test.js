@@ -11,7 +11,7 @@ const { execFileSync } = require('child_process');
 
 const validateCerts = require(path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'validate-certs.js'));
 const assert = require('node:assert/strict');
-const { describe, test, steps, withEnv } = require('@omega.js/desktop/test');
+const { describe, test, steps, withEnv, mkTmp } = require('@omega.js/desktop/test');
 
 // A REAL signing certificate: a self-signed cert exported to a .p12 with a
 // password, so the expiry read is the same openssl path a build takes.
@@ -215,6 +215,22 @@ describe('validate-certs: the shapes CSC_LINK takes, the three validity rungs, a
 
     // A profile with no date at all is not a finding
     assert.strictEqual(validateCerts.expiryRung('x.provisionprofile', null), null);
+  }));
+
+  test('a cert in a target folder whose name starts with two dots is named from the target, one outside it whole', step(() => {
+    const projectRoot = mkTmp('desktop-target-');
+    const outside = path.join(mkTmp('desktop-p12-'), 'dev-id.p12');
+    const inside = path.join(projectRoot, '..certs', 'dev-id.p12');
+    fs.mkdirSync(path.dirname(inside));
+
+    const named = [inside, outside].map((file) => {
+      fs.writeFileSync(file, 'no certificate');
+      const issues = [];
+      withEnv({ CSC_KEY_PASSWORD: 'any' }, () => validateCerts.checkSigningCert(issues, file, projectRoot));
+      return issues[0].message.split(': ')[0];
+    });
+
+    assert.deepStrictEqual(named, [path.join('..certs', 'dev-id.p12'), outside]);
   }));
 
   test('a .p12 whose password does not open it is an error, not a silent pass', step(() => {

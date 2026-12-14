@@ -1,18 +1,18 @@
 {% comment %}
-  One resolved library entry's BODY (#540): every demo variant STACKED — its
+  One resolved library entry's BODY: every demo variant STACKED — its
   label, an Open-frame link, the embedded frame, then its options — followed by
   the args reference the entry's own schema generates.
 
   Rendered by `defaults/showcase/entry.html`, the ONE generator behind both
-  galleries (#602): a section entry and a component entry are the same page
+  galleries: a section entry and a component entry are the same page
   wearing kind-aware urls, so neither kind can drift into documenting itself
   differently. The caller owns the HEAD above this.
 
   Docs display stays RAW: argsJson, defaultsJson and the descriptions arrive
   HTML-escaped from the collector, printed verbatim, never liquified. The
-  frames are #463's — same lazy loading, same min-height fallback, same
+  frames are the gallery's own: same lazy loading, same min-height fallback, same
   `data-omega-showcase-frame` autosize hook. Their URLs come off the variant
-  itself (#602): the library computes each kind's gallery paths, so this
+  itself: the library computes each kind's gallery paths, so this
   include never composes one and cannot disagree with the frame page's own
   permalink.
 

@@ -8,7 +8,8 @@ const argv = build.getArguments();
 const { series } = require('gulp');
 const jetpack = require('fs-jetpack');
 const path = require('path');
-const { execute } = require('node-powertools');
+const { hearStop } = require('@omega.js/devkit/stop-signals');
+const { startProgram, askedToStop } = require('@omega.js/devkit/start-program');
 const { amoMetadata } = require('./utils/amo.js');
 const { listingId, listingConfigPath } = require('../../lib/listings.js');
 const { FORMATS, missingEnvKeys } = require('@omega.js/config');
@@ -194,6 +195,15 @@ async function publish(complete) {
     return complete();
   }
 
+  // A stop heard from here on lets each upload finish, and nothing after it starts. One that came
+  // during the build, whose command waits for this run, is asked for before anything is sent.
+  const stop = hearStop();
+  const goOn = async () => {
+    if (askedToStop()) throw new Error('Asked to stop: nothing further was published.');
+    await stop.throwIfAsked();
+  };
+  await goOn();
+
   // Log
   logger.log('Starting publish...');
 
@@ -249,9 +259,13 @@ async function publish(complete) {
     return complete();
   }
 
+  // A stop that came while the release uploads above blocked comes ahead of the stores
+  await goOn();
+
   logger.log(`Publishing to: ${enabledStores.join(', ')}`);
 
-  await publishStores(enabledStores);
+  await publishStores(enabledStores, { stop });
+  stop.unhear();
 
   // Log
   logger.log('');
@@ -294,7 +308,7 @@ function failureReason(store, message) {
  * when any store rejected the upload.
  *
  * @param {string[]} stores - The store lanes to publish to (storeLanes().publish).
- * @param {object} [options] - Passed straight to each store lane (`config`, `executeFn`).
+ * @param {object} [options] - Passed straight to each store lane (`config`, `executeFn`, `stop`).
  * @returns {Promise<void>}
  * @throws {Error} When any store failed.
  */
@@ -419,23 +433,39 @@ async function publishToGitHubRelease(options) {
 }
 
 /**
- * Run a store CLI and, on failure, throw with its stdout ahead of its stderr.
- *
- * `execute` rejects with stderr alone, and chrome-webstore-upload-cli prints
- * its real error to stdout, so a rejection whose stderr is only npx's warn
- * line would headline that line. failureReason reads the last human line, so
- * stderr keeps the last word when it has one.
- *
- * @param {function} run - The shell exec (`execute`, or a test's).
+ * A store CLI's upload as a publish step: a stop lets it finish.
  * @param {string} command - The command line.
+ * @param {{stop?: object}} options - The publish's hearStop.
+ * @param {function} onStart - Handed the child.
+ * @returns {Promise<string>} Its stdout.
+ * @throws {Error} Its stderr, when it exits non-zero.
+ */
+async function storeCli(command, { stop }, onStart) {
+  const { child, closed } = startProgram(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], finishes: true, stop });
+  const printed = { stdout: '', stderr: '' };
+  for (const name of ['stdout', 'stderr']) child[name].on('data', (chunk) => { printed[name] += chunk; });
+  onStart(child);
+
+  const { code } = await closed;
+  if (code !== 0) throw new Error(printed.stderr || `Command failed with exit code ${code}`);
+  return printed.stdout;
+}
+
+/**
+ * Run a store CLI and, on failure, throw with its stdout ahead of its stderr:
+ * chrome-webstore-upload-cli prints its real error to stdout, and a stderr that
+ * is only npx's warn line would headline that line. failureReason reads the last
+ * human line, so stderr keeps the last word when it has one.
+ * @param {string} command - The command line.
+ * @param {object} options - The lane's: `executeFn` (tests) and `stop`.
  * @returns {Promise<string>} The command's stdout.
  * @throws {Error} The CLI's stdout and stderr, when it exits non-zero.
  */
-async function runStoreCli(run, command) {
+async function runStoreCli(command, { executeFn = storeCli, stop }) {
   let stdout = '';
 
   try {
-    return await run(command, {}, (child) => {
+    return await executeFn(command, { stop }, (child) => {
       child.stdout.on('data', (chunk) => { stdout += chunk; });
     });
   } catch (e) {
@@ -457,8 +487,6 @@ async function runStoreCli(run, command) {
  */
 async function publishToChrome(options) {
   options = options || {};
-
-  const run = options.executeFn || execute;
 
   // Get credentials from env
   const clientId = process.env.CHROME_CLIENT_ID;
@@ -484,7 +512,7 @@ async function publishToChrome(options) {
     `--refresh-token "${refreshToken}"`,
   ].join(' ');
 
-  await runStoreCli(run, command);
+  await runStoreCli(command, options);
 
   chromeLogger.log('Upload complete');
 }
@@ -534,7 +562,6 @@ function packagedGeckoId() {
 async function publishToFirefox(options) {
   options = options || {};
 
-  const run = options.executeFn || execute;
   const config = resolveConfig(options);
 
   // Get credentials from env
@@ -599,7 +626,7 @@ async function publishToFirefox(options) {
     metadataPath ? `--amo-metadata "${metadataPath}"` : '',
   ].filter(Boolean).join(' ');
 
-  await runStoreCli(run, command);
+  await runStoreCli(command, options);
 
   // Clean up artifacts dir
   jetpack.remove(artifactsDir);

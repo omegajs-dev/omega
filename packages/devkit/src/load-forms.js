@@ -7,6 +7,9 @@
 // A file Node loads as a module, whichever of its three names it takes.
 const MODULE_FILE = /\.[cm]?js$/;
 
+// A module, or the types TypeScript reads beside a `.mjs` one: every shipped file that names packages.
+const LOADING_FILE = /\.(?:[cm]?js|d\.mts)$/;
+
 // Group 2 is the specifier: a bare name, never a path, and never with whitespace.
 const BARE_LOAD_PATTERNS = [
   /\brequire\(\s*(['"])([^'"\s./][^'"\s]*)\1/g,
@@ -167,4 +170,4 @@ function packageName(specifier) {
   return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0];
 }
 
-module.exports = { MODULE_FILE, bareSpecifiers, packageName, stripComments, stripStrings };
+module.exports = { MODULE_FILE, LOADING_FILE, bareSpecifiers, packageName, stripComments, stripStrings };

@@ -24,7 +24,7 @@ require(${JSON.stringify(path.join(MANAGER, 'src', 'commands', 'dev.js'))})({}).
 `;
 
 /**
- * The stand-in leg: it names itself and its emulator, and on its first SIGTERM
+ * The stand-in leg: it names itself and its emulator, and on its first stop signal
  * ends the emulator after `teardownMs`, then says the teardown ran.
  * @param {number} teardownMs - How long its teardown takes
  * @returns {string} The script
@@ -33,7 +33,7 @@ const leg = (teardownMs) => `const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const emulator = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
 let stopping = false;
-process.on('SIGTERM', () => {
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
   if (stopping) return;
   stopping = true;
   fs.writeFileSync('stopping', '');
@@ -77,19 +77,19 @@ describe('omega dev asked to stop', { skip: process.platform === 'win32' && 'no 
     const { status } = await dev.done;
 
     assert.strictEqual(wrote('swept'), true, dev.output());
-    assert.strictEqual(status, 0, dev.output());
+    assert.strictEqual(status, 130, dev.output());
     await t.waitFor(() => assert.deepStrictEqual(pids.filter(alive), []), { timeout: SPAWN_TIMEOUT });
   });
 
-  test('a second Ctrl+C ends every leg at once, the emulator in a process group of its own too', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+  test('exactly one more ask ends every leg at once, the emulator in a process group of its own too', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
     const { dev, pids, wrote } = await startDev(t, SPAWN_TIMEOUT * 4);
 
     dev.child.kill('SIGINT');
-    await t.waitFor(() => assert.ok(wrote('stopping'), dev.output()), { timeout: SPAWN_TIMEOUT });
-    const { status } = await askUntilEnded(dev);
+    const { status } = await askUntilEnded(t, dev, () => assert.ok(wrote('stopping'), dev.output()), 'SIGTERM');
 
     assert.strictEqual(wrote('swept'), false, 'the teardown never finished');
-    assert.strictEqual(status, 130, dev.output());
+    // 143 is the second ask's: the first one's own ending answers 130
+    assert.strictEqual(status, 143, dev.output());
     await t.waitFor(() => assert.deepStrictEqual(pids.filter(alive), []), { timeout: SPAWN_TIMEOUT });
   });
 });

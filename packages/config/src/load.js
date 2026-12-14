@@ -352,7 +352,7 @@ function assertNoTypedCompany(file, data) {
 
   const typed = RESOLVED_COMPANY_KEYS.filter((key) => data.company[key] !== undefined);
   if (typed.length) {
-    throw new Error(`${typed.map((key) => `company.${key}`).join(', ')} in ${file} is resolved from the company, delete it (#677): the brand types company: { id: '<parent brand.id>' } (or 'self') and the loader fills the rest`);
+    throw new Error(`${typed.map((key) => `company.${key}`).join(', ')} in ${file} is resolved from the company, delete it: the brand types company: { id: '<parent brand.id>' } (or 'self') and the loader fills the rest`);
   }
 }
 

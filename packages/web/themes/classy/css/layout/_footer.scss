@@ -110,7 +110,7 @@
   }
 
   // Framework attribution — same quiet scale as the copyright beside it,
-  // but the bolt and link carry the brand primary (#379)
+  // but the bolt and link carry the brand primary
   .omega-footer__powered {
     display: inline-flex;
     align-items: center;
@@ -282,7 +282,7 @@
   }
 }
 
-// Language flag chip (the footer switcher's client-rendered rows, #129): the
+// Language flag chip (the footer switcher's client-rendered rows): the
 // flags size like inline icons, with a hairline ring + tiny radius so the
 // square set reads clean beside the native language name. Lives HERE, not in
 // base/_utilities, because every theme that inherits classy's footer include

@@ -8,7 +8,7 @@
       <div class="omega-timeline" data-omega-reveal-stagger="80">
         {% for item in args.items %}
           <div class="omega-timeline__item" data-omega-reveal>
-            {%- comment %} A value is TEXT, never markup (#580). {% endcomment -%}
+            {%- comment %} A value is TEXT, never markup. {% endcomment -%}
             <div class="omega-timeline__year">{{ item.year | escape_once }}</div>
             <div class="omega-timeline__title">{{ item.title }}</div>
             <p class="omega-timeline__desc">{{ item.description }}</p>

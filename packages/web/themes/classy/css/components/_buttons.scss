@@ -1,6 +1,6 @@
 // Classy v2 buttons — ink primaries (Manus/ElevenLabs), hairline ghosts,
 // accent reserved for the brand-aware .btn-primary. Zero gradients, zero
-// glow; feedback is the press and line emphasis, never a lift (#686).
+// glow; feedback is the press and line emphasis, never a lift.
 //
 // .btn-adaptive IS the ink button: the shared bootstrap-overrides layer
 // builds it from $dark/$light, which classy's config points at the ink/paper
@@ -18,7 +18,7 @@
     transform var(--omega-speed) var(--omega-ease),
     box-shadow var(--omega-speed) var(--omega-ease);
 
-  // The unified nicety (Ian 2026-07-16, narrowed 2026-08-29 for #686): EVERY
+  // The unified nicety: EVERY
   // button presses on click — no per-variant opt-in. Hover paints, it never
   // lifts.
   &:active {
@@ -78,9 +78,8 @@
 // ============================================
 // The shared adaptive layer loads AFTER the theme, and its
 // [data-bs-theme="dark"] block re-litigates these vars at (0,2,0) — it
-// wants the ghost to INVERT to paper on hover, which read as light-text-
-// on-paper in dark mode (Ian's "can't read hover text" bug). Double-
-// scoping wins both modes; the omega tokens already flip with the theme.
+// wants the ghost to INVERT to paper on hover, which is unreadable
+// light-text-on-paper in dark mode. Double-scoping wins both modes; the omega tokens already flip with the theme.
 // No unconditional color/background here — they out-order .btn:hover and
 // freeze states (the earlier "Google button has no hover" bug).
 .btn.btn-outline-adaptive,
@@ -126,8 +125,8 @@
   }
 }
 
-// Icon button — square ghost (topbar, toolbars): promoted to the core
-// component sheet in #303, because the BASE app chrome renders it on every
+// Icon button — square ghost (topbar, toolbars): it lives in the core
+// component sheet, because the BASE app chrome renders it on every
 // theme (core/css/components/_index.scss).
 
 // ============================================

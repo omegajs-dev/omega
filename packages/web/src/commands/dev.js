@@ -43,7 +43,8 @@ const {
 const { setEnvironment } = require('@omega.js/config/environment');
 const { emitIcons } = require('@omega.js/devkit/icons');
 const { watchEnvChain } = require('@omega.js/devkit/env-watch');
-const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { exitOnStop } = require('@omega.js/devkit/stop-signals');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { emitLanguageFlags } = require('../language-flags.js');
@@ -86,8 +87,11 @@ module.exports = async function (options) {
   // and quiet on a converged target.
   ensureTarget({ projectDir: consumerPaths().root, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
+  // Every way this dev server is asked to stop, from here on: what it started ends, then it exits
+  // deliberately, so the `exit` hook below retracts the ports file.
+  const stop = exitOnStop();
   if (options.local) {
-    await linkBrandToMonorepo();
+    await linkBrandToMonorepo(stop);
   }
 
   const paths = consumerPaths();
@@ -326,11 +330,6 @@ module.exports = async function (options) {
   // whether this run speaks TLS (#262).
   writePortsFile(paths.root, { website: port }, { origin });
   process.on('exit', () => clearPortsFile(paths.root));
-  // Every way this dev server is asked to stop exits deliberately, off the ONE
-  // devkit list ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)):
-  // the `exit` hook above is what retracts the ports file, and a signal with no
-  // listener never runs it.
-  STOP_SIGNALS.forEach((signal) => process.on(signal, () => process.exit(0)));
 
   if (bumped) {
     logger.log(`Port ${CLASSIC_PORTS.website} was taken — bumped to ${port}`);
@@ -432,8 +431,7 @@ function devServerOptions(outDir, authPort, devChrome) {
 function registerTemplateWatchTargets(eleventyConfig, options) {
   reads.onNextScope((targets, rescans) => {
     for (const { dir } of targets) {
-      const relative = path.relative(process.cwd(), dir);
-      const forms = relative.startsWith('..') ? [dir] : new Set([dir, relative]);
+      const forms = isInside(process.cwd(), dir) ? new Set([dir, path.relative(process.cwd(), dir)]) : [dir];
       for (const form of forms) {
         eleventyConfig.addWatchTarget(form, { resetConfig: true });
       }
@@ -817,7 +815,7 @@ function devCleanUrls(outDir) {
     const original = path.resolve(root, `.${decoded}`);
     const resolved = path.resolve(root, `.${clean}.html`);
     if (
-      resolved.startsWith(root + path.sep)
+      resolved !== root && isInside(root, resolved)
       && jetpack.exists(original) !== 'file'
       && jetpack.exists(resolved) === 'file'
     ) {
@@ -963,7 +961,7 @@ module.exports.watchRescanTargets = watchRescanTargets;
 module.exports.applyDevSiteUrl = applyDevSiteUrl;
 module.exports.devWebsiteOrigin = devWebsiteOrigin;
 
-async function linkBrandToMonorepo() {
+async function linkBrandToMonorepo(stop) {
   const local = require('@omega.js/devkit/local');
   const monorepoRoot = local.resolveMonorepoRoot();
   const brandRoot = local.findInstallRoot(process.cwd());
@@ -973,14 +971,7 @@ async function linkBrandToMonorepo() {
     await local.linkLocalPackages({ dir: targetDir, monorepoRoot, logger });
   }
 
-  // Session-scoped by the helper itself — the watch dies with this dev server
-  // (no orphans), the same way the brand-root `omega dev` gets it (#587). All
-  // that is left here is the dev server's own Ctrl-C policy: a SIGINT listener
-  // suppresses node's default kill, so it has to exit deliberately.
-  const watch = local.startMonorepoWatch({ monorepoRoot, logger });
-  if (watch.child) {
-    STOP_SIGNALS.forEach((signal) => process.on(signal, () => process.exit(0)));
-  }
+  const watch = local.startMonorepoWatch({ monorepoRoot, logger, stop });
 
   // The same gate the brand-root boot uses (#670): nothing reads a dist while a
   // prepare is still rewriting it — a fresh watch's initial pass, and an

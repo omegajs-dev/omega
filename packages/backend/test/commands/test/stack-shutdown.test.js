@@ -33,18 +33,19 @@ const TestCommand = require(commandPath);
 const EmulatorCommand = require(emulatorPath);
 const { runScopes } = require(runKitPath);
 
-EmulatorCommand.prototype.startEmulators = async () => ({
-  child,
-  // Slow on purpose: a real teardown signals a tree and waits on ports, and a
-  // second stop signal arriving DURING it is the case the handler must survive.
-  shutdown: async () => {
-    await new Promise((resolve) => setTimeout(resolve, Number(shutdownMs)));
-    for (const name of ['java.pid', 'emulator.pid']) process.kill(Number(fs.readFileSync(path.join(projectDir, name), 'utf8')));
-    fs.appendFileSync(statePath, 'shutdown\\n');
-  },
-  exitPromise: new Promise((resolve) => child.once('close', resolve)),
-  emulatorPorts: { hosting: 15002, firestore: 18080, auth: 19099, ui: 14000 },
-});
+// One teardown per stack, as a real one has. Slow on purpose: a real one signals a tree and
+// waits on ports, and a second stop signal arriving DURING it is the case the run must survive.
+let teardown = null;
+const shutdown = () => (teardown ??= (async () => {
+  await new Promise((resolve) => setTimeout(resolve, Number(shutdownMs)));
+  for (const name of ['java.pid', 'emulator.pid']) process.kill(Number(fs.readFileSync(path.join(projectDir, name), 'utf8')));
+  fs.appendFileSync(statePath, 'shutdown\\n');
+})());
+
+EmulatorCommand.prototype.startEmulators = async function () {
+  this.spawned = { shutdown, exitPromise: new Promise((resolve) => child.once('close', resolve)) };
+  return { ...this.spawned, child, emulatorPorts: { hosting: 15002, firestore: 18080, auth: 19099, ui: 14000 } };
+};
 
 const command = new TestCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
 command.log = (message) => {
@@ -55,7 +56,7 @@ command.logWarning = () => {};
 
 runScopes({
   scope: 'brand', targetRoot: holdRoot, frameworkRoot: holdRoot, log: () => {}, error: () => {},
-  prepare: async () => ({ done: (await command.bootEmulator({})).done }),
+  prepare: async (runs, run) => ({ done: (await command.bootEmulator({}, run)).done }),
 }).then((code) => process.exit(code), () => process.exit(1));
 `;
 
@@ -181,8 +182,7 @@ describe('omega test: the auto-started emulator stack goes down on every stop si
     const { run, suites, emulator, state } = await bootedRun(t, SPAWN_TIMEOUT * 8);
 
     process.kill(run.pid, 'SIGINT');
-    await t.waitFor(() => assert.ok(state().includes('teardown'), 'the first teardown started'), { timeout: SPAWN_TIMEOUT });
-    const exit = await askUntilEnded(run);
+    const exit = await askUntilEnded(t, run, () => assert.ok(state().includes('teardown'), 'the first teardown started'));
 
     assert.strictEqual(exit.timedOut, false, run.output());
     assert.strictEqual(exit.status, 130, JSON.stringify(exit));

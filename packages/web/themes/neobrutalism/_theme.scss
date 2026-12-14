@@ -14,14 +14,14 @@
 // CSS custom properties (light/dark bridge)
 @import 'css/base/root';
 
-// ── The classy FLOOR (cp190, widened for #177 phase 3) ──────────────────────
+// ── The classy FLOOR ────────────────────────────────────────────────────────
 // Fall-through surfaces render BASE markup (omega-* classes), and the
 // structural css for that vocabulary lives in classy's partials, which are
 // deliberately TOKEN-PURE, so a full sibling theme imports them directly
 // and they paint through THIS theme's token re-values (ink/paper/accents).
-// Phase 3 widened the floor beyond app/auth to the marketing vocabulary
+// The floor reaches past app/auth to the marketing vocabulary
 // (omega-cta, omega-stats, omega-price-card, omega-band, omega-compare, and
-// the rest) because neobrutalism now renders the base pricing page and the
+// the rest) because neobrutalism renders the base pricing page and the
 // base marketing sections unforked.
 // Imported EARLY on purpose: the floor sits UNDER the theme's own voice, so
 // later neobrutalist rules win every collision.

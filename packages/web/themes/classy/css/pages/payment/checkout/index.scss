@@ -1,6 +1,6 @@
 // classy checkout — the commitment moment on real surfaces. The left column
 // is two hairline PANELS (plan, account) on --omega-surface, each led by an
-// icon chip, with the pay zone BARE beneath them (#374 — the buttons are the
+// icon chip, with the pay zone BARE beneath them (the buttons are the
 // one thing on the page no card contains); the right column is the order
 // summary as a receipt CARD composed from the shared receipt vocabulary
 // (components/_receipt.scss) so checkout and confirmation read as one story.
@@ -10,7 +10,7 @@
   max-width: 72rem;
 }
 
-// ── Header — one brand lockup, left (#373) ──────────────────────────────────
+// ── Header — one brand lockup, left ─────────────────────────────────────────
 .omega-checkout__head {
   display: flex;
   align-items: center;
@@ -68,7 +68,7 @@
 }
 
 // ── Panels — the hairline surfaces the left column is built from ────────────
-// The padding is the ORDER SUMMARY's, at both widths (Ian 2026-08-19, #370):
+// The padding is the ORDER SUMMARY's, at both widths:
 // the panels used to sit looser than the summary beside them, and the tighter
 // values are the ones that read right. One card padding on the page — change
 // it here and in .omega-checkout__summary together, never one alone.
@@ -124,7 +124,7 @@
 }
 
 // ── Mobile collapsed rows (Shopify-style: every card folds) ─────────────────
-// Deliberate, and ratified again in #370: the folded rows are what buy the
+// Deliberate: the folded rows are what buy the
 // one-screen fit. They carry desktop's words, never a phone-only vocabulary.
 // The summary folds with them — it just starts OPEN, and its row states the
 // total, so nothing that matters is ever a tap away by default.
@@ -174,7 +174,7 @@
   // Expanded, the account panel is one block. Its head is desktop's title row,
   // and the title is the row above on phones — so the head would be a lone
   // right-floating "Switch account" over a gap. Order it UNDER the line it
-  // belongs to instead (#370).
+  // belongs to instead.
   .omega-checkout__account-block {
     display: flex;
     flex-direction: column;
@@ -186,7 +186,7 @@
     }
   }
 
-  // ── One-screen fit (Ian: pay button above the fold, page must not scroll) ──
+  // ── One-screen fit (pay button above the fold, page must not scroll) ──
   // The cover shell's py-5 is desktop air — reclaim it on phones.
   main.py-5 {
     padding-top: 0.875rem !important;
@@ -229,7 +229,7 @@
   // The phone stacks the same full-width buttons desktop does — it only rides a
   // tighter slab, and STATES that slab so every button here matches too. It
   // lives inside the phone query so the short-phone block below can outrank it.
-  // The zone is the same class on both viewports now (#374); at this width only
+  // The zone is the same class on both viewports now; at this width only
   // the phone's copy is displayed, so scoping to it is scoping to the phone.
   .omega-checkout__pay .payment-button {
     --omega-payment-button-height: 2.75rem;
@@ -283,7 +283,7 @@
 // ── Billing cycle tiles ─────────────────────────────────────────────────────
 // The tiles are equal-height columns with the price pinned to the foot, so the
 // annual tile's SAVE chip — which wraps to a second line at phone widths — can
-// never push its price below the monthly tile's (#370).
+// never push its price below the monthly tile's.
 .omega-checkout__tile {
   display: flex;
   flex-direction: column;
@@ -380,7 +380,7 @@
   }
 }
 
-// ── The pay zone — open space, never a card (Ian 2026-08-19, #374) ──────────
+// ── The pay zone — open space, never a card ────────────────────────────────
 // The buttons are the page's conclusion, so nothing boxes them in: this
 // wrapper is LAYOUT and nothing else — no background, no border, no card
 // padding. Only desktop states a rhythm, because only there does the zone
@@ -396,7 +396,7 @@
 }
 
 // ── Payment buttons ─────────────────────────────────────────────────────────
-// One width, one HEIGHT, every viewport (#370). The wallet buttons carry brand
+// One width, one HEIGHT, every viewport. The wallet buttons carry brand
 // IMAGES and the rest carry a glyph + label, and a 24px image is a taller flex
 // item than that text line box — which is why PayPal measured 52px against
 // Credit/Debit's 49 (44 vs 41 on phones). So the slab height is STATED, not
@@ -484,7 +484,7 @@
 }
 
 // The padding here is the page's card padding — .omega-checkout__panel states
-// the same pair (#370). The two move together or not at all.
+// the same pair. The two move together or not at all.
 .omega-checkout__summary {
   padding: 1rem;
   background: var(--omega-surface);
@@ -533,7 +533,7 @@
   line-height: 1.5;
 }
 
-// ── Trust chips — green marks under the buttons (Ian 2026-08-19, #374) ─────
+// ── Trust chips — green marks under the buttons ───────────────────────────
 // Placement: CENTERED inside the pay stack, directly under the terms line, one
 // copy per zone — the whole stack (buttons, terms, chips, help) shares one
 // center axis, so nothing under the buttons reads as a stray edge. The margin is
@@ -555,7 +555,7 @@
   }
 }
 
-// ── Help line — the pay stack's last word (Ian 2026-08-19, #374) ────────────
+// ── Help line — the pay stack's last word ──────────────────────────────────
 // It used to be the page foot's one line, centered by utilities on a wrapper
 // below the form; it rides the buttons' capture now, so its centering and its
 // gap are stated here — the captured markup renders twice and cannot carry a

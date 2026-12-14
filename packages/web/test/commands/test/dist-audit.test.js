@@ -402,7 +402,7 @@ describe('dist-audit', () => {
       "missing page meta: bare.html → title; set it in the page's meta: frontmatter",
       'dead anchor fragment: about.html → #pricing (linked from index.html); add the id to the page or fix the link',
       'image without alt: index.html → /assets/hero.png; add alt (alt="" for a decorative image)',
-      "page missing from sitemap.xml: bare.html → /bare; a page kept out of the sitemap must also be noindex (meta.index: false, one decision per #564), or declare 'sitemap: true' for it in config/link-exceptions.json5",
+      "page missing from sitemap.xml: bare.html → /bare; a page kept out of the sitemap must also be noindex (meta.index: false, one decision for both), or declare 'sitemap: true' for it in config/link-exceptions.json5",
     ]);
 
     // Declared, and every declaration is itself checked.

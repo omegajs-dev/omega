@@ -1,21 +1,13 @@
 /**
- * The TRACKING consent record (`core/js/libs/tracking-consent.js`) — what
- * the banner writes and every gate reads.
+ * The TRACKING consent record (`core/js/libs/tracking-consent.js`): what the
+ * banner writes and every gate reads.
  *
- * Three promises hold here: the region default when nobody has answered yet
- * (granted outside the EEA, nothing granted inside it), a stored answer honored
- * on every later load, and a version bump that re-prompts instead of quietly
- * carrying an old answer into new categories.
+ * It lives under `trackingConsent`, NOT `consent`: that key is the signup form's
+ * LEGAL consent (`libs/auth/forms.js`, read by the backend signup route), so a
+ * shared key would read a tracking answer as a revoked terms agreement.
  *
- * A fourth, load-bearing one: it lives under `trackingConsent`, NOT `consent` —
- * that key is already the signup form's LEGAL consent (`libs/auth/forms.js`,
- * `{ legal, marketing }`, read by the backend signup route). Sharing the key
- * would have read a tracking answer as a revoked terms agreement.
- *
- * Browser code behind the `@omega.js/client` bundler alias, so the harness
- * drives the REAL file through esbuild with the client stubbed — the convention
- * dev-palette/panel.test.js set. A fresh require IS a fresh page load: the module
- * re-reads the same storage object the previous one wrote.
+ * A fresh require IS a fresh page load: the REAL module re-reads the same storage
+ * object the previous one wrote. Harness: dev-palette/panel.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, applyEnv } = require('@omega.js/web/test');

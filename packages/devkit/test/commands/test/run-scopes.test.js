@@ -13,6 +13,8 @@ const { stripVTControlCharacters } = require('node:util');
 const { describe, test, run, mkTmp, writeTree, writeLinkedTree, verbEnv } = require('@omega.js/devkit/test');
 const { TARGET_ROOT_ENV } = require('@omega.js/devkit/test/run-kit');
 const { RUN_FACTS_ENV } = require('@omega.js/devkit/test/run-facts');
+const { FANOUT_ENV, NO_MATCH_EXIT_CODE } = require('@omega.js/devkit/test/scope');
+const { typedFromEnv } = require('@omega.js/devkit/typed-path');
 
 const RUN_KIT = require.resolve('@omega.js/devkit/test/run-kit');
 const KIT_DOOR = require.resolve('workkit-core/test');
@@ -100,15 +102,15 @@ function world({ brandFails = false, frameworkFails = false, init = false, initT
  * output. `prepare` is the source of the verb's hook; in it `record(entry)`
  * appends to the world's record.
  * @param {{targetRoot: string, frameworkRoot: string, record: string}} at - The world
- * @param {{scope: string, own?: boolean, paths?: string[], filter?: string|null, prepare?: string|null, cwd?: string}} options - What the verb read off its argv, its prepare, and where it runs
+ * @param {{scope: string, own?: boolean, paths?: string[], filter?: string|null, prepare?: string|null, cwd?: string, typedIn?: string, env?: object}} options - What the verb read off its argv, its prepare, where it runs, the folder its command was typed in, and vars over its env
  * @returns {{status: number|null, output: string, stderr: string, ran: object[]}}
  */
-function callRunScopes(at, { scope, own = false, paths = [], filter = null, prepare = null, cwd = at.targetRoot }) {
+function callRunScopes(at, { scope, own = false, paths = [], filter = null, prepare = null, cwd = at.targetRoot, typedIn = cwd, env = {} }) {
   const handed = { scope, own, targetRoot: at.targetRoot, frameworkRoot: at.frameworkRoot, paths, filter, pool: 1 };
   const call = `const record = (entry) => require('node:fs').appendFileSync(${JSON.stringify(at.record)}, JSON.stringify(entry) + '\\n');
 require(${JSON.stringify(RUN_KIT)}).runScopes({ ...${JSON.stringify(handed)}, env: process.env, log: (line) => console.log(line), error: (line) => console.error(line)${prepare === null ? '' : `, prepare: ${prepare}`} })
   .then((code) => { process.exitCode = code; });`;
-  const result = run(process.execPath, ['-e', call], { cwd, env: verbEnv() });
+  const result = run(process.execPath, ['-e', call], { cwd, env: verbEnv({ ...typedFromEnv(fs.realpathSync(typedIn), cwd), ...env }) });
   const ran = fs.existsSync(at.record) ? fs.readFileSync(at.record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
   return { status: result.status, output: stripVTControlCharacters(result.output), stderr: stripVTControlCharacters(result.stderr), ran };
 }
@@ -213,6 +215,30 @@ describe('runScopes', () => {
     }
   });
 
+  test('a command typed below the target\'s root has every suite the run names spelled from there, the block, the failure and the slowest line alike', () => {
+    const at = world({ brandFails: true });
+    const { output, ran } = callRunScopes(at, { scope: 'brand', paths: ['test/brand.test.js', 'test/area'], typedIn: path.join(at.targetRoot, 'test') });
+
+    assert.deepStrictEqual(names(ran, 'brand'), ['brand alpha', 'brand area', 'brand beta'], output);
+    const lines = output.split('\n');
+    for (const line of ['▶ brand.test.js', '▶ area/brand-area.test.js']) assert.ok(lines.includes(line), `${line}\n${output}`);
+    assert.ok(lines.some((line) => line.startsWith('  - brand.test.js › brand alpha: ')), output);
+    assert.deepStrictEqual(lines.filter((line) => line.startsWith('slowest: ')).join().match(/[\w/-]+\.test\.js/g).sort(), ['area/brand-area.test.js', 'brand.test.js'], output);
+  });
+
+  test('a path typed below the target\'s root that picks nothing is named as typed, its right path spelled from there too', () => {
+    const at = world();
+    const typedIn = path.join(at.targetRoot, 'test');
+    for (const [handed, line] of [
+      ['test/nope.test.js', 'No test file matches "nope.test.js".'],
+      ['test/test/area', 'No test file matches "test/area". Did you mean "area"?'],
+    ]) {
+      const { status, stderr } = callRunScopes(at, { scope: 'all', paths: [handed], typedIn });
+      assert.strictEqual(status, 1, stderr);
+      assert.ok(stderr.split('\n').includes(line), stderr);
+    }
+  });
+
   test('a filter runs only the matching cases, in every chosen scope', () => {
     const { status, output, ran } = callRunScopes(world(), { scope: 'all', filter: 'alpha' });
 
@@ -221,16 +247,22 @@ describe('runScopes', () => {
     assert.deepStrictEqual(names(ran, 'framework'), ['framework alpha'], output);
   });
 
-  test('a scope whose test/ holds no suites prints its line and runs nothing there, and the run counts only what ran', () => {
-    const both = callRunScopes(world({ brandEmpty: true }), { scope: 'all' });
-    assert.strictEqual(both.status, 0, both.output);
-    assert.match(both.output, /The brand scope holds no suites under .*: nothing ran there\./, both.output);
-    assert.deepStrictEqual(names(both.ran, 'framework'), ['framework alpha', 'framework area', 'framework beta'], both.output);
+  test('a scope whose test/ holds no suites prints its line and runs nothing there, and the other scope answers its own code', () => {
+    for (const frameworkFails of [false, true]) {
+      const { status, output, ran } = callRunScopes(world({ brandEmpty: true, frameworkFails }), { scope: 'all' });
+      assert.strictEqual(status, frameworkFails ? 1 : 0, output);
+      assert.match(output, /The brand scope holds no suites under .*: nothing ran there\./, output);
+      assert.deepStrictEqual(names(ran, 'framework'), ['framework alpha', 'framework area', 'framework beta'], output);
+    }
+  });
 
-    const alone = callRunScopes(world({ brandEmpty: true }), { scope: 'brand' });
-    assert.strictEqual(alone.status, 0, alone.output);
-    assert.match(alone.output, /The brand scope holds no suites under .*: nothing ran there\./, alone.output);
-    assert.deepStrictEqual(alone.ran, [], alone.output);
+  test('a run whose every chosen scope holds no suites says so and answers 1 before the prepare, under a brand fan-out the no-match code', () => {
+    for (const [env, code] of [[{}, 1], [{ [FANOUT_ENV]: '1' }, NO_MATCH_EXIT_CODE]]) {
+      const { status, output, ran } = callRunScopes(world({ brandEmpty: true }), { scope: 'brand', prepare: recordingPrepare(), env });
+      assert.strictEqual(status, code, output);
+      assert.match(output, /The brand scope holds no suites under .*: nothing ran there\./, output);
+      assert.deepStrictEqual(ran, [], `nothing prepared, set up or ran\n${output}`);
+    }
   });
 });
 

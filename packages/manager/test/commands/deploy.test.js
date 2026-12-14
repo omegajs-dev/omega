@@ -13,10 +13,9 @@ const jetpack = require('fs-jetpack');
 const { stripVTControlCharacters } = require('node:util');
 
 // ─── The delivery lane's boundary ─────────────────────────────────────
-// The lane deploy runs before it fans out is manage's own runner, stubbed HERE
-// (commands/dev/boot-sequence.test.js's pattern) so the ORDER — lane first, then the targets — is
-// observable in the same call log the fake framework bins write to, and no
-// service walk ever touches a fixture brand.
+// manage's own runner, stubbed HERE (commands/dev/boot-sequence.test.js's pattern) so
+// the ORDER, lane first, then the targets, shows in the same call log the fake framework
+// bins write to, and no service walk ever touches a fixture brand.
 const manageCalls = [];
 let manageReport = { hasErrors: false, results: {}, brand: {} };
 
@@ -29,13 +28,9 @@ stubModule(require.resolve('../../src/manage.js'), {
 });
 
 // ─── The root's ONE delivery ────────────────────────────────────
-// The lane and its delivery are devkit's, patched HERE the way runManage is
-// above, and only where this run needs them: the LANE is the one every brand
-// takes, and the DELIVERY is devkit's real `deliverLane` driven through its own
-// `steps` seam, so the fixture records what the root was asked to check, to
-// compose and to push instead of reaching GitHub. Everything else in that
-// module stays the real thing (the dispatch repo is derived from the fixture's
-// own config).
+// devkit's real `deliverLane`, driven through its own `steps` seam so the fixture records
+// what the root was asked to check, compose and push instead of reaching GitHub.
+// Everything else in that module stays the real thing.
 const devkitDeployPath = require.resolve('@omega.js/devkit/deploy');
 const realDevkitDeploy = require(devkitDeployPath);
 

@@ -522,21 +522,13 @@ const analyticsShape = {
 };
 
 // ---------------------------------------------------------------------------
-// Rule 24 — config READS → `resolved.config.<section>`
-// ([#611](https://github.com/Omega-JS-Stack/omega/issues/611)). #607 moved the
-// brand config off `site.*` onto `resolved.config.*`, and the old spellings do
-// not fail: `{{ site.brand.name }}` renders an EMPTY STRING, on every page that
-// carries one. Rule 23 moves the frontmatter KEYS a page restates; this one
-// moves the reads, in bodies and frontmatter values alike.
-//
-// TWO dead spellings, because the port produces both: the `site.<section>` a
-// UJM page wrote by hand, and the flat `resolved.<section>` rule 1 manufactures
-// out of `page.resolved.<section>`. `site.meta` is the meta WALK rather than a
-// config section, so it lands on `resolved.meta`, where the walk lives.
-//
-// Runs AFTER rule 9: `site.analytics.<provider>` is that rule's input, and
-// renaming the root first would strand the flat spelling it answers to.
+// Rule 24: config READS → `resolved.config.<section>`
 // ---------------------------------------------------------------------------
+
+// In bodies and frontmatter values: a dead spelling renders an EMPTY STRING, never an
+// error. Two dead spellings: a UJM page's `site.<section>`, and the flat
+// `resolved.<section>` rule 1 makes. Runs AFTER rule 9, whose input is
+// `site.analytics.<provider>`.
 
 /**
  * What one read becomes, or null when it is not this rule's business.
@@ -663,7 +655,7 @@ function dropSelfMetaReads(text) {
   const findings = [];
   const say = (line, key, source) => findings.push({
     check: 'config-reads', line, severity: 'warning',
-    message: `dropped \`${key}\` from this page's own \`meta:\` block (#671) — it read \`${source}\`, which IS the walk this block feeds, `
+    message: `dropped \`${key}\` from this page's own \`meta:\` block: it read \`${source}\`, which IS the walk this block feeds, `
       + 'so the page rendered the literal expression. Absence falls through to the config default',
   });
 
@@ -820,7 +812,7 @@ const configReads = {
       edits: [...self.edits, ...moved],
       findings: [...self.findings, {
         check: 'config-reads', line: moved[0].line, severity: 'warning',
-        message: 'rewrote config reads to `resolved.config.<section>` (#607) — the brand config left the `site` global, '
+        message: 'rewrote config reads to `resolved.config.<section>`: the brand config left the `site` global, '
           + 'where they rendered an empty string with no error. Check the page still reads what it meant',
       }],
     };
@@ -1468,7 +1460,7 @@ const assetPath = {
       if (index === 0 || index >= fenceEnd || !ASSET_PATH_KEY.test(line)) return;
       findings.push({
         check: 'asset-path', line: index + 1, severity: 'error',
-        message: '`asset_path` is DEAD — page assets resolve by URL alone (spec §7), so this page ships with NO js/css. '
+        message: '`asset_path` is DEAD — page assets resolve by URL alone (docs/web/omega-sections-spec.md § 7), so this page ships with NO js/css. '
           + 'A FAMILY of pages sharing one module is a `[name]` wildcard file: `js/pages/blog/[slug].js` + `css/pages/blog/[slug].scss` '
           + 'serve every /blog/<slug> page, no frontmatter involved. '
           + 'For a ONE-OFF page borrowing another page\'s module: a re-exporting `js/pages/<this page>/index.js` '
@@ -1731,7 +1723,7 @@ const configParent = {
       edits,
       findings: [{
         check: 'config-parent', line: moved[0].line, severity: 'warning',
-        message: `moved ${moved.map((block) => `\`${block.key}\``).join(', ')} under \`config:\` — a page overrides omega.json5 there now (#607), `
+        message: `moved ${moved.map((block) => `\`${block.key}\``).join(', ')} under \`config:\` — a page overrides omega.json5 there now, `
           + 'and no config section keeps a bare spelling. Check the merged result renders what the page meant',
       }],
     };

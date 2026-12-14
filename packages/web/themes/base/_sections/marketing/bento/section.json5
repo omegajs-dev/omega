@@ -67,7 +67,7 @@
     },
   },
 
-  // Showcase variants (spec §9)
+  // Showcase variants
   demo: [
     {
       label: 'Default grid',
@@ -77,7 +77,7 @@
     },
     {
       // Demo hrefs point at pages EVERY brand build writes — a default page
-      // may never link a route the build never wrote (#427).
+      // may never link a route the build never wrote.
       label: 'Linked tiles — a hub listing',
       args: {
         superheadline: { text: 'Start here' },

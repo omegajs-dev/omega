@@ -5,6 +5,14 @@
  * the converter leaves is thrown as. Read-only; nothing here edits.
  */
 
+const acorn = require('acorn');
+
+/** The tree of a script's `text`, each node with its line: an ES module where a line opens with an import or an export. */
+function parseScript(text) {
+  const sourceType = /^(?:import|export)\s/m.test(text) ? 'module' : 'commonjs';
+  return acorn.parse(text, { ecmaVersion: 'latest', sourceType, allowHashBang: true, locations: true });
+}
+
 /** A file the converter leaves for a hand: `why`, at the line of `node`. */
 class Left extends Error {
   constructor(why, node) {
@@ -190,5 +198,5 @@ function matcherKind(ast, name) {
 }
 
 module.exports = {
-  Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
+  parseScript, Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, bindings, scopeOf, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
 };

@@ -477,7 +477,7 @@ function assertArchRules(arch, options) {
   }
   if (violations.length === 0) return;
 
-  const message = `The versionless artifact names (#620) cannot spell this build's arch set: ${violations.join('; ')}. `
+  const message = `The versionless artifact names cannot spell this build's arch set: ${violations.join('; ')}. `
     + 'They support a universal mac and a single linux arch (windows is unaffected — NSIS merges every arch into one installer); '
     + 'per-arch names are a future additive change.';
 

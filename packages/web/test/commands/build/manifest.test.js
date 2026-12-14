@@ -10,9 +10,8 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, runOk } = require('@omega.js/web/test');
 
 const { setEnvironment } = require('../../../dist/vendor/config/environment.js');
 const { writeBuildMeta } = require('../../../dist/service-worker.js');
@@ -38,7 +37,6 @@ function emit(overrides = {}) {
     outDir,
     version: '2.4.0',
     clientEntry: CLIENT_ENTRY,
-    consumerDir: WEB,
     manifest: { js: { main: '/assets/js/main-A.js' }, css: { main: '/assets/css/main-b.css' } },
     ...overrides,
   });
@@ -91,14 +89,24 @@ describe('build-manifest', () => {
   });
 
   test('commit: the sha when the consumer is a repo, null when it is not', () => {
-    const expected = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: WEB, encoding: 'utf8' }).trim();
-    assert.strictEqual(emit().json.commit, expected, 'the commit the site was built from');
+    // A repo of the case's own: an installed package sits in a brand's repo, or in none.
+    const site = mkTmp('omega-site-repo-');
+    const git = (...args) => runOk('git', args, { cwd: site }).trim();
+    git('init', '-q');
+    git('config', 'user.email', 'manifest@example.com');
+    git('config', 'user.name', 'Manifest Test');
+    // The developer's own signing and hooks never reach this commit.
+    git('config', 'commit.gpgsign', 'false');
+    git('config', 'core.hooksPath', '/dev/null');
+    git('commit', '-q', '--allow-empty', '-m', 'fixture');
+
+    assert.strictEqual(emit({ consumerDir: site }).json.commit, git('rev-parse', '--short', 'HEAD'), 'the commit the site was built from');
 
     // A tarball install, a CI checkout with no .git, a brand that never ran
     // `git init`: all EXPECTED, so the manifest says null and the build lives.
     const bare = mkTmp('omega-no-git-');
     assert.strictEqual(emit({ consumerDir: bare }).json.commit, null);
-    assert.strictEqual(emit({ consumerDir: undefined }).json.commit, null);
+    assert.strictEqual(emit().json.commit, null, 'no site folder named, no commit');
   });
 
   test('the manifest is the ONLY file this writes: /build.js belongs to the engine', () => {

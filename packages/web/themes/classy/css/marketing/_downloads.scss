@@ -1,5 +1,5 @@
-// classy download surfaces — /download + /extension (reimagined Ian
-// 2026-07-16, manus-grade): the detected platform/browser's button leads the
+// classy download surfaces — /download + /extension:
+// the detected platform/browser's button leads the
 // hero, cards sit in the open (no tab reveal dance), mobile gets a store
 // band. Shared marketing partial because both pages speak this vocabulary;
 // the modal/slideshow machinery stays in core's download page css.
@@ -49,8 +49,8 @@
   border-radius: var(--omega-radius-l);
 
   // The mark IS the identity on BOTH surfaces — the browser brandmark and the
-  // platform logo. Big and unboxed (Ian #14: the platform logos were a small
-  // neutral chip and read as decoration).
+  // platform logo. Big and unboxed: a small neutral chip
+  // reads as decoration.
   .omega-dl-card__mark {
     display: inline-flex;
     align-items: center;
@@ -232,7 +232,7 @@
 }
 
 // One sentence, so it sets as one sentence: flex would make every word its own
-// item and open a gap between them (Ian QA).
+// item and open a gap between them.
 .omega-dl-modal__help {
   padding: 0.75rem 1rem;
   line-height: 1.5;

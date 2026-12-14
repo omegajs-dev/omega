@@ -15,6 +15,7 @@
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 const { shownFile } = require('@omega.js/devkit/typed-path');
+const { askedToStop } = require('@omega.js/devkit/start-program');
 const build = require('../../build.js');
 const { assertStoreLogins } = require('./build-config.js');
 
@@ -26,6 +27,9 @@ const logger = build.logger('release');
 const SKIP_WARNINGS = ['skipped publishing', 'GitHub release not created'];
 
 module.exports = function release(done) {
+  // A stop that came during the build, whose command waits for this run, comes ahead of the first upload
+  if (askedToStop()) return done(new Error('Asked to stop: nothing was released.'));
+
   // Installers are made here, so a store format with no login stops it first
   try {
     assertStoreLogins(build.getConfig());

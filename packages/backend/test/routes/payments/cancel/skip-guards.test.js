@@ -1,21 +1,14 @@
 /**
- * Test: POST /payments/cancel — `skipGuards` is a privileged request.
+ * Test: POST /payments/cancel: `skipGuards` is a privileged request.
  *
- * `skipGuards` arrives in the request BODY, so any client can send it. It waives
- * the 24-hour subscription-age guard, which exists to stop a cancellation racing
- * a checkout that is still settling — a guard a caller must not be able to waive
- * for itself. The route honors it for an admin, or anywhere outside a real
- * deployment (the suites and the dev palette cancel seeded subscriptions minutes
- * old), and ignores it with a warning otherwise.
+ * It arrives in the BODY, so any client can send it, and it waives the 24-hour
+ * age guard. Only an admin, or a run outside a real deployment, may use it.
  *
- * The whole matrix therefore has to be driven in a PRODUCTION environment: in a
- * testing run every caller is permitted by design, so a testing-run assertion
- * would prove nothing. getEnvironment() reads the env live, so swapping it is
- * the real switch — the same technique routes/payments/webhooks/test-provider.test.js uses.
+ * The matrix runs in a PRODUCTION environment: a testing run permits every
+ * caller, so it would prove nothing.
  *
- * Both verdicts land as a 400 with DIFFERENT text: the age rejection means the
- * guard ran, and "Unknown provider" means the request got past it (the persona
- * carries a deliberately unknown provider so nothing external is ever reached).
+ * Both verdicts are a 400: the age text means the guard ran, "Unknown provider"
+ * means the request got past it (the persona's provider is unknown on purpose).
  */
 const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('../../../lib/_route-harness.js');
 

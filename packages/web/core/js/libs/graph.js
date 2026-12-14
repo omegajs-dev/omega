@@ -1,29 +1,11 @@
-// Graphs — the framework's mermaid, drawn in the theme's own colors.
+// Graphs: the framework's mermaid, drawn in the theme's own colors. A page reaches
+// mermaid ONLY through these helpers and never names the library, and the import stays
+// dynamic so a page with no graph pays nothing (docs/web/libs.md § graph.js).
+// The tokens are read at DRAW time and nothing listens for a theme flip: a light/dark
+// switch takes effect on the next redraw (docs/shared/theming.md).
 //
-// The dependency is the FRAMEWORK's: mermaid is a dependency of @omega.js/web,
-// never a CDN load at runtime, and a page reaches it ONLY through this module.
-// Consumers import these helpers and never name the library, so its version and
-// delivery stay ours to change — the charts helper's contract, for diagrams.
-//
-// It is still lazy: the import below is dynamic, and the bundle is ESM with
-// splitting (src/assets.js), so mermaid lands in its own chunk that a page
-// fetches the moment it asks for a graph — a page with no graph pays nothing.
-//
-// This module takes a DEFINITION in and puts an SVG out: composing the mermaid
-// text is the page's business, because the shapes and the words in a diagram
-// are content, not framework.
-//
-// The colors come off the token sheet (docs/shared/theming.md), which is what
-// makes a diagram follow the brand ramp and dark mode without knowing either
-// exists — and its categorical slots read the SAME ramp (--omega-chart-1…6) a
-// chart series and an `.omega-badge-tone` chip do, so one thing is one color
-// wherever it is drawn. Like charts, the tokens are read at DRAW time and
-// nothing listens for a theme flip: a light/dark switch takes effect on the
-// consumer's next redraw.
-//
-// `drawGraph` is not unit-tested (test/runtime/graph.test.js pins everything around
-// it): mermaid renders against a real DOM, which node has none of — the same
-// line the four chart builders sit on.
+// `drawGraph` is not unit-tested: mermaid renders against a real DOM, which node has
+// none of. test/runtime/graph.test.js pins everything around it.
 
 // Element ids are authored — a graph is drawn into a slot the page wrote — so
 // the slot never escapes, it REFUSES anything that is not a plain id.
@@ -133,15 +115,10 @@ const escapeAttribute = (value) => String(value)
   .replace(/"/g, '&quot;');
 
 /**
- * The markup a graph is drawn into. The host is empty until the render lands,
- * so the box carries a height FLOOR — it reserves the space instead of letting
- * the page jump, and a taller diagram still grows past it. When the library
- * did not load, the slot says so rather than leaving a hole.
- *
- * `definition` is the mermaid text the graph will draw, stamped onto the host:
- * a live page only redraws when `swap` wrote (@omega.js/client/modules/live-page),
- * and the host carries no data of its own, so without the stamp a
- * definition-only change leaves the old picture standing.
+ * The markup a graph is drawn into. The height is a FLOOR, so the empty host
+ * reserves its space. `definition` is stamped onto the host because a live page only
+ * redraws when `swap` wrote (@omega.js/client/modules/live-page): without the stamp
+ * a definition-only change leaves the old picture standing.
  *
  * @param {string} id - the host id the draw call will name
  * @param {number} [height] - the box height floor in px
@@ -163,12 +140,8 @@ export function graphSlot(id, height = 320, definition = '') {
 
 /**
  * Draw a mermaid definition into `id`, replacing whatever was there (every
- * poll repaints).
- *
- * The theme is applied per render because the tokens are read per render — one
- * initialize, then the render that uses it. A definition that does not parse
- * throws: like the id, the diagram text is authored, so a syntax error in it
- * is a programmer error and says so instead of quietly drawing nothing.
+ * poll repaints). A definition that does not parse throws: the text is authored,
+ * so a syntax error in it is a programmer error.
  *
  * @param {string} id - the host id from `graphSlot`
  * @param {string} definition - the mermaid definition to render

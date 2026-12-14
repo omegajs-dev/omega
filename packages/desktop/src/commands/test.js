@@ -94,8 +94,8 @@ module.exports = async function (options) {
     pool: POOL,
     log: (line) => logger.log(line),
     error: (line) => logger.error(line),
-    prepare: async (runs) => {
-      const { boot, done } = bootsApp(runs) ? await bootFacts(bootRoot) : { boot: { skip: NO_BOOT_SUITE } };
+    prepare: async (runs, { stop }) => {
+      const { boot, done } = bootsApp(runs) ? await bootFacts(bootRoot, { stop }) : { boot: { skip: NO_BOOT_SUITE } };
       return { facts: { projectRoot, boot }, done };
     },
   }));

@@ -13,6 +13,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 const jetpack = require('fs-jetpack');
+const { isInside } = require('@omega.js/devkit/typed-path');
 
 // The matrix: 3 fixed widths + the original size, source format
 // + webp each → 8 outputs per source image
@@ -199,7 +200,7 @@ function devImageFallback(outDir) {
   const root = path.resolve(outDir);
   const inRoot = (pathname) => {
     const resolved = path.resolve(root, `.${pathname}`);
-    return resolved.startsWith(root + path.sep) ? resolved : null;
+    return resolved !== root && isInside(root, resolved) ? resolved : null;
   };
 
   return (req, res, next) => {

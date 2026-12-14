@@ -1,7 +1,8 @@
 const chalk = require('chalk').default;
 const { confirm } = require('@inquirer/prompts');
-const { execSync } = require('child_process');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
+const { readPortHolders } = require('@omega.js/devkit/port-holders');
+const { readProcessRow, readProcessTable, descendantsOf, endProcesses } = require('@omega.js/devkit/process-tree');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
 const path = require('path');
@@ -355,7 +356,7 @@ class BaseCommand {
   }
 
   /**
-   * Get info about ALL processes using a specific port
+   * Get info about ALL processes listening on a specific port
    * @param {number} port - Port number to check
    * @param {object} [options]
    * @param {string} [options.platform] - Host platform (test seam)
@@ -372,33 +373,13 @@ class BaseCommand {
     }
 
     try {
-      const result = execSync(`lsof -ti:${port} 2>/dev/null`, { encoding: 'utf8' });
-      const pids = result.trim().split('\n')
-        .map(line => parseInt(line.trim(), 10))
-        .filter(pid => !isNaN(pid));
-
-      if (pids.length === 0) {
-        return null;
-      }
-
-      // Get unique PIDs (lsof can return duplicates for multiple connections)
-      const uniquePids = [...new Set(pids)];
-
-      const processes = uniquePids.map(pid => {
-        let processName = 'unknown';
-        let command = '';
+      const processes = readPortHolders(port).map(pid => {
+        // A process that is gone or could not be read is still named by its pid
+        let line = '';
         try {
-          const psResult = execSync(`ps -p ${pid} -o comm=,args= 2>/dev/null`, { encoding: 'utf8' });
-          const parts = psResult.trim().split(/\s+/);
-          processName = parts[0] || 'unknown';
-          command = parts.slice(1).join(' ').substring(0, 100);
-          if (command.length === 100) {
-            command += '...';
-          }
-        } catch (e) {
-          // Ignore - just use defaults
-        }
-        return { pid, processName, command };
+          line = readProcessRow(pid)?.command || '';
+        } catch (e) { /* unread */ }
+        return { pid, processName: line.split(/\s+/)[0] || 'unknown', command: line.length > 100 ? `${line.slice(0, 100)}...` : line };
       });
 
       return processes.length > 0 ? processes : null;
@@ -426,6 +407,20 @@ class BaseCommand {
   }
 
   /**
+   * End a background program no stop has ended, with everything under it, and wait it out.
+   * @param {{child: object, closed: Promise<object>}|null} program - startProgram's answer, null for one that never started.
+   */
+  async endProgram(program) {
+    if (!program) return;
+    const { child, closed } = program;
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      await endProcesses([child.pid, ...descendantsOf(readProcessTable(), child.pid)]);
+    }
+    // One that could not be started has said so where it was started
+    await closed.catch(() => {});
+  }
+
+  /**
    * Start Stripe CLI webhook forwarding in the background
    * Forwards Stripe test webhooks to the local server
    * Gracefully skips if stripe CLI or STRIPE_SECRET_KEY is missing
@@ -433,9 +428,10 @@ class BaseCommand {
    *   (serve passes internal-under-https/public-otherwise; the emulator passes
    *   its resolved hosting port). Absent → a live sibling's ports file →
    *   firebase.json → classic 5002. (N7)
-   * @returns {object|null} - Child process handle or null if skipped
+   * @param {{stop?: object}} [options] - The command's hearStop
+   * @returns {{child: object, closed: Promise<object>}|null} - startProgram's answer, or null if skipped
    */
-  startStripeWebhookForwarding(forwardPort) {
+  startStripeWebhookForwarding(forwardPort, { stop } = {}) {
     const projectDir = this.main.firebaseProjectPath;
     const functionsDir = path.join(projectDir, 'dist');
 
@@ -478,13 +474,14 @@ class BaseCommand {
 
     this.log(chalk.gray(`  Stripe webhook forwarding -> localhost:${hostingPort}\n`));
 
-    const stripeProcess = spawnOnPath('stripe', [
+    const forwarding = spawnOnPath('stripe', [
       'listen',
       '--forward-to', forwardUrl,
       '--api-key', process.env.STRIPE_SECRET_KEY,
     ], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: false,
+      ownGroup: true,
+      stop,
     });
 
     // Prefix output with [Stripe]
@@ -497,20 +494,14 @@ class BaseCommand {
       });
     };
 
-    prefixStream(stripeProcess.stdout);
-    prefixStream(stripeProcess.stderr);
+    prefixStream(forwarding.child.stdout);
+    prefixStream(forwarding.child.stderr);
 
-    stripeProcess.on('error', (error) => {
-      this.log(chalk.yellow(`  [Stripe] Error: ${error.message}`));
-    });
+    forwarding.closed.then(({ code, stopped }) => {
+      if (code !== 0 && stopped === null) this.log(chalk.yellow(`  [Stripe] Exited with code ${code}`));
+    }, (error) => this.log(chalk.yellow(`  [Stripe] Error: ${error.message}`)));
 
-    stripeProcess.on('close', (code) => {
-      if (code !== 0 && code !== null) {
-        this.log(chalk.yellow(`  [Stripe] Exited with code ${code}`));
-      }
-    });
-
-    return stripeProcess;
+    return forwarding;
   }
 }
 

@@ -59,6 +59,7 @@ const path = require('node:path');
 const sass = require('sass');
 const Logger = require('@omega.js/devkit/logger');
 const { bundle } = require('@omega.js/devkit/bundle');
+const { isInside } = require('@omega.js/devkit/typed-path');
 const { collectLayered, collectProviders } = require('./layers.js');
 const { collectSectionAssets } = require('./sections.js');
 const { collectHeroAnimations } = require('./hero-animations.js');
@@ -337,8 +338,7 @@ async function buildAssets(options) {
         build.onResolve({ filter: /^omega:/ }, (args) => {
           const name = args.path.slice('omega:'.length);
           const importer = path.resolve(args.importer);
-          const importerLayer = options.layers
-            .findIndex((root) => importer.startsWith(path.resolve(root) + path.sep));
+          const importerLayer = options.layers.findIndex((root) => importer !== path.resolve(root) && isInside(root, importer));
           for (const root of options.layers.slice(importerLayer + 1)) {
             for (const candidate of [path.join(root, 'js', `${name}.js`), path.join(root, `${name}.js`)]) {
               if (fs.existsSync(candidate)) return { path: candidate };
@@ -901,7 +901,7 @@ function withShadowedTwins(roots, options) {
   return roots.flatMap((layer) => {
     if (!themesDir || !themeRoots.includes(layer)) return [layer];
     // Already the packaged dir — nothing shadows it.
-    if (!path.relative(themesDir, layer).startsWith('..')) return [layer];
+    if (isInside(themesDir, layer)) return [layer];
     const twin = path.join(themesDir, path.basename(layer));
     return fs.existsSync(twin) ? [layer, twin] : [layer];
   });

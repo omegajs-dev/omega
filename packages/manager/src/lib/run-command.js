@@ -21,9 +21,8 @@
  * a child of a parallel group has no terminal to ask in, so a step that would
  * prompt must refuse instead of stalling the whole group.
  */
-const { spawn } = require('node:child_process');
 const chalk = require('chalk').default;
-const { signalExitCode, passStopTo } = require('@omega.js/devkit/stop-signals');
+const { startProgram } = require('@omega.js/devkit/start-program');
 const { resolveTargetNode, nodeEnvFor } = require('./node-version.js');
 
 /**
@@ -56,35 +55,27 @@ function prefixStream(source, sink, prefix) {
   };
 }
 
-function spawnOnce(command, args, cwd, env, { prefix, passStop }) {
-  return new Promise((resolve) => {
-    const child = prefix
-      ? spawn(command, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
-      : spawn(command, args, { cwd, shell: false, stdio: 'inherit', env, detached: Boolean(passStop) && process.platform !== 'win32' });
+async function runOnce(command, args, cwd, env, { prefix, stop }) {
+  const { child, closed } = prefix
+    ? startProgram(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env, ownGroup: true, stop })
+    : startProgram(command, args, { cwd, stdio: 'inherit', env, stop });
 
-    const flush = prefix
-      ? [
-        prefixStream(child.stdout, process.stdout, `[${prefix}] `),
-        prefixStream(child.stderr, process.stderr, `[${prefix}] `),
-      ]
-      : [];
-    const stopHeard = passStop ? passStopTo(child) : async () => null;
+  const flush = prefix
+    ? [
+      prefixStream(child.stdout, process.stdout, `[${prefix}] `),
+      prefixStream(child.stderr, process.stderr, `[${prefix}] `),
+    ]
+    : [];
 
-    child.on('close', async (exit) => {
-      for (const flushOne of flush) flushOne();
-      const stopped = await stopHeard();
-      const code = stopped === null ? exit : signalExitCode(stopped);
-      resolve(code === 0
-        ? { success: true, code }
-        : { success: false, code, error: `exit code ${code}`, ...(stopped === null ? {} : { stopped }) });
-    });
-
-    child.on('error', async (error) => {
-      for (const flushOne of flush) flushOne();
-      await stopHeard();
-      resolve({ success: false, error: error.message });
-    });
-  });
+  try {
+    const { code, stopped } = await closed;
+    if (code === 0) return { success: true, code };
+    return { success: false, code, error: `exit code ${code}`, ...(stopped === null ? {} : { stopped }) };
+  } catch (error) {
+    return { success: false, error: error.message };
+  } finally {
+    for (const flushOne of flush) flushOne();
+  }
 }
 
 /**
@@ -94,9 +85,9 @@ function spawnOnce(command, args, cwd, env, { prefix, passStop }) {
  * @param {string[]} args - Arguments
  * @param {string} cwd - Working directory (its .nvmrc picks the Node)
  * @param {object} [extraEnv] - Env this run carries on top of the caller's own
- * @param {{prefix?: string, passStop?: boolean}} [options] - `prefix`: a label every line of the
- *   output carries, its streams piped. `passStop`: a stop signal is passed on to the child and
- *   waited out, answered as `stopped`, its exit code as `code`.
+ * @param {{prefix?: string, stop?: object}} [options] - `prefix`: a label every line of the
+ *   output carries, its streams piped. `stop`: the hearStop of a run this command is one step of.
+ *   A stop that ended the command is answered as `stopped`, its exit code as `code`.
  * @returns {Promise<{ success: boolean, error?: string, code?: number, stopped?: string }>}
  */
 async function runCommand(command, args, cwd, extraEnv, options = {}) {
@@ -110,7 +101,7 @@ async function runCommand(command, args, cwd, extraEnv, options = {}) {
   }
 
   const specBefore = resolved?.spec || null;
-  const result = await spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
+  const result = await runOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
   if (result.success || result.stopped) {
     return result;
   }
@@ -124,7 +115,7 @@ async function runCommand(command, args, cwd, extraEnv, options = {}) {
   }
 
   console.log(`      ${chalk.dim(`↪ .nvmrc changed to ${resolved.spec} — retrying under Node ${resolved.version || `v${resolved.major}`}`)}`);
-  return spawnOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
+  return runOnce(command, args, cwd, { ...process.env, ...nodeEnvFor(resolved), ...extraEnv }, options);
 }
 
 module.exports = { runCommand };

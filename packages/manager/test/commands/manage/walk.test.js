@@ -215,7 +215,7 @@ describe('manage', () => {
   test('discoverTargets: a brand still on apps/ fails LOUD with the migration pointer, never a zero-target walk', () => {
     const root = stageLegacyBrand();
 
-    assert.throws(() => discoverTargets(root), { message: /still carries apps\/ instead of targets\/ \(#443\)/ });
+    assert.throws(() => discoverTargets(root), { message: /still carries apps\/ instead of targets\/: run / });
     assert.throws(() => loadBrand(root), { message: /--migration=targets-rename --execute/ });
   });
 

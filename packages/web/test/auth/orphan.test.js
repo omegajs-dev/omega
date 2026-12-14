@@ -1,20 +1,13 @@
 /**
- * The failed-delete orphan backstop (`core/js/libs/auth/orphan.js`) — the three
- * halves of one mechanism, driven as the real modules:
+ * The failed-delete orphan backstop (`core/js/libs/auth/orphan.js`):
+ * `libs/auth/oauth.js` MARKS the uid when the reversal's .delete() fails,
+ * `core/auth.js` RETRIES it on a later visit, and `libs/auth/forms.js` CLEARS the
+ * marker the moment a signup captures consent.
  *
- *   - `libs/auth/oauth.js` MARKS the uid when the reversal's .delete() fails,
- *   - `core/auth.js` RETRIES the delete at auth-ready on a later visit,
- *   - `libs/auth/forms.js` CLEARS the marker the moment a signup captures consent.
- *
- * The marker is the whole false-positive gate: an orphan is indistinguishable
- * from a legitimate account from the outside (a self-read is always allowed, and
- * every account is consent-less for the seconds between signup and the
- * /user/signup post landing), so the ONLY thing that knows is the browser that
- * failed the delete. The suites' convention (policy.test.js,
- * oauth.test.js): the REAL modules through esbuild behind the two bundler
- * aliases, the shared @firebase/auth stub, and window hand-rolled to the minimum
- * the modules touch. The client's storage is the real lodash-path store, since
- * the marker's namespace clear is a lodash-path behavior.
+ * The marker is the whole false-positive gate: every account is consent-less for
+ * the seconds before its /user/signup post lands, so only the browser that failed
+ * the delete can tell an orphan. Storage is the real lodash-path store, since the
+ * marker's namespace clear depends on it. Harness: auth/policy.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule } = require('@omega.js/web/test');

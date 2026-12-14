@@ -20,12 +20,13 @@ const {
 } = require('workkit-core/test');
 const { FAILED: STEP_FAILED } = require('./steps.js');
 const { caseLimit } = require('./app-engine.js');
+const { isInside } = require('../typed-path.js');
 
 // The texts a payload inlines; both stand alone, with no `require` call.
 const STEPS_SOURCE = fs.readFileSync(require.resolve('./steps.js'), 'utf8');
 const ENGINE_SOURCE = fs.readFileSync(require.resolve('./app-engine.js'), 'utf8');
 // Devkit's own source, whose frames are never the suite calling inApp.
-const DEVKIT_SRC = `${path.resolve(__dirname, '..')}${path.sep}`;
+const DEVKIT_SRC = path.resolve(__dirname, '..');
 // The names the kit runs as a suite.
 const SUITE_FILE = /\.test\.[cm]?js$/;
 
@@ -212,7 +213,7 @@ function createInApp(drivers) {
   const calls = new Map();
 
   return function inApp(layer, ...rest) {
-    const frame = getCallSites().find((site) => !site.scriptName.startsWith(DEVKIT_SRC)).scriptName;
+    const frame = getCallSites().find((site) => !isInside(DEVKIT_SRC, site.scriptName)).scriptName;
     // An ES suite's frame names its file as a URL.
     const file = frame.startsWith('file:') ? fileURLToPath(frame) : frame;
     if (!SUITE_FILE.test(file)) {

@@ -1,17 +1,14 @@
 /**
  * The door a `main` suite file loads inside the harness app, where the whole
- * file runs: `harness/main-entry.js` sets `IN_APP_GLOBAL` to `{ call, start(fn), scratchRoot }`
+ * file runs: `harness/main-entry.js` sets `IN_APP_GLOBAL` to `{ call, start(fn) }`
  * and answers `appDoorSource` for the Node door before it loads the file, and this
  * door's `inApp` hands call number `call` its `fn`, the real one, so code outside
  * `fn` is reachable inside it. `describe` runs its body exactly where Node does,
  * and `fixtureOnly()` reads the same run facts, so the calls number alike in both;
- * `scratchDir()` answers a folder of the call's own; every other word of the Node
- * door is a no-op here, its forms (`test.skip`) too. It loads nothing of the kit,
- * whose cases only Node registers.
+ * every other word of the Node door is a no-op here, its forms (`test.skip`) too.
+ * It loads nothing of the kit, whose cases only Node registers.
  */
 
-const fs = require('fs');
-const path = require('path');
 const { fixtureOnly } = require('./fixture-only.js');
 
 // The global main-entry.js sets for the file it loads.
@@ -56,16 +53,8 @@ function appDoor() {
     target.start(rest.length === 1 ? rest[0] : rest[1]);
   }
 
-  /**
-   * A new empty folder of this call's own, inside the folder its runner removes when the call ends.
-   * @returns {string} The folder's path.
-   */
-  function scratchDir() {
-    return fs.mkdtempSync(path.join(target.scratchRoot, 'scratch-'));
-  }
-
   const door = {
-    inApp, describe, fixtureOnly, scratchDir, steps: () => (run) => run,
+    inApp, describe, fixtureOnly, steps: () => (run) => run,
   };
   // No `then` and no symbol: the door is never mistaken for a promise or a module namespace.
   const word = (name) => typeof name === 'string' && name !== 'then';
@@ -75,13 +64,12 @@ function appDoor() {
 /**
  * The ES source that stands in for the Node door (index.mjs, beside this file)
  * inside the harness app: the app door's words under the same names, so a suite
- * takes them by `import` or `require()` as it does in Node, and `scratchDir`,
- * which only the app has.
+ * takes them by `import` or `require()` as it does in Node.
  * @param {Array<string>} words - Every name the Node door exports.
  * @returns {string} The module's source.
  */
 function appDoorSource(words) {
-  return `import { appDoor } from './app-door.js';\nexport const { scratchDir, ${words.join(', ')} } = appDoor();\n`;
+  return `import { appDoor } from './app-door.js';\nexport const { ${words.join(', ')} } = appDoor();\n`;
 }
 
 module.exports = { IN_APP_GLOBAL, appDoor, appDoorSource };

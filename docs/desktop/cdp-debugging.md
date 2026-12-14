@@ -38,7 +38,7 @@ npx omega cdp shot <match> <out.png>          # ONE renderer's own pixels
 npx omega cdp capture <out.png>               # the COMPOSITED window (macOS)
 npx omega cdp theme <dark|light|system>       # flip the live theme (omega.theme)
 npx omega cdp relaunch                        # quit → npm start → wait for boot
-npx omega cdp quit                            # quit + wait for the process tree to drain
+npx omega cdp quit                            # quit + wait for the app and what started it to end
 ```
 
 ### The multi-target model
@@ -68,7 +68,14 @@ Caveats:
 
 ### relaunch / quit — the iterate loop
 
-@omega.js/desktop dev has **no watch** (`npm start` builds once, then runs) — every `src/` edit needs quit → rebuild → boot. `relaunch` is that loop in one command: it quits the app (real quit — `before-quit` handlers run), waits for the **full process tree to drain** (port-down alone is NOT that signal — the npm-start chain takes a few more seconds, and a test run started inside that window gets contaminated with flaky boot suites), spawns a detached `npm start` with `OMEGA_CDP_PORT`, and waits for the boot signal. `quit` is the first half alone — safe to run `npx omega test` the moment it returns. **Never run tests while the app is going down** (a test run started before the process tree drains gets contaminated) — boot tests build into their own `.omega/test-app/` output since #110, so `dist/` itself no longer collides.
+- @omega.js/desktop dev has **no watch** (`npm start` builds once, then runs): every `src/` edit needs quit → rebuild → boot.
+- `relaunch` is that loop in one command: it quits the app (real quit: `before-quit` handlers run), waits until **the app and the command that started it have both ended**, spawns a detached `npm start` with `OMEGA_CDP_PORT`, and waits for the boot signal.
+- `quit` is the first half alone: safe to run `npx omega test` the moment it returns without a warning.
+- **Never run tests while the app is going down**: a test run started before its processes have ended gets contaminated with flaky boot suites. Boot tests build into their own `.omega/test-app/` output, so `dist/` itself does not collide.
+- **What the wait reads**, before the app is asked to quit and whatever the names: the process holding the debug port, everything under it, and the parents that share its process group (`npm start`, `omega dev`, gulp).
+  - The terminal and the shell you type in are never waited on. Neither is a brand root's `omega dev`, which starts each target in a process group of its own and stays up for the others.
+  - Port-down alone is NOT the signal: the chain takes a few more seconds. A process counts as gone when its pid is, or when the pid shows another start time (a number handed to another program).
+  - After 15 seconds it returns with a warning naming each process still running, pid and command. Wait for those to end before a test run.
 
 The boot signal defaults to the main window's document target. Apps whose boot completes later than first paint override it in `config/omega.json5`:
 

@@ -1,7 +1,7 @@
 ---
 layout: frontend/core/base
 
-# THE generator, for both galleries (#602): one page per resolved library
+# THE generator, for both galleries: one page per resolved library
 # entry, whatever its kind — pagination over the sectionLibrary global the
 # engine computes from the layer chain, and the permalink is the entry's own
 # kind-aware url (src/sections.js KINDS.<kind>.gallery).
@@ -21,18 +21,18 @@ meta:
 ---
 
 {% comment %}
-  The per-entry gallery page (spec §9) — SIDEBAR + CONTENT (#540): the rail on
-  the left is this entry's OWN library (its kind, #602) with its demo variants
+  The per-entry gallery page, SIDEBAR + CONTENT: the rail on
+  the left is this entry's OWN library (its kind) with its demo variants
   nested under it, and the pane on the right STACKS every variant — one
   embedded frame each, with its options — followed by the entry's args
-  reference. The rail's variant links are anchor jumps into that stack (Ian's
-  QA call: stacked scans faster than a tab, and there is nothing to reload).
+  reference. The rail's variant links are anchor jumps into that stack
+  (stacked scans faster than a tab, and there is nothing to reload).
   The schema IS the docs: the args table and defaults render from the entry's
   own json5.
 
   The stack itself — the frames, their options and the args table — is the
-  `core/showcase/entry-body.html` include. THIS one page serves both galleries
-  (#602), so a section entry and a component entry can never read differently
+  `core/showcase/entry-body.html` include. THIS one page serves both galleries,
+  so a section entry and a component entry can never read differently
   about themselves. Docs display stays RAW (escaped, never liquified — a default like
   "Introducing {{ resolved.config.brand.name }}" shows its tokens); the live demos
   liquify at the frame's call site like every real composition.
@@ -43,7 +43,7 @@ meta:
 
   The shell is a top-level <section> on purpose: that is the element every
   theme's nav clearance targets, so the gallery head clears the site masthead
-  instead of sliding under it (#540, Ian's screenshot). Neutral Bootstrap
+  instead of sliding under it. Neutral Bootstrap
   vocabulary otherwise — this page renders under whichever theme is active,
   and an overridden id demos the override (what a page composing it gets).
 {% endcomment %}

@@ -6,10 +6,10 @@ schema:
   product:
     enabled: true
 
-# Marketing-section defaults (Ian 2026-07-11: deliberate product behavior —
+# Marketing-section defaults (deliberate product behavior —
 # promo banner, social proof, testimonials, FAQs ship ON by default and are
 # consumer-overridable). PLANS never live here: payment.products is the only
-# pricing source (C2) — the enterprise row included.
+# pricing source — the enterprise row included.
 
 # Hero Section — the page's copy (shared heading/masthead cluster; the old
 # inline | default: fallbacks in markup live here now)
@@ -71,7 +71,7 @@ faqs:
     text: "FAQs"
   headline: "Frequently asked <em>questions</em>"
   subheadline: "Everything you need to know about {{ resolved.config.brand.name }} billing & subscriptions."
-  # Trial copy DERIVES from the catalog (#273): the answer renders empty when
+  # Trial copy DERIVES from the catalog: the answer renders empty when
   # no product carries `trial.days`, and the renderers drop answerless items —
   # so a brand with no trial ships no trial claim. A refund policy is brand
   # copy, never a framework default: the defaults state only what the catalog
@@ -84,7 +84,7 @@ faqs:
 ---
 
 {% comment %}
-  Pricing renders from config alone (C2): resolved.pricing is composed from
+  Pricing renders from config alone: resolved.pricing is composed from
   payment.products by the engine — plans, one-time products, billing toggle
   availability, savings %, comparison matrix. The marketing chrome above
   (banner, social proof, testimonials, FAQs) ships ON by default; consumer
@@ -130,7 +130,7 @@ faqs:
 {% endunless %}
 
 <!-- Hero Section -->
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -172,7 +172,7 @@ bands below keep the reveal lane. {% endcomment %}
   <div class="container">
     <div class="row justify-content-center">
       <div class="col-12">
-        {% comment %} The band's heading (#270): the card names are h3s, so
+        {% comment %} The band's heading: the card names are h3s, so
         without it the page skips from the hero h1 straight to h3. Visually
         hidden — the design carries the band by its cards, not a title. {% endcomment %}
         <h2 class="visually-hidden">Subscription plans</h2>
@@ -194,7 +194,7 @@ bands below keep the reveal lane. {% endcomment %}
           </div>
         {% endif %}
 
-        {% comment %} Enterprise left the grid (issue #44 item 8) — it gets its
+        {% comment %} Enterprise sits outside the grid — it gets its
         own full-width row below, so the cards are peers of each other {% endcomment %}
         {% assign _card_count = _plan_count %}
 
@@ -263,7 +263,7 @@ bands below keep the reveal lane. {% endcomment %}
                 {% if plan.features.size > 0 %}
                   <!-- Features (definitions from config → dotted underline +
                        tooltip): the ONE list component the homepage plan band
-                       renders too (#539) -->
+                       renders too -->
                   {% component "pricing/features", features: plan.commonFeatures %}
 
                   {% if plan.extraFeatures.size > 0 %}
@@ -317,7 +317,7 @@ bands below keep the reveal lane. {% endcomment %}
           {% endfor %}
         </div>
 
-        {% comment %} The guarantee line is BRAND copy (#273): a refund window
+        {% comment %} The guarantee line is BRAND copy: a refund window
         is a policy the framework cannot know, so there is no default — a brand
         sets pricing.guarantee and the line appears. {% endcomment %}
         {% iftruthy resolved.pricing.guarantee %}
@@ -338,7 +338,7 @@ bands below keep the reveal lane. {% endcomment %}
      marked enterprise: true; no such product, no row) -->
 <section class="pt-0">
   <div class="container">
-    {% comment %} The band's heading (#270): its title is an h3, and an
+    {% comment %} The band's heading: its title is an h3, and an
     enterprise-only catalog renders no plans band above it — so the h2 rides
     here too. Visually hidden — the row carries itself. {% endcomment %}
     <h2 class="visually-hidden">Enterprise</h2>
@@ -385,12 +385,12 @@ bands below keep the reveal lane. {% endcomment %}
 {% endiftruthy %}
 
 {% if _onetime_count > 0 %}
-<!-- One-time Purchases Section (friction #7: presented per type, no billing cadence) -->
+<!-- One-time Purchases Section (presented per type, no billing cadence) -->
 <section class="pt-0">
   <div class="container">
     <div class="omega-section-head omega-section-head--center mb-5" data-omega-reveal>
-      {% comment %} resolved.pricing is engine-composed from payment.products
-      (C2) — copy defaults stay INLINE filter args, never frontmatter. {% endcomment %}
+      {% comment %} resolved.pricing is engine-composed from payment.products:
+      copy defaults stay INLINE filter args, never frontmatter. {% endcomment %}
       {% component "heading/section-head", headline: resolved.pricing.one_time_headline | default: "One-time", headline_accent: resolved.pricing.one_time_headline_accent | default: "purchases", sub: resolved.pricing.one_time_subheadline | default: "Pay once, keep it forever. No subscription required." %}
     </div>
 
@@ -471,7 +471,7 @@ bands below keep the reveal lane. {% endcomment %}
               {% for plan in _plans %}
                 {% assign _cell = feature.values[plan.id] %}
                 <td>
-                  {%- comment %} One catalog value, both surfaces (#562): a
+                  {%- comment %} One catalog value, both surfaces: a
                   truthy cell is a YES, and a cell that is not a bare `true`
                   carries its own value as the label — exactly what the plan
                   cards render beside their check. A row of "Included" beside
@@ -531,7 +531,7 @@ bands below keep the reveal lane. {% endcomment %}
 
 <!-- FAQ Section (consumer-provided: faqs.items) -->
 {% comment %} An answerless item is a DERIVED one whose condition didn't hold
-(#273 — the trial FAQ on a catalog with no trial): it drops out of the
+(the trial FAQ on a catalog with no trial): it drops out of the
 accordion here and out of the FAQPage schema in core/foot.html. The test is
 `!= ''` on purpose — `!= blank` does not filter inside omega_where here.
 {% endcomment %}
@@ -547,7 +547,7 @@ accordion here and out of the FAQPage schema in core/foot.html. The test is
         {% comment %} The billing object states what the framework KNOWS: the
         plan-switch route really does prorate. Its refund half — the fragment
         and the floating chip — is the same brand copy as the guarantee line
-        above (#273), so it rides the same `pricing.guarantee` gate and the
+        above, so it rides the same `pricing.guarantee` gate and the
         object drops its chip clearance with it. {% endcomment %}
         <div class="omega-object position-relative pe-4 mt-4 d-none d-lg-block">
           <div class="omega-fragment{% iftruthy resolved.pricing.guarantee %} pb-5{% endiftruthy %}">

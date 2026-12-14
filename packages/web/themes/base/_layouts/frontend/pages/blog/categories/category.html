@@ -9,9 +9,9 @@ hero:
 <!-- ═══ Masthead ═══ -->
 {% comment %} The term as it DISPLAYS: the aggregation keeps the corpus's own
    spelling ("growth"), and the category cloud on /blog/categories title-cases
-   the same way — one presentation of one term (#294). {% endcomment %}
+   the same way — one presentation of one term. {% endcomment %}
 {% assign category_name = resolved.category.name | omega_title_case %}
-{% comment %} #467 (after #749): this masthead IS the page's first viewport, so
+{% comment %} This masthead IS the page's first viewport, so
 the band paints with the document — data-omega-first-paint on the section, no
 stagger container, and the masthead cluster on its first_paint switch. The
 bands below keep the reveal lane. {% endcomment %}
@@ -48,7 +48,7 @@ bands below keep the reveal lane. {% endcomment %}
       {% endfor %}
     {% endfor %}
 
-    {% comment %} The grid's heading (#313): the cards' names are h3s, so
+    {% comment %} The grid's heading: the cards' names are h3s, so
       without it the page skips from the masthead h1 straight to h3. Visually
       hidden — the blog index carries its h2 as the featured post's title, and
       a term page has no feature, only the grid. {% endcomment %}

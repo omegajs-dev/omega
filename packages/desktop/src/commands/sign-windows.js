@@ -39,13 +39,10 @@ module.exports = async function (options) {
     throw new Error('--smoke is Windows-only (signtool is required).');
   }
 
-  // The box's own record of what it signed, beside the install — the same file
-  // `omega runner` writes, since a sign is one of the things the box did. Its
-  // OWN tee, so an outer verb's log file survives this one's detach.
-  //
-  // `attachInCI` because this file is the BOX's, not the workspace's: the
-  // `windows-sign` job IS the run whose trail the box needs to keep. `append`
-  // because the `runner start` listener that spawned this holds the same file.
+  // The box's own record, the file `omega runner` writes too. Its OWN tee, so an outer
+  // verb's log file survives this one's detach. `attachInCI` because the file is the
+  // BOX's, not the workspace's, and the `windows-sign` job is the run it must keep;
+  // `append` because the `runner start` listener that spawned this holds it too.
   const logTarget = boxLogTarget();
   const tee = attachLogFile.createTee();
   if (logTarget) tee.attach(logTarget, { attachInCI: true, append: true });
@@ -154,20 +151,10 @@ async function runSignCommand(options) {
   throw new Error(`Unknown Windows signing strategy: ${strategy}. Supported: ${WINDOWS_SIGNING_STRATEGIES.join(', ')}.`);
 }
 
-// The runner log this run may tee to, or null.
-//
-// Off Windows there is no box home at all, so a manual mac/linux sign drops no
-// `.gh-runners/` into the cwd. And from a TEST run the box's own record is off
-// limits unless the home is a scratch one — a suite pointed at a real home
-// writes nothing rather than overwriting what the box did
-// ([#337](https://github.com/Omega-JS-Stack/omega/issues/337)).
-//
-// `env` and `platform` resolve the HOME (the test seam); whether this is a test
-// run is read from process.env by isTestRun, always — never from an argument.
-//
-// @param {object} [env] - Environment the home is resolved from.
-// @param {string} [platform] - Platform the default home is resolved for.
-// @returns {string|null}
+// The runner log this run may tee to, or null: off Windows (no box home, so no
+// `.gh-runners/` lands in the cwd), and from a TEST run whose home is not a scratch
+// one. `env` and `platform` resolve the HOME only, the test seam; whether this is a
+// test run always comes from process.env, never from an argument.
 function boxLogTarget(env, platform) {
   env = env || process.env;
   platform = platform || process.platform;
@@ -194,13 +181,9 @@ function isThumbprint(value) {
   return /^[0-9a-fA-F]{40}$/.test(stripped);
 }
 
-// Every signtool input, resolved from the environment in one place, with the
-// loud named error when a required one is missing.
-//
-// WIN_EV_TOKEN_PATH is the ONE name for the certificate reference — the schema
-// name ([#337](https://github.com/Omega-JS-Stack/omega/issues/337)). The old
-// WIN_CSC_LINK alias is gone: two names for one key means two things to keep
-// straight on a box nobody logs into.
+// Every signtool input, resolved from the environment in one place. WIN_EV_TOKEN_PATH
+// is the ONE name for the certificate reference, with no alias: two names for one key
+// means two things to keep straight on a box nobody logs into.
 function resolveSigntoolEnv(env) {
   env = env || process.env;
 
@@ -227,12 +210,10 @@ function resolveSigntoolEnv(env) {
   };
 }
 
-// The `signtool sign` command line, as one string. Pure, so the exact argument
-// order for both cert modes is provable without a Windows box.
-//
-// It ends in `2>&1` because signtool writes its diagnosis to stderr and the
-// retry classifier below reads `e.message` — without the redirect a wrong PIN
-// can arrive as a bare exit code and get retried three times.
+// The `signtool sign` command line. Pure, so both cert modes are provable without a
+// Windows box. It ends in `2>&1` because signtool writes its diagnosis to stderr and
+// the retry classifier below reads `e.message`: without the redirect a wrong PIN can
+// arrive as a bare exit code and get retried three times.
 function buildSignCommand({ signtool, tokenRef, password, timestampUrl, outPath }) {
   const certArgs = isThumbprint(tokenRef)
     ? [`/sha1 ${tokenRef.replace(/\s+/g, '')}`]
@@ -262,24 +243,16 @@ function buildVerifyCommand({ signtool, outPath }) {
 const SIGN_ATTEMPTS       = 3;
 const SIGN_RETRY_DELAY_MS = 5000;
 
-// A healthy sign takes ~18s (the timestamp round trip is most of it). One that
-// is still running minutes later is waiting on something that will never come:
-// a PIN typed at a locked console, a dialog nobody can see. Every attempt gets
-// this hard limit, after which the signtool process tree is terminated and the
-// attempt fails with a message that says so, instead of holding the job until
-// GitHub's six-hour default cancels it ([#864](https://github.com/Omega-JS-Stack/omega/issues/864)).
+// A healthy sign takes ~18s. One still running minutes later waits on something that
+// never comes (a PIN typed at a locked console, a dialog nobody can see), and would
+// hold the job until GitHub's six-hour default cancels it. Past this limit the
+// signtool process tree is terminated and the attempt fails.
 const SIGN_TIME_LIMIT_MS  = 3 * 60 * 1000;
 
-// node-powertools' `execute` with `log: false` — what execWithLimit passes —
-// rejects with `new Error(stderr || 'Command failed with exit code N')`, and the
-// sign command ends in `2>&1` (it runs through a shell), so BOTH of signtool's
-// streams reach `e.message` and this is classifying on signtool's own words.
-//
-// Failures signtool NAMES as permanent. Retrying a wrong PIN walks the EV token
-// toward a lockout, and no amount of waiting conjures a certificate that isn't
-// in the store — so these stop on the first attempt. Anything else (including a
-// bare exit code, where signtool told us nothing) is treated as transient and
-// retried, because a lost timestamp round-trip looks exactly like that.
+// Failures signtool NAMES as permanent, matched on its own words in `e.message`.
+// These stop on the first attempt: retrying a wrong PIN walks the EV token toward a
+// lockout. Anything else, a bare exit code included, is retried, because a lost
+// timestamp round trip looks exactly like that.
 const NON_TRANSIENT_SIGN_FAILURES = [
   /No certificates were found/i,
   /password is not correct/i,
@@ -292,15 +265,10 @@ function isTransientSignFailure(error) {
   return !NON_TRANSIENT_SIGN_FAILURES.some((re) => re.test(message));
 }
 
-// Run `cmd` with the retry policy above. Every attempt lands in the signing
-// event log, so `runner monitor` shows the retries as they happen. Throws the
-// last error when it gives up.
-//
-// `startUnlock` is called PER ATTEMPT and stopped the moment that attempt ends.
-// SafeNet raises its "Token Logon" dialog on every signtool call, and the
-// watcher returns as soon as it has typed once — so a single watcher wrapped
-// around the whole loop leaves attempts 2 and 3 facing the dialog unattended,
-// which is exactly the retry that was supposed to save the job.
+// Run `cmd` with the retry policy above; throws the last error when it gives up.
+// `startUnlock` runs PER ATTEMPT: SafeNet raises its "Token Logon" dialog on every
+// signtool call and the watcher returns once it has typed, so one watcher around the
+// whole loop would leave attempts 2 and 3 facing the dialog unattended.
 async function signWithRetry(cmd, options) {
   options = options || {};
   const {
@@ -343,11 +311,10 @@ async function signWithRetry(cmd, options) {
   throw new Error(`signWithRetry exhausted ${attempts} attempts without a verdict`);
 }
 
-// The signing loop. Both of its shell-outs and every line it prints sit behind
-// one seam (`deps.exec` runs signtool, `deps.logger` prints), so the ORDER that
-// makes the proof line true (sign, verify, THEN the line) is provable without a
-// Windows box. Production passes neither: the real signtool and the real logger
-// are the defaults, and the deliberate end-to-end sign is build/signing/windows-e2e.test.js.
+// The signing loop. Its shell-outs and its output sit behind one seam (`deps.exec`,
+// `deps.logger`), so the ORDER that makes the proof line true (sign, verify, THEN the
+// line) is provable without a Windows box. Production passes neither; the real
+// end-to-end sign is test/build/signing/windows-e2e.test.js.
 async function signWithSigntool(targets, inDir, outDir, deps) {
   deps = deps || {};
   const exec = deps.exec;
@@ -425,8 +392,7 @@ async function signWithSigntool(targets, inDir, outDir, deps) {
     });
     // The proof line, in the mac lane's shape (hooks/notarize.js): the verify
     // above aborts the job on a failure, so this line names the check that ran
-    // rather than claiming a signature nobody checked
-    // ([#918](https://github.com/Omega-JS-Stack/omega/issues/918)).
+    // rather than claiming a signature nobody checked.
     log.log(`Signed and verified: signtool verify /pa accepts ${path.basename(outPath)}.`);
 
     if (outPath.toLowerCase().endsWith('.exe')) {

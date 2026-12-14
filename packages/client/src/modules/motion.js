@@ -100,12 +100,10 @@ function parseColor(ctx, value) {
   return [parts[0], parts[1], parts[2]];
 }
 
-// Dotfield rainbow ramp: the classy card ring's hand-mixed PASTEL stops, in
-// order, so the dots sweep the exact colors of the gradient ring (Ian
-// 2026-07-31 — a generic HSL rainbow reads wrong). Mirrored from
-// `@omega.js/web` themes/classy/css/base/_utilities.scss
-// (--classy-gradient-stops); packages/web/test/styles/rainbow.test.js holds the
-// two lists equal. Last stop repeats the first so the sweep wraps seamlessly.
+// Dotfield rainbow ramp: the classy card ring's PASTEL stops, since a generic HSL
+// rainbow reads wrong. Mirrored from `--classy-gradient-stops` (web's themes/classy/
+// css/base/_utilities.scss); packages/web/test/styles/rainbow.test.js holds the two
+// equal. The last stop repeats the first so the sweep wraps.
 const RAINBOW_STOPS = ['#f2d478', '#f2a288', '#f094c2', '#bd97f2', '#88b4f2', '#7fd9cf', '#a5e08c', '#f2d478'];
 const RAINBOW_RGB = RAINBOW_STOPS.map((hex) => [
   parseInt(hex.slice(1, 3), 16),
@@ -273,11 +271,10 @@ function createMotion() {
     const setItems = Array.from(track.children);
     const speed = Number(el.getAttribute('data-omega-marquee')) || MARQUEE_SPEED;
 
-    // (Re)build: reset to the original set, clone it until half the track
-    // covers the container, then double that half so translateX(-50%) loops
-    // seamlessly. Duration scales with the half width → constant px/s. The
-    // measure waits for the NEXT frame: reading geometry in the tick that just
-    // replaced the children forces a synchronous reflow (#752).
+    // (Re)build: clone the original set until half the track covers the container,
+    // then double that half so translateX(-50%) loops. Duration scales with the half
+    // width → constant px/s. The measure waits for the NEXT frame: reading geometry
+    // in the tick that just replaced the children forces a synchronous reflow.
     const build = () => {
       replaceChildren(track, ...setItems);
 
@@ -484,7 +481,7 @@ function createMotion() {
         painted = true;
         // The CSS fallback dots (.omega-dotgrid::before) fade out on this
         // stamp, so it lands with the grid that replaces them and never
-        // before: at scan it left the hero backdrop blank until settle (#752).
+        // before: at scan it leaves the hero backdrop blank until settle.
         el.dataset.omegaDotfieldReady = 'true';
       }
     };
@@ -526,7 +523,7 @@ function createMotion() {
     };
 
     // Nothing measures, reads styles or paints until first paint has settled:
-    // an ambient field is never worth a frame of the LCP window (#752).
+    // an ambient field is never worth a frame of the LCP window.
     whenSettled(() => {
       settled = true;
       readColors();

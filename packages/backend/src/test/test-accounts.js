@@ -20,14 +20,16 @@ const {
   ON_CREATE_NEVER_COMPLETED,
   fetchPrivateKeys,
   createAccount,
+  recreateAccount,
+  waitForAuthTriggers,
   createTestAccounts,
   importGoogleAccount,
 } = require('./account-create.js');
 const {
+  AUTH_CLEAR_REFUSED,
   resolveWipeProjectId,
   flushEmulatorFirestore,
   deleteTestUsers,
-  _deleteAccountsIndividually,
 } = require('./account-wipe.js');
 const { buildOrderFixture, seedOrderFixture, seedOrderFixtures } = require('./order-fixtures.js');
 const { SESSION_PATH, buildSessionFixtures, seedSessionFixture, seedSessionFixtures } = require('./session-fixtures.js');
@@ -50,6 +52,7 @@ module.exports = {
   TEST_ACCOUNT_PASSWORD,
   SEED_CONCURRENCY,
   ON_CREATE_NEVER_COMPLETED,
+  AUTH_CLEAR_REFUSED,
   getFirstPaidProduct,
   getPlanPricing,
   getAccountTable,
@@ -58,8 +61,9 @@ module.exports = {
   resolveWipeProjectId,
   flushEmulatorFirestore,
   deleteTestUsers,
-  _deleteAccountsIndividually,
   createAccount,
+  recreateAccount,
+  waitForAuthTriggers,
   createTestAccounts,
   importGoogleAccount,
   buildOrderFixture,

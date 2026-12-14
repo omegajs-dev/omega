@@ -1,27 +1,14 @@
 /**
- * Campaign config-fault finalization — a permanent brand-config hole fails the
- * campaign in ONE cron pass instead of retrying forever.
+ * A permanent brand-config hole (a CODED 400) fails a campaign in ONE cron pass;
+ * any other throw stays at 'processing' for the stale-lease reclaim.
  *
- * A send that throws leaves the campaign at 'processing' for the stale-lease
- * reclaim — right for a crash or a provider blip, wrong for a config hole
- * (missing `brand.url` on the push path, missing `brand.contact.*` on the email
- * path), which no amount of retrying can heal. The cron now finalizes a CODED
- * 400 — the framework's config-fault convention — as 'failed', and leaves
- * everything else on its existing path.
+ * The fault reaches the cron three ways: thrown by the send (push), CARRIED in
+ * a provider result (sendCampaign() turns an email throw into { success: false,
+ * error, code }), and thrown by the generator pipeline (the AI library's 400s).
  *
- * A permanent fault reaches the cron three ways, all covered here:
- *   - thrown by the send (the push path throws its brand.url 400 directly)
- *   - CARRIED in a provider result: sendCampaign() converts each provider's
- *     throw to { success: false, error, code }, so the email path's config-hole
- *     400s never surface as throws
- *   - thrown by the generator pipeline (the AI library's invalid-request 400s),
- *     which the empty-generation attempts ladder never counts
- *
- * Plain-node control-flow test (no emulator, no network): the real cron module
- * and the real notification library throw the real coded error. Only Firestore
- * is a minimal in-memory stand-in — the fixture project's brand IS fully
- * configured, so the emulator suite (cron-pipeline.test.js) cannot produce a
- * config hole at all; it stays the integration surface for the happy paths.
+ * Firestore is an in-memory stand-in: the fixture brand is fully configured, so
+ * the emulator suite (cron-pipeline.test.js, the happy paths) cannot produce a
+ * config hole. Everything else is real.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));

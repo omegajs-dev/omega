@@ -1,8 +1,10 @@
 /**
  * A port another stack took between the allocator's probe and firebase-tools'
  * bind: read out of the child's output, tagged on the boot's error so the boot
- * retries once off it, and reported when the retry meets the same wall.
+ * retries once off it (bootPastLostPort), and reported when the retry meets the same wall.
  */
+const fs = require('node:fs');
+const path = require('node:path');
 
 /**
  * The allocated port firebase-tools just failed to bind, or null: matched against
@@ -29,6 +31,25 @@ function addressInUsePort(text, ports) {
   }
 
   return null;
+}
+
+/**
+ * The port a firebase-tools that died ahead of ready could not bind, one it picked itself among them:
+ * it probes and then binds the hub, logging, Eventarc and Cloud Tasks ports on its own, so of two stacks
+ * starting together one can lose such a port. It prints `An unexpected error has occurred.` for that, and
+ * its debug log alone names the port.
+ * @param {string} projectDir - Where firebase-tools writes `firebase-debug.log`.
+ * @returns {function(): number|null} Reads what was logged since this call; null when no port was lost.
+ */
+function portLostInCrash(projectDir) {
+  const file = path.join(projectDir, 'firebase-debug.log');
+  const read = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+  const before = read().length;
+
+  return () => {
+    const lost = /listen EADDRINUSE: address already in use \S*:(\d+)/.exec(read().slice(before));
+    return lost === null ? null : Number(lost[1]);
+  };
 }
 
 /**
@@ -81,4 +102,38 @@ function tagLostPort(error, ports, port) {
   return Object.assign(error, { addressInUsePort: port, addressInUseName: portName(ports, port) });
 }
 
-module.exports = { addressInUsePort, formatAddressInUseFailure, tagLostPort };
+/**
+ * Boot, and once more when a stranger took a port between the allocator's probe and the bind: the next
+ * allocation moves off it. A second loss is no race, so it is reported with who holds the port. A run
+ * that was asked to stop boots nothing more: the child's exit code does not say so, since firebase-tools
+ * catches the signal and can exit 1, as a boot that lost a port does.
+ * @param {function(Set<number>): Promise<object>} boot - One attempt, handed the ports it may not allocate.
+ * @param {object} run
+ * @param {function(): boolean} run.stopped - Whether the run was asked to stop.
+ * @param {function(string): void} run.log - Prints the retry's line.
+ * @param {function(number): Array<{pid: number, command: string}>} run.holdersOf - Who holds a port now.
+ * @returns {Promise<object>} The attempt that came up.
+ */
+async function bootPastLostPort(boot, { stopped, log, holdersOf }) {
+  const taken = new Set();
+  const lostPort = (error) => (stopped() ? undefined : error?.addressInUsePort);
+
+  try {
+    return await boot(taken);
+  } catch (error) {
+    const port = lostPort(error);
+    if (!port) throw error;
+    taken.add(port);
+    log(`Port ${port}${error.addressInUseName ? ` (${error.addressInUseName})` : ''} was taken while the stack came up; reallocating around it and booting once more.`);
+  }
+
+  try {
+    return await boot(taken);
+  } catch (error) {
+    const port = lostPort(error);
+    if (!port) throw error;
+    throw new Error(formatAddressInUseFailure({ port, name: error.addressInUseName }, holdersOf(port)));
+  }
+}
+
+module.exports = { addressInUsePort, portLostInCrash, formatAddressInUseFailure, tagLostPort, bootPastLostPort };

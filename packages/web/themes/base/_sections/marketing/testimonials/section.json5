@@ -17,7 +17,7 @@
     placeholder: '{{ site.omega.placeholder.src }}',
   },
 
-  // Showcase variants (spec §9) — a SHARED band keeps neutral defaults, so
+  // Showcase variants — a SHARED band keeps neutral defaults, so
   // the demo carries its own generic copy. The two variants also exercise
   // both superheadline shapes (bare string vs { text }) and both head states
   // (bare quote vs the full headline cluster).

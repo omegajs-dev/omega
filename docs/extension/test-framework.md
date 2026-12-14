@@ -3,6 +3,9 @@
 - @omega.js/extension's own suites and every extension target's suites run on the kit's test runner (`workkit test`, from the installed `workkit-core`), each suite file in its own process, one file at a time.
 - A suite registers its cases with `describe` and `test` from the door `@omega.js/extension/test` and checks with Node's own `node:assert/strict`: the kit's shape ([testing.md](../shared/testing.md)).
 - A case that must run inside Chrome is listed through `inApp(layer, [options], fn)`: it runs in the worker or a page and returns plain JSON, and its check runs in Node on that value. A boot case that drives the packaged extension from outside runs in Node through `extension()`.
+- **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`.
+  - It checks them too, an unknown layer, `context` or option of `inApp` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
+  - Both need `@types/node` 22 or later, whose types the case functions keep, and `puppeteer`, whose types `extension()`'s pages and workers keep.
 
 ## Running tests
 

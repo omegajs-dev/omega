@@ -1,21 +1,11 @@
 #!/usr/bin/env node
 /**
- * An upstream for refresh/read-timeout.test.js that completes the MCP handshake and
- * then STALLS on the tools/list read: the third of the refresh one-shot's
- * failure shapes (hang-server.js never handshakes; broken-list-server.js
- * answers the read with an error).
+ * An upstream for refresh/read-timeout.test.js that completes the MCP handshake
+ * and never answers the tools/list read, staying alive meanwhile.
  *
- * It speaks the wire itself instead of running the SDK's Server (the idiom
- * hang-server.js already uses) for ONE reason: the test pins WHICH bound fired,
- * and the SDK's own load is ~100ms of the child's startup — enough, under lane
- * load, to spend the whole handshake budget and answer the refresh on the
- * connect timeout instead of the read one. A dependency-free child answers
- * initialize on its first stdin chunk, so only the read can ever run out of
- * budget. tools/list is simply never answered: nothing but a request timeout
- * ends that read, which is what the router's own budget has to answer instead
- * of the client waiting out the SDK's 60s default. This process stays alive
- * meanwhile (stdin holds the loop open), so a refresh that does not close its
- * transport leaves the child running.
+ * It speaks the wire itself instead of running the SDK's Server: the test pins
+ * WHICH bound fired, and loading the SDK can spend the whole handshake budget
+ * under load, so the connect timeout would answer instead of the read one.
  *
  * Extra argv is accepted and ignored: the test passes a unique tag argument as
  * its pgrep handle for child-liveness checks.

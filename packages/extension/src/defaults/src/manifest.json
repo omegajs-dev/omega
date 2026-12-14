@@ -73,7 +73,7 @@
 
   // Web accessible resources
   web_accessible_resources: [
-    // Icon set (C4 cp112): lets content-script-injected UI fetch icons via
+    // Icon set: lets content-script-injected UI fetch icons via
     // chrome.runtime.getURL('assets/icons/…'). Extension pages don't need this.
     {
       matches: [

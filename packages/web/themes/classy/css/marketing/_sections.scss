@@ -197,7 +197,7 @@
     color: var(--omega-ink);
 
     // ONE amount voice — serif marketing display for numbers AND words
-    // (Ian 2026-07-16: "$29" rendered sans beside serif "Free"/"Custom")
+    // ("$29" never sits in sans beside a serif "Free" or "Custom")
     .omega-price-card__amount {
       font-family: var(--omega-font-marketing);
       font-size: 2.625rem;
@@ -332,7 +332,7 @@
 // Platform rail — the download page's segmented selector (Bootstrap tab
 // machinery underneath: .active is stamped by tab JS / platform detection).
 // The recessed track sits straight on the page ground, so it reads only
-// because surface-2 is a real well now (#152); the selected segment is the
+// because surface-2 is a real well now; the selected segment is the
 // raised white surface on top of it.
 .omega-platform-rail {
   display: inline-flex;
@@ -557,7 +557,7 @@
 
 // ── Feature comparison table ─────────────────────────────────────────────────
 
-// The money-back guarantee line wears the ok-green shield (Ian 2026-07-16)
+// The money-back guarantee line wears the ok-green shield
 .omega-guarantee-icon {
   color: var(--omega-ok);
 }
@@ -572,7 +572,7 @@
     opacity: 0.7;
   }
 
-  // A quantified yes (#562): the check, then the catalog's own value as its
+  // A quantified yes: the check, then the catalog's own value as its
   // label — the shape the plan cards already render. It inherits the cell's
   // ink, so only the mark is green.
   .omega-compare__label {

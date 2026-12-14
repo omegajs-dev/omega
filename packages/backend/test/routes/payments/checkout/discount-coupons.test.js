@@ -1,17 +1,13 @@
 /**
  * Test: what the REAL providers ask their provider to create for a discount code.
  *
- * Stripe coupons come in two shapes — `percent_off` and `amount_off` — and the
- * seeded code table now carries both. Until it did, every coupon builder was
- * percent-only, so an amount-based code would have built `percent_off: undefined`
- * and the provider would have rejected the coupon, failing the checkout at its
- * first step.
+ * A coupon is `percent_off` or `amount_off`, and the seeded code table carries
+ * both. A percent-only builder sends `percent_off: undefined` for an amount code,
+ * which the provider rejects, failing the checkout at its first step.
  *
- * The provider SDK/HTTP seam is the ONE thing stubbed — creating a coupon needs a
- * live Stripe/Chargebee account. The discount validation, the id derivation and
- * the coupon params themselves are the real code paths, reached through each
- * provider's real `createIntent()`. Same technique as
- * one-time-metadata.test.js.
+ * The provider SDK/HTTP seam is the ONE thing stubbed, because creating a coupon
+ * needs a live Stripe/Chargebee account; each provider's real `createIntent()`
+ * runs. Same technique as one-time-metadata.test.js.
  */
 const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
 const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');

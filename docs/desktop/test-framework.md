@@ -3,6 +3,9 @@
 - @omega.js/desktop's own suites and every desktop target's suites run on the kit's test runner (`workkit test`, from the installed `workkit-core`), each suite file in its own process, one file at a time.
 - A suite registers its cases with `describe` and `test` from the door `@omega.js/desktop/test` and checks with Node's own `node:assert/strict`: the kit's shape ([testing.md](../shared/testing.md)).
 - A case that must run inside Electron is listed through `inApp(layer, [options], fn)`: it runs in the app and returns plain JSON, and its check runs in Node on that value.
+- **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`.
+  - It checks them too, an unknown layer or option of `inApp` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
+  - Both need `@types/node` 22 or later, whose types the case functions keep.
 
 ## 🚫 NEVER mock: test against the real harness (HARD RULE)
 
@@ -137,7 +140,7 @@ export default ({ projectRoot }) => ({
 
 - The folder is a convention: the call a file makes decides where it runs.
 - What `fn` is handed: `{ test, before, after, steps, waitFor, thrownBy }`, plus the layer's helpers:
-  - `main`: `omega`, the harness's booted main-process instance;
+  - `main`: `omega`, the harness's booted main-process instance, and `scratchDir()`, a new empty folder at each call that the runner removes when the `inApp` call ends;
   - `renderer`: `page`, the page's `window`;
   - `boot`: `omega` (YOUR booted instance), `projectRoot`, `appRoot`, `frameworkDistRoot`, `distSnapshotBefore` and Node's `require`; with a `view`, `page`.
 - The list of each layer's helpers has one home, `src/test/drivers.js`.
@@ -171,7 +174,7 @@ describe('storage (main)', () => {
   - A Node case's limit is the kit's `CASE_TIMEOUT` (120000 ms); a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 - **A flow of steps** wraps each case with `steps()`: `const step = steps(); test('...', step(() => ...), check)`. After a step fails, in the app or in its Node check, every later step of the flow is reported skipped, `an earlier step failed`.
 - **Inside the app**: `waitFor(condition, { timeout, interval })` polls until the condition returns a truthy value; `thrownBy(fn)` answers the message `fn` throws (null when it returns, a promise for an async `fn`), for a case that returns it where Node would call `assert.throws`.
-- **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')`, or an ES file's `import` of it, answers the app door: `inApp`, `describe`, `steps`, `fixtureOnly()` (Node's answer, read off the same run facts), and `scratchDir()`, a new empty folder of the call's own that its runner removes when the call ends. Every other export is a no-op there.
+- **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')`, or an ES file's `import` of it, answers the app door: `inApp`, `describe`, `steps` and `fixtureOnly()` (Node's answer, read off the same run facts). Every other export is a no-op there.
   - So in-app code that needs a devkit helper requires the vendored copy by path, `require('../../dist/vendor/devkit/test/free-port.js')`, never through the door.
 - **The harness ends its run with `endRun`** (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once, never through Electron's `app.exit()`, which waits on the profile's shutdown work.
 - **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `withEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
