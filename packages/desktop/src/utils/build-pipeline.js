@@ -19,11 +19,11 @@ function gulpCommand(task, args = []) {
 // Nor is a certs copy: signing material is READ IN PLACE (utils/load-env.js).
 const RUNNERS = {
   clean: (options) => require('../commands/clean.js')(options),
-  // The credentials the brand's DECLARED formats cannot ship without (#867),
+  // The credentials the brand's DECLARED formats cannot ship without,
   // refused before a minute of build time. Publish declares this step; a bare
   // build does not, because a build puts nothing in front of users.
   'ship-keys': ({ env }) => require('./ship-keys.js').assertShipKeys({ env }),
-  // `strict` rides the STEP: publish declares it (#891), a bare verb does not.
+  // `strict` rides the STEP: publish declares it, a bare verb does not.
   'validate-certs': (options, step) => require('../commands/validate-certs.js')({ ...options, strict: step.strict === true || options.strict === true }),
   // Never `ownGroup`: `omega cdp quit` finds the command that started an app through the app's process group.
   // Publishing starts none, and a release already uploading is not cut short.

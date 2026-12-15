@@ -6,6 +6,7 @@ const { envReader, instanceEnv } = require('../../env.js');
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
+const { LIVE_URL, SANDBOX_URL, sessionOf, keepToken, tryAuth } = require('../paypal-session.js');
 
 // Epoch zero timestamps (used as default/empty dates)
 const EPOCH_ZERO = powertools.timestamp(new Date(0), { output: 'string' });
@@ -15,65 +16,8 @@ const EPOCH_ZERO_UNIX = powertools.timestamp(EPOCH_ZERO, { output: 'unix' });
 const INTERVAL_TO_FREQUENCY = { YEAR: 'annually', MONTH: 'monthly', WEEK: 'weekly', DAY: 'daily' };
 const FREQUENCY_TO_INTERVAL = { annually: 'YEAR', monthly: 'MONTH', weekly: 'WEEK', daily: 'DAY' };
 
-// PayPal API base URLs
-const LIVE_URL = 'https://api-m.paypal.com';
-const SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
-
-// The session of each env object: its access token, expiry, and resolved base URL
-const sessions = new WeakMap();
-
-/**
- * The session kept for an env object, empty before its first auth
- * @param {object} env - The env object the client secret is read from
- * @returns {{ token: string|null, expiresAt: number, baseUrl: string|null }}
- */
-function sessionOf(env) {
-  if (!sessions.has(env)) {
-    sessions.set(env, { token: null, expiresAt: 0, baseUrl: null });
-  }
-
-  return sessions.get(env);
-}
-
-/**
- * Keep an auth's token on its session until it expires
- * @param {object} session - The session, from sessionOf()
- * @param {object} result - PayPal's token answer
- * @returns {string} The access token
- */
-function keepToken(session, result) {
-  session.token = result.access_token;
-  session.expiresAt = Date.now() + (result.expires_in * 1000);
-
-  return session.token;
-}
-
-/**
- * Try to authenticate against a specific PayPal endpoint
- * @param {string} auth - Base64-encoded client_id:secret
- * @param {string} baseUrl - PayPal API base URL
- * @returns {Promise<object|null>} Token data or null if auth failed
- */
-async function tryAuth(auth, baseUrl) {
-  try {
-    const response = await fetch(`${baseUrl}/v1/oauth2/token`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${auth}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: 'grant_type=client_credentials',
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return await response.json();
-  } catch (e) {
-    return null;
-  }
-}
+// The statuses of a subscription transaction that took money, refunded since or not
+const PAID_TRANSACTION_STATUSES = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'];
 
 /**
  * PayPal shared library
@@ -174,6 +118,43 @@ const PayPal = {
   },
 
   /**
+   * A subscription's transactions from `startTime` until now, as PayPal answers them: the
+   * `transactions` list beside `total_pages`. The list takes no page number.
+   * @returns {Promise<{ transactions: object[], total_items: number, total_pages: number }>}
+   */
+  async listTransactions(subscriptionId, { startTime, env = process.env }) {
+    const start = new Date(startTime).toISOString();
+    const end = new Date().toISOString();
+
+    return this.request(`/v1/billing/subscriptions/${subscriptionId}/transactions?start_time=${start}&end_time=${end}`, { env });
+  },
+
+  /**
+   * Whether a sale was its subscription's first: the earliest transaction that took money.
+   * A list past one page cannot show the earliest and is long past it, so it answers false.
+   * Throws when PayPal cannot answer.
+   */
+  async isFirstCharge(subscription, chargeId, { ctx } = {}) {
+    const startTime = subscription.create_time || subscription.start_time;
+
+    if (!startTime) {
+      throw new Error(`PayPal subscription ${subscription.id} names no create_time or start_time, so its transactions cannot be listed`);
+    }
+
+    const list = await this.listTransactions(subscription.id, { startTime, env: instanceEnv(ctx?.omega) });
+
+    if (list.total_pages > 1) {
+      return false;
+    }
+
+    const paid = (list.transactions || [])
+      .filter((transaction) => PAID_TRANSACTION_STATUSES.includes(transaction.status))
+      .sort((a, b) => new Date(a.time) - new Date(b.time));
+
+    return paid[0]?.id === chargeId;
+  },
+
+  /**
    * Fetch the latest resource from PayPal's API; a lookup that fails throws the
    * classified failure ([../fetch-failure.js](../fetch-failure.js))
    *
@@ -212,8 +193,7 @@ const PayPal = {
       if (resourceType === 'capture') {
         // The v2 twin of the sale branch below. A capture created by this
         // framework's own v2 Orders flow carries our custom_id directly, so
-        // there is nothing to fold — one read is the whole answer
-        // ([#240](https://github.com/Omega-JS-Stack/omega/issues/240)).
+        // there is nothing to fold: one read is the whole answer.
         return await this.request(`/v2/payments/captures/${resourceId}`, { env });
       }
 
@@ -459,7 +439,7 @@ const PayPal = {
 
   /**
    * Extract the UID from a PayPal resource's custom_id
-   * Used to resolve UID after fetchResource() for events like PAYMENT.SALE
+   * Resolves the UID after fetchResource() for events like PAYMENT.SALE
    * where the initial webhook payload doesn't carry custom_id
    *
    * @param {object} resource - Raw PayPal resource (subscription or order)
@@ -551,6 +531,25 @@ const PayPal = {
 
     return customId;
   },
+
+  /**
+   * The id a v2 record points `up` at, read off its HATEOAS links
+   *
+   * PayPal names a v2 refund's parent capture with a link whose `rel` is `up`, and
+   * the id is that URL's last segment: the only back-pointer a v2 refund carries.
+   *
+   * @param {Array|undefined} links - The record's HATEOAS links
+   * @returns {string|null}
+   */
+  parseUpLinkId(links) {
+    const up = (links || []).find((link) => link?.rel === 'up');
+
+    if (!up?.href) {
+      return null;
+    }
+
+    return up.href.split('/').filter(Boolean).pop() || null;
+  },
 };
 
 /**
@@ -571,30 +570,10 @@ function refundLink(refund, resourceType) {
   }
 
   if (resourceType === 'capture') {
-    return { field: 'links[rel=up]', found: parseUpLinkId(refund?.links) };
+    return { field: 'links[rel=up]', found: PayPal.parseUpLinkId(refund?.links) };
   }
 
   return { field: null, found: null };
-}
-
-/**
- * The id a v2 record points `up` at, read off its HATEOAS links
- *
- * PayPal names a v2 refund's parent capture with a link whose `rel` is `up`, and
- * the id is that URL's last segment — the only back-pointer a v2 refund carries
- * ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
- *
- * @param {Array|undefined} links - The record's HATEOAS links
- * @returns {string|null}
- */
-function parseUpLinkId(links) {
-  const up = (links || []).find((link) => link?.rel === 'up');
-
-  if (!up?.href) {
-    return null;
-  }
-
-  return up.href.split('/').filter(Boolean).pop() || null;
 }
 
 /**
@@ -653,7 +632,7 @@ function isInTrial(raw) {
  */
 function calculatePeriodEnd(raw) {
   // A TRIAL has no paid period to serve out, so cancelling one ends access NOW
-  // (Ian's ruling, 2026-08-15 — we do not keep serving a trial we know will not
+  // (we do not keep serving a trial we know will not
   // convert). This is the ONE place the three cancelled-subscription readers
   // below share, so status, cancellation and expiry can never disagree about it.
   if (isInTrial(raw)) {

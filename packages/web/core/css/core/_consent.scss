@@ -1,12 +1,11 @@
-// The consent banner and its reopen tab (core/js/core/consent.js, #383/#391).
+// The consent banner and its reopen tab (core/js/core/consent.js).
 //
 // Every color here is an `--omega-*` token, so the panel is correct in both
-// `data-bs-theme` modes and carries the token sheet's tested contrast — the
-// old banner painted itself from raw config hex, which was one palette for two
-// modes and an untested pairing in each. Every control is a real button or a
-// real checkbox with a visible `:focus-visible` ring: the category switches are
-// the page's own checkboxes repainted (`appearance: none`), never a div wearing
-// a pill, so focus, keyboard and the bound label all come for free.
+// `data-bs-theme` modes and carries the token sheet's tested contrast, never raw
+// config hex. Every control is a real button or a real checkbox with a visible
+// `:focus-visible` ring: the category switches are the page's own checkboxes
+// repainted (`appearance: none`), never a div wearing a pill, so focus, keyboard
+// and the bound label all come for free.
 
 // ============================================
 // The panel
@@ -42,7 +41,7 @@
     opacity: 0;
     transform: translateY(1rem);
     // The out-animation keeps the buttons on screen for a beat — dead to the
-    // pointer, so a late second click cannot re-answer (#391 review).
+    // pointer, so a late second click cannot re-answer.
     pointer-events: none;
   }
 }
@@ -196,7 +195,7 @@
 // The per-category options Customize reveals
 // ============================================
 
-// Flush with the banner body (Ian 2026-08-20) — no nested card around the
+// Flush with the banner body: no nested card around the
 // disclosure and switches, just the column's own spacing.
 .omega-consent__options {
   display: flex;
@@ -209,7 +208,7 @@
 }
 
 // The disclosure the ask stands on: quieter than the message but the same
-// size (Ian 2026-08-20 — no shrunken legalese).
+// size (no shrunken legalese).
 .omega-consent__intro {
   margin: 0;
   color: var(--omega-ink-muted);
@@ -289,7 +288,7 @@
   cursor: default;
 }
 
-// The pair fills the row, half each (Ian 2026-08-20): full width and centered
+// The pair fills the row, half each: full width and centered
 // by construction, with the refusal the same size as the grant beside it.
 .omega-consent__panel-actions {
   display: grid;

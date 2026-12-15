@@ -30,9 +30,8 @@ const BRAND_RULES_FILE = 'firestore.rules';
 // it. Re-created by every stage, so it can never go stale or missing.
 const COMPILED_RULES_FILE = 'dist/firestore.rules';
 
-// The deliberate, run-alone step that moves a brand onto the compiled model —
-// never a side effect of another verb
-// ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
+// The deliberate, run-alone step that moves a brand onto the compiled model,
+// never a side effect of another verb.
 const RULES_MIGRATION_COMMAND = 'npx omega migrate:rules';
 
 // The one-time conversion of a PRE-FAMILY marker file onto the family grammar.
@@ -492,29 +491,19 @@ function primitiveOps(op) {
 }
 
 /**
- * The compiled artifact's header — the ONE place a reader learns where the
- * two sources live and which one to edit (Ian's clarity requirement, #255).
+ * The compiled artifact's header: the ONE place a reader learns where the
+ * two sources live and which one to edit.
  * @returns {string}
  */
 function compiledHeader() {
   return [
     '// ============================================================================',
     '//  GENERATED FILE — DO NOT EDIT.',
-    '//',
     `//  Compiled by @omega.js/backend (rules schema v${RULES_VERSION}) from TWO sources:`,
-    '//',
-    `//    1. YOUR rules           ./${BRAND_RULES_FILE}`,
-    '//       ^ EDIT THAT FILE — everything a brand owns lives there.',
-    '//    2. Framework rules      ./node_modules/@omega.js/backend/templates/firestore.framework.rules',
-    '//       ^ ships inside @omega.js/backend; upgrade the package to change it.',
-    '//',
-    '//  A match block of yours whose path matches a framework block is MERGED into',
-    '//  it (your condition ANDs onto the framework\'s) — look for the `⤷ merged`',
-    '//  markers below to see what your file did to a framework rule.',
-    '//',
-    '//  Rebuilt by every `omega build` (and so by setup, emulator, serve, test and',
-    '//  deploy). firebase.json points BOTH the emulator and `firebase deploy` at',
-    '//  this file, and every edit made here is overwritten on the next build.',
+    `//    1. YOUR rules        ./${BRAND_RULES_FILE}  (EDIT THAT FILE)`,
+    '//    2. Framework rules   ./node_modules/@omega.js/backend/templates/firestore.framework.rules',
+    '//  A block of yours on a framework path is MERGED, your condition ANDed on (`⤷ merged`).',
+    '//  Every `omega build` rewrites this file, the one the emulator and `firebase deploy` read.',
     '// ============================================================================',
   ].join('\n');
 }
@@ -548,8 +537,7 @@ function compileRules(options) {
   for (const node of frameworkNodes) {
     if (node.type === 'match') {
       // What a merge into this block accumulates: its marker lines, and the
-      // name an error in its text should carry once it is no longer purely the
-      // framework's.
+      // name an error in its text should carry once a brand block merges in.
       node.markers = [];
       node.label = 'firestore.framework.rules';
       frameworkBlocks.set(canonicalPath(node.path), node);
@@ -566,7 +554,7 @@ function compileRules(options) {
 
     // Merged in place: a second brand block on the same path tightens what the
     // first one already produced, so the merged parts go back on the node as
-    // they were built — the text is no longer safe to re-split on a brace.
+    // they were built: merged text is not safe to re-split on a brace.
     const rewritten = mergeMatchBlock(target, node, warnings);
     target.raw = rewritten.raw;
     target.inner = rewritten.inner;
@@ -711,7 +699,7 @@ function ensureBrandRulesSource(options) {
 }
 
 /**
- * A pre-#255 rules file: the framework's marker block regenerated in place.
+ * A marker-era rules file: the framework's marker block regenerated in place.
  * @param {string} contents
  * @returns {boolean}
  */
@@ -741,7 +729,7 @@ function preFamilyBlockRegex() {
 
 /**
  * A PRE-FAMILY marker file — one the family grammar cannot see at all, so no
- * evergreen verb can converge it ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+ * evergreen verb can converge it.
  *
  * Both rules files ask here: firestore.rules and database.rules.json carried the
  * same two shapes (the placeholder, and the bracket block).
@@ -800,7 +788,7 @@ function migrateLegacyMarkerFile(contents) {
  * `///---omega---///` managed block, or the bare `{{ backend-manager }}`
  * placeholder — into the new source, the same three steps
  * `migrateLegacyMarkerFile()` takes: only the markers stripped differ. Runs
- * ONCE ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+ * ONCE.
  * @param {string} contents - The pre-family file.
  * @returns {string} The new brand source.
  */
@@ -858,7 +846,7 @@ function retireHooks(contents, seed) {
       stripped.push(hook);
     } else {
       // The brand's own code: keep the function, drop the doc comment that
-      // describes a contract nothing honors any more.
+      // describes the retired hook contract.
       output = [
         output.slice(0, block.start),
         `${block.indent}// Kept from the retired \`${hook}()\` framework hook (rules v2): nothing\n`,
@@ -1058,8 +1046,7 @@ function rulesMigrationDeferralNotice(target) {
 /**
  * The pre-family deferral, as setup reports it: what was NOT done, and the one
  * verb that does it. The twin of `rulesMigrationDeferralNotice()` above, shared
- * by both rules checks so they defer in identical words
- * ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+ * by both rules checks so they defer in identical words.
  * @param {string} fileName - The file carrying the pre-family marker.
  * @returns {string[]} Pre-formatted lines.
  */

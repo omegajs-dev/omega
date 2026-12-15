@@ -28,7 +28,7 @@ function resolveTranslationSettings(config) {
     enabled: section.enabled !== false && languages.length > 0,
     default: section.default || 'en',
     languages,
-    // The engine is a KEY under translation.providers (#425); no block at all
+    // The engine is a KEY under translation.providers; no block at all
     // means claude, the no-API-key default.
     provider: chosenProvider(section.providers) || 'claude',
     model: section.model || null,

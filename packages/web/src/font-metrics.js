@@ -22,7 +22,7 @@ const SFNT = new Set([0x00010000, 0x4f54544f, 0x74727565]);
 const WOFF2_HEADER_BYTES = 48;
 const SFNT_RECORD_BYTES = 16;
 
-// The WOFF2 known-tag table (spec § 5.2, Table 4), in ITS order: a directory
+// The WOFF2 known-tag table (WOFF2 spec section 5.2, Table 4), in ITS order: a directory
 // entry's low 6 bits index it. The one index that is not a lookup is 63: it
 // means the table does not name this tag, and the 4 bytes follow inline.
 const CUSTOM_TAG = 0x3f;
@@ -38,7 +38,7 @@ const KNOWN_TAGS = [
 ];
 
 // Table field offsets, for the tables this reader reads fields from, by their spec
-// layouts (head § 5.2.2, hhea § 5.2.3, OS/2 § 5.2.4 of the OpenType spec).
+// layouts (head 5.2.2, hhea 5.2.3, OS/2 5.2.4 in the OpenType spec's sections).
 const HEAD_UNITS_PER_EM = 18;
 const HHEA_ASCENDER = 4;
 const HHEA_NUM_H_METRICS = 34;
@@ -314,7 +314,7 @@ function woff2Tables(buffer) {
     // A transformed table stores its TRANSFORMED length too, and that is the
     // length its bytes occupy in the stream. The version lives in the flag's
     // top two bits, and the null transform is version 0, except for
-    // glyf/loca, whose null transform is version 3 (WOFF2 spec § 5.2).
+    // glyf/loca, whose null transform is version 3 (WOFF2 spec section 5.2).
     const version = flags >> 6;
     if ((tag === 'glyf' || tag === 'loca') ? version !== 3 : version !== 0) {
       transformed.add(tag);

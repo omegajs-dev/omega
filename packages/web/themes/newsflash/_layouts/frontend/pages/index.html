@@ -112,27 +112,8 @@ cta:
 ---
 
 {% comment %}
-  NEWSFLASH HOMEPAGE
-  A newspaper front page: a featured-story hero (publication pitch left, the
-  latest post as the framed cover story right), top-story tiles, "the latest"
-  as an editorial post feed (square art + kicker + headline + dek) with a
-  sticky rail sidebar (most-read + newsletter signup), "the rundown" as the
-  newsroom's numbered three-step playbook, coverage-desk cards (linked to
-  their category pages), a masthead numbers strip, "more to chew on" story
-  tiles, and a dark big-read CTA band. (Reader quotes live on the about page.)
-  The rundown and desks bands render through newsflash-layer sections;
-  marketing/stats and marketing/cta fall through to the BASE sections
-  (omega-* markup, restyled by this theme's scss), and the rail signup card
-  is the newsletter-cta fork's rail variant (managed form, bound by its section.js); only
-  the posts-driven bands are still rendered by this layout. The
-  frontmatter defaults are NEWS-genre copy — a theme's defaults are part of
-  its identity (see docs/web/sections.md: theme defaults are theme
-  identity). Universal sections (hero, stats, cta, newsletter) keep
-  the shared key names; `latest`, `rundown`, `desks`, and `more_stories` are
-  newsflash-specific. Posts-driven sections disappear gracefully when
-  site.posts is empty, and the desks band shows only desks whose category
-  page the build makes. A configured newsletter always has its #signup
-  target: the rail card, or the slab band when the feed is absent.
+  NEWSFLASH HOMEPAGE: only the posts-driven bands live here (hidden without posts); the defaults are
+  NEWS copy (docs/web/sections.md); a configured newsletter always has a #signup: rail card or slab.
 {% endcomment %}
 
 {% assign signup_ready = false %}
@@ -225,16 +206,9 @@ cta:
 {% endif %}
 
 <!-- ============================================ -->
-<!-- THE LATEST — editorial post feed + sticky rail sidebar -->
-<!-- (mirrors the front-page feed: square art, kicker, headline, dek, byline) -->
+<!-- THE LATEST: editorial post feed + sticky rail sidebar -->
 <!-- ============================================ -->
-{% comment %}
-  Post slots are strictly deduplicated down the page: hero = post 1,
-  top stories = 2-4, this feed = 5-9, most-read rail = 10-14, "more to chew
-  on" = 15-17. Sections disappear gracefully when the site doesn't have
-  enough posts to fill their slice (only the ticker repeats the latest —
-  it's chrome, not content).
-{% endcomment %}
+{% comment %}Post slots never repeat: hero 1, top 2-4, feed 5-9, rail 10-14, more 15-17.{% endcomment %}
 {% if site.posts.size > 4 %}
 <section class="newsflash-feed">
   <div class="container">

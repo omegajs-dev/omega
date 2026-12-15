@@ -13,9 +13,9 @@
 - **Key Properties**: `user` (the current `User`, never null), `state` (the newest landed `{ user, denied }`, or null before the first), `settled` (resolves when the first state lands)
 - **Key Methods**: `listen(options, callback)`, `reload()`, `signInWithEmailAndPassword()`, `signInWithCustomToken()`, `signOut()`, `getIdToken()`, `probeSession()`
 - **Bindings**: Updates `auth` and `usage` context on auth settle
-- **`probeSession()`** ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
+- **`probeSession()`** ([#798](https://github.com/omegajs-dev/omega/issues/798)): the forced token refresh the client runs at a moment of doubt (tab visible, network back, a 401). Resolves `'signed-out' | 'alive' | 'gone' | 'unknown'`; only a verdict on the session (expired or revoked, disabled, deleted) signs the user out, every other error keeps them, and probes coalesce to one in flight. Full contract: [docs/client/index.md](index.md)
 - **Listener state**: `callback({ user, denied })`. `user` builds from the empty schema shape when the doc is not written yet (a NORMAL pending state); `denied` is true only when Firestore rules refused the read, the one REAL failure; web signs out on it
-- **Usage Resolution**: `_resolveUsage(user)` merges `user.usage` (Firestore) with the EFFECTIVE limits of `user.plan` to produce the `usage` bindings key. Both halves are config (the `features` catalog says what a feature is and whether it is counted, the product's `features` map says what the tier promises), and the arithmetic is `@omega.js/account`'s, the same module @omega.js/backend's gate reads ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)). Per feature: `{ monthly, daily, total, limit, left, override, day: { limit, used, left } }`, with a per-user `usage.overrides.<feature>` winning over the plan's number
+- **Usage Resolution**: `_resolveUsage(user)` merges `user.usage` (Firestore) with the EFFECTIVE limits of `user.plan` to produce the `usage` bindings key. Both halves are config (the `features` catalog says what a feature is and whether it is counted, the product's `features` map says what the tier promises), and the arithmetic is `@omega.js/account`'s, the same module @omega.js/backend's gate reads ([#647](https://github.com/omegajs-dev/omega/issues/647)). Per feature: `{ monthly, daily, total, limit, left, override, day: { limit, used, left } }`, with a per-user `usage.overrides.<feature>` winning over the plan's number
 
 ### auth.user
 
@@ -57,11 +57,11 @@ const { user } = omega.auth;
 
 - **Instance API**: `await omega.request('/omega/user/token', { method: 'POST', body: {} })`
 - **Options**: `method` (default GET), `headers`, `body` (objects JSON-encoded automatically), `auth: false` (skip the Bearer token for public routes), `output: 'complete'` (returns `{ status, ok, headers, data, properties }` instead of just the body), `tries` (bounded retries on network errors + 5xx), `timeout` (per-attempt `AbortSignal.timeout`), `wakeup: true` (below)
-- **`wakeup: true`** ([#637](https://github.com/Omega-JS-Stack/omega/issues/637)): a fire-and-forget GET that warms a cold backend and nothing else — `omega.request(WAKEUP_ROUTE, { wakeup: true })`, with `WAKEUP_ROUTE` exported by this module (the ONE route every surface pings, [#644](https://github.com/Omega-JS-Stack/omega/issues/644)). It appends `wakeup=true` to the URL, mints no ID token, reads no response body, returns `undefined`, and RESOLVES rather than throwing when the network is down. @omega.js/backend's middleware answers a wakeup before it loads a route or authenticates, so every route is the same warm-up at the same price and none of them runs.
+- **`wakeup: true`** ([#637](https://github.com/omegajs-dev/omega/issues/637)): a fire-and-forget GET that warms a cold backend and nothing else — `omega.request(WAKEUP_ROUTE, { wakeup: true })`, with `WAKEUP_ROUTE` exported by this module (the ONE route every surface pings, [#644](https://github.com/omegajs-dev/omega/issues/644)). It appends `wakeup=true` to the URL, mints no ID token, reads no response body, returns `undefined`, and RESOLVES rather than throwing when the network is down. @omega.js/backend's middleware answers a wakeup before it loads a route or authenticates, so every route is the same warm-up at the same price and none of them runs.
 - **Behavior**: leading-`/` paths resolve through `getApiUrl()`; absolute URLs pass through. A fresh Firebase ID token rides as `Authorization: Bearer` when signed in. Non-ok responses THROW an `Error` carrying `.code` (HTTP status), `.data` (parsed body), and `.properties`.
 - **omega-properties**: the backend assistant attaches this header (code, tag, usage current+limits, schema, additional) to every response; `omega.request()` parses it on success AND error, and merges server usage into the `usage` bindings key — `data-omega-bind` elements refresh automatically.
 - **Standalone**: contexts with no browser instance build their own via `createRequest({ getApiUrl, getIdToken, onProperties, onUnauthorized })` from `@omega.js/client/modules/request.js`: the extension background and desktop main each build their `omega.request()` on their own session this way, once per instance, and their token sync fetches through it. `onProperties` and `onUnauthorized` are optional; only `getApiUrl` and `getIdToken` are required.
-- **401 probes the session** ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)): a 401 on a request that asked for auth calls the optional `onUnauthorized` dep (the instance passes `omega.auth.probeSession()`) without awaiting it and swallowing its rejection, then throws the caller's error unchanged. `auth: false` requests and every other status never call it.
+- **401 probes the session** ([#798](https://github.com/omegajs-dev/omega/issues/798)): a 401 on a request that asked for auth calls the optional `onUnauthorized` dep (the instance passes `omega.auth.probeSession()`) without awaiting it and swallowing its rejection, then throws the caller's error unchanged. `auth: false` requests and every other status never call it.
 
 ## Device (`device.js`) — local device stats
 
@@ -97,7 +97,7 @@ const { user } = omega.auth;
   is what replaces a DIFFERENT project's worker left on the same localhost
   port). `enabled: false` calls `unregisterAll()` instead — the origin is
   swept clean, never left to a stale foreign worker.
-- **Under a URL-path mount** ([#360](https://github.com/Omega-JS-Stack/omega/issues/360)):
+- **Under a URL-path mount** ([#360](https://github.com/omegajs-dev/omega/issues/360)):
   when the page carries the web build's `<html data-omega-path-prefix>` stamp,
   `register()` mounts the script and the scope under it
   (`/workkit/service-worker.js` at scope `/workkit/` — the only scope a script
@@ -114,9 +114,9 @@ const { user } = omega.auth;
   `'/workkit'`-shaped otherwise. The client's mirror of the web package's
   runtime helper (`core/js/libs/path-prefix.js`); nothing imports across the
   package boundary.
-- **Read by**: the ServiceWorker registration above ([#360](https://github.com/Omega-JS-Stack/omega/issues/360))
+- **Read by**: the ServiceWorker registration above ([#360](https://github.com/omegajs-dev/omega/issues/360))
   and the instance's refresh-new-version poll, which fetches the build manifest
-  at `<prefix>/build.json` ([#364](https://github.com/Omega-JS-Stack/omega/issues/364))
+  at `<prefix>/build.json` ([#364](https://github.com/omegajs-dev/omega/issues/364))
   — root-relative, that poll 404s forever under a path mount.
 
 ## Slugify (`slugify.js`)
@@ -169,7 +169,7 @@ const { user } = omega.auth;
 ## Utilities (`utilities.js`)
 
 - **Exports**: `clipboardCopy()`, `escapeHTML()`, `sanitizeURL()`, `renderMarkdown()`, `showNotification()`, `getPlatform()`, `getBrowser()`, `getRuntime()`, `isMobile()`, `getDevice()`, `getContext()`
-- **clipboardCopy(input)**: copies a string or an element's value/text; the returned promise REJECTS when the clipboard refuses (denied permission, blurred document) — the legacy lane reads `execCommand`'s return, so no lane reports a failed copy as success ([#726](https://github.com/Omega-JS-Stack/omega/issues/726)).
+- **clipboardCopy(input)**: copies a string or an element's value/text; the returned promise REJECTS when the clipboard refuses (denied permission, blurred document) — the legacy lane reads `execCommand`'s return, so no lane reports a failed copy as success ([#726](https://github.com/omegajs-dev/omega/issues/726)).
 - **escapeHTML(input)**: walks strings, arrays and objects recursively; escapes `& < > " '` (quotes too, so an escaped value is safe inside an attribute). Non-strings pass through.
 - **sanitizeURL(url)**: returns the URL unchanged when it resolves to `http:`/`https:`, `''` for every other scheme (`javascript:`, `data:`, …).
 
@@ -210,7 +210,7 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 
 - **Shape**: a plain re-export, not a class — `import { resolveFeatures } from '@omega.js/client/modules/features.js'`
 - **Exposes**: `isCountedFeature`, `isPacedFeature`, `featureMirrors`, `featureOverride`, `featureCounters`, `productFeatureValue`, `daysInMonth`, `dayShare`, `nextReset`, `resolveFeature`, `resolveFeatures`
-- **Why it exists**: the derivations live ONCE, in `@omega.js/account` — the same module @omega.js/backend's `consume` gate reads — so the number that refuses a request and the number a usage card draws can never be two different numbers. `@omega.js/account` is a private package a consumer's install never resolves by name, and this package's dist carries it vendored, so this module is the DOOR a frontend goes through. Same idiom as `analytics.js` fronting `@omega.js/analytics` ([#647](https://github.com/Omega-JS-Stack/omega/issues/647))
+- **Why it exists**: the derivations live ONCE, in `@omega.js/account` — the same module @omega.js/backend's `consume` gate reads — so the number that refuses a request and the number a usage card draws can never be two different numbers. `@omega.js/account` is a private package a consumer's install never resolves by name, and this package's dist carries it vendored, so this module is the DOOR a frontend goes through. Same idiom as `analytics.js` fronting `@omega.js/analytics` ([#647](https://github.com/omegajs-dev/omega/issues/647))
 - **The catalog is config**, not a module export: `omega.config.features`, which the embedding framework's build bridges in beside `omega.config.payment`
 - **`resolveFeature(id, { catalog, product, account, now })`** returns everything a surface needs to speak about one feature: `{ id, name, icon, definition, counted, paced, mirror, value, limit, planLimit, override, used, left, total, day: { limit, used, left } }`. `-1` is the unlimited sentinel wherever a limit or a remainder can appear
 - **Callers**: @omega.js/web's `payment-config.js` (`getProductLimits` is the catalog-aware read) and the account page's billing panel (plan bullets and usage cards); `auth.js`'s `_resolveUsage` reaches the same functions directly

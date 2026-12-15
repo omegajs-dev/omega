@@ -1,6 +1,7 @@
 const fetch = require('wonderful-fetch');
 const moment = require('moment');
 const { hashEmail, hashPhoneE164, hashGA4Name, hashGA4Street, ga4Place, ga4PostalCode, ga4Country } = require('../libraries/analytics/match-data.js');
+const printAs = require('../helpers/print-as.js');
 let uuidv5;
 
 // The identity the server itself sends as (the boot event)
@@ -144,9 +145,9 @@ class Analytics {
       // are hashed; city, region, postal code and country go in the CLEAR. The ACCOUNT's own
       // location wins over the request's geolocation, which may be a VPN's exit node.
       address: {
-        // Names were hashed RAW, the same silent miss the email had (#403): GA4
-        // matches the digest of the normalized name, so an account storing `Ada`
-        // never met a platform holding `ada`.
+        // Names are normalized before hashing, like the email: GA4 matches the
+        // digest of the normalized name, so a raw hash of an account storing `Ada`
+        // never meets a platform holding `ada`.
         sha256_first_name: hashGA4Name(authUser?.personal?.name?.first) || undefined,
         sha256_last_name: hashGA4Name(authUser?.personal?.name?.last) || undefined,
         sha256_street: hashGA4Street(authUser?.personal?.location?.street) || undefined,
@@ -346,6 +347,12 @@ class Analytics {
 
 // Unlike gtag, the Measurement Protocol never hashes for us: every field named `sha256_`
 // takes a SHA256 hex digest only, from `libraries/analytics/match-data.js`.
+
+// A print shows only whether this sends, never the GA4 secret, the user data or
+// the ctx; a forUser() copy shares the prototype, so it prints the same way
+printAs(Analytics, (analytics) => ({
+  initialized: analytics.initialized,
+}));
 
 Analytics.SERVER_UUID = SERVER_UUID;
 

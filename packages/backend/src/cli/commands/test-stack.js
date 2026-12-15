@@ -10,7 +10,7 @@ const fs = require('fs');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
-const { readPortsFile, CLASSIC_PORTS } = require('@omega.js/config');
+const { readPortsFile, CLASSIC_PORTS, STRIPE_API_VERSION } = require('@omega.js/config');
 const { suitePaths } = require('@omega.js/devkit/test/run-kit');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { declaredLanes, LANE_ENV } = require('../../utils/test-lanes.js');
@@ -229,7 +229,7 @@ const stackMethods = {
       this.logWarning(`  Lane ${laneModule.LANE}: ${item.productId} has no Stripe fixture: ${item.reason}`);
     }
 
-    const stripe = require('stripe')(decision.key);
+    const stripe = require('stripe')(decision.key, { apiVersion: STRIPE_API_VERSION });
 
     await laneModule.ensureFixtures({
       stripe: stripe,

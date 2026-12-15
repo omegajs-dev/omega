@@ -11,7 +11,6 @@ const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
 const { folder, quietly } = require('../lib/onboard-seams.js');
-require('@omega.js/devkit/test/temp-home');
 
 const { ENV_SCHEMA, loadConfig } = require('@omega.js/config');
 const { runOnboard } = require('../../src/onboard.js');

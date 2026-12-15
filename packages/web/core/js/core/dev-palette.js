@@ -20,8 +20,8 @@ const logger = createLogger('dev-palette');
 // Deterministic seeded password (emulator-only accounts — public by design)
 const TEST_PASSWORD = 'omega-test-password';
 
-// How long the palette waits before asking the emulator for the roster again
-// (#402). Gentle on purpose: an emulator boot takes seconds, and this is a
+// How long the palette waits before asking the emulator for the roster again.
+// Gentle on purpose: an emulator boot takes seconds, and this is a
 // background poll on a surface nobody is staring at.
 const ROSTER_RETRY_MS = 2000;
 
@@ -212,7 +212,7 @@ function isPersona(email) {
 /**
  * Build one panel section: label + node. The wrap spaces its children with a
  * gap rather than the heading carrying a bottom margin, because a section can
- * hold more than one node once a page merges its own controls in (#234).
+ * hold more than one node once a page merges its own controls in.
  */
 function section(doc, label, node) {
   const wrap = doc.createElement('div');
@@ -377,7 +377,7 @@ export default function devPalette() {
     }
   };
 
-  // Reset to seed — ONE control on the account you are signed in as (#215).
+  // Reset to seed: ONE control on the account you are signed in as.
   // A journey mutates its persona; this puts it back to the shape the backend
   // seeded, user doc and purchase record alike, without an emulator reboot.
   // Only personas can be reset, so it stays hidden for anybody else.
@@ -408,7 +408,7 @@ export default function devPalette() {
     }
   });
 
-  // Sign out rides the SHARED trigger (#16) — the class IS the wiring, so the
+  // Sign out rides the SHARED trigger: the class IS the wiring, so the
   // palette can never drift from what a real sign-out button does.
   const signOut = doc.createElement('button');
   signOut.type = 'button';
@@ -543,8 +543,8 @@ export default function devPalette() {
   note.className = 'omega-devbar__note';
   note.textContent = `Personas are seeded by the backend emulator (npm start at the brand root) against ${domain}; they all use the shared test password.`;
 
-  // The sections the palette owns, by id — a page that registers under one of
-  // these ids merges into it rather than repeating its heading (#234).
+  // The sections the palette owns, by id: a page that registers under one of
+  // these ids merges into it rather than repeating its heading.
   const builtIns = new Map();
   const builtIn = (id, label, node) => {
     const wrap = section(doc, label, node);
@@ -571,7 +571,7 @@ export default function devPalette() {
     note,
   );
 
-  // Page-scoped sections (#234) are built on OPEN, not at boot: a page module
+  // Page-scoped sections are built on OPEN, not at boot: a page module
   // loads on its own schedule, and the palette must pick up whatever has
   // registered by the time you actually look. Once each — reopening the panel
   // must not stack duplicates.

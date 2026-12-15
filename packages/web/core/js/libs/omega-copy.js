@@ -35,9 +35,8 @@ export function setupCopy() {
       await omega.utilities.clipboardCopy(value);
       omega.utilities.showNotification('Copied!', 'success');
     } catch (e) {
-      // Reachable since #726 — `clipboardCopy` rejects on a real refusal, so
-      // this notification stopped being dead code and the reason belongs in
-      // the console, not only in a toast.
+      // `clipboardCopy` rejects on a real refusal, so this lane is live and the
+      // reason belongs in the console, not only in a toast.
       console.error('Failed to copy to clipboard:', e);
       omega.utilities.showNotification('Failed to copy', 'danger');
     }

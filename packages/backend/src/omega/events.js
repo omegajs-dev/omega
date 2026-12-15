@@ -44,8 +44,8 @@ function run(omega, handlerName, payload) {
       handler = loadHandler(handlerPath);
     } catch (e) {
       // A handler that will not load is a server fault, so it goes through the
-      // SAME door a 5xx route does: report() logs it AND captures it to Sentry
-      // (#380). The require failure rides as the `cause`, keeping its own stack
+      // SAME door a 5xx route does: report() logs it AND captures it to Sentry.
+      // The require failure rides as the `cause`, keeping its own stack
       // and code; Sentry's linked-errors integration follows the chain.
       return reject(ctx.report(new Error(`EventMiddleware: Failed to load handler @ ${handlerPath}`, { cause: e })));
     }

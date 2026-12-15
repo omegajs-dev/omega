@@ -44,7 +44,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
     return 1;
   }
 
-  // Tee the whole fan-out to <brandRoot>/logs/<verb>.log (#623) — the walk's
+  // Tee the whole fan-out to <brandRoot>/logs/<verb>.log: the walk's
   // OWN verdict on disk (a target's output rides its own log: runCommand
   // inherits the terminal, so a child never passes through these writers).
   attachLogFile(path.join(brandRoot, 'logs', `${verb}.log`), { env });
@@ -87,7 +87,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
 
     // A target that declares no such script has nothing to do and nothing
     // broken — the skip NAMES the target and the verb, because a verb that
-    // quietly did nothing is indistinguishable from one that worked (#603)
+    // quietly did nothing is indistinguishable from one that worked
     if (resolved.kind === 'skip') {
       console.log(chalk.dim(`\n⊘ ${label}: ${resolved.detail} — skipped`));
       continue;

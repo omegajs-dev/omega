@@ -79,7 +79,7 @@ module.exports = async function (options) {
   const siteData = loadSiteData(paths.root, { env });
   // The target's own package.json: read ONCE and handed to both consumers: the
   // build manifest and the page chrome's OMEGA_BUILD_JSON bake (the client's
-  // release tag, #380).
+  // release tag).
   const projectPackage = jetpack.read(path.join(paths.root, 'package.json'), 'json');
   const version = projectPackage?.version;
   const clientEntry = resolveClientEntry();
@@ -109,18 +109,18 @@ module.exports = async function (options) {
   // The resolved website ORIGIN — protocol and port together, since only this
   // point in the boot knows whether the public port speaks TLS. Everything that
   // needs "where the dev website answers" reads THIS: site.url, the page chrome,
-  // and the ports file siblings read (#262).
+  // and the ports file siblings read.
   const origin = devWebsiteOrigin(port, httpsCerts !== null);
   applyDevSiteUrl(siteData, origin);
 
   // LIVE, never a snapshot: both the baked page chrome and the auth-emulator
-  // proxy resolve the sibling backend's map at use time (#300).
+  // proxy resolve the sibling backend's map at use time.
   const devPorts = devPortsOption(paths.root, port, origin);
   const authPort = () => devPorts().ports.auth;
 
-  // ---- Sample content on disk (spec §8): mirror the injected filler under
-  // the gitignored .omega/sample-content/ so it can be read and copied —
-  // machine-owned, regenerated every boot, gone per-collection once the
+  // ---- Sample content on disk (docs/web/omega-sections-spec.md): mirror the
+  // injected filler under the gitignored .omega/sample-content/ so it can be
+  // read and copied: machine-owned, regenerated every boot, gone per-collection once the
   // consumer owns that collection.
   const samples = reconcileSampleContent({
     targetRoot: paths.root,
@@ -208,8 +208,8 @@ module.exports = async function (options) {
     ...themeLayerDirs,
     path.join(PATHS.core, 'js'),
     path.join(PATHS.core, 'css'),
-    // Consumer-local section/component assets (§7) live OUTSIDE the asset
-    // trees (src/_sections) — theme-layer sections are covered by the theme
+    // Consumer-local section/component assets live OUTSIDE the asset
+    // trees (src/_sections): theme-layer sections are covered by the theme
     // roots above.
     path.join(paths.src, '_sections'),
     path.join(paths.src, '_components'),
@@ -444,8 +444,8 @@ function watchAssetSources(options) {
 }
 
 /**
- * The ENV lane's watcher (#681): every layer of the `.env` chain — company,
- * brand, this target — and each layer's `.env.<environment>` overlay. A change
+ * The ENV lane's watcher: every layer of the `.env` chain (company,
+ * brand, this target) and each layer's `.env.<environment>` overlay. A change
  * reloads the cascade into `env`, and the log line names the FILE, never
  * a value. Resolution and watching live in @omega.js/devkit/env-watch, shared
  * with the desktop and extension dev lanes; this binds web's own target name.
@@ -462,8 +462,8 @@ function watchEnvSources(root, { environment, env } = {}) {
 /**
  * A recursive fs.watch over a directory that may be REPLACED under it. A
  * handle is bound to the directory it was opened on: once that directory is
- * deleted, the handle is watching something the filesystem no longer resolves
- * — on some platforms it errors or closes, on others it stays quietly useless.
+ * deleted, the handle is watching something the filesystem cannot resolve:
+ * on some platforms it errors or closes, on others it stays quietly useless.
  * So: whenever the root is gone (an event that finds it missing, an `error`, a
  * `close` nobody asked for), drop the handle, probe until the directory is back,
  * watch the NEW one, and report the replacement as one change.
@@ -626,7 +626,7 @@ function devAuthEmulator(authPort) {
 
 /**
  * The dev map the build snapshot carries, as @omega.js/devkit writes it into
- * `build.js` (`self.OMEGA_BUILD_JSON.config.dev = {…};`, #743): its own
+ * `build.js` (`self.OMEGA_BUILD_JSON.config.dev = {…};`): its own
  * statement on its own line, one compact JSON object or `null` on a build with
  * no local stack. The coupling to that writer is pinned by the served-file
  * test, which rewrites a REAL emitted build.js.
@@ -715,8 +715,8 @@ function devCleanUrls(outDir) {
 }
 
 /**
- * The dev website ORIGIN this run answers on — the ONE place protocol and port
- * are put together (#262). Every consumer of "where the dev website is" derives
+ * The dev website ORIGIN this run answers on: the ONE place protocol and port
+ * are put together. Every consumer of "where the dev website is" derives
  * from this: site.url, the published ports file, and the page chrome.
  * @param {number} port - the resolved dev-server (public) port
  * @param {boolean} [https] - whether the public port speaks TLS (mkcert proxy)
@@ -739,7 +739,7 @@ function applyDevSiteUrl(siteData, origin) {
 }
 
 /**
- * Resolve the website port through the allocator (N7). An explicit `--port`
+ * Resolve the website port through the allocator. An explicit `--port`
  * flag or a config `ports.website` entry PINS the port (busy = hard error);
  * otherwise start from OMEGA_WEBSITE_PORT (a parent that already allocated)
  * or the classic 4000 and bump +1 while taken.
@@ -857,9 +857,8 @@ async function linkBrandToMonorepo(stop, { env }) {
 
   const watch = local.startMonorepoWatch({ monorepoRoot, logger, stop, env });
 
-  // The same gate the brand-root boot uses (#670): nothing reads a dist while a
-  // prepare is still rewriting it — a fresh watch's initial pass, and an
-  // already-running watch's, read from its log (#622). Awaited on BOTH
-  // branches, which is why this prelude never had the skip #622 fixed.
+  // The same gate the brand-root boot uses: nothing reads a dist while a
+  // prepare is still rewriting it, whether a fresh watch's initial pass or an
+  // already-running watch's, read from its log. Awaited on BOTH branches.
   await watch.ready;
 }

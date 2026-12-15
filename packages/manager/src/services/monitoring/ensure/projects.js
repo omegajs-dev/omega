@@ -2,8 +2,8 @@
  * Ensure the org, the brand's team, and one Sentry project per enabled
  * target. Org resolution: monitoring.providers.sentry.org from config wins;
  * otherwise the token's single org is used and written back there
- * (self-heal), and a token seeing SEVERAL orgs is asked which one (#635). The team is the brand id; projects are `{brand.id}-{name}`
- * with the platform of the target's TYPE (#886). Existing projects (matched by slug)
+ * (self-heal), and a token seeing SEVERAL orgs is asked which one. The team is the brand id; projects are `{brand.id}-{name}`
+ * with the platform of the target's TYPE. Existing projects (matched by slug)
  * are converged proof — nothing is renamed or deleted here.
  */
 const chalk = require('chalk').default;
@@ -69,7 +69,7 @@ module.exports = async function ensureProjects(context) {
   }
 
   // A target is monitorable by its TYPE, and its project is named for the
-  // NAME the brand gave it (#886): a web target called `site` is `<id>-site`
+  // NAME the brand gave it: a web target called `site` is `<id>-site`
   const targets = targetEntries(brandConfig).filter((entry) => TARGET_PLATFORMS[entry.type]);
   if (targets.length === 0) {
     console.log(`      ${chalk.dim('⊘ No monitorable targets enabled')}`);

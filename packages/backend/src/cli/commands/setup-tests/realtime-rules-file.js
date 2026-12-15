@@ -19,8 +19,7 @@ class RealtimeRulesFileTest extends BaseTest {
     const contents = jetpack.read(`${self.firebaseProjectPath}/database.rules.json`) || '';
 
     // A pre-family file DEFERS rather than failing: the driver auto-fixes a
-    // failure, and this check's fix() can only refuse one
-    // ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+    // failure, and this check's fix() can only refuse one.
     if (isPreFamilyMarkerFile(contents)) {
       return 'warn';
     }
@@ -47,8 +46,7 @@ class RealtimeRulesFileTest extends BaseTest {
     const hasTemplate = contents.match(omegaAllRulesRegex);
     if (!hasTemplate) {
       // A PRE-FAMILY file is not a missing marker block, it is an unreadable
-      // one — and converting it is the run-alone verb's job, never setup's
-      // ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+      // one, and converting it is the run-alone verb's job, never setup's.
       if (isPreFamilyMarkerFile(contents)) {
         console.log(chalk.red(`${name} still carries a pre-family marker ('{{ backend-manager }}' or a '///---...---///' block), which this check does not speak. Run \`${MARKER_MIGRATION_COMMAND}\` to convert it, then run this again.`));
         return;

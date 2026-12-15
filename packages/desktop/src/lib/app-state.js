@@ -72,6 +72,7 @@ const appState = {
     appState._snapshot = {
       ...next,
       _previousLaunchAt: previous.lastLaunchAt || null,                // exposed via getLastLaunchAt()
+      _previousQuitAt:   previousQuitAt,                               // exposed via getLastQuitAt()
       _isFirstLaunch:    isFirstLaunch,
       _wasUpgraded:      Boolean(versionChanged),                      // true only if THIS launch differs from prior
     };
@@ -127,11 +128,7 @@ const appState = {
   },
 
   getLastQuitAt() {
-    // The CURRENT snapshot's lastQuitAt is null (we cleared it on init).
-    // What the consumer wants is "when did we previously quit gracefully" — read storage live,
-    // because at the moment of the call this launch hasn't quit yet.
-    const cur = appState._omega.storage.get(STORAGE_KEY) || {};
-    const ms  = cur.lastQuitAt;
+    const ms = appState._snapshot?._previousQuitAt;
     return ms ? new Date(ms) : null;
   },
 

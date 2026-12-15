@@ -28,7 +28,7 @@ module.exports.run = createServiceRunner({
     const pagesReason = defaultAddressReason(domain);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
-    // The shared setup contract (#608) — provide, skip this run, or disable
+    // The shared setup contract: provide, skip this run, or disable
     // the service for good; a headless run steps aside loudly.
     if (!context.searchConsoleApi) {
       const gate = await requestServiceInput(context, serviceInputSpec('search'));

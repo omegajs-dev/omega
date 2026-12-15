@@ -108,7 +108,7 @@ export default async ({ ctx, user, data }) => {
     }
 
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to cancel subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
     return ctx.respond('We could not cancel your subscription right now. Please try again shortly.', { code: 500 });
   }

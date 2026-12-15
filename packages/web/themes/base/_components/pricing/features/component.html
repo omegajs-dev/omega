@@ -1,12 +1,11 @@
-{% comment %} The price card's feature bullets — the ONE home of the list
-/pricing's plan cards, its one-time cards and the homepage plan band all
-render. A feature the catalog gave a `definition` becomes the
-dotted-underline hover target Bootstrap's tooltip engine binds (the themes
-initialize tooltips page-wide, so the affordance works anywhere the list
-lands); a feature without one stays plain text. Values print through
-omega_commaify, which passes non-numeric strings ("Unlimited", "24/7")
-through untouched — then escape_once, because a catalog value is TEXT and a
-literal `<` must never open a tag the minifier can eat. {% endcomment %}
+{% comment %} The price card's feature bullets: the ONE home of the list
+/pricing's plan cards, its one-time cards and the homepage plan band render.
+A feature with a catalog `definition` becomes the dotted-underline target
+Bootstrap's tooltip engine binds (the themes initialize tooltips page-wide);
+one without stays plain text. Values print through omega_commaify, which
+passes non-numeric strings ("Unlimited", "24/7") through untouched, then
+escape_once: a catalog value is TEXT, and a literal `<` must never open a tag
+the minifier can eat. {% endcomment %}
 {% if args.features.size > 0 %}
   <ul class="omega-price-card__features">
     {% for feature in args.features %}

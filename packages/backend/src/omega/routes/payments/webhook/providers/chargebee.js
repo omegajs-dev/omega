@@ -108,7 +108,7 @@ module.exports = {
         // A one-time purchase, and the only event that says it was actually PAID.
         // `invoice_generated` fires for the same purchase but an invoice is born
         // unpaid, so reading that as the sale would email a receipt to someone who
-        // never paid ([#729](https://github.com/Omega-JS-Stack/omega/issues/729)).
+        // never paid.
         category = 'one-time';
         resourceType = 'invoice';
         resourceId = invoice?.id || null;
@@ -136,14 +136,14 @@ module.exports = {
         category = 'subscription';
         resourceType = 'subscription';
         resourceId = subscription.id;
-        // The invoice the reversed charge was paid against ([#656]).
+        // The invoice the reversed charge was paid against.
         chargeId = invoice?.id || null;
         uid = extractUid(subscription, customer);
       } else if (invoice) {
         // No subscription — the refund of a one-time purchase, resolved through
         // the invoice it refunded, the same one the one-time payment_failed branch
-        // above names. Skipping it meant that refund never entered the pipeline at
-        // all ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+        // above names. Skipped, that refund would never enter the pipeline at
+        // all.
         category = 'one-time';
         resourceType = 'invoice';
         resourceId = invoice.id;

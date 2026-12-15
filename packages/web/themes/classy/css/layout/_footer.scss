@@ -1,4 +1,4 @@
-// Classy v2 footer — draft-2 pattern: surface panel over a hairline, brand
+// Classy v2 footer: a surface panel over a hairline, brand
 // block + auto-fit link columns, then ONE base row where every utility
 // (legal, language, appearance) sits on the same quiet 1.75rem scale.
 
@@ -247,11 +247,10 @@
     }
   }
 
-  // Below lg the container (720px) can no longer hold the link columns beside
-  // the 19rem brand block, so the grid wraps. Left alone the brand keeps its
-  // 19rem basis and sits in the corner of a full-width row with ~390px of
-  // stranded space beside it — so at that breakpoint the brand takes the whole
-  // row (content height, a wider one-liner) and the columns share the next.
+  // Below lg the 720px container cannot hold the link columns beside the 19rem
+  // brand block, so the grid wraps; left alone the brand would sit in a corner of a
+  // full-width row with ~390px stranded beside it, so here it takes the whole row
+  // (content height, a wider one-liner) and the columns share the next.
   @media (max-width: 991.98px) {
     .omega-footer__grid {
       gap: 2.25rem;
@@ -282,12 +281,10 @@
   }
 }
 
-// Language flag chip (the footer switcher's client-rendered rows): the
-// flags size like inline icons, with a hairline ring + tiny radius so the
-// square set reads clean beside the native language name. Lives HERE, not in
-// base/_utilities, because every theme that inherits classy's footer include
-// imports this file — a theme-local home left the other themes with unsized
-// 512px flag images.
+// Language flag chip (the footer switcher's client-rendered rows): flags size like
+// inline icons, with a hairline ring + tiny radius beside the native language name.
+// It lives HERE, not in base/_utilities, because every theme inheriting classy's footer
+// include imports this file; a theme-local home leaves the other themes' flags unsized 512px images.
 .omega-language-flag {
   width: 1.125em;
   height: 1.125em;

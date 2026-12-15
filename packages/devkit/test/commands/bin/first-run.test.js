@@ -17,7 +17,6 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
-require('../../../src/test/temp-home.js');
 const { scrubCredentialEnv } = require('../../../src/test/credential-scrub.js');
 
 const PACKAGES = path.join(__dirname, '..', '..', '..', '..');

@@ -88,6 +88,8 @@ export declare function runTestVerb(
   options: VerbOptions,
 ): Promise<{ status: number | null; pid: number; output: string; timedOut: boolean }>;
 export declare function timedOutOutput(command: string, timeout: number, output: string): string;
+export declare function machineEnv(home: string, extra?: Env, drop?: (key: string) => boolean): Env;
+export declare function seededMachine(prefix: string): { root: string; home: string; list: string; bytes: Buffer };
 export declare function askUntilEnded(
   t: TestContext,
   started: Started,

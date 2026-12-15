@@ -66,7 +66,8 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 
 - The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
 - In @omega.js/desktop itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture app (`npm test -- test/boot/theme.test.js` for one file).
-  - That run boots the bundled fixture on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load, so the machine's brand list stays as it was. A consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
+  - That run boots the bundled fixture on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) takes an empty one before any config load, so the machine's brand list stays as it was. A consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home in the verb.
+- Every suite file runs on a throwaway home of its own, taken by the test door; under the verb it starts with a copy of the verb's brand list ([testing.md](../shared/testing.md)).
 
 ### Extended vs normal mode
 
@@ -79,7 +80,7 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
 
 ### `OMEGA_ENVIRONMENT=testing`, the one input a test run names
 
-- The verb names `testing` for the run, and every app it launches inherits it ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)); nothing writes over an explicit one, and the word a build baked into the artifact is the fallback for a packaged app, never an override ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)).
+- The verb names `testing` for the run, and every app it launches inherits it ([#817](https://github.com/omegajs-dev/omega/issues/817)); nothing writes over an explicit one, and the word a build baked into the artifact is the fallback for a packaged app, never an override ([#925](https://github.com/omegajs-dev/omega/issues/925)).
 - That powers `omega.isTesting()` (and the build module's `isTesting()`), the helper everything in @omega.js/desktop checks when it behaves differently in tests:
   - `auto-updater` flips its idle threshold from 15min to 3s and its periodic tick from 60s to 500ms, and short-circuits the native install-prompt dialog.
   - **Every BrowserWindow surfaces stealth**: named windows through `window-manager._surface()`, raw `new BrowserWindow()` ones through a global `browser-window-created` hook in `main.js`. The recipe lives in `src/utils/stealth-window.js` ([windows.md](windows.md)).
@@ -174,6 +175,7 @@ describe('storage (main)', () => {
 - **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')`, or an ES file's `import` of it, answers the app door: `inApp`, `describe`, `steps` and `fixtureOnly()` (Node's answer, read off the same run facts). Every other export is a no-op there.
   - So in-app code that needs a devkit helper requires the vendored copy by path, `require('../../dist/vendor/devkit/test/free-port.js')`, never through the door.
 - **The harness ends its run with `endRun`** (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once, never through Electron's `app.exit()`, which waits on the profile's shutdown work.
+  - It first gives up Electron's single-instance lock (`app.releaseSingleInstanceLock()`), which deletes the lock's `scoped_dir` folder in the temp folder at once and waits on nothing; an end that skips Electron's cleanup would leave it behind.
 - **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `ownEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
 
 ### Testing your own views
@@ -239,11 +241,18 @@ describe('a forwarded launch exits as a duplicate', () => {
   - It denies the `openExternal` permission on the default session and every later one, so no navigation hands any scheme to the OS.
   - A suite that needs real `brand://` content belongs in `boot`; a `main` case that needs its own handler calls `protocol.unhandle(brand.id)` first.
 
+## A test app opens nothing in the browser
+
+- Both test entries, the harness of `main` and `renderer` and the boot harness, call `containOpenExternal()` (`src/test/harness/contain-open-external.js`) before any case runs.
+- It replaces `shell.openExternal` in the app's main process: the call settles, nothing opens, and the app prints `Test run: not opened in the browser: <origin>`, the origin alone, since a path can carry a token.
+- So a case that clicks the app's sign-in, account, tray or menu link never reaches the developer's real browser. No shipped app code changes.
+- A case that checks the address swaps `shell.openExternal` for a recorder of its own, which hears it as before.
+
 ## A test run never touches the OS keychain, and a blocked boot reports
 
-- The harness resolves auth persistence to the **`none`** strategy on every layer before any config is read: a brand that declares `omega.authPersistence: 'safeStorage'` still runs its tests with Firebase auth in memory ([#907](https://github.com/Omega-JS-Stack/omega/issues/907)).
+- The harness resolves auth persistence to the **`none`** strategy on every layer before any config is read: a brand that declares `omega.authPersistence: 'safeStorage'` still runs its tests with Firebase auth in memory ([#907](https://github.com/omegajs-dev/omega/issues/907)).
   - The boot layer spawns the raw, unsigned `Electron` binary, which carries no keychain ACL, so one `safeStorage` read would park the run behind a macOS SecurityAgent prompt.
-- The booted app reports the lane it runs in: the word baked into a production artifact no longer writes over the `OMEGA_ENVIRONMENT=testing` the launch names ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)).
+- The booted app reports the lane it runs in: the word baked into a production artifact no longer writes over the `OMEGA_ENVIRONMENT=testing` the launch names ([#925](https://github.com/omegajs-dev/omega/issues/925)).
 - A boot that blocks before it reports is ended by the idle budget (above), and its cases fail naming the last `logs/runtime.log` line, instead of hanging `npx omega test`.
 
 ## See also

@@ -1,16 +1,10 @@
 // Newsflash Theme — Pricing page-specific CSS
-// The theme forks no pricing layout: the BASE page renders (omega-price-card
-// grid, omega-billing-toggle, the omega-band enterprise strip, the
-// feature-comparison table, the FAQ duo) and this file dresses it as the
-// "subscription desk": the framed enterprise band and comparison table.
-// Structure comes from the classy floor partials in the main bundle; these
-// page rules land after and win. The pill BILLING TOGGLE is not here: it
-// renders on the account page too, so its skin lives in
-// css/components/_billing-toggle.scss, in the main bundle, and so do
-// the PLAN CARDS for the same reason: marketing/pricing-cards
-// composes them on the homepage, so their skin lives in
-// css/components/_panels.scss. Compiles standalone: theme tokens + mixins via
-// loadPaths.
+// The theme forks no pricing layout: the BASE page renders (omega-price-card grid, omega-billing-toggle,
+// the omega-band enterprise strip, the feature-comparison table, the FAQ duo) and this file dresses it
+// as the "subscription desk": the framed enterprise band and comparison table. Classy's floor partials
+// give structure; these page rules land after and win. The BILLING TOGGLE and PLAN CARD skins live in
+// the main bundle (css/components/_billing-toggle.scss, _panels.scss), since the account page and the
+// homepage render them too. Compiles standalone: theme tokens + mixins via loadPaths.
 @use 'config' as *;
 @import 'css/base/mixins';
 

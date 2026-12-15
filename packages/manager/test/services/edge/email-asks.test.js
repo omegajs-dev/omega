@@ -11,9 +11,6 @@ const { stripVTControlCharacters } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
 
-// The machine registry is per-machine state: fixtures write into a temp home
-require('@omega.js/devkit/test/temp-home');
-
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { makeStreams, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');

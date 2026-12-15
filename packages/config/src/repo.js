@@ -258,7 +258,7 @@ function pagesAddress(config, name) {
 /**
  * The brand monorepo's visibility, from the ONE place that states it: the brand
  * root's `package.json` `private` field. `true` or ABSENT is private (every
- * monorepo is private by default, Ian 2026-09-11); only a literal `false` is a
+ * monorepo is private by default); only a literal `false` is a
  * public brand. The manage walk reconciles the repo to this in both directions.
  *
  * @param {string} brandRoot - The brand root directory.

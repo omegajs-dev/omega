@@ -1,12 +1,10 @@
 /**
  * Test: POST /payments/webhook, a ONE-TIME refund reaches the pipeline.
  *
- * `charge.refunded` for a charge that belongs to no subscription and no invoice is the
- * refund of a one-time purchase. It must get a category: the route drops an
- * uncategorized event at the door, with nothing said to the customer.
- *
- * The two subscription shapes are asserted alongside, because the branch that
- * categorizes a one-time refund sits directly under them.
+ * `charge.refunded` is answered as its charge, whatever the payload carries: which
+ * subscription a charge belongs to is Stripe's record to say, and the pipeline asks it.
+ * It must get a category: the route drops an uncategorized event at the door, with
+ * nothing said to the customer.
  */
 const { callHandler } = require('../../../lib/_route-harness.js');
 
@@ -18,9 +16,9 @@ const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const VALID_KEY = () => process.env.OMEGA_WEBHOOK_KEY;
 
-// A refunded charge that carries no subscription and no invoice — a one-time purchase.
-// Deliberately carries no orderId: this suite is about the door, and an orderId
-// would pull the intent/order writes of a real purchase into it.
+// A refunded charge, in the shape of the stated API version: it names neither an
+// invoice nor a subscription. Deliberately carries no orderId: this suite is about
+// the door, and an orderId would pull the intent/order writes of a real purchase into it.
 function oneTimeRefundedCharge() {
   return {
     id: 'ch_test_one_time_refund',
@@ -28,8 +26,7 @@ function oneTimeRefundedCharge() {
     amount: 999,
     amount_refunded: 999,
     currency: 'usd',
-    invoice: null,
-    subscription: null,
+    payment_intent: 'pi_test_one_time_refund',
     metadata: { uid: '_test-one-time-refund-uid' },
     refunds: { data: [{ id: 're_test_one_time', amount: 999, currency: 'usd', reason: 'requested_by_customer' }] },
   };
@@ -65,24 +62,16 @@ describe('Payment webhook: Stripe one-time refunds', () => {
     assert.strictEqual(parsed.uid, '_test-one-time-refund-uid', 'The uid comes off the charge metadata');
   });
 
-  test('keeps-a-subscription-charge-refund-on-the-subscription-path', async () => {
-    const charge = { ...oneTimeRefundedCharge(), subscription: 'sub_test_refund' };
+  test('answers-a-refund-as-its-charge-whatever-the-payload-names', async () => {
+    // An endpoint made in an older API version still sends `invoice` and
+    // `subscription` on a charge: neither is read, so no endpoint's version
+    // decides where the refund lands
+    const charge = { ...oneTimeRefundedCharge(), invoice: 'in_test_payload', subscription: 'sub_test_payload' };
 
     const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-sub-refund-parse', charge) });
 
-    assert.strictEqual(parsed.category, 'subscription', 'A charge naming a subscription stays a subscription refund');
-    assert.strictEqual(parsed.resourceType, 'subscription', 'The pipeline must re-fetch the subscription');
-    assert.strictEqual(parsed.resourceId, 'sub_test_refund', 'The subscription id is the resource');
-  });
-
-  test('keeps-an-invoiced-charge-refund-on-the-subscription-path', async () => {
-    const charge = { ...oneTimeRefundedCharge(), invoice: 'in_test_refund' };
-
-    const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-invoice-refund-parse', charge) });
-
-    assert.strictEqual(parsed.category, 'subscription', 'A charge carrying an invoice stays on the subscription path');
-    assert.strictEqual(parsed.resourceType, 'invoice', 'The invoice resolves the subscription downstream');
-    assert.strictEqual(parsed.resourceId, 'in_test_refund', 'The invoice id is the resource');
+    assert.strictEqual(parsed.resourceType, 'charge', 'The charge is the resource, for the pipeline to place');
+    assert.strictEqual(parsed.resourceId, 'ch_test_one_time_refund', 'by its own id');
   });
 
   test('a-one-time-refund-delivery-lands-a-pipeline-doc', async () => {

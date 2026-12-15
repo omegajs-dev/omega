@@ -37,7 +37,7 @@ module.exports = function htmlTask(done) {
 
   // framework-internal page template — single source of truth. Lives at
   // <em>/dist/config/page-template.html (copied from src/config/page-template.html
-  // by prepare-package). Consumers do not override this anymore.
+  // by prepare-package). Consumers do not override it.
   const templatePath = path.join(packageRoot, 'dist', 'config', 'page-template.html');
 
   if (!jetpack.exists(templatePath)) {

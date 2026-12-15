@@ -18,7 +18,7 @@ const { isDefaultPagesHost, apiAddress } = require('./api-address.js');
 const TARGET_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 // Every legal `type`: the framework targets plus the custom one whose verbs
-// come from its own package.json scripts (#603)
+// come from its own package.json scripts
 const TARGET_TYPES = [...TARGETS, CUSTOM_TARGET_TYPE];
 
 /**
@@ -56,7 +56,7 @@ function targetsOfType(config, type) {
  * Does this config declare a target of that TYPE? The ONE presence gate, for
  * every "only when this brand runs a backend/desktop/mobile" check: a key
  * lookup answers the wrong question now that a backend may be named `api`
- * (#886). Raw, unvalidated configs answer too, so a missing or unknown `type`
+ * Raw, unvalidated configs answer too, so a missing or unknown `type`
  * is simply "no", never a throw.
  * @param {object} config - A raw or resolved config carrying `targets`.
  * @param {string} type - A value from TARGET_TYPES.
@@ -125,7 +125,7 @@ function brandHost(url) {
  * The live URL of a target: its entry's `url`, a target-scoped `brand.url`
  * override, then the derivation. A target NAMED for its type is the brand
  * itself (`brand.url`); any other name is that name AS A SUBDOMAIN of the
- * brand host (#588), which is what makes `community: { type: 'web' }` a
+ * brand host, which is what makes `community: { type: 'web' }` a
  * complete declaration. On a default Pages host a sibling WEB target is its
  * own Pages address (`pagesAddress`), a backend the brand's `apiAddress`, any
  * other target null. No usable brand.url means null, never `https://community.`.
@@ -166,7 +166,7 @@ function targetUrl(config, name) {
 /**
  * A target's deterministic dev-port offset: its position among the targets of
  * ITS type, so N same-type targets get N side-by-side ports off the same
- * classic base. Unknown names offset 0, and the N7 bump-if-taken allocator
+ * classic base. Unknown names offset 0, and the bump-if-taken allocator
  * still guarantees a free port.
  * @param {object} config - A raw or resolved config carrying `targets`.
  * @param {string} name - The target name.

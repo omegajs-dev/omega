@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
  * Test refund provider
@@ -7,8 +8,8 @@ const powertools = require('node-powertools');
  *
  * - Subscription: a Stripe-shaped customer.subscription.deleted (refund +
  *   immediate cancellation), resulting in a subscription-cancelled transition.
- * - One-time: a Stripe-shaped charge.refunded carrying no subscription and no
- *   invoice, resulting in a purchase-refunded transition.
+ * - One-time: a Stripe-shaped charge.refunded that names no subscription,
+ *   resulting in a purchase-refunded transition.
  *
  * Only available in non-production environments.
  */
@@ -57,12 +58,15 @@ module.exports = {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: now,
-      current_period_end: now,
-      current_period_start: now - (30 * 86400),
       start_date: now - (30 * 86400),
       trial_start: null,
       trial_end: null,
-      plan: { product: stripeProductId, interval: 'month' },
+      items: TestLib.subscriptionItems({
+        product: stripeProductId,
+        interval: 'month',
+        periodStart: now - (30 * 86400),
+        periodEnd: now,
+      }),
     };
 
     // Write directly to payments-webhooks — on-write trigger handles the rest
@@ -101,9 +105,9 @@ module.exports = {
     const amount = order?.unified?.payment?.price || 0;
     const amountCents = Math.round(amount * 100);
 
-    // Build a Stripe-shaped charge.refunded payload. No subscription and no invoice is
-    // what the webhook parser categorizes as one-time, and uid and orderId are the
-    // metadata a real charge gets from its PaymentIntent.
+    // Build a Stripe-shaped charge.refunded payload. A charge that names no
+    // subscription stays a one-time refund, and uid and orderId are the metadata a
+    // real charge gets from its PaymentIntent.
     const chargeObj = {
       id: `_test-ch-${timestamp}`,
       object: 'charge',
@@ -111,8 +115,6 @@ module.exports = {
       amount: amountCents,
       amount_refunded: amountCents,
       currency: 'usd',
-      invoice: null,
-      subscription: null,
       metadata: { uid, orderId: order?.id || null },
       refunds: {
         data: [

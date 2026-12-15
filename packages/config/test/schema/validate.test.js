@@ -7,9 +7,6 @@
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 
-// Every load records its brand in the machine registry: keep that off the real one.
-require('@omega.js/devkit/test/temp-home');
-
 const {
   validateConfig,
   runSchema,

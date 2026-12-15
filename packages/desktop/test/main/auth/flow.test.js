@@ -1,8 +1,8 @@
 // Main-process tests for lib/auth-flow.js: the openAuthFlow() sign-in round trip.
 // The dev loopback listener is REAL (http server on 127.0.0.1, real GETs simulate the
-// browser's redirect back) and so is the window it surfaces. Two pieces are stubbed:
-// shell.openExternal would open the developer's own browser, and auth.handleToken
-// signs in against the auth emulator, which the e2e desktop lane drives.
+// browser's redirect back) and so is the window it surfaces. shell.openExternal is swapped
+// for a recorder of the addresses the flow opens, and auth.handleToken is stubbed: it signs
+// in against the auth emulator, which the e2e desktop lane drives.
 
 const http = require('http');
 const assert = require('node:assert/strict');

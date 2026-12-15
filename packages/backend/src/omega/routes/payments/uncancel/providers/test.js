@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
  * Test uncancel provider
@@ -63,12 +64,15 @@ module.exports = {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: null,
-      current_period_end: periodEnd,
-      current_period_start: now - (30 * 86400),
       start_date: subscription?.payment?.startDate?.timestampUNIX || (now - (30 * 86400)),
       trial_start: null,
       trial_end: null,
-      plan: { product: stripeProductId, interval: interval },
+      items: TestLib.subscriptionItems({
+        product: stripeProductId,
+        interval: interval,
+        periodStart: now - (30 * 86400),
+        periodEnd: periodEnd,
+      }),
     };
 
     const nowTs = powertools.timestamp(new Date(), { output: 'string' });

@@ -27,8 +27,8 @@ class FirestoreRulesFileTest extends BaseTest {
   }
 
   // Which deferral run() hit, so the reported lines match the reason. Two
-  // deferrals share this check: the compiled-rules one (#522) and the
-  // pre-family marker one (#40).
+  // deferrals share this check: the compiled-rules one and the
+  // pre-family marker one.
   getWarning() {
     if (this.deferral === 'pre-family') {
       return markerMigrationDeferralNotice(BRAND_RULES_FILE);
@@ -53,8 +53,7 @@ class FirestoreRulesFileTest extends BaseTest {
 
     // A pre-family source DEFERS, before the migration question below: nothing
     // in this check speaks those markers, and a plain `false` would send the
-    // driver into fix() — which refuses, and scores as a healed check
-    // ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+    // driver into fix(), which refuses, and scores as a healed check.
     if (isPreFamilyMarkerFile(contents)) {
       this.deferral = 'pre-family';
       return 'warn';
@@ -83,7 +82,7 @@ class FirestoreRulesFileTest extends BaseTest {
     const result = ensureBrandRulesSource({ projectDir: self.firebaseProjectPath });
 
     // Refused, not fixed: the source is pre-family and was left untouched, so
-    // there is nothing to compile from it either ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+    // there is nothing to compile from it either.
     if (result.refused) {
       console.log(chalk.red(`${BRAND_RULES_FILE} still carries a pre-family marker ('{{ backend-manager }}' or a '///---...---///' block), which this check does not speak — it was left untouched. Run \`${MARKER_MIGRATION_COMMAND}\` to convert it, then run this again.`));
       return;

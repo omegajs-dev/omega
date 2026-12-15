@@ -2,16 +2,17 @@
  * Ensure the domain property (`sc-domain:{domain}`) exists in Search Console.
  *
  * An existing property is converged proof — nothing else to check. A missing
- * one is created in one pass: fetch the DNS_TXT verification token (idempotent
- * — Google returns the same token until it's used), write the TXT record via
- * Cloudflare (stale google-site-verification records at the same name are
- * replaced), then verify — interactive runs poll until DNS propagates;
- * non-interactive/dry runs attempt verification ONCE, report warned, and the
- * rerun converges.
+ * one is created in one pass: fetch the DNS_TXT verification token (idempotent:
+ * Google returns the same token until it's used), add the TXT record via
+ * Cloudflare (other google-site-verification records at the same name stay,
+ * since each proves the domain to some account), then verify. Interactive runs
+ * poll until DNS propagates; non-interactive/dry runs attempt verification
+ * ONCE, report warned, and the rerun converges.
  */
 const chalk = require('chalk').default;
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+const { printLeftAlone } = require('../../../lib/left-alone.js');
 
 // Google answers this when the domain was verified by an earlier attempt
 const isAlreadyVerified = (error) => error.message.includes('already verified')
@@ -64,16 +65,13 @@ module.exports = async function ensureProperty(context) {
   const atName = (records.result || []).filter((r) => r.type === 'TXT' && r.name === recordFqdn);
   const tokenRecord = atName.find((r) => r.content === token || r.content === `"${token}"`);
 
+  // Another verification record may prove the domain to another Google account
+  const otherTokens = atName.filter((r) => r !== tokenRecord && r.content.includes('google-site-verification'));
+  printLeftAlone(otherTokens.map((r) => `TXT ${r.content.replace(/^"|"$/g, '')}`));
+
   if (tokenRecord) {
     console.log(`      ${chalk.dim('→')} Verification TXT record already in place`);
   } else {
-    // Stale tokens from older verification attempts just add confusion —
-    // replace them (only google-site-verification records are touched)
-    for (const stale of atName.filter((r) => r.content.includes('google-site-verification'))) {
-      await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records/${stale.id}`, { method: 'DELETE' });
-      console.log(`      ${chalk.dim('↻')} Deleted stale verification record`);
-    }
-
     await cloudflareApi.makeRequest(`/zones/${zone.id}/dns_records`, {
       method: 'POST',
       body: JSON.stringify({

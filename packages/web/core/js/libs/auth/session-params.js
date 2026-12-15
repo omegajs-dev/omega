@@ -161,7 +161,7 @@ export async function handlePrivateKeySignin() {
   } catch (error) {
     // FIRST, before anything that reports: Sentry's httpContext integration
     // reads window.location.href at capture time, so a key still in the address
-    // bar when captureException runs is a key inside the event (#661).
+    // bar when captureException runs is a key inside the event.
     stripPrivateKey();
 
     // Failed sign-in: hand navigation control back to the core listener

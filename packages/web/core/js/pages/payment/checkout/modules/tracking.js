@@ -1,6 +1,6 @@
-// Analytics tracking for the checkout page — one canonical fire per step; the
-// catalog decides which provider hears it, under which name, in which dialect
-// (#328), and the transport under it is guarded per provider (#306)
+// Analytics tracking for the checkout page: one canonical fire per step; the
+// catalog decides which provider hears it, under which name, in which dialect,
+// and the transport under it is guarded per provider
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { calculatePrices } from './pricing.js';
 

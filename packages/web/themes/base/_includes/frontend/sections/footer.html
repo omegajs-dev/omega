@@ -70,7 +70,7 @@
                   {% capture link_classes %}omega-footer__link{% if link.classes %} {{ link.classes | join: ' ' }}{% endif %}{% endcapture %}
                   {% capture link_attributes %}{% if link.attributes %}{% for attr in link.attributes %} {{ attr[0] }}="{{ attr[1] }}"{% endfor %}{% endif %}{% endcapture %}
                   {% comment %} A link carries its OWN Font Awesome classes: `icon: 'fa-brands fa-github'`.
-                    The name-to-markup `icons` map this used to look the name up in is a retired config key. {% endcomment %}
+                    No config map turns an icon name into markup. {% endcomment %}
                   {% capture link_icon %}{% if link.icon %}<i class="{{ link.icon }}" aria-hidden="true"></i>{% endif %}{% endcapture %}
                   {% capture link_href %}{% if link.href and link.href != '' and link.href != 'null' %}{{ link.href }}{% else %}javascript:void(0){% endif %}{% endcapture %}
                   <li>
@@ -128,11 +128,10 @@
           </nav>
         {% endif %}
 
-        <!-- Language (dropup) — the rows render CLIENT-SIDE from the page's own
-             hreflang alternates (core/js/core/language-switcher.js). Those tags
-             are stitched post-translation and name only the languages actually
-             PRODUCED for this page, so the menu can never offer a copy that was
-             never written. Fewer than two languages → this block stays hidden. -->
+        <!-- Language (dropup): the rows render CLIENT-SIDE from the page's own
+             hreflang alternates (core/js/core/language-switcher.js), stitched
+             post-translation and naming only the languages PRODUCED for this
+             page. Fewer than two languages → this block stays hidden. -->
         <div class="dropup omega-language-dropdown" data-omega-language-switcher hidden>
           <button class="omega-footer__pill dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="fa-solid fa-language fa-sm"></i>

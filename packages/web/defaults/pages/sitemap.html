@@ -13,12 +13,9 @@ meta:
   {%- for item in collections.allByUrl -%}
     {%- unless item.url -%}{%- continue -%}{%- endunless -%}
     {%- comment -%}The index posture is ONE decision and this is the ONLY test any
-    machine file makes. The engine resolves it per page (engine.js `resolved`): the site
-    default `targets.web.meta.index`, then the layout's `meta.index`, then the page's own,
-    then the framework's automatic exclusions (drafts, the /test dev surfaces, /admin/,
-    redirect stubs, a listing's pages 2..N). No template keeps a rule list of its own, so
-    the robots tag, sitemap.xml, llms.txt and pages.json can never disagree; llms.txt also
-    reads the resolved site default for the sections no page owns.{%- endcomment -%}
+    machine file makes: the engine resolves it per page (engine.js `resolved`), so the
+    robots tag, sitemap.xml, llms.txt and pages.json can never disagree. The order and
+    exclusions: @omega.js/manager/docs/web/index.md, the index posture.{%- endcomment -%}
     {%- if item.data.resolved.meta.index == false -%}{%- continue -%}{%- endif %}
   <url>
     {%- if item.url == '/' %}

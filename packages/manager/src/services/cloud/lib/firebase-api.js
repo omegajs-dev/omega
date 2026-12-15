@@ -45,7 +45,7 @@ class FirebaseAPI {
   /**
    * Poll a long-running operation until it completes.
    *
-   * A spent poll budget is not proof of failure (#56): some Google operations
+   * A spent poll budget is not proof of failure: some Google operations
    * stay RUNNING for as long as the outside world takes to catch up, and a
    * hosting domain claim waiting on DNS verification is the normal case, not
    * an error. Callers whose operation can legitimately outlive the budget
@@ -308,8 +308,7 @@ class FirebaseAPI {
   /**
    * A service account's OWN IAM policy (who may act as it), which is a
    * different resource from the project policy: `roles/iam.serviceAccountUser`
-   * only counts when it is granted HERE
-   * ([#878](https://github.com/Omega-JS-Stack/omega/issues/878)).
+   * only counts when it is granted HERE.
    *
    * The sibling project-level read passes the policy version in its body; this
    * IAM resource declares no request body and takes it on the query string.
@@ -395,7 +394,7 @@ class FirebaseAPI {
   /**
    * supportEmail must be the caller's email or a Google Group they own.
    *
-   * The AUDIENCE cannot be asked for (#667, proven live): `orgInternalOnly`
+   * The AUDIENCE cannot be asked for (proven live): `orgInternalOnly`
    * is output-only, an API-made brand is born Internal whatever the body
    * says, and the create itself is org-only (an org-less project answers
    * 400 "Project must belong to an organization"). The caller takes the
@@ -623,7 +622,7 @@ class FirebaseAPI {
    * Wait on a domain claim's operation, briefly. The claim only completes once
    * DNS verification lands (hours away, normally), so the budget is short: long
    * enough to surface an operation that fails outright, then the claim is
-   * reported PENDING (#56) and hosting's own verification poller takes over.
+   * reported PENDING and hosting's own verification poller takes over.
    */
   async settleDomainClaim(response) {
     if (!response.name?.includes('operations')) {

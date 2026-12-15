@@ -19,30 +19,19 @@
   brandmark. There is no path override to honor. {% endcomment %}
 {% assign favicon-path = resolved.config.url | append: "/assets/images/favicon" %}
 
-<!-- The index posture: `meta.index` is the ONE decision, resolved once
-     per page by the engine (engine.js `resolved`): the site default
-     `targets.web.meta.index`, then the layout's, then the page's own, then the
-     framework's automatic exclusions (drafts, the /test dev surfaces, /admin/,
-     redirect stubs, a listing's pages 2..N). sitemap.xml, pages.json and
-     llms.txt (a brand summary whose Pages and Posts sections follow the same
-     flag) filter on that very same value, so no signal keeps a rule list of
-     its own and none of them can disagree. -->
+<!-- The index posture: `meta.index` is the ONE decision, resolved per page by engine.js
+     (`targets.web.meta.index`, the layout's, the page's, then the automatic exclusions:
+     drafts, /test, /admin/, redirect stubs, a listing's pages 2..N). sitemap.xml,
+     pages.json and llms.txt filter on that same value, so no two signals can disagree. -->
 {% assign page-robots = "index" %}
 {%- if resolved.meta.index == false -%}
   {% assign page-robots = "noindex" %}
 {%- endif -%}
 
-<!-- Redirect pages: a page carrying `redirect.url` is not a page, it is
-     a forwarding URL, so the head says so three ways — the destination is the
-     canonical (this URL never competes with it in an index), the layout's own
-     `meta.index: false` already made it noindex, and a meta-refresh performs
-     the hop with JavaScript off. The refresh is emitted inside <noscript>
-     BELOW: with JS on, the redirect layout's own script does the hop and forwards the
-     querystring and the fragment, which a refresh cannot, so the two must
-     never race. A SITE-RELATIVE destination is absolutized here, since the
-     base-path pass only rewrites href/src attributes — and only that one: a
-     single leading slash. `//cdn.example.com/x` is already absolute and a
-     `mailto:` is not a path at all, so both ship verbatim. -->
+<!-- Redirect pages: a page with `redirect.url` is a forwarding URL, so its canonical is
+     the destination, its layout already made it noindex, and a meta-refresh (below) hops
+     with JS off. A single-leading-slash destination is absolutized here, since the
+     base-path pass rewrites only href/src; `//host/x` and `mailto:` ship verbatim. -->
 {% assign page-redirect = "" %}
 {%- iftruthy resolved.redirect.url -%}
   {% capture page-redirect %}{{ resolved.redirect.url | omega_liquify | strip }}{% endcapture %}
@@ -54,12 +43,9 @@
 {%- endiftruthy -%}
 
 <!-- Assign Default Dynamic Variables -->
-<!-- (Asset lookups are computed by the engine: pageAssets.css / pageAssets.js
-     resolve this URL's content-hashed bundles from the asset manifest, and
-     layoutAssets.css / layoutAssets.js this page's layout chain. Each is a LIST
-     — every layer that ships one, in load order. A css entry carries `href`
-     for a hashed file, or `inline` for a sheet small enough to print in the
-     document instead of fetching.) -->
+<!-- The engine computes pageAssets and layoutAssets (each .css/.js): this URL's and its
+     layout chain's content-hashed bundles, every layer's in load order. A css entry carries
+     `href` for a hashed file, or `inline` for a sheet small enough to print instead of fetch. -->
 {% assign page-title = resolved.meta.title | omega_liquify %}
 {% assign page-description = resolved.meta.description | omega_liquify %}
 {% assign page-image = resolved.meta.image | omega_liquify %}
@@ -105,18 +91,13 @@
 <!-- First-party themes VENDOR their webfonts — no font-CDN warmup by
      default. A theme that CDN-loads faces adds its own preconnect alongside
      its stylesheet link via theme.head.content. -->
-<!-- <link rel="preconnect" href="https://cdn.jsdelivr.net"/> -->
-<!-- <link rel="preconnect" href="https://cdnjs.cloudflare.com"/> -->
-<!-- <link rel="dns-prefetch" href="https://cdn.jsdelivr.net"/> -->
-<!-- <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com"/> -->
 
 <!-- Google Adsense (conditionally loaded) -->
 {% iftruthy resolved.config.advertising.providers.adsense.client %}
-  <!-- Google AdSense -->
+  <!-- A sample: a brand uncomments these through `omega customize src/_includes/core/head.html`. -->
   <!-- <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/> -->
   <!-- <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com"/> -->
 
-  <!-- Additional AdSense domains if needed -->
   <!-- <link rel="preconnect" href="https://googleads.g.doubleclick.net" crossorigin/> -->
   <!-- <link rel="dns-prefetch" href="https://googleads.g.doubleclick.net"/> -->
   <!-- <link rel="preconnect" href="https://tpc.googlesyndication.com" crossorigin/> -->
@@ -129,14 +110,10 @@
   <link rel="dns-prefetch" href="https://chatsy.ai"/>
 {% endiftruthy %}
 
-<!-- Analytics providers: the three origins core/js/core/analytics-loader.js
-     injects a script from, each on the SAME gate the loader reads — a provider
-     with no id is never injected, so warming its origin would be a handshake
-     nobody spends. Consent gates the injection, not the warmup: a preconnect
-     sends no request and sets no cookie, and by the time a visitor accepts the
-     banner the connection is already open.
-     No crossorigin here: these are plain <script src> fetches, and an anonymous
-     preconnect opens a connection the tag cannot reuse. -->
+<!-- Analytics providers: the origins core/js/core/analytics-loader.js injects from, each
+     on the loader's own gate (no id, no warmup). Consent gates the injection, not the
+     warmup: a preconnect sends no request and sets no cookie. No crossorigin: these are
+     plain <script src> fetches, and an anonymous preconnect is one the tag cannot reuse. -->
 {% iftruthy resolved.config.analytics.providers.google.id %}
   <link rel="preconnect" href="https://www.googletagmanager.com"/>
   <link rel="dns-prefetch" href="https://www.googletagmanager.com"/>
@@ -150,11 +127,10 @@
   <link rel="dns-prefetch" href="https://analytics.tiktok.com"/>
 {% endiftruthy %}
 
-<!-- Firebase: @omega.js/client boots the SDK the moment cloud.config
-     carries an apiKey (index.js `_resolveFirebaseConfig()?.apiKey`) — auth
-     refreshes the persisted token against securetoken, then the auth module
-     reads the account doc from firestore. Both are CORS fetches, so the warmup
-     IS anonymous or it is not the connection the SDK reuses. -->
+<!-- Firebase: @omega.js/client boots the SDK once cloud.config carries an apiKey (index.js
+     `_resolveFirebaseConfig()`); auth refreshes its token against securetoken, then reads
+     the account doc from firestore. Both are CORS fetches, so the warmup IS anonymous or
+     it is not the connection the SDK reuses. -->
 {% iftruthy resolved.config.cloud.config.apiKey %}
   <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin/>
   <link rel="dns-prefetch" href="https://securetoken.googleapis.com"/>
@@ -169,13 +145,10 @@
 <!-- Meta -->
 <meta charset="utf-8"/>
 
-<!-- OMEGA_BUILD_JSON: the ONE build snapshot every OMEGA browser surface loads,
-     and the only thing the page hands @omega.js/client. The FIRST
-     script on the page, because everything below may read it; the service worker
-     loads the same file with importScripts, and desktop and the extension load
-     it the same way from their own roots. `omega dev` rewrites its dev line per
-     response, so a page built before the emulator came up still gets the
-     map of the stack running right now. -->
+<!-- OMEGA_BUILD_JSON: the ONE build snapshot every OMEGA browser surface loads (the service
+     worker, desktop and the extension too), and all the page hands @omega.js/client. FIRST,
+     because everything below may read it. `omega dev` rewrites its dev line per response,
+     so a page built before the emulator came up still maps the stack running now. -->
 <script src="/build.js?cb={{ site.omega.cache_breaker }}"></script>
 {% iftruthy resolved.config.monitoring.providers.sentry.dsn %}
 <!-- Early-error buffer (Sentry on only): the client loads the Sentry SDK once
@@ -196,23 +169,10 @@
      beats first paint. -->
 <script>document.documentElement.setAttribute('data-omega-motion', 'true');</script>
 
-<!-- First-paint reveal starter: the band that IS the first viewport
-     animates from the moment it is PARSED, not when the engine's observer
-     fires. Inline on purpose — a fetch here is the wait it exists to remove.
-     That wait cost ~2.0s of a 2,588ms mobile LCP.
-     The guard is PER ELEMENT, never per band: the parser hands the band over at
-     its OPEN tag, when it holds no copy yet, so a band-level "already handled"
-     flag stamped nothing and left the real work to DOMContentLoaded — which
-     waits for the deferred module bundles, exactly the wait this removes. Each
-     mutation batch collects the reveals it just saw (data-omega-inview IS the
-     guard) and coalesces TWO frames, so the browser paints the opacity-0 state
-     and the CSS transition really runs. The stagger is re-applied to the whole
-     container each time, by the engine's own applyStagger, printed in at build
-     time from its one home (@omega.js/client modules/reveal-stagger.js): parse
-     order is document order, so an index never changes and re-setting the same
-     value restarts nothing. The engine's observeReveal skips a stamped element,
-     so its later boot does nothing in here, and reduced motion needs no guard:
-     the reveal lane only hides under no-preference. -->
+<!-- First-paint reveal starter: the first-viewport band animates once PARSED, inline on
+     purpose since a fetch is the wait it removes. The guard is PER ELEMENT, never per band
+     (data-omega-inview), and applyStagger is printed in from reveal-stagger.js. Why each
+     choice holds: docs/shared/theming.md § Motion library. -->
 <script>
 (() => {
   {{ revealStagger }}
@@ -259,13 +219,10 @@
 })();
 </script>
 
-<!-- First-paint script: the reveal starter, in its own tiny bundle.
-     A deferred module, so it downloads in parallel with the stylesheet and runs
-     the moment the DOM is parsed — ahead of the main bundle's module in the
-     foot, and independent of images, fonts and firebase. Booting reveals from
-     the main bundle meant the hero stayed blank for the whole JS download.
-     core/js/first-paint.js is the seam; keep it small. Its static chunks, when
-     it has any, are preloaded beside it like every foot entry's. -->
+<!-- First-paint script: the motion engine in its own tiny deferred bundle, so it runs once
+     the DOM is parsed, ahead of the foot's main bundle and independent of images, fonts
+     and firebase. core/js/first-paint.js is the seam; keep it small. Its static chunks
+     are preloaded beside it like every foot entry's. -->
 {% for chunk in modulePreloads[assetManifest.js.firstPaint] %}
 <link rel="modulepreload" href="{{ chunk }}"/>
 {% endfor %}
@@ -371,26 +328,17 @@
   {{ page-ie-script }}
 <![endif]-->
 
-<!-- Font preloads: the first-paint faces the asset lane picked off the
-     compiled sheet's @font-face rules — fetched in parallel with the
-     stylesheet so glyphs are ready by the time the layout paints (eliminates
-     the system-font flash on cold cache). crossorigin is required for font
-     preloads per spec. -->
+<!-- Font preloads: the first-paint faces the asset lane picked off the compiled sheet's
+     @font-face rules, fetched beside the stylesheet so no system-font flash shows on a
+     cold cache. crossorigin is required for font preloads per spec. -->
 {% for font in assetManifest.fontPreloads %}
 <link rel="preload" href="{{ font }}" as="font" type="font/woff2" crossorigin/>
 {% endfor %}
 
-<!-- CSS Bundles: content-hashed by the asset pipeline, mapped via the manifest.
-     The main sheet does NOT render-block: the asset lane extracts its
-     first-paint subset (tokens, shell chrome, nav, hero) and it is inlined
-     here, then the full sheet loads through rel=preload and swaps itself into
-     the cascade on load. The <link> keeps its document position, so cascade
-     order never moves — the layout and page sheets below still win over it.
-     <noscript> carries the plain sheet for a visitor with JS off.
-     Note: media="print" onload="this.media='all'" does NOT improve performance.
-     A dev build extracts nothing (that lane never purges either), so there the
-     head keeps the plain blocking link — no flash while you work. The dev
-     manifest carries '' and Liquid's `if` reads '' as true, hence iftruthy. -->
+<!-- CSS Bundles: the main sheet's first-paint subset is inlined, then the full sheet preloads
+     and swaps in at its own position, so the cascade never moves (media="print" swaps gain
+     nothing). A dev build extracts nothing and keeps the blocking link; its manifest
+     carries '' and Liquid's `if` reads '' as true, hence iftruthy. -->
 {% iftruthy assetManifest.css.critical %}
 <style>{{ assetManifest.css.critical }}</style>
 <link rel="preload" as="style" href="{{ assetManifest.css.main }}" onload="this.onload=null;this.rel='stylesheet'"/>
@@ -400,36 +348,28 @@
 <link rel="stylesheet" type="text/css" href="{{ assetManifest.css.main }}"/>
 {% endiffalsy %}
 
-<!-- Then this page's LAYOUT sheets: one per layout in the chain, outermost
-     first (css/layouts/<layout>.scss). A sheet under the lane's byte budget
-     arrives as css TEXT and prints here as a <style> block instead of a link:
-     the request queues behind the HTML and the font preloads, which
-     cost about a second of first paint however small the sheet is. The block
-     stands exactly where the link stood, so the cascade never moves. -->
+<!-- Then this page's LAYOUT sheets, outermost first (css/layouts/<layout>.scss). One under
+     the lane's byte budget prints as a <style> block where its link would stand, since that
+     request queues behind the HTML and the font preloads for about a second of first paint. -->
 {% for layoutCss in layoutAssets.css %}
   {% if layoutCss.inline %}<style>{{ layoutCss.inline }}</style>
   {% else %}<link rel="stylesheet" type="text/css" href="{{ layoutCss.href }}"/>
   {% endif %}
 {% endfor %}
 
-<!-- Then the page-specific bundles: EVERY layer that ships a sheet for this
-     URL, in layer order — core, then the theme, then the consumer. One
-     rule, the same one the page JS follows: nothing replaces anything, the
-     later sheet decorates the earlier one by winning the cascade. A layer with
-     no sheet for this path simply contributes nothing. -->
+<!-- Then the page-specific bundles: EVERY layer that ships a sheet for this URL, in layer
+     order (core, theme, consumer). As with the page JS, nothing replaces anything: the
+     later sheet decorates the earlier one by winning the cascade. -->
 {% for pageCss in pageAssets.css %}
   {% if pageCss.inline %}<style>{{ pageCss.inline }}</style>
   {% else %}<link rel="stylesheet" type="text/css" href="{{ pageCss.href }}"/>
   {% endif %}
 {% endfor %}
 
-<!-- Brand accent tokens: derived from brand.color at build (@omega.js/devkit/brand-tokens);
-     emitted AFTER the bundles so the ramps win the cascade over the token sheet's
-     placeholders. Two ramps — light plus a legibility-lifted dark variant —
-     stamped with the SAME plumbing as the token sheet (OS preference carries,
-     the appearance.js data-bs-theme stamp beats it both ways). Values are
-     regenerated from parsed channels — config strings never pass through
-     verbatim. -->
+<!-- Brand accent tokens from brand.color (@omega.js/devkit/brand-tokens), AFTER the bundles
+     so they beat the token sheet's placeholders: a light and a lifted dark ramp, stamped like
+     the token sheet. Values are regenerated from parsed channels, never config strings
+     verbatim. docs/shared/theming.md § brand.color. -->
 {% iftruthy site.brandTokens %}
 {% capture brand-ramp-light %}--omega-accent:{{ site.brandTokens.accent }};--omega-accent-hover:{{ site.brandTokens.accentHover }};--omega-accent-active:{{ site.brandTokens.accentActive }};--omega-accent-subtle:{{ site.brandTokens.accentSubtle }};--omega-accent-ink:{{ site.brandTokens.accentInk }};--omega-accent-ring:{{ site.brandTokens.accentRing }}{% endcapture %}
 {% capture brand-ramp-dark %}--omega-accent:{{ site.brandTokens.dark.accent }};--omega-accent-hover:{{ site.brandTokens.dark.accentHover }};--omega-accent-active:{{ site.brandTokens.dark.accentActive }};--omega-accent-subtle:{{ site.brandTokens.dark.accentSubtle }};--omega-accent-ink:{{ site.brandTokens.dark.accentInk }};--omega-accent-ring:{{ site.brandTokens.dark.accentRing }}{% endcapture %}

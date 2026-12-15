@@ -1,13 +1,10 @@
 ---
 layout: frontend/core/base
 
-# ═══ /status: the status IS the hero (typographic
-# state line + live strip, no shouting green banner-card), services live in
-# ONE ops card, incidents/maintenance sit as a quiet duo, build info reads
-# like a build manifest. Every JS hook preserved (core/js/pages/status):
-# #status-banner/#status-text/#status-refresh-timer, data-service-*,
-# .uptime-bars/.uptime-bar, incidents/maintenance lists, subscribe form,
-# build-info ids.
+# ═══ /status: the status IS the hero (typographic state line + live strip),
+# services sit in ONE ops card, incidents/maintenance in a quiet duo. Every hook
+# core/js/pages/status reads stays: #status-banner/#status-text/#status-refresh-timer,
+# data-service-*, .uptime-bars/.uptime-bar, the lists, subscribe form, build-info ids.
 
 # Hero Section
 hero:
@@ -70,10 +67,9 @@ build_info:
 ---
 
 <!-- ═══ Hero: the state is the headline ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
     {% component "heading/masthead", eyebrow: "Status", headline: resolved.hero.headline, headline_accent: resolved.hero.headline_accent, sub: resolved.hero.subheadline, first_paint: true %}

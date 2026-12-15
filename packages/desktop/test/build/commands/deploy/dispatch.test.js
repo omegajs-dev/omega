@@ -3,7 +3,6 @@
 // workflow the dispatch used; its verdict is the verb's exit code. The
 // follower's own behavior is pinned in devkit's `test/commands/deploy/follow.test.js`.
 
-require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');

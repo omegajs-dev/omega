@@ -60,7 +60,7 @@ module.exports = async function (options) {
     logHint = `open -n ${shellEscape(appPath)}${extraArgs.length ? ` --args ${extraArgs.map(shellEscape).join(' ')}` : ''}`;
   } else {
     // Direct binary launch — Windows .exe, Linux binary, or running the .app's MacOS
-    // binary directly (rare, used to bypass LaunchServices for diagnosis).
+    // binary directly (rare, a way past LaunchServices for diagnosis).
     cmd = appPath;
     if (platform === 'darwin' && appPath.endsWith('.app')) {
       cmd = path.join(appPath, 'Contents', 'MacOS', path.basename(appPath, '.app'));
@@ -89,7 +89,7 @@ module.exports = async function (options) {
   logger.log('launched.');
 };
 
-// electron-builder's own output-dir words, keyed by OMEGA's (#867). This is the
+// electron-builder's own output-dir words, keyed by OMEGA's. This is the
 // ONE place the release dir's spelling is translated: `release/win-<arch>` is
 // electron-builder's name for the directory, not a platform OMEGA calls `win`.
 const RELEASE_DIRS = { mac: 'mac', windows: 'win', linux: 'linux' };

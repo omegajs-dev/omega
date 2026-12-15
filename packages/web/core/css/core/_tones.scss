@@ -1,14 +1,10 @@
-// Categorical tones — the recognition color for a NAME (a plan, a model, a
-// class, a channel), drawn from the same `--omega-chart-*` ramp the charts
-// paint with (core/css/tokens/_index.scss), so a bar and the badge beside it
-// are the same color for the same thing.
+// Categorical tones: the recognition color for a NAME (a plan, a model, a class, a
+// channel), from the same `--omega-chart-*` ramp the charts paint with
+// (core/css/tokens/_index.scss), so a bar and the badge beside it match.
 //
-// Two classes compose: `.omega-tone-<n>` picks the slot, `.omega-badge-tone`
-// paints a chip with whatever slot is set. Which NAME falls in which slot is
-// the page's business — this sheet only owns the palette seam.
-//
-// The tone tokens ride the token sheet's light/dark plumbing, so appearance
-// follows with no second palette here.
+// `.omega-tone-<n>` picks the slot and `.omega-badge-tone` paints a chip with it; which
+// NAME falls in which slot is the page's business. The tone tokens ride the token
+// sheet's light/dark plumbing, so no second palette lives here.
 
 @for $i from 1 through 6 {
   .omega-tone-#{$i} {

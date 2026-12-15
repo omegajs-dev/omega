@@ -1,13 +1,11 @@
 ---
-# ═══ OMEGA Playground content pass (Ian 2026-08-21: the playground drops the
-# fiction and says what it is — the live OMEGA test surface, where nothing is
-# production and every account is throwaway). Structure is UNCHANGED: the same
-# bands the real brand exercises (hero + rotating + slot, bento, stats, cta),
-# so this brand keeps stress-testing every section shape the framework ships;
-# only the voice moved.
+# ═══ OMEGA Playground home: the playground says what it is, the live OMEGA test
+# surface, where nothing is production and every account is throwaway. The bands
+# are the ones the real brand exercises (hero + rotating + slot, bento, stats, cta),
+# so this brand keeps stress-testing every section shape the framework ships.
 #
-# Authoring form: PURE composition — frontmatter carries page meta only;
-# every band's words live inside its own section call (spec §5 block-YAML).
+# Authoring form: PURE composition: frontmatter carries page meta only; every band's
+# words live inside its own section call (docs/web/omega-sections-spec.md §5, block-YAML).
 layout: blueprint/index
 permalink: /
 meta:
@@ -16,7 +14,7 @@ meta:
 ---
 
 <!-- ═══ Hero: the stack IS the product shot (frame mock off — the custom
-     animation slot carries the framework's `orbit` reference instead, #441:
+     animation slot carries the framework's `orbit` reference instead:
      one folder of markup + style.scss + script.js, resolved through the layer
      chain and bundled like a section's assets) ═══ -->
 {% section "marketing/hero" %}

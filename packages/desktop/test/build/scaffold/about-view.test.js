@@ -2,9 +2,6 @@
 // by the web footer's rule. The line is the view's own runtime work, so each world
 // stages a consumer, builds its boot app, and opens its built About view in a real app.
 
-// Each world loads a staged project's config, which records its brand in the machine registry
-require('../../../dist/vendor/devkit/test/temp-home.js');
-
 const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');

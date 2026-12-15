@@ -34,7 +34,7 @@ function makeFixture(label) {
     'Source: [packages/account/src](../packages/account/src)',
     'Plugin: [main skill](../agent-plugins/claude/skills/main/SKILL.md)',
     'Brand: [sandbox](../brands/sandbox-brand)',
-    'Remote: [github](https://github.com/Omega-JS-Stack/omega)',
+    'Remote: [github](https://github.com/omegajs-dev/omega)',
     'Here: [below](#below)',
     '',
   ].join('\n'));
@@ -96,7 +96,7 @@ describe('vendor-docs', () => {
     assert.match(map, /\]\(\.\.\/\.\.\/account\/src\)/, 'a package source link reaches the sibling in the scope');
     assert.match(map, /^Plugin: main skill$/m, 'the plugin does not ship, so a link into it keeps its words only');
     assert.match(map, /^Brand: sandbox$/m, 'a link with no shipped target keeps its words only');
-    assert.match(map, /\]\(https:\/\/github\.com\/Omega-JS-Stack\/omega\)/, 'a web link is untouched');
+    assert.match(map, /\]\(https:\/\/github\.com\/omegajs-dev\/omega\)/, 'a web link is untouched');
     assert.match(map, /\]\(#below\)/, 'a same-page anchor is untouched');
 
     const guide = read(manager, 'docs', 'web', 'index.md');

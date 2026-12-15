@@ -1,6 +1,6 @@
 # The company
 
-> The COMPANY to BRAND rung: ONE key joins a brand to its company, and the company's shared config, secrets and signing material live in a `company/` folder inside the company brand's own repo. One resolver in `@omega.js/config` answers every question about it ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+> The COMPANY to BRAND rung: ONE key joins a brand to its company, and the company's shared config, secrets and signing material live in a `company/` folder inside the company brand's own repo. One resolver in `@omega.js/config` answers every question about it ([#677](https://github.com/omegajs-dev/omega/issues/677)).
 
 ## The one key
 
@@ -17,7 +17,7 @@ The typed keys are the whole surface:
 | Key | Type | Default | What it says |
 |---|---|---|---|
 | `company.id` | string | none | The company this brand belongs to, by the parent's own `brand.id`, or the literal `'self'` on the company brand itself. Absent means the brand IS the whole entity |
-| `company.webhooks` | boolean | `true` | Whether the manage walk may repoint this company's provider ACCOUNT webhooks. `false` says the SendGrid Event Webhook and the Beehiiv webhook belong to someone else (a shared account whose one account-level webhook points at their production), so the campaigns and newsletter services leave them alone. It is the successor to the retired top-level `parent: false` ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)) |
+| `company.webhooks` | boolean | `true` | Whether the manage walk may repoint this company's provider ACCOUNT webhooks. `false` says the SendGrid Event Webhook and the Beehiiv webhook belong to someone else (a shared account whose one account-level webhook points at their production), so the campaigns and newsletter services leave them alone. It is the successor to the retired top-level `parent: false` ([#677](https://github.com/omegajs-dev/omega/issues/677)) |
 
 The loader FILLS the same key at load, so what a reader sees is:
 
@@ -53,6 +53,11 @@ itw-creative-works-omega/          # the company brand's own repo
 ```
 
 Secrets and signing material inside it stay gitignored exactly as a brand's do.
+
+- **The config layer gives values to the targets a brand declares, and never declares one.**
+  - A `targets.<name>` entry in `company/config/omega.json5` (or its environment overlay) reaches only a brand whose own files name that target, and needs no `type`: the brand's own entry says it.
+  - So one Chrome Web Store publisher ID, `targets.extension.listings.chrome.publisher`, serves every brand of the company that ships an `extension` target, and a brand without one neither fails its check nor gains the target.
+  - The rule: [../shared/config.md § Targets](../shared/config.md#targets-every-key-is-a-name-886).
 
 ## Making one: `omega company init`
 
@@ -126,7 +131,7 @@ Today's consumers, all of them through that one function:
 | The shared secrets | `company/.env` | the env chain: shell, local `.env`, brand `.env`, **company `.env`** |
 | Owner hooks | `company/config/hooks/<point>.js` | the brand's own hook first, then the company's |
 | Worker scripts | `company/workers/<script>` | the edge service's `workers` operation: the brand's own `workers/` first, then the company's, then the framework's ([edge.md](edge.md)) |
-| The Apple signing tree | `company/.omega/certificates/apple/` | the certificates walk and every desktop reader: ONE two-tier resolution ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)) that READS the company tree first and the brand's own second, and WRITES every new CSR, `.cer` and `.p12` into the company tree. Nothing COPIES it out ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
+| The Apple signing tree | `company/.omega/certificates/apple/` | the certificates walk and every desktop reader: ONE two-tier resolution ([#892](https://github.com/omegajs-dev/omega/issues/892)) that READS the company tree first and the brand's own second, and WRITES every new CSR, `.cer` and `.p12` into the company tree. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
 
 **Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them.
 

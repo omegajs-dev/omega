@@ -10,8 +10,7 @@ const crypto     = require('crypto');
 const LoggerLite = require('./logger-lite.js');
 const fetch      = require('wonderful-fetch');
 // The device-id walk itself is the shared one — @omega.js/analytics owns it, and
-// @omega.js/client makes the same call with a browser's storage
-// ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)). This module
+// @omega.js/client makes the same call with a browser's storage. This module
 // supplies what is genuinely desktop's: electron-store and the MAC seed.
 const core = require('@omega.js/analytics/core');
 

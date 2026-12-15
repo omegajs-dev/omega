@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 const STORAGE_KEY = 'appState';
+const LAST_QUIT = 1_700_007_200_000;
 
 describe('app-state (main)', () => {
   inApp('main', ({ test, after, steps, omega }) => {
@@ -188,13 +189,27 @@ describe('app-state (main)', () => {
       return typeof omega.appState.launchedAtLogin();
     }), (value) => assert.strictEqual(value, 'boolean'));
 
-    test('getLastQuitAt reads live storage (returns null when sentinel is active)', step(async () => {
-      omega.appState.reset();
-      omega.appState._initialized = false;
-      await omega.appState.initialize(omega);
-      // After init, sentinel=true and lastQuitAt=null.
-      return omega.appState.getLastQuitAt();
-    }), (value) => assert.strictEqual(value, null));
+    test('getLastQuitAt answers the quit time the last launch left, and null after a crash or on a first launch', step(async () => {
+      const quitTime = async (record) => {
+        if (record) omega.storage.set(STORAGE_KEY, record);
+        else omega.appState.reset();
+        omega.appState._initialized = false;
+        await omega.appState.initialize(omega);
+        const quit = omega.appState.getLastQuitAt();
+        return quit && quit.getTime();
+      };
+      const base = { installedAt: LAST_QUIT - 10000, launchCount: 5, lastLaunchAt: LAST_QUIT - 1000, version: '1.0.0' };
+
+      return {
+        clean:   await quitTime({ ...base, lastQuitAt: LAST_QUIT, sentinel: false }),
+        crashed: await quitTime({ ...base, lastQuitAt: null, sentinel: true }),
+        first:   await quitTime(null),
+      };
+    }), ({ clean, crashed, first }) => {
+      assert.strictEqual(clean, LAST_QUIT);
+      assert.strictEqual(crashed, null);
+      assert.strictEqual(first, null);
+    });
 
     test('reset() wipes persisted state', step(() => {
       const before = omega.storage.has(STORAGE_KEY);

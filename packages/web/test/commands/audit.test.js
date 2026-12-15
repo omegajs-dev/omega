@@ -8,11 +8,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, writeTree } = require('@omega.js/web/test');
+const { describe, test, writeTree, alive, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const audit = require('../../dist/commands/audit.js');
+// The one reader of a Chrome's lock folder, as the built audit loads it
+const { lockFolderOf } = require('../../dist/vendor/devkit/chrome-lock.js');
+const { NO_LOCK_FOLDER } = require('../../dist/vendor/devkit/test/browser.js');
 
 const LIVE = /^(1|true)$/i.test(process.env.OMEGA_AUDIT_LIVE || '');
+
+const NO_CHROME = !audit.resolveChromePath() && 'no headless Chrome: neither CHROME_PATH nor puppeteer\'s Chrome is here';
 
 // ─── The gate: which score under which threshold fails ──────────────────────
 
@@ -245,6 +250,19 @@ describe('commands-audit', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // ─── The audit's Chrome leaves nothing in the temp folder ───────────────────
+  test('launchChrome: once kill() returns and Chrome has ended, its lock folder is gone', { skip: NO_LOCK_FOLDER || NO_CHROME }, async (t) => {
+    const chrome = await audit.launchChrome();
+    t.after(() => (alive(chrome.pid) ? chrome.kill() : undefined));
+    const folder = lockFolderOf(chrome.process);
+    // The lock folder holds the socket itself, where the profile holds only a link to it
+    assert.ok(fs.lstatSync(path.join(folder, 'SingletonSocket'), { throwIfNoEntry: false })?.isSocket(), `${folder} is the running Chrome's lock folder, holding its socket`);
+
+    await chrome.kill();
+    await t.waitFor(() => assert.strictEqual(alive(chrome.pid), false, `Chrome ${chrome.pid} still runs`), { timeout: SPAWN_TIMEOUT });
+    await t.waitFor(() => assert.strictEqual(fs.existsSync(folder), false, `${folder} is still there`), { timeout: SPAWN_TIMEOUT });
   });
 
   // ─── The live pass: opt-in, real Chrome, real Lighthouse ────────────────────

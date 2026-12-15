@@ -33,7 +33,7 @@ const { renderEmail } = require('./generators/lib/mjml-template.js');
 
 /**
  * Resolve brand data with email-safe images (SVG→PNG), plus the RESOLVED
- * company the footer credits ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)):
+ * company the footer credits:
  * the loader fills `company` from the brand's `company: { id }`, and a brand
  * with no company resolves to its own name and url, so the footer needs no
  * fallback of its own.
@@ -258,7 +258,7 @@ function buildTemplateData({
     },
     signoff,
     brand,
-    // The RESOLVED company (#677): the footer's wordmark and credit line
+    // The RESOLVED company: the footer's wordmark and credit line
     company: company || {},
   };
 

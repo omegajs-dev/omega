@@ -47,7 +47,7 @@ const Chargebee = {
     }
 
     // The site name is PUBLIC (it is in every Chargebee URL), so config is its
-    // one home and this reads it straight (#893)
+    // one home and this reads it straight
     const site = instance().config?.payment?.providers?.chargebee?.site;
 
     if (!site) {
@@ -194,7 +194,7 @@ const Chargebee = {
 
   /**
    * Set meta_data on a Chargebee subscription and its customer via direct API calls
-   * Used to backfill meta_data after resolving UID from pass_thru_content,
+   * Backfills meta_data after resolving UID from pass_thru_content,
    * so future webhooks (renewals, cancellations) can resolve UID directly
    *
    * @param {object} resource - Fetched subscription resource (has .id and .customer_id)
@@ -332,6 +332,17 @@ const Chargebee = {
       currency: record.currency_code?.toUpperCase() || 'USD',
       reason: record.reason_code || null,
     };
+  },
+
+  /**
+   * Whether a charge (its invoice id) was the subscription's first: the invoice Chargebee
+   * marks `first_invoice`. Throws when Chargebee cannot answer.
+   * @returns {Promise<boolean>}
+   */
+  async isFirstCharge(subscription, chargeId, { ctx } = {}) {
+    const result = await this.request(`/invoices/${chargeId}`, { env: instanceEnv(ctx?.omega) });
+
+    return result.invoice.first_invoice === true;
   },
 
   /**

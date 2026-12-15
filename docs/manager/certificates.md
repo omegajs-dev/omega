@@ -3,16 +3,16 @@
 The `certificates` service reconciles Apple signing certificates, bundle IDs, and provisioning
 profiles for brands with a desktop or mobile target, via the App Store Connect API. It is the
 only thing that WRITES the signing tree; nothing copies the tree anywhere, because every reader
-reads it in place ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+reads it in place ([#891](https://github.com/omegajs-dev/omega/issues/891)).
 
 ## The signing home: two tiers
 
 ONE Apple account signs everything a company ships, so a brand that names a company
-(`company: { id }`, [#677](https://github.com/Omega-JS-Stack/omega/issues/677)) shares that
+(`company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)) shares that
 company's signing tree, inside the company brand's own `company/` folder; a standalone brand
 keeps it brand-local, and the material simply moves into the company tree when one is born.
 
-The resolution is TWO-tier ([#892](https://github.com/Omega-JS-Stack/omega/issues/892)), and it
+The resolution is TWO-tier ([#892](https://github.com/omegajs-dev/omega/issues/892)), and it
 is ONE function every surface calls (`@omega.js/devkit/signing-tree`, also reached as
 `@omega.js/devkit/certs`): the walk here, and every desktop reader through the one derivation at
 the env load (`@omega.js/devkit/signing-env`):
@@ -53,7 +53,7 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
   | under 30 | `⚠ expires 2026-10-02 (20 days)` | **warned** (it still signs) |
   | expired | `✗ EXPIRED 2026-08-01 (42 days ago)` | **error** |
 
-  Two more states are ERRORS ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), not
+  Two more states are ERRORS ([#891](https://github.com/omegajs-dev/omega/issues/891)), not
   warnings, because the type cannot produce signing material at all and the mac build that
   reads it would ship unsigned:
 
@@ -70,7 +70,7 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
 - **`profiles`** — provisioning profiles for the brand's bundle ID × every applicable cert
   type and platform, downloaded per brand. Device lists are fetched lazily, only when a
   development profile actually needs creating. **Developer ID types ask for NONE**
-  ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): `DEVELOPER_ID_APPLICATION` and
+  ([#891](https://github.com/omegajs-dev/omega/issues/891)): `DEVELOPER_ID_APPLICATION` and
   `DEVELOPER_ID_APPLICATION_G2` map to a null profile type, exactly as the installer types
   always did, because Developer ID is DIRECT distribution (signed, notarized, no profile
   embedded) and a profile only carries entitlements Apple reviews. Requesting one anyway
@@ -82,7 +82,7 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
 | Key | Meaning |
 |---|---|
 | `certificates.enabled: false` (or `certificates: false`) | Skip. Also skipped with no desktop or mobile target. |
-| `certificates.providers.apple.bundleIdPrefix` | The reverse-DNS prefix. A brand without one is ASKED ([#635](https://github.com/Omega-JS-Stack/omega/issues/635)). |
+| `certificates.providers.apple.bundleIdPrefix` | The reverse-DNS prefix. A brand without one is ASKED ([#635](https://github.com/omegajs-dev/omega/issues/635)). |
 | `certificates.providers.apple.certificates` | Which cert types to reconcile. |
 
 `APPLE_API_ISSUER`, `APPLE_API_KEY_ID`, `APPLE_TEAM_ID` in the brand `.env` are required.
@@ -111,5 +111,5 @@ password). `APPLE_KEYCHAIN_PASSWORD` is optional and suppresses macOS keychain p
   the legacy `_shared/certificates/apple/` tree into the company tree (`AuthKey_*.p8`,
   `certificates/*.cer`, `csr/*/{private.key,request.csr}`; skip `_backups` and the legacy
   `.p12` files) and lets the walk re-export every `.p12` with the password it mints or reads.
-  The step is in the [migration playbook](migration.md); [#885](https://github.com/Omega-JS-Stack/omega/issues/885)'s
+  The step is in the [migration playbook](migration.md); [#885](https://github.com/omegajs-dev/omega/issues/885)'s
   migrate verb automates it later.

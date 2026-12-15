@@ -27,7 +27,7 @@ brand-named top-level key. **A missing provider entry is a deliberate absence**:
 `advertising: { providers: { adsense: {} } }`, even empty, is how a brand opts in.
 
 - `advertising.providers.adsense.client` — the `ca-pub-…` id, and the ONE AdSense switch
-  ([#527](https://github.com/Omega-JS-Stack/omega/issues/527)): there is no second `enabled`
+  ([#527](https://github.com/omegajs-dev/omega/issues/527)): there is no second `enabled`
   key. The API's account id is the same value without the `ca-` prefix. Missing, with
   credentials in hand, an interactive run offers the account selection flow (create-new opens
   the AdSense signup) and lands it in omega.json5.
@@ -42,5 +42,5 @@ scope.
 ## Gotcha
 
 AdSense lists sites at the APEX only, so an apex entry covers every subdomain of it
-([#631](https://github.com/Omega-JS-Stack/omega/issues/631)) — a subdomain project matches its
+([#631](https://github.com/omegajs-dev/omega/issues/631)) — a subdomain project matches its
 parent's entry rather than needing one of its own.

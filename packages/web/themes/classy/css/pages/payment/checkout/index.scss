@@ -67,11 +67,10 @@
   }
 }
 
-// ── Panels — the hairline surfaces the left column is built from ────────────
-// The padding is the ORDER SUMMARY's, at both widths:
-// the panels used to sit looser than the summary beside them, and the tighter
-// values are the ones that read right. One card padding on the page — change
-// it here and in .omega-checkout__summary together, never one alone.
+// ── Panels: the hairline surfaces the left column is built from ─────────────
+// The padding is the ORDER SUMMARY's, at both widths: the tighter values read right.
+// One card padding on the page: change it here and in .omega-checkout__summary
+// together, never one alone.
 .omega-checkout__panel {
   padding: 1rem;
   background: var(--omega-surface);
@@ -124,10 +123,9 @@
 }
 
 // ── Mobile collapsed rows (Shopify-style: every card folds) ─────────────────
-// Deliberate: the folded rows are what buy the
-// one-screen fit. They carry desktop's words, never a phone-only vocabulary.
-// The summary folds with them — it just starts OPEN, and its row states the
-// total, so nothing that matters is ever a tap away by default.
+// Deliberate: the folded rows buy the one-screen fit, in desktop's words, never a
+// phone-only vocabulary. The summary folds too but starts OPEN, and its row states
+// the total, so nothing that matters is ever a tap away by default.
 .omega-checkout__rowtoggle {
   display: flex;
   align-items: center;
@@ -226,11 +224,10 @@
     gap: 0.375rem 1.25rem;
   }
 
-  // The phone stacks the same full-width buttons desktop does — it only rides a
-  // tighter slab, and STATES that slab so every button here matches too. It
-  // lives inside the phone query so the short-phone block below can outrank it.
-  // The zone is the same class on both viewports now; at this width only
-  // the phone's copy is displayed, so scoping to it is scoping to the phone.
+  // The phone stacks desktop's full-width buttons on a tighter slab, and STATES that
+  // slab so every button here matches. It sits inside the phone query so the short-phone
+  // block below can outrank it; at this width only the phone's copy of the shared zone
+  // class is displayed, so scoping to it is scoping to the phone.
   .omega-checkout__pay .payment-button {
     --omega-payment-button-height: 2.75rem;
 
@@ -380,15 +377,10 @@
   }
 }
 
-// ── The pay zone — open space, never a card ────────────────────────────────
-// The buttons are the page's conclusion, so nothing boxes them in: this
-// wrapper is LAYOUT and nothing else — no background, no border, no card
-// padding. Only desktop states a rhythm, because only there does the zone
-// follow the account panel inside one column; the phone's copy is its own grid
-// cell and the row gutter already spaces it. The value IS the panel-to-panel
-// gap (.omega-checkout__panel + &): headless buttons are just the column's next
-// block, so they sit on the column's own rhythm — the extra quarter-rem existed
-// to stand the deleted head off the panel above it.
+// ── The pay zone: open space, never a card ─────────────────────────────────
+// The buttons are the page's conclusion, so this wrapper is LAYOUT only: no background, border, padding.
+// Only desktop states a rhythm (the phone's copy is a grid cell the row gutter spaces), and its value IS
+// the panel-to-panel gap (.omega-checkout__panel + &): headless buttons are the column's next block.
 .omega-checkout__pay {
   @media (min-width: 992px) {
     margin-top: 1rem;
@@ -396,12 +388,9 @@
 }
 
 // ── Payment buttons ─────────────────────────────────────────────────────────
-// One width, one HEIGHT, every viewport. The wallet buttons carry brand
-// IMAGES and the rest carry a glyph + label, and a 24px image is a taller flex
-// item than that text line box — which is why PayPal measured 52px against
-// Credit/Debit's 49 (44 vs 41 on phones). So the slab height is STATED, not
-// inferred from content: padding only pads, and every viewport that retunes the
-// padding restates the height with it.
+// One width, one HEIGHT, every viewport. A wallet's 24px brand IMAGE is a taller flex item than a
+// glyph + label line box (PayPal measures 52px against Credit/Debit's 49), so the slab height is
+// STATED: padding only pads, and every viewport that retunes the padding restates the height.
 .payment-button {
   --omega-payment-button-height: 3.25rem;
 
@@ -533,13 +522,10 @@
   line-height: 1.5;
 }
 
-// ── Trust chips — green marks under the buttons ───────────────────────────
-// Placement: CENTERED inside the pay stack, directly under the terms line, one
-// copy per zone — the whole stack (buttons, terms, chips, help) shares one
-// center axis, so nothing under the buttons reads as a stray edge. The margin is
-// stated here rather than as mt-* on the markup, because the markup is captured
-// once and rendered twice — one rhythm, both viewports, and the phone block
-// above only retunes the gap between chips.
+// ── Trust chips: green marks under the buttons ────────────────────────────
+// CENTERED in the pay stack under the terms line, one copy per zone: the whole stack shares one
+// center axis, so nothing reads as a stray edge. The margin is stated here, not as mt-* on the markup,
+// since the markup is captured once and rendered twice; the phone block above retunes only the chip gap.
 .omega-checkout__trust {
   display: flex;
   flex-wrap: wrap;
@@ -555,11 +541,9 @@
   }
 }
 
-// ── Help line — the pay stack's last word ──────────────────────────────────
-// It used to be the page foot's one line, centered by utilities on a wrapper
-// below the form; it rides the buttons' capture now, so its centering and its
-// gap are stated here — the captured markup renders twice and cannot carry a
-// rhythm of its own. The link itself keeps the quiet-link look above.
+// ── Help line: the pay stack's last word ───────────────────────────────────
+// It rides the buttons' capture, so its centering and gap are stated here: the captured markup
+// renders twice and cannot carry a rhythm of its own. The link keeps the quiet-link look above.
 .omega-checkout__help {
   margin-top: 0.5rem;
   text-align: center;

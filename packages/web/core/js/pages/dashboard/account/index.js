@@ -159,7 +159,6 @@ function loadAllSectionData(authState) {
   }
 
   // The purchase history: one fetch, shared with the refund section
-  // ([#672](https://github.com/Omega-JS-Stack/omega/issues/672))
   if (sectionModules.orders.loadData) {
     sectionModules.orders.loadData(account);
   }

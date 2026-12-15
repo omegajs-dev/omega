@@ -608,12 +608,10 @@
   }
 }
 
-// ── Photo lead — the picture-first page opener (about hero with an image) ───
-// Narrow: the photo on top, the words beneath it inside the same frame (a
-// scrim can't hold a headline over a phone-sized crop). Wide: the words ride
-// the picture on a bottom scrim, and the scrim REMAPS the ink tokens for its
-// own scope — a photograph looks the same in both modes, so light ink over it
-// is correct in both, and the masthead keeps reading var(--omega-ink).
+// ── Photo lead: the picture-first page opener (about hero with an image) ────
+// Narrow: photo on top, words beneath in one frame (a scrim can't hold a headline over a phone crop).
+// Wide: words ride a bottom scrim that REMAPS the ink tokens for its scope; a photo looks the same
+// in both modes, so light ink is right in both and the masthead keeps reading var(--omega-ink).
 .omega-photo-lead {
   position: relative;
   margin: 0;
@@ -1267,9 +1265,8 @@ main > section.omega-photo-lead-band:first-of-type {
 // and radius, so a theme radius here only clips the card's own corners.
 
 // ============================================
-// Photo band — the about page's life-in-pictures collage: one wide tile
-// (lazy @bg) + supporting stills (lazy responsive @srcset), captions as
-// glassy micro pills.
+// Photo band: the about page's life-in-pictures collage, one wide tile (lazy @bg)
+// + supporting stills (lazy responsive @srcset), captions as glassy micro pills.
 // ============================================
 .omega-photo-band {
   display: grid;

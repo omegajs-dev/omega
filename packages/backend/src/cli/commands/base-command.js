@@ -5,6 +5,7 @@ const { readPortHolders } = require('@omega.js/devkit/port-holders');
 const { readProcessRow, readProcessTable, descendantsOf, endProcesses } = require('@omega.js/devkit/process-tree');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
+const { stripeListenArgs } = require('../utils/stripe-listen');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const ui = require('../utils/ui');
@@ -86,7 +87,7 @@ class BaseCommand {
 
   /**
    * Tee THIS process' stdout/stderr to `<targetRoot>/logs/<verb>.log` — the
-   * cross-framework verb-log lane (#197): every framework's dev/build/test
+   * cross-framework verb-log lane: every framework's dev/build/test
    * writes its own run there, so an agent greps one predictable path.
    *
    * Distinct from `getLogsPath()`, which is `dist/` — where the firebase CHILD
@@ -191,7 +192,7 @@ class BaseCommand {
    * @param {object} [options]
    * @param {string} [options.environment] - The environment every re-stage
    *   composes dist/.env for — the SAME one ensureStaged used, so a hot reload
-   *   can never swap the artifact's overlay mid-run (#586).
+   *   can never swap the artifact's overlay mid-run.
    */
   startStageWatch({ environment } = {}) {
     const { watchAndStage } = require('../utils/stage-functions');
@@ -382,11 +383,10 @@ class BaseCommand {
    * Check if a port is in use.
    *
    * A bind probe, not an lsof read: lsof stats every mounted filesystem before
-   * it answers, so on a machine with a network mount this one question cost
-   * seconds at the head of every `omega test`
-   * ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)). The probe is
+   * it answers, so on a machine with a network mount this one question costs
+   * seconds at the head of every `omega test`. The probe is
    * the same primitive the port allocator resolves with, so the answer here and
-   * the answer boot acts on can no longer disagree.
+   * the answer boot acts on cannot disagree.
    * @param {number} port - Port number to check
    * @returns {Promise<boolean>} - true if port is in use
    */
@@ -417,7 +417,7 @@ class BaseCommand {
    * @param {number} [forwardPort] - The port that speaks plain http to /omega/**
    *   (serve passes internal-under-https/public-otherwise; the emulator passes
    *   its resolved hosting port). Absent → a live sibling's ports file →
-   *   firebase.json → classic 5002. (N7)
+   *   firebase.json → classic 5002.
    * @param {{stop?: object}} [options] - The command's hearStop
    * @returns {{child: object, closed: Promise<object>}|null} - startProgram's answer, or null if skipped
    */
@@ -452,7 +452,7 @@ class BaseCommand {
       return null;
     }
 
-    // Resolve the plain-http target (N7): explicit from the caller, else a
+    // Resolve the plain-http target: explicit from the caller, else a
     // live sibling's published map, else firebase.json, else classic 5002.
     const { readPortsFile } = require('@omega.js/config');
     const { loadEmulatorPorts } = require('./setup-tests/emulator-config.js');
@@ -464,11 +464,7 @@ class BaseCommand {
 
     this.log(chalk.gray(`  Stripe webhook forwarding -> localhost:${hostingPort}\n`));
 
-    const forwarding = spawnOnPath('stripe', [
-      'listen',
-      '--forward-to', forwardUrl,
-      '--api-key', this.env.STRIPE_SECRET_KEY,
-    ], {
+    const forwarding = spawnOnPath('stripe', stripeListenArgs({ forwardUrl, apiKey: this.env.STRIPE_SECRET_KEY }), {
       env: this.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       ownGroup: true,

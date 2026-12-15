@@ -60,7 +60,7 @@ module.exports = {
       // code is the short human-facing handle on the hosted page
       resourceId = charge.id || charge.code || null;
       // A one-time purchase has exactly ONE charge, and this is it: the same id
-      // the money event is deduplicated on ([#656](https://github.com/Omega-JS-Stack/omega/issues/656))
+      // the money event is deduplicated on
       chargeId = resourceId;
     }
 

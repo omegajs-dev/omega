@@ -1,13 +1,11 @@
 {% comment %}
-  Base post card: the shared blog grid unit (index, related posts,
-  category and tag pages all render the SAME card). UNBOXED (bronn pattern):
-  media panel, mono CATEGORY · DATE line, serif title, clamped excerpt.
+  Base post card: the shared blog grid unit (index, related posts, category
+  and tag pages all render the SAME card). UNBOXED (bronn pattern): media
+  panel, mono CATEGORY · DATE line, serif title, clamped excerpt.
   Usage: {% include frontend/components/post-card.html post=post %}
-
   Media contract: post.image === false → designed no-media panel (serif
-  monogram on dotgrid); post.image = "/path.jpg" → that image; absent →
-  the legacy /assets/images/blog/post-<id>/ convention via omega_post.
-{% endcomment %}
+  monogram on dotgrid); post.image = "/path.jpg" → that image; absent → the
+  /assets/images/blog/post-<id>/ convention via omega_post. {% endcomment %}
 {% assign _p = include.post %}
 <article class="omega-post-card">
   <a href="{{ _p.url }}" class="omega-post-card__media{% if _p.post.image == false %} omega-post-card__media--pattern omega-dotgrid{% endif %}">
@@ -29,12 +27,10 @@
       {% endif %}
       <time datetime="{{ _p.date | omega_date_xmlschema }}">{{ _p.date | date: "%b %d, %Y" }}</time>
 
-      {% comment %} Generated-content tell: sample content renders on the
-        real posts lane, so every listing row of a `generated` document says so.
-        Keyed off the frontmatter flag ALONE — no environment check, because
-        samples never inject into a production build. It rides the meta line:
-        a chip beside the date, above the title, never a row of its
-        own. {% endcomment %}
+      {% comment %} Generated-content tell: sample content renders on the real
+        posts lane, so every listing row of a `generated` document says so. Keyed
+        off the frontmatter flag ALONE: samples never inject into a production
+        build. A chip on the meta line beside the date, never a row of its own. {% endcomment %}
       {% if _p.generated %}<span class="omega-chip omega-generated-badge">TEST</span>{% endif %}
     </div>
 

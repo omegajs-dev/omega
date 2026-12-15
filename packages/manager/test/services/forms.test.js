@@ -9,7 +9,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/forms/index.js');
@@ -390,12 +390,12 @@ describe('forms', () => {
       assert.deepStrictEqual(project.writes(), []);
     });
 
-    test('setup: interactive run lands the pasted form id in omega.json5 and proceeds', async () => {
+    test('setup: interactive run lands the pasted form id in omega.json5 and proceeds', async (t) => {
       const config = brandConfig({ slapform: { formId: null } });
       const project = await projectWith();
       const brandRoot = rootWith('{ enabled: true }');
       const opened = [];
-      setBrowserOpener(async (url) => { opened.push(url); return true; });
+      t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
       const tty = openTtyPrompt();
 
       try {
@@ -411,7 +411,6 @@ describe('forms', () => {
         assert.ok(written.includes('// formId lands here'));
       } finally {
         tty.close();
-        setBrowserOpener(null);
       }
     });
   });

@@ -71,7 +71,7 @@ function listFiles(dir) {
 
 /**
  * Make `<packageDir>/docs` match the monorepo's `docs/`: write only the files
- * whose shipped content differs, remove the files the source no longer has,
+ * whose shipped content differs, remove the files the source lacks,
  * and prune the folders that removal empties.
  *
  * @param {object} options

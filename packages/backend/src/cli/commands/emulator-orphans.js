@@ -163,7 +163,7 @@ function isOrphanedEmulatorFamily(row, uid) {
  * A reap is BY PID, so nothing else says which ports the process held — and a
  * SIGKILLed JVM keeps its listener for a moment after the process is gone,
  * which is exactly the "probed free, then failed to bind" race the boot's retry
- * exists to catch ([#778](https://github.com/Omega-JS-Stack/omega/issues/778)).
+ * exists to catch.
  * @param {string} command - Full command line from ps.
  * @returns {number[]}
  */

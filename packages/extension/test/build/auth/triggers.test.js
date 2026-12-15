@@ -2,7 +2,7 @@
 // `omega-account` are the extension's OWN, registered on the page context's own
 // `omega.triggers` (the client's shared registry), never a hand-rolled `document`
 // listener, and both open the brand site through `omega.auth.openPage()`. Pinned by
-// SOURCE, like global-handlers / cache-warming / verts-binding: a legacy class name
+// SOURCE, like cache-warming / verts-binding: a legacy class name
 // anywhere in the source, or a hand-rolled listener, fails.
 
 const path = require('path');

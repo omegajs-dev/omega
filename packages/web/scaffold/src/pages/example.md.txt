@@ -41,19 +41,10 @@ meta:
   description: How a page composes sections.
 ---
 
-{% comment %}
-  A page is a stack of full-width bands. Each section call names a section
-  id and passes its args; the section's own defaults fill in the rest, so
-  you write only what you want to change.
-
-  These notes are LIQUID comments, and that is deliberate. An HTML comment
-  is shipped bytes: it survives into dist/ for every visitor to read. So
-  anything you would not publish belongs in a Liquid comment, which the
-  render drops. Two more traps worth knowing: Liquid runs INSIDE an HTML
-  comment (a tag in there really executes), and a comment of either kind is
-  still tokenized, so a stray brace is a build error even here. That is why
-  these notes spell no tags.
-{% endcomment %}
+{% comment %} A page is a stack of full-width bands. Each section call names a section id and passes
+  its args; the section's own defaults fill in the rest. These notes are LIQUID comments on purpose: an
+  HTML comment ships to every visitor, and Liquid runs INSIDE it. Either kind is still tokenized, so a
+  stray brace is a build error even here, which is why these notes spell no tags. {% endcomment %}
 
 {% comment %} Inline form: simple values, which are real Liquid expressions. {% endcomment %}
 {% section "marketing/hero", headline: "Everything you need", description: "Built with {{ resolved.config.brand.name }}." %}

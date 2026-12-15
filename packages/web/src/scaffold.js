@@ -70,12 +70,12 @@ function scaffoldDefaults(options) {
   const seed = resolveSeedMode(options.outputDir);
   const defaultsDir = options.defaultsDir || PATHS.scaffold;
   if (!seed.standalone) {
-    // Say which mode applied ([#95](https://github.com/Omega-JS-Stack/omega/issues/95)):
-    // the branch below rewrites what setup scaffolds, and a silent branch made
-    // a missing config template and a missing AGENTS.md read as a bug.
+    // Say which mode applied: the branch below rewrites what setup scaffolds,
+    // and a silent branch makes a missing config template and a missing
+    // AGENTS.md read as a bug.
     logger.log('brand monorepo detected: no target-level config seed; the brand root config and the agent docs cover this target');
     fileMap['config/omega.json5'] = { skip: true };
-    // CI (#265): GitHub runs workflows from the REPO ROOT only, so a per-target
+    // CI: GitHub runs workflows from the REPO ROOT only, so a per-target
     // .github/workflows/ in a brand monorepo can never fire. It is composed
     // into the brand root below instead — scoped to this target's path.
     fileMap['.github/**/*'] = { skip: true };

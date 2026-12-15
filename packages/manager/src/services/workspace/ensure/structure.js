@@ -4,9 +4,9 @@
  * to no target are warned (never silently skipped); declared targets with no
  * dir are errors with the exact dir to create.
  *
- * ONE check covers every target (#886): a `targets` key IS its folder name, so
+ * ONE check covers every target: a `targets` key IS its folder name, so
  * a declared name either has its `targets/<name>` dir or it does not. Custom
- * targets (#603) need no branch of their own here, and neither does a second
+ * targets need no branch of their own here, and neither does a second
  * target of a type the brand already runs.
  */
 const { join } = require('node:path');

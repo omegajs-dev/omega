@@ -100,7 +100,7 @@ function buildRequiredRecords(domain, dnsConfig, isSubdomainProject = false, ema
   }
 
   // SendGrid domain auth — only when the live read answered with the account's
-  // values for this domain (#692)
+  // values for this domain
   const sendgrid = dnsConfig?.sendgrid;
   if (sendgrid?.id && sendgrid?.whitelabel) {
     const sgHost = `u${sendgrid.id}.${sendgrid.whitelabel}.sendgrid.net`;

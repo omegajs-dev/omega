@@ -1,11 +1,11 @@
 /**
  * The plugin-delivery matrix on REAL Claude Code, run only under `OMEGA_PLUGIN_E2E=1`. Each row is one headless session (`claude -p`) in a throwaway config folder under `.temp/plugin-lane-e2e/`,
- * never the real ~/.claude. A probe plugin under the real names (`omega@omega`, `omega@omega-local`)
- * logs from its SessionStart hook which copy loaded; a row passes when exactly the expected copy did.
- * Offline: a lane-only git config sends the real GitHub source to a local repo standing in for GitHub,
- * and allows the file protocol alone, so a fetch it misses fails instead of going online. Brand settings
- * are the real writer's, both machines are set up by the real helpers (the consumer install, and the
- * switch `omega i local` runs), and the fixture monorepo carries this repo's own committed omega keys.
+ * never the real ~/.claude. A probe plugin under the real name (`omega@omega`) logs from its SessionStart
+ * hook which copy loaded; a row passes when exactly the expected copy did. Offline: a lane-only git config
+ * sends the real GitHub source to a local repo standing in for GitHub, and allows the file protocol alone,
+ * so a fetch it misses fails instead of going online. Brand settings are the real writer's, and the real
+ * install helper runs on both machines: the consumer's has no omega marketplace, the developer's points its
+ * own at the fixture monorepo by hand first, and the copy each machine loads never moves, wherever a session opens.
  * Projects sit in the OS temp dir: a session under this repo also reads its .claude/settings.json.
  * A CI run, OMEGA_SKIP_E2E=1 (e2eSkipReason) or no `claude` skips it.
  */
@@ -19,7 +19,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { ensureClaudeSettings } = require('../../packages/manager/src/lib/claude-settings.js');
-const { ensureMachinePlugin, ensureLocalDefault } = require('../../packages/manager/src/lib/claude-machine.js');
+const { ensureMachinePlugin } = require('../../packages/manager/src/lib/claude-machine.js');
 
 const ROOT = path.join(__dirname, '..', '..');
 const LANE = path.join(ROOT, '.temp', 'plugin-lane-e2e');
@@ -107,11 +107,11 @@ function publishedRepo() {
   must('git', ['init', '-q', '--bare', bare]);
   must('git', ['-C', src, 'push', '-q', bare, 'HEAD:refs/heads/main']);
 
-  const github = ['https://github.com/Omega-JS-Stack/omega.git', 'https://github.com/Omega-JS-Stack/omega', 'git@github.com:Omega-JS-Stack/omega.git', 'ssh://git@github.com/Omega-JS-Stack/omega.git'];
+  const github = ['https://github.com/omegajs-dev/omega.git', 'https://github.com/omegajs-dev/omega', 'git@github.com:omegajs-dev/omega.git', 'ssh://git@github.com/omegajs-dev/omega.git'];
   fs.writeFileSync(GITCONFIG, `[url "${pathToFileURL(bare).href}"]\n${github.map((url) => `\tinsteadOf = ${url}\n`).join('')}`);
 }
 
-/** The fixture monorepo: shaped like this one (so a brand links into it), both manifests, this repo's omega keys. */
+/** The fixture monorepo: shaped like this one (so a brand links into it), its manifest, this repo's omega keys. */
 function monorepo() {
   const dir = path.join(FIXTURES, 'monorepo');
   gitRepo(dir);
@@ -119,14 +119,11 @@ function monorepo() {
   writeJson(path.join(dir, 'packages', 'devkit', 'package.json'), { name: '@omega.js/devkit', version: PROBE_VERSION });
   writeJson(path.join(dir, 'packages', 'manager', 'package.json'), { name: '@omega.js/manager', version: PROBE_VERSION });
   probeMarketplace(dir, { manifest: 'marketplace.json', name: 'omega', label: LOC });
-  probeMarketplace(dir, { manifest: 'marketplace.local.json', name: 'omega-local', label: LOC });
 
   const real = readJson(path.join(ROOT, '.claude', 'settings.json'));
-  const local = real.extraKnownMarketplaces && real.extraKnownMarketplaces['omega-local'];
-  if (!local) throw new Error('this repo\'s .claude/settings.json declares no omega-local marketplace');
   writeJson(path.join(dir, '.claude', 'settings.json'), {
-    extraKnownMarketplaces: { 'omega-local': local },
-    enabledPlugins: { 'omega@omega-local': real.enabledPlugins['omega@omega-local'], 'omega@omega': real.enabledPlugins['omega@omega'] },
+    ...(real.extraKnownMarketplaces ? { extraKnownMarketplaces: real.extraKnownMarketplaces } : {}),
+    enabledPlugins: { 'omega@omega': real.enabledPlugins['omega@omega'] },
   });
   return dir;
 }
@@ -141,46 +138,32 @@ function brand(name, linkedTo) {
     fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
     fs.symlinkSync(path.join(linkedTo, 'packages', 'manager'), path.join(dir, 'node_modules', '@omega.js', 'manager'));
   }
-  const verdict = ensureClaudeSettings(dir);
-
-  const privateFile = path.join(dir, '.claude', 'settings.local.json');
-  const manifest = linkedTo && path.join(linkedTo, '.claude-plugin', 'marketplace.local.json');
-  if (linkedTo && (!fs.existsSync(privateFile) || readJson(privateFile).extraKnownMarketplaces['omega-local'].source.path !== manifest)) {
-    throw new Error(`the writer did not point ${name}'s private file at ${manifest}: ${JSON.stringify(verdict)}`);
-  }
+  ensureClaudeSettings(dir);
   return dir;
 }
 
-/** A fresh config folder that trusts every project, with the published copy installed by the real helper. */
-async function consumerMachine(name, projects, emptyDir) {
+/** A fresh config folder that trusts every project; `setup` runs on it before the real install helper does. */
+async function machine(name, projects, emptyDir, setup = () => {}) {
   const home = path.join(HOMES, name);
   writeJson(path.join(home, '.claude.json'), {
     hasCompletedOnboarding: true,
     projects: Object.fromEntries(projects.map((dir) => [fs.realpathSync(dir), { hasTrustDialogAccepted: true }])),
   });
+  setup(home);
   await onMachine(home, emptyDir, (env) => ensureMachinePlugin({ env, familyVersion: PROBE_VERSION }));
 
   const installed = JSON.parse(must('claude', ['plugin', 'list', '--json'], { cwd: emptyDir, env: claudeEnv(home) }));
   if (!installed.some((entry) => entry.id === 'omega@omega' && entry.scope === 'user' && entry.enabled)) {
-    throw new Error(`the install did not leave omega@omega installed and on for the user: ${JSON.stringify(installed)}`);
+    throw new Error(`the machine does not have omega@omega installed and on for the user: ${JSON.stringify(installed)}`);
   }
   return home;
 }
 
-/** The real switch `omega i local` runs, on top of a consumer machine. */
-async function developerMachine(home, monorepoDir, emptyDir) {
-  await onMachine(home, emptyDir, (env) => ensureLocalDefault({ env, monorepoRoot: monorepoDir }));
-
-  // The switch warns instead of throwing, so the lane checks what it left behind
-  const records = JSON.parse(must('claude', ['plugin', 'marketplace', 'list', '--json'], { cwd: emptyDir, env: claudeEnv(home) }));
-  const local = records.find((record) => record.name === 'omega-local');
-  const manifest = path.join(monorepoDir, '.claude-plugin', 'marketplace.local.json');
-  const enabled = readJson(path.join(home, 'settings.json')).enabledPlugins || {};
-  if (!local || local.path !== manifest || enabled['omega@omega-local'] !== true || enabled['omega@omega'] !== false) {
-    throw new Error(`the switch did not leave omega-local registered and on, omega@omega off: ${JSON.stringify({ records, enabled })}`);
-  }
-  return home;
-}
+/** What an omega developer does once, by hand: point the machine's own omega marketplace at the checkout. */
+const pointAtCheckout = (monorepoDir, emptyDir) => (home) => {
+  must('claude', ['plugin', 'marketplace', 'add', monorepoDir], { cwd: emptyDir, env: claudeEnv(home) });
+  must('claude', ['plugin', 'install', 'omega@omega', '--scope', 'user'], { cwd: emptyDir, env: claudeEnv(home) });
+};
 
 // ─── The matrix ──────────────────────────────────────────────────────────────
 
@@ -193,7 +176,8 @@ function session(home, dir) {
   return { loaded: labels.length ? labels.sort().join(' + ') : 'nothing', exit };
 }
 
-// A consumer machine never runs `omega i local`, so it has no linked brand and no monorepo
+// A consumer machine never runs `omega i local`, so it has no linked brand and no monorepo.
+// A developer machine loads its checkout everywhere: no brand moves the machine's omega record.
 const ROWS = [
   ['consumer', 'an empty folder', 'empty', PUB],
   ['consumer', 'live brand 1', 'live1', PUB],
@@ -201,11 +185,11 @@ const ROWS = [
   ['consumer', 'live brand 2', 'live2', PUB],
   ['consumer', 'the empty folder again', 'empty', PUB],
   ['developer', 'an empty folder', 'empty', LOC],
-  ['developer', 'live brand 1', 'live1', PUB],
+  ['developer', 'live brand 1', 'live1', LOC],
   ['developer', 'a linked brand', 'linked', LOC],
-  ['developer', 'live brand 1 again', 'live1', PUB],
+  ['developer', 'live brand 1 again', 'live1', LOC],
   ['developer', 'the monorepo', 'mono', LOC],
-  ['developer', 'live brand 2', 'live2', PUB],
+  ['developer', 'live brand 2', 'live2', LOC],
   ['developer', 'the empty folder again', 'empty', LOC],
 ];
 
@@ -260,11 +244,11 @@ describe('plugin lane (the plugin-delivery matrix on real Claude Code)', { skip:
 
     state.dirs = { empty, live1, live2, linked, mono };
 
-    // The developer machine is a consumer one plus the real switch `omega i local` runs.
+    // Both machines meet the real install helper; the developer's omega already points at the checkout.
     const projects = [empty, live1, live2, linked, mono];
     state.homes = {
-      consumer: await consumerMachine('consumer', projects, empty),
-      developer: await developerMachine(await consumerMachine('developer', projects, empty), mono, empty),
+      consumer: await machine('consumer', projects, empty),
+      developer: await machine('developer', projects, empty, pointAtCheckout(mono, empty)),
     };
   });
 

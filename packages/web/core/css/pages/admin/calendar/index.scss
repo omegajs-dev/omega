@@ -8,9 +8,8 @@ $campaign-email-color: #2196F3;
 $campaign-push-color: #4CAF50;
 
 // ============================================
-// Fix: viewport-locked layout sets display:flex on all direct children,
-// which overrides Bootstrap modal's default display:none.
-// Restore Bootstrap's default: hidden unless .show is present.
+// The viewport-locked layout's display:flex on every child beats a Bootstrap
+// modal's display:none, so a modal stays hidden here unless .show is present.
 // ============================================
 #campaign-editor-modal:not(.show),
 #campaign-results-modal:not(.show) {

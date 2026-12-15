@@ -5,11 +5,6 @@
  */
 
 const { ownEnv } = require('@omega.js/devkit/test');
-
-// The process's own home is a temp one too, so a call that misses its env never
-// writes the developer's real registry.
-require('@omega.js/devkit/test/temp-home');
-
 const { recordBrand } = require('../../src/index.js');
 
 /**

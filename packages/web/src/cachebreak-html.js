@@ -20,7 +20,7 @@ const SRC_ATTR_PATTERN = /(?<![-\w])(src|srcset)=(?:"([^"]*)"|'([^']*)')/gi;
 /**
  * Whether a URL is a first-party asset this build owns.
  *
- * ⚠️ Mirrored by `isLocalUrl()` in `core/js/core/lazy-loading.js` (#368) — the
+ * ⚠️ Mirrored by `isLocalUrl()` in `core/js/core/lazy-loading.js`: the
  * runtime half busts the caches of the `data-lazy` URLs this pass defers.
  *
  * @param {string} url

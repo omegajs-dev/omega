@@ -1,15 +1,11 @@
-// `orbit` — the reference hero animation's sheet (the omega:sections
-// lane picks it up like any section.scss).
-//
-// Token-only: every colour, shadow, radius and easing comes off the `--omega-*`
-// design system, so the visual re-inks with the brand instead of carrying a
-// palette of its own. Sizes are `em` off the block's own font-size, so a
-// consumer scales the whole thing with one declaration.
-//
-// The motion is TWO counter-rotations: the ring turns, each satellite turns
+// `orbit`: the reference hero animation's sheet (the omega:sections lane picks
+// it up like any section.scss). Token-only: every colour, shadow, radius and
+// easing comes off the `--omega-*` design system, so it re-inks with the brand;
+// sizes are `em` off the block's own font-size, so one declaration scales it.
+// The motion is TWO counter-rotations: the ring turns and each satellite turns
 // back by the same amount, so the icons stay upright while they travel. Under
-// `prefers-reduced-motion: reduce` both park and the piece reads as a still
-// diagram — the accessibility contract in docs/shared/theming.md.
+// `prefers-reduced-motion: reduce` both park into a still diagram (the
+// accessibility contract in docs/shared/theming.md).
 
 .omega-orbit {
   --omega-orbit-size: 18em;

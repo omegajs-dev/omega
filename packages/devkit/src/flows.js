@@ -4,54 +4,14 @@
  * prints the URL and skips, pollWithSpinner polls quietly (or skips when
  * manualOnly), withSpinner prints one line.
  *
- * Test seams: streams ride prompt.js's setPromptStreams, and
- * setBrowserOpener(fn) replaces the browser launcher so tests never open a real
- * browser. Each flow takes `env` (default `process.env`) in its options.
+ * Streams ride prompt.js's setPromptStreams, and the browser opens through
+ * prompt.js's openOrPrint. Each flow takes `env` (default `process.env`) in its options.
  */
-const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const chalk = require('chalk').default;
-const { input, isInteractive, getPromptStreams, enterToOpenMessage } = require('./prompt.js');
+const { input, isInteractive, getPromptStreams, enterToOpenMessage, openOrPrint } = require('./prompt.js');
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-
-let _opener = null;
-
-/**
- * Replace the platform browser launcher (test seam). Pass null to restore.
- */
-function setBrowserOpener(fn) {
-  _opener = fn || null;
-}
-
-function platformOpener(url, { env = process.env } = {}) {
-  const [command, args] = process.platform === 'darwin' ? ['open', [url]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
-    : ['xdg-open', [url]];
-
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true, env });
-    child.once('spawn', () => {
-      child.unref();
-      resolve(true);
-    });
-    child.once('error', () => resolve(false));
-  });
-}
-
-/**
- * Open a URL in the default browser. Resolves false when no launcher is
- * available (callers always print the URL first, so failure just means
- * the user clicks it themselves).
- *
- * @param {string} url - URL to open
- * @param {Object} [options]
- * @param {Object} [options.env] - The launcher's environment (default: process.env)
- * @returns {Promise<boolean>} - Whether a browser launch was started
- */
-function openBrowser(url, options) {
-  return (_opener || platformOpener)(url, options);
-}
 
 /**
  * Run an async function with a live spinner (one static line without a TTY).
@@ -276,10 +236,7 @@ async function openBrowserAndPoll(options) {
 
   await input({ message: enterToOpenMessage(label), env });
 
-  const opened = await openBrowser(url, { env });
-  if (!opened) {
-    output.write(`${indent}${chalk.dim("(couldn't launch a browser — open the URL above manually)")}\n`);
-  }
+  await openOrPrint(url, { env, write: (line) => output.write(`${line}\n`), indent });
 
   return pollWithSpinner({
     check,
@@ -292,8 +249,6 @@ async function openBrowserAndPoll(options) {
 }
 
 module.exports = {
-  openBrowser,
-  setBrowserOpener,
   withSpinner,
   pollWithSpinner,
   openBrowserAndPoll,

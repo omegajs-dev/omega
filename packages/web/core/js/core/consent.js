@@ -65,7 +65,7 @@ function createBanner(config) {
   banner.setAttribute('aria-modal', 'false');
   banner.setAttribute('aria-label', 'Cookie consent');
 
-  // No icon on the open banner (Ian 2026-08-20): the glyph lives on the tab,
+  // No icon on the open banner: the glyph lives on the tab,
   // where it IS the recognition; here it only shoved the message over.
   const message = document.createElement('p');
   message.className = 'omega-consent__message';
@@ -106,7 +106,7 @@ function createBanner(config) {
       locked: false,
     });
 
-    // The flip IS the answer (#391) — applied and stored on the spot, with the
+    // The flip IS the answer: applied and stored on the spot, with the
     // panel left open so the next one is a click away.
     built.input.addEventListener('change', () => apply(boxes, 'customize'));
 
@@ -169,7 +169,7 @@ function createBanner(config) {
   customize.addEventListener('click', () => {
     options.hidden = false;
     customize.setAttribute('aria-expanded', 'true');
-    // The whole opening row steps aside (#391): Accept all is the grant the big
+    // The whole opening row steps aside: Accept all is the grant the big
     // Accept was, at the same one click, and Customize has nothing left to open.
     actions.hidden = true;
     // The panel that just appeared is where the keyboard should be.

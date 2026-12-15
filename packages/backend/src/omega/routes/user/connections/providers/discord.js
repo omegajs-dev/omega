@@ -18,7 +18,7 @@ module.exports = {
     const { ctx, uid, token, fetch } = context;
 
     // Provider, owner, outcome — never the token response, and never the identity
-    // the API answers with ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+    // the API answers with.
     logIdentityCheck(ctx, { provider: this.provider, uid: uid, token: token });
 
     // Get identity from Discord API
@@ -27,8 +27,7 @@ module.exports = {
       response: 'json',
       tries: 1,
       // NO `log: true`: wonderful-fetch prints its whole configuration, headers
-      // included, and this request's authorization header IS the access token
-      // ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+      // included, and this request's authorization header IS the access token.
       cacheBreaker: false,
       headers: {
         authorization: `${token.token_type} ${token.access_token}`,

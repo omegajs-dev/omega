@@ -70,8 +70,7 @@
 // ============================================
 // Art frame — the framed editorial image
 // ============================================
-// Hairline ink border + radius; images zoom slowly when the parent
-// link/card is hovered (rule lives in _cards.scss).
+// Hairline ink border + radius; images zoom slowly on a hovered parent link/card (rule in _cards.scss).
 .newsflash-frame {
   border: var(--nf-border);
   border-radius: var(--bs-border-radius-lg);
@@ -103,8 +102,7 @@
 // ============================================
 // Story card — a whole-tile link to an article (home, blog index, read-next)
 // ============================================
-// Framed image + kicker + serif headline + byline meta. The tile lifts and
-// its framed image zooms on hover.
+// Framed image + kicker + serif headline + byline meta; on hover the tile lifts and its image zooms.
 .newsflash-story-card {
   display: block;
   color: inherit;

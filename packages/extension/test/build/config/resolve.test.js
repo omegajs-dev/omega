@@ -4,7 +4,6 @@
 // build.getConfig() / getManifest() resolve their files against process.cwd() at CALL
 // time, so each body runs while the project is still the cwd.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path    = require('path');
 const assert = require('node:assert/strict');
 const { describe, test, steps, ownEnv } = require('@omega.js/extension/test');

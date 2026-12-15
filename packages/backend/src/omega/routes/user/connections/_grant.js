@@ -139,7 +139,6 @@ function defaultRefresh(context) {
   const body = {
     client_id: clientId,
     // Omitted for a public client, exactly as in the exchange above
-    // ([#785](https://github.com/Omega-JS-Stack/omega/issues/785))
     ...(clientSecret ? { client_secret: clientSecret } : {}),
     grant_type: 'refresh_token',
     refresh_token: token.refresh_token,

@@ -1,5 +1,5 @@
 /**
- * Ensure the brand states its company ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)):
+ * Ensure the brand states its company:
  * one top-level `company: { id }` is what joins a brand to its company, and
  * everything the company owns — the config layer, the `.env` under this
  * brand's own, the owner hooks, the Apple signing tree — follows from it.

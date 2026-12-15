@@ -86,9 +86,9 @@ describe('consent-gating', () => {
   });
 
   test('the chrome ships no provider loader of its own', () => {
-    // A loader in the chrome makes the banner decorative. The stubs for an
-    // UNCONFIGURED provider stay (page code names the globals, and the guards
-    // read a stub as present); what may not come back is a loader.
+    // A loader in the chrome makes the banner decorative. It ships no stub
+    // either: the transport checks `typeof` per provider, and a stub would
+    // fake a provider that never loaded.
     const foot = fs.readFileSync(path.join(CORE_DIR, '_includes', 'core', 'foot.html'), 'utf8');
 
     assert.ok(!foot.includes('googletagmanager.com/gtag/js'), 'no gtag.js tag in the chrome');

@@ -71,16 +71,16 @@ describe('deploy-direct', () => {
 
   test('direct plan: NO brand.url → a gh-pages PROJECT site (derived address, no CNAME, the project path as prefix)', () => {
     const plan = buildDirectPlan({
-      repo: { owner: 'Omega-JS-Stack' },
+      repo: { owner: 'omegajs-dev' },
       brand: { id: 'omega' },
       targets: TARGETS,
     }, WEB_TARGET);
 
-    assert.strictEqual(plan.repo, 'Omega-JS-Stack/omega-web');
-    assert.strictEqual(plan.pushUrl, 'https://github.com/Omega-JS-Stack/omega-web.git');
+    assert.strictEqual(plan.repo, 'omegajs-dev/omega-web');
+    assert.strictEqual(plan.pushUrl, 'https://github.com/omegajs-dev/omega-web.git');
     assert.strictEqual(plan.branch, 'gh-pages');
     assert.strictEqual(plan.cname, '', 'no custom domain → no CNAME step');
-    assert.strictEqual(plan.url, 'https://omega-js-stack.github.io/omega-web/', 'the default project address');
+    assert.strictEqual(plan.url, 'https://omegajs-dev.github.io/omega-web/', 'the default project address');
     assert.strictEqual(plan.pathPrefix, '/omega-web/', 'the build mounts everything under the project path');
   });
 
@@ -97,26 +97,26 @@ describe('deploy-direct', () => {
   // plan the very same project site: no CNAME, the project path, the same address.
   test('direct plan: a hand-set brand.url equal to the Pages address plans the same project site the loader would derive', () => {
     const plan = buildDirectPlan({
-      repo: { owner: 'Omega-JS-Stack' },
-      brand: { id: 'omega', url: 'https://omega-js-stack.github.io/omega-web' },
+      repo: { owner: 'omegajs-dev' },
+      brand: { id: 'omega', url: 'https://omegajs-dev.github.io/omega-web' },
       targets: TARGETS,
     }, WEB_TARGET);
 
     assert.strictEqual(plan.cname, '', 'still a project site: no CNAME claiming <owner>.github.io');
     assert.strictEqual(plan.pathPrefix, '/omega-web/', 'still mounted under the project path: assets keep resolving');
-    assert.strictEqual(plan.url, 'https://omega-js-stack.github.io/omega-web/', 'the same address it published to before');
+    assert.strictEqual(plan.url, 'https://omegajs-dev.github.io/omega-web/', 'the same address it published to before');
   });
 
   test('direct plan: a *.github.io brand.url names the mount, the repo only fills the gaps', () => {
     const plan = buildDirectPlan({
-      repo: { owner: 'Omega-JS-Stack' },
-      brand: { id: 'omega', url: 'https://omega-js-stack.github.io/workkit/' },
+      repo: { owner: 'omegajs-dev' },
+      brand: { id: 'omega', url: 'https://omegajs-dev.github.io/workkit/' },
       targets: TARGETS,
     }, WEB_TARGET);
 
-    assert.strictEqual(plan.repo, 'Omega-JS-Stack/omega-web', 'the repo is still the derived one');
+    assert.strictEqual(plan.repo, 'omegajs-dev/omega-web', 'the repo is still the derived one');
     assert.strictEqual(plan.pathPrefix, '/workkit/', 'the path brand.url carries IS the base path');
-    assert.strictEqual(plan.url, 'https://omega-js-stack.github.io/workkit/', 'and the address agrees with it');
+    assert.strictEqual(plan.url, 'https://omegajs-dev.github.io/workkit/', 'and the address agrees with it');
   });
 
   test('the deploy path writes a CNAME only for the domain shape, and reports the plan address', () => {
@@ -209,7 +209,7 @@ describe('deploy-direct', () => {
     const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'build.js'), 'utf8');
 
     assert.match(source, /const cname = pagesHost\(siteData, targetNameFromDir\(paths\.root\) \|\| 'web'\);\s*\n\s*if \(cname\) \{/, 'the build asks the ONE derivation whether a custom domain exists');
-    assert.strictEqual(pagesHost({ brand: { id: 'b', url: 'https://omega-js-stack.github.io/omega-brand' }, targets: { web: { type: 'web' } } }, 'web'), '', 'so a project-site url writes no CNAME at all');
+    assert.strictEqual(pagesHost({ brand: { id: 'b', url: 'https://omegajs-dev.github.io/omega-brand' }, targets: { web: { type: 'web' } } }, 'web'), '', 'so a project-site url writes no CNAME at all');
   });
 
   // The environment and the git remote both name the repo the checkout

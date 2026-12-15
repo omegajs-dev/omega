@@ -86,7 +86,7 @@
   }
 
   // When FormManager appends a sibling `.invalid-feedback` inside the
-  // input-group, the trailing element is no longer `:last-child` and loses
+  // input-group, the trailing element stops being `:last-child` and loses
   // its right radius. Bootstrap signals this layout with `.has-validation`;
   // restore the rounded right corners for the visually-last element.
   &.has-validation {

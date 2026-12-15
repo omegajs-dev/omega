@@ -48,7 +48,7 @@ async function acquireTikTokToken(context, spec, options = {}) {
   let appId = provider.appId;
   if (!appId) {
     // The app id is the developer app's — public config, so it is ASKED for
-    // right here (#635) rather than warned about, and the mint continues into
+    // right here rather than warned about, and the mint continues into
     // the same pass on the id just entered.
     console.log(`      ${chalk.dim('Create a TikTok developer app, then copy its App ID from the app\'s Basic Information')}`);
     appId = await resolveConfigValue(context, {
@@ -92,7 +92,7 @@ async function acquireTikTokToken(context, spec, options = {}) {
   // The app page shows the "Advertiser authorization URL" TikTok built for the
   // app (app id, state, and the redirect URI configured ON the app). The secret
   // lives there too, so the page opens FIRST; the link is pasted back here, so
-  // it is never wrong and never stored (Ian 2026-08-27).
+  // it is never wrong and never stored.
   await prompt.pressEnterToOpen(
     TIKTOK_APP_URL(appId),
     `the ${spec.label} app page`,

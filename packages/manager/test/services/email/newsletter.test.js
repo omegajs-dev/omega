@@ -149,7 +149,7 @@ function startFakeExtension(port) {
 
 // ─── Interactive create-publication flow (browser open + poll) ────────────────
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 
 describe('newsletter', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -324,7 +324,7 @@ describe('newsletter', () => {
     }
   });
 
-  test('newsletter: extension automation creates the missing segment and the re-verify confirms it', async () => {
+  test('newsletter: extension automation creates the missing segment and the re-verify confirms it', async (t) => {
     const full = convergedResponses().getSegments;
     let segmentsCalls = 0;
     const api = fakeBeehiiv({
@@ -337,7 +337,7 @@ describe('newsletter', () => {
     const port = await freePort();
     const ext = startFakeExtension(port);
 
-    setBrowserOpener(async () => true); // the Enter gate always opens — never a real browser in tests
+    t.mock.method(opener, 'openExternal', async () => true); // the Enter gate always opens, never a real browser in tests
     const tty = openTtyPrompt();
     try {
       const env = ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY, OMEGA_EXTENSION_PORT: String(port) });
@@ -364,15 +364,14 @@ describe('newsletter', () => {
     } finally {
       tty.close();
       ext.stop();
-      setBrowserOpener(null);
     }
   });
 
-  test('newsletter: manual choice re-verifies — still-missing segments stay warned', async () => {
+  test('newsletter: manual choice re-verifies, so still-missing segments stay warned', async (t) => {
     const list = convergedResponses().getSegments;
     const api = fakeBeehiiv({ ...convergedResponses(), getSegments: list.slice(1) }); // never created
 
-    setBrowserOpener(async () => true);
+    t.mock.method(opener, 'openExternal', async () => true);
     const tty = openTtyPrompt();
     try {
       const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
@@ -387,7 +386,6 @@ describe('newsletter', () => {
       assert.strictEqual(api.callsTo('getSegments').length, 2); // verified again after the manual window
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -503,7 +501,7 @@ describe('newsletter', () => {
     assert.deepStrictEqual(result.output.webhook.planned, ['create']);
   });
 
-  test('publication: interactive run opens the create page and polls until the new publication auto-matches', async () => {
+  test('publication: interactive run opens the create page and polls until the new publication auto-matches', async (t) => {
     const api = fakeBeehiiv(convergedResponses());
     // First list: nothing matches; after the user "creates" it in the browser,
     // the poll's re-list finds it
@@ -516,7 +514,7 @@ describe('newsletter', () => {
         : [{ id: 'pub_other', name: 'Unrelated' }, { id: PUB_ID, name: 'Fixture Brand News' }];
     };
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const tty = openTtyPrompt();
 
@@ -532,7 +530,6 @@ describe('newsletter', () => {
       assert.ok(written.includes(`publicationId: "${PUB_ID}",`));
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 });

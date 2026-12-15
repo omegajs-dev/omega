@@ -1,5 +1,5 @@
 /**
- * The ONE company question ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+ * The ONE company question.
  *
  * Joining a company is a single field, so it is asked in exactly one wording,
  * validated by exactly one rule, wherever it comes up: the onboard wizard for

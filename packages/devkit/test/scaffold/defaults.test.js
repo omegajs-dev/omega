@@ -215,8 +215,8 @@ describe('defaults-engine', () => {
     assert.match(env, /NEW_KEY=""/);
     assert.match(env, /CUSTOM="kept"/);
 
-    // The framework block is fully managed: a line the new block no longer
-    // carries leaves the consumer instead of moving under the Custom marker.
+    // The framework block is fully managed: a line the new block drops
+    // leaves the consumer instead of moving under the Custom marker.
     const gitignore = jetpack.read(path.join(outputDir, '.gitignore'));
     assert.doesNotMatch(gitignore, /^config\/certs\/$/m);
     assert.match(gitignore, /^config\/certs\/\*$/m);
@@ -250,7 +250,7 @@ describe('defaults-engine', () => {
     assert.strictEqual(merged.fresh, true);
     assert.deepStrictEqual(merged.consumerOnly, { nested: 1 });
 
-    // A key the framework no longer declares whose value is the `default` sentinel
+    // A key the framework dropped from its defaults whose value is the `default` sentinel
     // is the framework's own unset marker, so it drops at every level; a key
     // holding a real value is the consumer's and stays.
     assert.strictEqual('retiredSentinel' in merged, false);

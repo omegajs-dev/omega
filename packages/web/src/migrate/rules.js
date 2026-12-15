@@ -15,7 +15,7 @@
 // strings is a Jekyll silent no-op we only report).
 const { TAGS, filters: { FILTER_NAMES }, jekyllCompat: { COMPAT_REPLACEMENTS } } = require('@omega.js/template-kit');
 
-// The config namespace (#607): a page's frontmatter overrides omega.json5
+// The config namespace: a page's frontmatter overrides omega.json5
 // under `config:`, and nothing that is not a config section may sit there.
 const {
   CONFIG_SECTIONS, RANDOM_ID_ASSIGN_IDIOM,
@@ -717,7 +717,7 @@ const configReads = {
   id: 'config-reads',
   title: '`site.<section>` / `resolved.<section>` reads → `resolved.config.<section>`',
   apply(text) {
-    // A page's own `meta:` block first (#671): those reads are dropped, not
+    // A page's own `meta:` block first: those reads are dropped, not
     // moved, and dropping before the rewrite catches BOTH spellings on one path.
     const self = dropSelfMetaReads(text);
 
@@ -769,7 +769,7 @@ const configReads = {
 // button go dead at runtime. So it runs over templates AND consumer JS, where a
 // querySelector spells the same class.
 
-// Rule 10 — the client-runtime markup hooks, renamed with the runtime (#16)
+// Rule 10: the client-runtime markup hooks, renamed with the runtime
 const CLIENT_MARKUP = {
   'data-wm-bind': 'data-omega-bind',
   'auth-signout-btn': 'omega-signout',
@@ -1587,7 +1587,7 @@ const randomIdGlobal = {
 };
 
 const RULES = [
-  iconTagMarkup,       // 27 — FIRST: the icon tag stops being a tag (#619), so
+  iconTagMarkup,       // 27: FIRST, the icon tag stops being a tag, so
                        //      neither the uj_→omega_ rename nor the tag-arg
                        //      hoist may see one
   legacyPrefix,        // 0 — must precede every rule that matches tag names
@@ -1641,14 +1641,14 @@ const JS_RULES = [
 // into the page, so that one is a read like any other.
 const JSON_RULES = [
   clientMarkup,        // 10 — the same class/attribute names, spelled in a descriptor
-  configReads,         // 24 — a binding that emits config renders empty too (#611)
+  configReads,         // 24: a binding that emits config renders empty too
   compatFilters,       // a binding piping an old filter name would throw unrewritten
 ];
 
 module.exports = {
   RULES, JS_RULES, JSON_RULES,
   // Rule 24 alone, for the ONE file that is not a template and still carries
-  // reads: the brand's own omega.json5 (#671, migrate/index.js step 2b).
+  // reads: the brand's own omega.json5 (migrate/index.js step 2b).
   configReads,
   VALID_PAGE_PROPS, MANUAL_PAGE_PROPS, PACKAGED_THEMES,
 };

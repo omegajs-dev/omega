@@ -28,8 +28,8 @@ const PLATFORMS = {
 
 /**
  * The Windows signing keys, read off the env schema rather than restated: the
- * schema already gates each one on `platforms.windows.signing.*` (#891 pins
- * them to the strategy and cloud provider that owns them), so the nsis format
+ * schema already gates each one on `platforms.windows.signing.*` (pinned
+ * to the strategy and cloud provider that owns it), so the nsis format
  * names THAT set and `formatKeys` narrows it per brand. SIGNTOOL_PATH is
  * deliberately not in it: it is where signtool.exe sits on the runner, gated by
  * nothing, and nobody mints it on a store page.

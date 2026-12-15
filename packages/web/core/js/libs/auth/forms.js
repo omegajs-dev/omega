@@ -156,8 +156,8 @@ export function initializeSignupForm(ctx) {
 }
 
 /**
- * The funnel ENTRY (#328 inventory gap 1: only completed signups fired, so the
- * drop-off between reaching the form and finishing it was invisible).
+ * The funnel ENTRY: without it only completed signups fire, and the drop-off
+ * between reaching the form and finishing it is invisible.
  *
  * The honest entry is the first real ENGAGEMENT with the form — the first
  * keystroke in a field, or the press of a provider button — not the page view

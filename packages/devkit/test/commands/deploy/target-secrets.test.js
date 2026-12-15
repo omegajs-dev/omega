@@ -14,9 +14,6 @@ const path = require('node:path');
 const { describe, test, mkTmp, ownEnv, runOk, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
-// The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('../../../src/test/temp-home.js');
-
 const { CI_FLAGS } = require('../../../src/ci.js');
 const { collectTargetSecrets, publishTargetSecrets } = require('../../../src/target-secrets.js');
 
@@ -226,13 +223,13 @@ describe('target-secrets', () => {
   test('publish: an origin that is not the derived source repo REFUSES with the one drift line, and publishes nothing', () => {
     const keyed = tmpBrand({ target: 'web', brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n', owner: 'acme' });
     const gh = [];
-    withOrigin(keyed.brand, 'git@github.com:Omega-JS-Stack/omega.git');
+    withOrigin(keyed.brand, 'git@github.com:omegajs-dev/omega.git');
 
     assert.throws(() => publishTargetSecrets({
         targetDir: keyed.targetDir, target: 'web', logger: quiet, env: ownEnv(CI_FLAGS),
         execFn: (file, args) => { gh.push(args.join(' ')); return ''; },
       }), (error) => {
-        assert.strictEqual(error.message, 'origin is Omega-JS-Stack/omega but config derives acme/my-brand-omega: fix repo.owner in config/omega.json5 or move the repo');
+        assert.strictEqual(error.message, 'origin is omegajs-dev/omega but config derives acme/my-brand-omega: fix repo.owner in config/omega.json5 or move the repo');
         return true;
       });
     assert.deepStrictEqual(gh, [], 'not one gh call: no auth check, no secret set');
@@ -246,11 +243,11 @@ describe('target-secrets', () => {
     // The brand folder sits inside a bigger checkout, whose remote is the
     // monorepo's: exactly the shape a walk-up read would take for a stranger's.
     const outer = mkTmp('devkit-target-secrets-outer-');
-    withOrigin(outer, 'git@github.com:Omega-JS-Stack/omega.git');
+    withOrigin(outer, 'git@github.com:omegajs-dev/omega.git');
     const { targetDir } = tmpBrand({
       target: 'web',
       brandEnv: 'OMEGA_LICENSE_KEY=omg_live_fixture\n',
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       parent: outer,
     });
     const gh = [];
@@ -266,7 +263,7 @@ describe('target-secrets', () => {
     assert.deepStrictEqual(result.published, ['OMEGA_LICENSE_KEY']);
     assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
       '--version', 'api user',
-      'secret set OMEGA_LICENSE_KEY --repo Omega-JS-Stack/my-brand-omega',
+      'secret set OMEGA_LICENSE_KEY --repo omegajs-dev/my-brand-omega',
     ]);
   });
 

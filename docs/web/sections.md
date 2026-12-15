@@ -142,7 +142,7 @@ params needs a `{% capture %}` first).
 frontmatter but NOTHING EVEN TRIES TO CONSUME frontmatter"; softened same
 day: no build-fail)**: a real file under `pages/` may carry only `layout`,
 `permalink`, `meta`, `schema`, `config`, `sitemap` (+ engine plumbing — every
-key documented in [frontmatter.md](frontmatter.md)). `config` ([#607](https://github.com/Omega-JS-Stack/omega/issues/607))
+key documented in [frontmatter.md](frontmatter.md)). `config` ([#607](https://github.com/omegajs-dev/omega/issues/607))
 is the page's omega.json5 override block — every config section a page or
 layout restates lives under it, including `theme` (shell chrome) and `client`
 (#1: the `@omega.js/client` settings blob — auth policy, cookie consent, exit
@@ -200,7 +200,7 @@ hatch. The rules:
   base's `omega-*` selectors (and fonts, `_theme.js` — both optional: base
   ships the js floor the chain ends at, and a shadowing theme inherits the
   packaged skin's faces and font files,
-  [#773](https://github.com/Omega-JS-Stack/omega/issues/773)). It forks no shared
+  [#773](https://github.com/omegajs-dev/omega/issues/773)). It forks no shared
   markup. Identical DOM across themes is what makes theme switching safe:
   a consumer's custom css and overrides survive the switch.
 - **Forks are identity, and they are bounded.** A theme forks a surface's
@@ -265,10 +265,10 @@ another page's words.
   default may point at a third-party image host; the guard test
   `packages/web/test/images/external-images.test.js` fails the retired hosts across
   the whole theme layer and `defaults/`
-  ([#154](https://github.com/Omega-JS-Stack/omega/issues/154),
-  [#158](https://github.com/Omega-JS-Stack/omega/issues/158)).
+  ([#154](https://github.com/omegajs-dev/omega/issues/154),
+  [#158](https://github.com/omegajs-dev/omega/issues/158)).
 - **Hero animations ride these same lanes**
-  ([#441](https://github.com/Omega-JS-Stack/omega/issues/441), Ian's ruling
+  ([#441](https://github.com/omegajs-dev/omega/issues/441), Ian's ruling
   2026-08-25). A brand that wants a moving hero visual makes ONE folder —
   `src/_hero/<name>/{index.html, style.scss, script.js}` — and names it in the
   hero's own frontmatter:
@@ -299,7 +299,7 @@ another page's words.
 
   Whichever lane fills it, that markup animates with the document: the hero band
   is a first-paint band (`data-omega-first-paint`,
-  [#763](https://github.com/Omega-JS-Stack/omega/issues/763)), so a
+  [#763](https://github.com/omegajs-dev/omega/issues/763)), so a
   `data-omega-reveal` authored inside it is started by the head's inline starter
   the moment the band is parsed, instead of waiting for the engine to download
   and its scroll observer to fire. A hero animation that runs on its own (a
@@ -324,7 +324,7 @@ another page's words.
   Resolver: `resolvePageAsset` (assets.js), consumed by the engine's
   `pageAssets` computed. The `data-asset-path` html attribute died with the
   mechanism (nothing read it). Every layer that ships a file for the resolved
-  key LOADS, in layer order ([#624](https://github.com/Omega-JS-Stack/omega/issues/624))
+  key LOADS, in layer order ([#624](https://github.com/omegajs-dev/omega/issues/624))
   — the same resolver answers `js/layouts/<layout>.js` / `css/layouts/<layout>.scss`
   keyed by layout name.
 
@@ -342,7 +342,7 @@ resolves the base file live, so base js/scss updates still reach the fork).
 
 ## Showcase & docs (spec §9) — auto-generated
 
-TWO galleries, one shape ([#602](https://github.com/Omega-JS-Stack/omega/issues/602)): `/test/sections` is the section library and `/test/components` the component library, each an index over every RESOLVED entry of its kind (grouped by category folder) plus one page per entry carrying the args table (generated from the schema — name, type, description), the pretty-printed defaults, and every `demo` variant rendered LIVE through the real tag. New folder → new pages, zero authoring. The
+TWO galleries, one shape ([#602](https://github.com/omegajs-dev/omega/issues/602)): `/test/sections` is the section library and `/test/components` the component library, each an index over every RESOLVED entry of its kind (grouped by category folder) plus one page per entry carrying the args table (generated from the schema — name, type, description), the pretty-printed defaults, and every `demo` variant rendered LIVE through the real tag. New folder → new pages, zero authoring. The
 engine computes the `sectionLibrary` global (`buildSectionLibrary`: same
 first-match-wins resolution as the tags) and the pages paginate over it;
 each entry chips its owning layer, so overrides say `newsflash` and
@@ -357,7 +357,7 @@ The two spellings are HARMONIZED (Ian's #602 addendum, 2026-08-26) — `base` IS
 | Sections | `/test/sections` | `/test/sections/<id>` | `/test/sections/<id>/frames/<slug>` |
 | Components | `/test/components` | `/test/components/<id>` | `/test/components/<id>/frames/<slug>` |
 
-Neither carries a kind segment the other lacks. Sections used to hang off `/test/sections/section/<id>` — a leftover of the era when the section space held both kinds; a gallery is development-only ([#554](https://github.com/Omega-JS-Stack/omega/issues/554)), so that spelling was simply dropped, with no redirects. The index and its entries share one url prefix without colliding on disk: an extensionless permalink gets the Jekyll `.html` (`jekyllPermalink` in [engine.js](../../packages/web/src/engine.js)), so `test/sections.html` the file sits beside `test/sections/` the directory.
+Neither carries a kind segment the other lacks. Sections used to hang off `/test/sections/section/<id>` — a leftover of the era when the section space held both kinds; a gallery is development-only ([#554](https://github.com/omegajs-dev/omega/issues/554)), so that spelling was simply dropped, with no redirects. The index and its entries share one url prefix without colliding on disk: an extensionless permalink gets the Jekyll `.html` (`jekyllPermalink` in [engine.js](../../packages/web/src/engine.js)), so `test/sections.html` the file sits beside `test/sections/` the directory.
 
 **It is the agent path.** Building a page means composing entries from this
 gallery, never hand-rolling HTML: the entry page is the args contract and
@@ -483,7 +483,7 @@ never render) and deleting the file returns the URL to the packaged default.
   keeps flowing. Page frontmatter is meta-only (the guard strips content
   keys), so `<page>.11tydata.json` beside the page IS the page-level lane
   for a shell layout's band data — and it obeys the same arrays-replace rule
-  every other override lane does ([#269](https://github.com/Omega-JS-Stack/omega/issues/269)):
+  every other override lane does ([#269](https://github.com/omegajs-dev/omega/issues/269)):
   a sidecar array REPLACES the layout's default array outright (Eleventy's
   cascade concats it; `resolved` re-applies the sidecar with the engine's
   deepMerge), while object and string keys merge over the defaults as they
@@ -491,7 +491,7 @@ never render) and deleting the file returns the URL to the packaged default.
 
 A default page whose permalink is a TEMPLATE — the blog hub's pagination, the
 per-term tag/category pages — is addressed by its SOURCE PATH, because no URL
-can ever equal a Liquid permalink ([#458](https://github.com/Omega-JS-Stack/omega/issues/458)):
+can ever equal a Liquid permalink ([#458](https://github.com/omegajs-dev/omega/issues/458)):
 `omega customize /blog` materializes `defaults/pages/blog.md`,
 `/blog/tags/tag` materializes the tag generator. Both list like any other
 customizable URL. The permalink is copied BYTE-IDENTICAL, which is the only
@@ -528,7 +528,7 @@ head cluster (eyebrow + display h1 + sub) composed inside ~17 layouts' own
 band shells (sub_class/h1_class knobs carry the per-page class variants;
 breadcrumb pages pass no eyebrow; `first_paint: true` drops the cluster's
 reveal attributes for a caller whose band is the first viewport,
-[#467](https://github.com/Omega-JS-Stack/omega/issues/467)) — and
+[#467](https://github.com/omegajs-dev/omega/issues/467)) — and
 `heading/section-head` — the h2-band
 cluster serving ~18 layout bands AND the sections themselves (bento,
 product-demo, showcase, faq compose it from their markup: **nested
@@ -762,7 +762,7 @@ playlisteer ports found, each closed in the library rather than brand-side:
   the list lands). Three callers — /pricing's plan cards, its one-time cards,
   and `marketing/pricing-cards` — so the hover surface can never exist on one
   and not the other. **Where the data comes from changed with
-  [#647](https://github.com/Omega-JS-Stack/omega/issues/647), the rendering did
+  [#647](https://github.com/omegajs-dev/omega/issues/647), the rendering did
   not**: the composer now reads the top-level `features` CATALOG for the row
   order, the name, the icon and the definition, and each product's `features`
   map for its value alone ([config.md](../shared/config.md)). A feature valued

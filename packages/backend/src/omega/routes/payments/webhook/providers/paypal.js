@@ -112,7 +112,7 @@ module.exports = {
         resourceType = 'subscription';
         resourceId = billingAgreementId;
         // The sale this refund reversed, so the refund names the same id that
-        // charge was recorded under ([#656]).
+        // charge was recorded under.
         chargeId = resource.sale_id || null;
       } else {
         // No billing agreement behind it: this is the refund of a one-time purchase,

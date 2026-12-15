@@ -47,9 +47,9 @@ module.exports = async (context) => {
   const { brandRoot, brandConfig, options = {} } = context;
   const { env: runEnv = process.env } = options;
 
-  // Key presence in `targets` IS the enablement signal; a custom target (#603)
+  // Key presence in `targets` IS the enablement signal; a custom target
   // is a brand's own dir, not a framework the schema delivers keys to. The key
-  // is the target's NAME and its `type` names the framework (#886), so both
+  // is the target's NAME and its `type` names the framework, so both
   // are read from the entry, never from the spelling of the key.
   const enabled = targetEntries(brandConfig).filter((entry) => TARGETS.includes(entry.type));
 

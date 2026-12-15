@@ -1,7 +1,7 @@
 /**
  * `omega i local` / `omega i live` at a brand root: the link flip runs ONCE for
- * the whole brand, handed the brand root, and the plugin follows it with no
- * other step. Devkit's two flips are stubbed at their module boundary
+ * the whole brand, handed the brand root, and never writes the user's own Claude
+ * settings. Devkit's two flips are stubbed at their module boundary
  * (commands/dev/boot-sequence.test.js's pattern), because the real ones run an npm install; the stubs
  * leave the manager link the real ones leave, and their own behavior is
  * devkit's commands/install/local-linking.test.js. `claude` is a fake machine (test/lib/fake-claude.js).
@@ -17,7 +17,6 @@ require('../lib/machine-floor.js');
 const { createMachine } = require('../lib/fake-claude.js');
 
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
-const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.local.json');
 
 const managerLink = (dir) => path.join(dir, 'node_modules', '@omega.js', 'manager');
 
@@ -61,7 +60,11 @@ function stageBrand() {
 }
 
 const PUBLISHED_INSTALLED = {
-  marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
+  marketplaces: { omega: { source: 'github', repo: 'omegajs-dev/omega' } },
+  installed: { 'omega@omega': '999.0.0' },
+};
+const CHECKOUT_INSTALLED = {
+  marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
   installed: { 'omega@omega': '999.0.0' },
 };
 
@@ -84,16 +87,11 @@ async function omega(t, cwd, args, fake = createMachine(PUBLISHED_INSTALLED)) {
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-/** omega-local registered through the CLI and declared for the user, on, and omega@omega off. */
-function assertLocalDefault(fake) {
-  const { records, settings } = fake.state();
-  const local = { source: 'file', path: LOCAL_MANIFEST_PATH };
-  assert.deepStrictEqual((records['omega-local'] || {}).source, local, `omega-local has a source record: ${JSON.stringify(fake.state())}`);
-  assert.deepStrictEqual(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, local);
-  assert.strictEqual(settings.enabledPlugins['omega@omega-local'], true);
-  assert.strictEqual(settings.enabledPlugins['omega@omega'], false);
-  assert.ok(fake.mutations().some((argv) => argv.join(' ').includes(`marketplace add ${LOCAL_MANIFEST_PATH}`)), 'registered through the CLI add');
-}
+/** The user settings file's bytes, or null when the machine has none. */
+const userSettings = (fake) => {
+  const file = path.join(fake.configDir, 'settings.json');
+  return fs.existsSync(file) ? fs.readFileSync(file) : null;
+};
 
 describe('install-command', () => {
   test('omega i live at the brand root restores registry specs once, from the brand root', async (t) => {
@@ -116,45 +114,27 @@ describe('install-command', () => {
     assert.strictEqual(calls[0].monorepoRoot, MONOREPO);
   });
 
-  for (const [label, seed] of [['a machine with the published copy', PUBLISHED_INSTALLED], ['a machine with no plugin yet', {}]]) {
-    test(`omega i local on ${label} makes the local copy the user default: omega-local registered and on, omega@omega off`, async (t) => {
+  for (const [label, seed] of [['the published copy', PUBLISHED_INSTALLED], ['omega pointed at a checkout', CHECKOUT_INSTALLED], ['no plugin yet', {}]]) {
+    test(`omega i local on a machine with ${label} leaves the user settings byte for byte`, async (t) => {
       const fake = createMachine(seed);
-      const root = stageBrand();
-      await omega(t, root, ['i', 'local'], fake);
+      const before = userSettings(fake);
+      await omega(t, stageBrand(), ['i', 'local'], fake);
 
-      assertLocalDefault(fake);
+      assert.deepStrictEqual(userSettings(fake), before);
     });
   }
 
-  test('omega i local on a machine whose user settings declare omega from a folder moves omega to GitHub', async (t) => {
-    const fake = createMachine({
-      marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
-      installed: { 'omega@omega': '1.0.0' },
-    });
-    const root = stageBrand();
-    await omega(t, root, ['i', 'local'], fake);
-
-    const { records, settings } = fake.state();
-    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
-    assert.strictEqual(settings.extraKnownMarketplaces.omega.source.source, 'github', 'one source under the name, never two');
-    assertLocalDefault(fake);
-  });
-
-  test('omega i local then omega i live swaps the brand\'s plugin with no other step', async (t) => {
+  test('omega i local then omega i live leave the brand naming omega@omega alone, with no private omega entry', async (t) => {
     const fake = createMachine(PUBLISHED_INSTALLED);
     const root = stageBrand();
     const committed = path.join(root, '.claude', 'settings.json');
     const privateFile = path.join(root, '.claude', 'settings.local.json');
 
-    await omega(t, root, ['i', 'local'], fake);
-    assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true, 'the committed file names the published copy either way');
-    const local = readJson(privateFile);
-    assert.strictEqual(local.extraKnownMarketplaces['omega-local'].source.path, LOCAL_MANIFEST_PATH);
-    assert.deepStrictEqual([local.enabledPlugins['omega@omega-local'], local.enabledPlugins['omega@omega']], [true, false]);
-
-    await omega(t, root, ['i', 'live'], fake);
-    assert.strictEqual(fs.existsSync(privateFile), false, 'the live brand loads the published copy again');
-    assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true);
+    for (const kind of ['local', 'live']) {
+      await omega(t, root, ['i', kind], fake);
+      assert.deepStrictEqual(readJson(committed), { enabledPlugins: { 'omega@omega': true } }, `after omega i ${kind}`);
+      assert.strictEqual(fs.existsSync(privateFile), false, `after omega i ${kind}`);
+    }
   });
 
   test('--dry-run reaches the flip as its plan-only switch, and writes no settings and changes no machine', async (t) => {

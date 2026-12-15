@@ -2,18 +2,18 @@
 
 Two contracts live here. **What a line says**: every log line carries one identity tag.
 **Where a line lands**: every dev server, build, test runner, emulator and watcher tees
-its whole run to a greppable file ([#197](https://github.com/Omega-JS-Stack/omega/issues/197)).
+its whole run to a greppable file ([#197](https://github.com/omegajs-dev/omega/issues/197)).
 The tag contract first, the file contract from [The file tee](#the-file-tee) down.
 
 ## The tag contract
 
 Every log line in the ecosystem carries ONE identity tag: `[@omega.js/<package>:<module>]`.
 The module segment is the file's identity (`push`, `watcher`, `auth:sync` — sub-modules
-join with `:`). Ratified 2026-07-29 ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+join with `:`). Ratified 2026-07-29 ([#12](https://github.com/omegajs-dev/omega/issues/12)).
 
 ### The debug level (`OMEGA_DEBUG`)
 
-`debug` is the ONE opt-in level ([#230](https://github.com/Omega-JS-Stack/omega/issues/230)): a
+`debug` is the ONE opt-in level ([#230](https://github.com/omegajs-dev/omega/issues/230)): a
 backend `ctx.debug(...)` line is dropped whole — console AND the log file — unless
 `OMEGA_DEBUG` is set (truthy STRING semantics, the house's `TEST_EXTENDED_MODE` idiom:
 `OMEGA_DEBUG=0` reads as on; read live per line). Fat payloads belong there: full user
@@ -30,7 +30,7 @@ emulator (`FUNCTIONS_EMULATOR`) and latched once-per-process everywhere else, an
 document carries `api.privateKey`, the consent records, the signup IP and the attribution,
 and a backend line lands in Cloud Logging for the whole retention window — one
 `JSON.stringify(user)` stores a live credential there in plain text
-([#632](https://github.com/Omega-JS-Stack/omega/issues/632)). The rule covers every object
+([#632](https://github.com/omegajs-dev/omega/issues/632)). The rule covers every object
 a caller hands in, not just user docs: log the identifier, not the payload — a payload's
 SHAPE (its top-level key names, a count) is fair game when the line needs it. A secret that
 has to be acknowledged at all renders through backend's `redactSecret()`
@@ -40,12 +40,12 @@ has to be acknowledged at all renders through backend's `redactSecret()`
 **A third party's credential is a credential.** An OAuth token exchange response holds the
 access, refresh and id tokens; the identity a provider answers with is the user's PII. Both
 used to ride `ctx.log` on every connection link
-([#641](https://github.com/Omega-JS-Stack/omega/issues/641)) — a line names the provider,
+([#641](https://github.com/omegajs-dev/omega/issues/641)) — a line names the provider,
 the uid and whether the exchange succeeded, and nothing else. The same rule reaches an
 HTTP helper's own switches: `wonderful-fetch`'s `log: true` prints its whole configuration,
 headers included, so it never rides a request carrying ANY credential header — an
 `authorization` token, or the `omega-admin-key` an internal call authenticates with
-([#702](https://github.com/Omega-JS-Stack/omega/issues/702)). Backend's
+([#702](https://github.com/omegajs-dev/omega/issues/702)). Backend's
 `test/security/fetch-log-secrets.test.js` scans the source and fails that pairing.
 
 ### The two surfaces
@@ -65,7 +65,7 @@ headers included, so it never rides a request carrying ANY credential header —
   `[@omega.js/backend:<module>] <invocation-id>[ <logPrefix>]: message`. Outside
   production (the emulator's `>` prefix carries no time; plain local runs have
   nothing at all) the same `[HH:MM:SS]` bracket the build-time logger prints opens
-  the line ([#130](https://github.com/Omega-JS-Stack/omega/issues/130)). The module
+  the line ([#130](https://github.com/omegajs-dev/omega/issues/130)). The module
   segment is the invocation's function name, which the context already knows
   (`options.functionName || FUNCTION_TARGET`). Home:
   `packages/backend/src/omega/context/logging.js`. A shared backend module
@@ -82,7 +82,7 @@ headers included, so it never rides a request carrying ANY credential header —
 - Backend's record classifiers (`skip`, `expire`, `authenticated`, `test-mode`, …)
   classify one function's records, not modules. They survive as leading WORDS, never
   brackets (`ctx.log('local: Clearing...')`) — a bracket there would read as a second
-  identity tag ([#121](https://github.com/Omega-JS-Stack/omega/issues/121)).
+  identity tag ([#121](https://github.com/omegajs-dev/omega/issues/121)).
 - Test harnesses and fixtures are exempt; web's `core/js/pages/test/` demo pages are
   NOT (they ship).
 
@@ -93,16 +93,16 @@ for any log call whose message starts with a static bracket tag that is neither 
 `@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
 
-## No tracking marks in what a brand sees
+## No tracking marks in a message, a brand file or a comment
 
 - No message omega prints holds a mark only this repo can read, and no file it scaffolds, builds a page from or copies into a brand does, comments included. A mark is:
   - an issue number, or a link to one of this repo's issues;
   - a tag of the old plan board, or a step of a plan (a round, a phase, a wave);
-  - the owner's name, or a date right after "reimagined", "composition", "since", "ruled", "ratified" or "narrowed" (any other date passes the guard);
-  - a section of the sections spec by its number alone.
+  - the owner's name, or a date right after "reimagined", "composition", "since", "ruled", "ratified" or "narrowed"; in a comment, any date but a value (quoted, or in a path);
+  - a section of the sections spec by its number alone; a section after `RFC <number>` names its standard and passes.
 - The sentence stays whole without the mark. Where a reader needs more, name the doc page: `docs/web/omega-sections-spec.md § 8`.
-- A comment in source a brand never receives as its own file is outside the rule.
-- `scripts/tracking-marks.test.js` holds it: it reads shipped source's strings through a parser and each written file whole.
+- Every comment of ours, in source a brand never receives too, is held to these marks and to the rest of the comment rule: [CONTRIBUTING.md § Code comments](../../CONTRIBUTING.md#code-comments).
+- `scripts/tracking-marks.test.js` holds it: it reads shipped source's strings through a parser, each written file whole, and every tracked file's comments by kind.
 - `scripts/tracking-marks.js` says what a mark looks like: `#` with two to four digits is one, a gray (`#333`), an order number and a page anchor are none.
 
 ## The file tee
@@ -147,7 +147,7 @@ surface attaches it at its entry point.
 | `omega dev` (web) · `omega serve` / `omega emulator` (backend) · `npm start` (desktop, extension) | `<targetRoot>/logs/dev.log` | the whole dev run: boot, ports, watcher rebuilds, the crash — plus every child chunk the verb mirrored (see below) |
 | `omega build` (web, backend) · production gulp build (desktop, extension) | `<targetRoot>/logs/build.log` | the whole production build |
 | `omega test` | `<targetRoot>/logs/test.log` | the verb's own lines, harness boot lines, and the kit's runner's whole output for every chosen scope (it writes no log of its own) |
-| `omega deploy` (web, backend, extension, desktop) | `<targetRoot>/logs/deploy.log` | the whole deploy: the scaffold, the precheck and its refusals, the dispatch, then the followed run's job logs and its verdict ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)) |
+| `omega deploy` (web, backend, extension, desktop) | `<targetRoot>/logs/deploy.log` | the whole deploy: the scaffold, the precheck and its refusals, the dispatch, then the followed run's job logs and its verdict ([#873](https://github.com/omegajs-dev/omega/issues/873)) |
 | **Backend children** — firebase's own processes, beside firebase-tools' debug logs. The verb mirrors every child chunk to its own terminal, so the `logs/<verb>.log` above is a SUPERSET of these; a child file is the child-ONLY view (and the one that `roll()`s mid-run) | | |
 | the firebase emulator child | `<targetRoot>/dist/emulator.log` | emulator traffic: function invocations, Firestore/auth calls |
 | the `firebase serve` child | `<targetRoot>/dist/dev.log` | serve output; rolls on each reload |
@@ -158,13 +158,13 @@ surface attaches it at its entry point.
 | the running app itself (main + preload + renderer converge) | `<targetRoot>/logs/runtime.log` (dev) · the OS log dir (packaged) | lifecycle, window and updater lines; with the single-instance lock on (the default) emptied of earlier launches' lines by the launch that holds the lock (a duplicate launch leaves it alone), appended by every launch with each line tagged `[pid <n>]` when `protocol.singleInstance: false`, rotating at 10 MB: `docs/desktop/logging.md` |
 | `npx omega logs [runtime\|dev\|build\|test]` (desktop's own verb — read, not write) | tails whichever of the four `<targetRoot>/logs/` files was named, `runtime` by default | the print/follow/open surface for all of the above; backend's `omega logs` is a different verb (the Cloud Logging tail, one row up) |
 | **The read verb gap** | | only desktop and backend own a `logs` verb (devkit's `verbs.js` row); web and extension write the same `logs/{dev,build,test}.log` files and have none, so read those with `cat` / `grep` |
-| `omega release` (the same dispatch `omega deploy` delegates to) | `<targetRoot>/logs/deploy.log` | the GH Actions release run, streamed locally: one name for every target's deploy ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)), where this was `logs/ci.log` |
+| `omega release` (the same dispatch `omega deploy` delegates to) | `<targetRoot>/logs/deploy.log` | the GH Actions release run, streamed locally: one name for every target's deploy ([#873](https://github.com/omegajs-dev/omega/issues/873)), where this was `logs/ci.log` |
 | Windows code-signing | `<targetRoot>/logs/signing.log` | JSONL signing events (local fallback; on CI it lands in the runner home) |
-| **Brand root** — every verb tees to its OWN `logs/<verb>.log` ([#623](https://github.com/Omega-JS-Stack/omega/issues/623)), so one verb never truncates another's record. A FAN-OUT log holds the walk's own verdict — its header, its loud skips, its summary — because `runCommand` spawns each target with stdio inherit, so a target's output goes past the tee into that target's own log above | | |
+| **Brand root** — every verb tees to its OWN `logs/<verb>.log` ([#623](https://github.com/omegajs-dev/omega/issues/623)), so one verb never truncates another's record. A FAN-OUT log holds the walk's own verdict — its header, its loud skips, its summary — because `runCommand` spawns each target with stdio inherit, so a target's output goes past the tee into that target's own log above | | |
 | `omega manage` (the service walk) | `<brandRoot>/logs/manage.log` | the whole service walk |
 | `omega dev` (the fan-out) | `<brandRoot>/logs/dev.log` | the boot walk, then every dev leg's prefixed output (consecutive duplicate lines collapse to one `  (repeated N×)` note) |
 | `omega build` / `omega clean` (the fan-outs) | `<brandRoot>/logs/build.log` · `<brandRoot>/logs/clean.log` | the walk order, every loud skip, the per-target summary |
-| `omega deploy` (the fan-out) | `<brandRoot>/logs/deploy.log` | the delivery lane, then which target published in which order and the summary. Every target additionally keeps its own `<targetRoot>/logs/deploy.log` ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)), and the backend its firebase transcript `targets/backend/dist/deploy.log` |
+| `omega deploy` (the fan-out) | `<brandRoot>/logs/deploy.log` | the delivery lane, then which target published in which order and the summary. Every target additionally keeps its own `<targetRoot>/logs/deploy.log` ([#873](https://github.com/omegajs-dev/omega/issues/873)), and the backend its firebase transcript `targets/backend/dist/deploy.log` |
 | `omega update` (the fan-out) | `<brandRoot>/logs/update.log` | which target was checked and what it reported/installed |
 | `omega test` (the fan-out) | `<brandRoot>/logs/test.log` | which target ran which scope, the brand's own `test/e2e` suites (their runner's output passes through this process, so every case's line lands here), and the aggregate verdict |
 | `omega pipeline` (the live full-cycle test) | `<brandRoot>/logs/pipeline.log` | the child invocation, the deploy/verify legs, the scorecard and the PASS/FAIL verdict |

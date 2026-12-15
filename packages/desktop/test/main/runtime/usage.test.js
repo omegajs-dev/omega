@@ -1,15 +1,29 @@
-// Main-layer tests for lib/usage.js: opens, hours-total accumulation, hours-this-session live.
+// Main-layer tests for lib/usage.js: opens and installedAt read from app state,
+// hours-total accumulation, hours-this-session live.
 
 const assert = require('node:assert/strict');
 const { describe, inApp } = require('@omega.js/desktop/test');
 
 const STORAGE_KEY = 'usage';
 
-async function reinitWithSnapshot(omega, snapshot) {
-  // Reset and re-init with a planted previous snapshot.
+// A last session that launched at LAUNCHED and quit cleanly two hours later.
+const INSTALLED = 1_600_000_000_000;
+const INSTALLED_ISO = '2020-09-13T12:26:40.000Z';
+const LAUNCHED = 1_700_000_000_000;
+const QUIT = LAUNCHED + 2 * 60 * 60 * 1000;
+
+// One app start over planted records, in boot order: app state first, then usage.
+async function startWith(omega, { appState, usage }) {
   omega.usage.shutdown();
-  omega.storage.set(STORAGE_KEY, snapshot);
-  omega.usage.initialize(omega);
+  omega.storage.set('appState', appState);
+  omega.storage.set(STORAGE_KEY, usage);
+  omega.appState._initialized = false;
+  await omega.appState.initialize(omega);
+  await omega.usage.initialize(omega);
+}
+
+function appStateRecord(over) {
+  return { installedAt: INSTALLED, launchCount: 5, lastLaunchAt: LAUNCHED, lastQuitAt: QUIT, sentinel: false, version: '1.0.0', ...over };
 }
 
 describe('usage (main)', () => {
@@ -42,62 +56,53 @@ describe('usage (main)', () => {
       assert.strictEqual(h < 1, true); // tests run in seconds, not hours
     });
 
-    test('opens() bumps on each re-init', step(async () => {
-      // Plant a known starting state so this test isn't sensitive to whatever
-      // accumulated in the prior test's storage.
-      omega.usage.shutdown();
-      omega.storage.set('usage', { opens: 5, hoursTotal: 0, installedAt: '2024-01-01T00:00:00Z', lastLaunchAt: null, lastQuitAt: null });
-      omega.usage.initialize(omega);
-      const before = omega.usage.opens();
-      omega.usage.shutdown();
-      omega.usage.initialize(omega);
-      return { before, after: omega.usage.opens() };
-    }), ({ before, after }) => {
-      assert.strictEqual(before, 6); // 5 + this re-init
-      assert.strictEqual(after, before + 1); // 7
-    });
-
-    test('hoursTotal accumulates from a clean prior session (lastQuitAt set)', step(async () => {
-      // Plant a 2-hour completed session.
-      const launched = new Date(Date.now() - 3 * 60 * 60 * 1000); // 3h ago
-      const quit     = new Date(Date.now() - 1 * 60 * 60 * 1000); // 1h ago = 2h session
-      await reinitWithSnapshot(omega, {
-        opens:        5,
-        hoursTotal:   10,
-        lastLaunchAt: launched.toISOString(),
-        lastQuitAt:   quit.toISOString(),
-        installedAt:  '2024-01-01T00:00:00.000Z',
-      });
-      // After re-init we should have hoursTotal = 10 + 2 = 12 (within rounding).
-      return { ht: omega.usage.hoursTotal(), opens: omega.usage.opens() };
-    }), ({ ht, opens }) => {
-      assert.strictEqual(ht > 11.9, true);
-      assert.strictEqual(ht < 12.1, true);
+    test('a start counts once: opens() answers app state\'s launch count', step(async () => {
+      await startWith(omega, { appState: appStateRecord({ launchCount: 5 }), usage: { hoursTotal: 0 } });
+      return { launchCount: omega.appState.getLaunchCount(), opens: omega.usage.opens() };
+    }), ({ launchCount, opens }) => {
+      assert.strictEqual(launchCount, 6);
       assert.strictEqual(opens, 6);
     });
 
-    test('hoursTotal does NOT accumulate when prior session crashed (lastQuitAt null)', step(async () => {
-      await reinitWithSnapshot(omega, {
-        opens:        3,
-        hoursTotal:   5,
-        lastLaunchAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(), // 1h ago
-        lastQuitAt:   null, // crashed
-        installedAt:  '2024-01-01T00:00:00.000Z',
+    test('an old usage record gives up its own count: opens() follows app state and the stored usage keeps hoursTotal alone', step(async () => {
+      await startWith(omega, {
+        appState: appStateRecord({ launchCount: 5 }),
+        usage:    { opens: 9, hoursTotal: 3, installedAt: '2019-01-01T00:00:00.000Z', lastLaunchAt: '2023-01-01T00:00:00.000Z', lastQuitAt: '2023-01-01T01:00:00.000Z' },
       });
-      // Should still be 5: crashed sessions don't credit hours.
+      return { opens: omega.usage.opens(), stored: Object.keys(omega.storage.get(STORAGE_KEY)) };
+    }), ({ opens, stored }) => {
+      assert.strictEqual(opens, 6);
+      assert.deepStrictEqual(stored, ['hoursTotal']);
+    });
+
+    test('hoursTotal adds the two hours of app state\'s last clean session', step(async () => {
+      await startWith(omega, { appState: appStateRecord(), usage: { hoursTotal: 10 } });
+      return omega.usage.hoursTotal();
+    }), (value) => assert.strictEqual(value, 12));
+
+    test('hoursTotal adds nothing for a last session with no quit time', step(async () => {
+      await startWith(omega, { appState: appStateRecord({ lastQuitAt: null, sentinel: true }), usage: { hoursTotal: 5 } });
       return omega.usage.hoursTotal();
     }), (value) => assert.strictEqual(value, 5));
 
-    test('installedAt persists across re-inits', step(async () => {
-      await reinitWithSnapshot(omega, {
-        opens:        2,
-        hoursTotal:   1,
-        installedAt:  '2023-06-15T10:00:00.000Z',
-        lastLaunchAt: new Date().toISOString(),
-        lastQuitAt:   null,
-      });
-      return omega.usage.installedAt();
-    }), (value) => assert.strictEqual(value, '2023-06-15T10:00:00.000Z'));
+    test('installedAt() is the ISO text of app state\'s install date', step(async () => {
+      await startWith(omega, { appState: appStateRecord(), usage: { hoursTotal: 1, installedAt: '2019-01-01T00:00:00.000Z' } });
+      const planted = { usage: omega.usage.installedAt(), appState: omega.appState.getInstalledAt().toISOString() };
+
+      // A first launch: neither record stored yet.
+      omega.usage.shutdown();
+      omega.appState.reset();
+      omega.storage.set(STORAGE_KEY, null);
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+      await omega.usage.initialize(omega);
+      const fresh = { usage: omega.usage.installedAt(), appState: omega.appState.getInstalledAt().toISOString() };
+      return { planted, fresh };
+    }), ({ planted, fresh }) => {
+      assert.strictEqual(planted.usage, INSTALLED_ISO);
+      assert.strictEqual(planted.appState, INSTALLED_ISO);
+      assert.strictEqual(fresh.usage, fresh.appState);
+    });
 
     test('toJSON includes opens, hoursTotal, hoursThisSession, installedAt', step(() => {
       const j = omega.usage.toJSON();

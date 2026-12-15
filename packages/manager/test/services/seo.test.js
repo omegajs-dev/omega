@@ -240,7 +240,7 @@ describe('seo', () => {
     const result = await runService(config, { root, api, options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success', JSON.stringify(result));
-    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'Omega-JS-Stack/omega-playground-seo-demo', status: 'planned' }]);
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'omegajs-dev/omega-playground-seo-demo', status: 'planned' }]);
     assert.deepStrictEqual(api.mutations(), []);
   });
 

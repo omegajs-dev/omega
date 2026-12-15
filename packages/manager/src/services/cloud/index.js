@@ -31,7 +31,7 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const cloud = context.brandConfig.cloud || {};
 
-    // Hostname-only (cp268): this value feeds authDomain + api.{domain}: a
+    // Hostname-only: this value feeds authDomain + api.{domain}: a
     // brand.url carrying a path or port must never leak them into either.
     // Read before the credential ask: a brand with no domain has no use for one.
     const brandUrl = context.brandConfig.brand?.url;
@@ -43,7 +43,7 @@ module.exports.run = createServiceRunner({
     const pagesReason = defaultAddressReason(brandUrl);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
-    // The shared setup contract (#608): an interactive run asks for the
+    // The shared setup contract: an interactive run asks for the
     // Google OAuth client right here — provide, skip this run, or disable the
     // service for good — before anything decides there is nothing to do.
     let gate = null;
@@ -64,7 +64,7 @@ module.exports.run = createServiceRunner({
       env,
     });
 
-    // ONE home (#23): cloud.config.projectId, where the framework flow
+    // ONE home: cloud.config.projectId, where the framework flow
     // (setup/dev) already names the project. Missing → offer the interactive
     // selection/creation flow (lands it in omega.json5); needs credentials
     let projectId = cloud.config?.projectId;
@@ -76,9 +76,8 @@ module.exports.run = createServiceRunner({
     }
 
     // demo-* = emulator-only by Firebase's own convention: no real GCP
-    // project exists to reconcile (found live 2026-07-19 — the omega brand's
-    // offline demo-omega id sent the ensure at real Google APIs → 403,
-    // killing the whole manage boot).
+    // project exists to reconcile (an offline demo-* id sent at real Google
+    // APIs answers 403, which kills the whole manage boot).
     if (isDemoProject(projectId)) {
       return { skip: true, reason: `${projectId} is a demo-* (emulator-only) project — no real cloud to reconcile` };
     }

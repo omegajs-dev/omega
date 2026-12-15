@@ -13,7 +13,7 @@ const { describe, test, ownEnv, captureConsole } = require('@omega.js/devkit/tes
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 
 const { acquireTikTokToken } = require('../../../src/services/analytics/lib/tiktok-auth.js');
 const { exchangeAuthCode, TIKTOK_APP_URL, isAuthUrlFor, parseAuthCode } = require('../../../src/services/analytics/lib/tiktok-api.js');
@@ -155,7 +155,7 @@ describe('tiktok-auth', () => {
     assert.doesNotMatch(readConfigSource(context.brandRoot), /appId/);
   });
 
-  test('tiktok-auth: a missing app id is ASKED for, lands in omega.json5, and the SAME pass mints the token', async () => {
+  test('tiktok-auth: a missing app id is ASKED for, lands in omega.json5, and the SAME pass mints the token', async (t) => {
     const opened = [];
     const exchanged = [];
     const context = makeContext({
@@ -164,7 +164,7 @@ describe('tiktok-auth', () => {
     });
     context.brandConfig.analytics.providers.tiktok = {};
 
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     try {
       const run = acquireTikTokToken(context, TIKTOK_PIXEL, {
@@ -188,7 +188,6 @@ describe('tiktok-auth', () => {
       assert.deepStrictEqual(exchanged, [{ appId: '7399999999999999999', secret: 'app-secret-value', authCode: 'AUTHCODE123' }]);
       assert.match(fs.readFileSync(path.join(context.brandRoot, '.env'), 'utf8'), /TIKTOK_ACCESS_TOKEN="minted-token"/);
     } finally {
-      setBrowserOpener(null);
       tty.close();
     }
   });

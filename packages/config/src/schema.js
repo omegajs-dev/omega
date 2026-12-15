@@ -41,7 +41,7 @@ const HOSTING_PROVIDERS = ['github'];
 const AMO_CATEGORIES = ['alerts-updates', 'appearance', 'bookmarks', 'download-management', 'feeds-news-blogging', 'games-entertainment', 'language-support', 'photos-music-videos', 'privacy-security', 'search-tools', 'shopping', 'social-communication', 'tabs', 'web-development', 'other'];
 
 // Canonical target TYPES: the frameworks a `targets.<name>.type` may name
-// (#886), one per target-types.js row. Key presence in a config's `targets`
+// one per target-types.js row. Key presence in a config's `targets`
 // object = "this brand enables a target by that name".
 const TARGETS = TARGET_TYPE_ROWS.map((row) => row.id);
 
@@ -241,7 +241,7 @@ const SHARED_SCHEMA = [
     description: "Platform → handle ({ twitter: 'somiibo' }). The handle derives the profile URL every surface reads (JSON-LD sameAs, the footer row, omega_social), and @omega.js/web emits a redirect shortlink page at /<platform> for each entry. An entry that redirects somewhere OTHER than its profile URL takes the object form { handle, redirect }: the redirect target wins for the shortlink, the handle still names the profile.",
   },
 
-  // ── cloud (role: app/cloud platform; D12 provider-discriminated) ─────────
+  // ── cloud (role: app/cloud platform; provider-discriminated) ─────────────
   {
     path:        'cloud.provider',
     type:        'string',
@@ -517,7 +517,7 @@ const SHARED_SCHEMA = [
     description: "How long the accepted offer lasts: 'once' (the next cycle only, the default) or 'forever' (a permanent price cut).",
   },
 
-  // ── monitoring (role: error monitoring; provider-keyed, #425) ────────────
+  // ── monitoring (role: error monitoring; provider-keyed) ──────────────────
   {
     path:        'monitoring.enabled',
     type:        'boolean',
@@ -1166,7 +1166,7 @@ const SHARED_SCHEMA = [
     default:     TRANSLATION_INCLUDE_DEFAULT,
     // Resolution only: the list is the FRAMEWORK's answer to "what is worth
     // paying a provider for", and a copy in every brand config is a copy that
-    // drifts from it (#793). A brand that wants a different answer writes one.
+    // drifts from it. A brand that wants a different answer writes one.
     materialize: false,
     description: "Web only: the page routes to translate, as globs with `!` negation, read in order like a .gitignore: the LAST pattern that matches a route decides it, and a route no pattern matches is not translated. A folder pattern covers the folder itself (`!blog/**` excludes `/blog` and everything under it). The default ['**', '!blog/**'] translates the whole site except the blog, which is where the words (and the cost) pile up. A brand list REPLACES the default outright. A page overrides it for itself with `translation.include: true`/`false` in its own frontmatter, the same key name one level down (docs/web/frontmatter.md). The framework's own default pages carry their own exclusion and are never in this list's hands.",
   },
@@ -1277,7 +1277,7 @@ const TARGET_SCHEMAS = {
   // Seeded from the sandbox brand's real @omega.js/backend config.
   backend: [
     ...OVERRIDE_RULES.backend,
-    // reviews, marketing, blog, dataRequest moved to SHARED_SCHEMA (#277); a
+    // reviews, marketing, blog and dataRequest live in SHARED_SCHEMA; a
     // targets.backend block still overrides them through the merge chain.
     {
       path:        'projectType',
@@ -1309,7 +1309,7 @@ const TARGET_SCHEMAS = {
       enum:        ['productivity', 'developer-tools', 'utilities', 'media', 'social', 'network'],
       description: 'Generic high-level category. Maps to per-platform UTI + freedesktop strings.',
     },
-    // ── the rest of app.* (#911) ─────────────────────────────────────────
+    // ── the rest of app.* ────────────────────────────────────────────────
     // The three DERIVED fields carry no schema `default:`: their answer comes
     // from the brand (the bundle-id policy, brand.name, the year), so a
     // materialized null would be a brand file restating "derive it".
@@ -1478,7 +1478,7 @@ const TARGET_SCHEMAS = {
       enum:        ['normal', 'hidden'],
       description: 'normal = main window appears at launch; hidden = bakes LSUIElement=true on macOS (no dock, no Cmd+Tab).',
     },
-    // ── the OTHER startup knob (#911): what an OS LOGIN launch does ──────
+    // ── the OTHER startup knob: what an OS LOGIN launch does ─────────────
     {
       path:        'startup.openAtLogin.enabled',
       type:        'boolean',
@@ -1498,7 +1498,7 @@ const TARGET_SCHEMAS = {
       required:    false,
       description: 'Whether the app takes the single-instance lock, so a later launch hands its argv (and any deep link) to the running copy and quits. Unset reads as true; `false` suits a CLI-shaped app whose every launch is its own short process, and gives up second-instance forwarding; with it off, boots append to runtime.log and every line carries `[pid <n>]`.',
     },
-    // ── the auto-updater block (#911) ────────────────────────────────────
+    // ── the auto-updater block ───────────────────────────────────────────
     // Its runtime answers live in the lib's own DEFAULTS, which every
     // unset key falls through to; the cadences are two separate timers on
     // purpose (a feed poll is network, an idle evaluation is arithmetic).
@@ -1580,7 +1580,7 @@ const TARGET_SCHEMAS = {
       match:       /^[\w.-]+$/,
       description: 'GitHub repo of the RM release feed.',
     },
-    // ── hot config (#911): the JSON the app re-reads without a release ───
+    // ── hot config: the JSON the app re-reads without a release ──────────
     {
       path:        'remoteConfig.enabled',
       type:        'boolean',
@@ -1617,9 +1617,9 @@ const TARGET_SCHEMAS = {
   ],
 
   // Store listings ARE the extension page's declaration and the curated
-  // site.targets.extension view (#85, #610 — no second copy in web config).
+  // site.targets.extension view (no second copy in web config).
   extension: [
-    // ── the shipping declaration (#867) ──────────────────────────────────
+    // ── the shipping declaration ─────────────────────────────────────────
     // The SAME shape the desktop target declares above, in the browser half of
     // the client's vocabulary (chrome, firefox, edge). `edge` ships the CHROME
     // build: two stores, one chromium artifact.
@@ -1732,7 +1732,7 @@ const NON_SECTION_KEYS = ['targets', 'url', 'type', 'enabled'];
 const sectionsOf = (rules) => [...new Set(rules.map((rule) => rule.path.split('.')[0]))].filter((section) => !NON_SECTION_KEYS.includes(section));
 
 /**
- * The config sections a target's RESOLVED config can hold (#607) — the
+ * The config sections a target's RESOLVED config can hold: the
  * namespace a page's `config:` block overrides, in BOTH directions: a section
  * restated bare in frontmatter is a build error, and a key under `config:`
  * that is not one of these is a build error too. Per-target, because a

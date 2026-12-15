@@ -1,17 +1,10 @@
 {% comment %}
-  The vermilion newsletter capture, two presentations: the default slab band
-  (primary card in a full section) and variant: "rail" — the compact sidebar
-  signup card with NO section/container wrapper, made to compose inside an
-  aside (the index rail). Both speak the client form-manager dialect.
-  Theme-layer FORK of the base marketing/newsletter-cta: same args
-  contract (+ headline_accent, the narrow column knob, variant/anchor/
-  disclaimer), same BEHAVIOR — the json5 declares inherit: ['js'], so
-  the base layer's section.js (the FormManager binding) keeps riding the bundle
-  and binds through the data-omega-section root of EITHER presentation. That
-  makes the inherited js's DOM contract part of this markup:
-  form.newsletter-form inside the root and .button-text on the submit
-  button. SHARED band: defaults stay neutral, every caller passes its own
-  copy.
+  The vermilion newsletter capture: the default slab band (primary card in a full section) or
+  variant: "rail", a compact sidebar card with NO section/container wrapper (the index rail).
+  Theme-layer FORK of the base marketing/newsletter-cta: same args (+ headline_accent, the narrow
+  column knob, variant/anchor/disclaimer), same BEHAVIOR: the json5's inherit: ['js'] binds the
+  base section.js (FormManager) through the data-omega-section root of EITHER presentation, so
+  form.newsletter-form in the root and .button-text on the submit stay. SHARED: neutral defaults.
 {% endcomment %}
 {% if args.variant == "rail" %}
 <div class="card bg-primary text-white p-4" data-lazy="@class animation-slide-up" data-omega-section="marketing/newsletter-cta"{% if args.anchor != blank %} id="{{ args.anchor }}"{% endif %}>

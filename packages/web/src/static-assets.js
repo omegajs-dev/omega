@@ -59,7 +59,7 @@ const RECIPE_VERSION = 1;
 // Marks a cache folder still being written.
 const TEMP_MARK = '.tmp-';
 
-// A cache folder unused this long is removed: a set no target reads any more,
+// A cache folder unused this long is removed: a set no target reads,
 // or a temp folder a build left when it ended mid-derive.
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -223,7 +223,7 @@ function cacheKey(source, name) {
  * Whether a favicon set will ship with these static copies — the head only
  * renders its favicon/manifest links when the derived set (or a consumer-
  * authored one) actually exists, so a virgin brand serves zero dangling
- * links (cp194 wizard-rehearsal catch).
+ * links.
  * @param {Array<{ src: string, dest: string }>} staticDirs - From resolveStaticDirs().
  * @returns {boolean}
  */
@@ -248,7 +248,7 @@ function isFaviconSet(dir) {
  * (same shape as hasFaviconSet, and the same reason): whether an svg ships
  * is a build-time fact, so the templates that render the
  * VISIBLE logo (nav, footer, app sidebar) read it off the asset manifest
- * instead of guessing a filename ([#467](https://github.com/Omega-JS-Stack/omega/issues/467)).
+ * instead of guessing a filename.
  * `brand.images.brandmark` stays the RASTER it has always been — payment sync
  * (the Stripe/PayPal product image) and OG/social cards need one.
  * @param {Array<{ src: string, dest: string }>} staticDirs - From resolveStaticDirs().

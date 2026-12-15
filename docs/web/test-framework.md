@@ -76,8 +76,8 @@ smokeCases();
 | `the build wrote pages` | the build produced at least one HTML page in `dist/` |
 | `404.html renders through the theme root layout` | `dist/404.html` exists (the guaranteed default page; consumers own their home page) **and** carries `data-theme-id` |
 | `the manifest's js.main bundle exists` | the asset manifest names a `js.main` bundle and the file is on disk in `dist/` |
-| `every internal link resolves` | the [internal link check](#the-internal-link-check) ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)) |
-| `the built output audits clean` | the [four audit checks](#the-built-output-audit-checks): page meta, anchor fragments, image `alt`, sitemap orphans ([#468](https://github.com/Omega-JS-Stack/omega/issues/468)), stale exceptions included |
+| `every internal link resolves` | the [internal link check](#the-internal-link-check) ([#430](https://github.com/omegajs-dev/omega/issues/430)) |
+| `the built output audits clean` | the [four audit checks](#the-built-output-audit-checks): page meta, anchor fragments, image `alt`, sitemap orphans ([#468](https://github.com/omegajs-dev/omega/issues/468)), stale exceptions included |
 
 A failing case's message lists every offender. A failed case stops no other case, and your suites still run: one run names every break.
 
@@ -85,7 +85,7 @@ A failing case's message lists every offender. A failed case stops no other case
 
 Every `href`/`src` in `dist/**/*.html` must land on something the same build wrote ([src/link-resolver.js](../../packages/web/src/link-resolver.js)). Nothing else in a build reads a link and asks whether the far end exists, so a nav pointing at pages that stopped being generated used to ship green.
 
-Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dist/foo.html` or `dist/foo/index.html`, an asset path is the file itself, a relative value resolves against its emitting page's directory, and a trailing slash is the same page. A mounted project site (a build stamped with a path prefix) is read at its own base path, and a dead link is reported by its SITE url, the form the exception file is written in ([#755](https://github.com/Omega-JS-Stack/omega/issues/755)). A directory is **not** a page: `/blog` needs `blog.html` or `blog/index.html`, never just `dist/blog/`. Anything with a scheme (`https:`, `mailto:`, `tel:`, `data:`, a brand's own app protocol), a protocol-relative host, or a bare `#fragment` leaves the site and is skipped. Code DISPLAY is skipped too ([#521](https://github.com/Omega-JS-Stack/omega/issues/521)): a `<pre>` block prints escaped source, so an `href=` inside it is characters on the page (a docs snippet, or the section gallery's copyable args block), never a link the page emits.
+Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dist/foo.html` or `dist/foo/index.html`, an asset path is the file itself, a relative value resolves against its emitting page's directory, and a trailing slash is the same page. A mounted project site (a build stamped with a path prefix) is read at its own base path, and a dead link is reported by its SITE url, the form the exception file is written in ([#755](https://github.com/omegajs-dev/omega/issues/755)). A directory is **not** a page: `/blog` needs `blog.html` or `blog/index.html`, never just `dist/blog/`. Anything with a scheme (`https:`, `mailto:`, `tel:`, `data:`, a brand's own app protocol), a protocol-relative host, or a bare `#fragment` leaves the site and is skipped. Code DISPLAY is skipped too ([#521](https://github.com/omegajs-dev/omega/issues/521)): a `<pre>` block prints escaped source, so an `href=` inside it is characters on the page (a docs snippet, or the section gallery's copyable args block), never a link the page emits.
 
 **Exceptions are a last resort, declared per SOURCE PAGE** in `config/link-exceptions.json5` at the target root. No file at all is the state a brand should be in:
 
@@ -98,7 +98,7 @@ Resolution is omega's flat, extensionless URL contract: `/foo` is served by `dis
 
 - The key is the dist-relative page emitting the link; the values are the site-absolute URLs it may leave unresolved. **Any other page linking at the same URL still fails**, so a brand page never rides on a declared gap.
 - **A declared exception that has started resolving is itself a failure.** An exception standing over a fixed link is a mask over the next regression at that URL, so the list has to shrink when the break is fixed.
-- The file is json5 ([#490](https://github.com/Omega-JS-Stack/omega/issues/490)) because an exception has to carry the reason it exists **beside it**, in a comment. A rationale kept in a worksheet somewhere never travels with the list.
+- The file is json5 ([#490](https://github.com/omegajs-dev/omega/issues/490)) because an exception has to carry the reason it exists **beside it**, in a comment. A rationale kept in a worksheet somewhere never travels with the list.
 - A malformed file is a hard error, never a silently empty map, and a file left at the retired `config/link-exceptions.json` name fails loudly with the rename instead of quietly excusing nothing.
 
 ### The built-output audit checks
@@ -138,7 +138,7 @@ Pages the build **copies** rather than renders are not audited: Firebase's self-
 - A list excuses those findings; `true` excuses the whole check on that page, and is stale the moment the page has nothing left to excuse.
 - The hashes @omega.js/web's OWN pages route in JavaScript (the account page's `#billing` to `billing-section`, the contact page's `#chat`) cost a brand nothing: the framework declares them, in every language a translated copy is written to.
 
-`@omega.js/web`'s own default pages resolve with **zero exceptions** ([#427](https://github.com/Omega-JS-Stack/omega/issues/427), guarded by the framework suite's `default-page-links` test through the same resolver), so anything the check reports in a brand is the brand's.
+`@omega.js/web`'s own default pages resolve with **zero exceptions** ([#427](https://github.com/omegajs-dev/omega/issues/427), guarded by the framework suite's `default-page-links` test through the same resolver), so anything the check reports in a brand is the brand's.
 
 ### Web's own suite
 
@@ -176,7 +176,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 ## Writing consumer tests
 
-Every verb scaffolds the target's `test/` ([#818](https://github.com/Omega-JS-Stack/omega/issues/818)), as backend, desktop and extension do: `test/README.md` names where a suite goes, `test/smoke.test.js` runs the smoke cases, and `test/_init.js` is the lifecycle hook, the last two copied once and yours from then on. The README is marker-merged: every verb rewrites its Default section from the framework's source (`scaffold/test/README.md`), and your notes, a list of your suites say, live under the Custom marker ([shared/agent-docs.md](../shared/agent-docs.md)).
+Every verb scaffolds the target's `test/` ([#818](https://github.com/omegajs-dev/omega/issues/818)), as backend, desktop and extension do: `test/README.md` names where a suite goes, `test/smoke.test.js` runs the smoke cases, and `test/_init.js` is the lifecycle hook, the last two copied once and yours from then on. The README is marker-merged: every verb rewrites its Default section from the framework's source (`scaffold/test/README.md`), and your notes, a list of your suites say, live under the Custom marker ([shared/agent-docs.md](../shared/agent-docs.md)).
 
 | Directory | Runtime | Use for |
 |---|---|---|
@@ -214,7 +214,9 @@ describe('sitemap', () => {
 - **The door ships its types**, so an editor completes every word it hands out, with `require` and with `import`.
   - It checks them too, a wrong argument to `casePage` or `loadModule` an error as you type, in a file with `// @ts-check` on line 1 or a project with `checkJs` on.
   - Both need `@types/node` 22 or later, whose types the case functions keep.
-- **Web's own run gets its own machine home from the door.** Loaded from the web package's root (web's own `npm test`), the door points `OMEGA_HOME` at a scratch folder for the suite and every child it spawns, so a temp brand's config load never records a line in the developer's `~/.omega/brands.json`. A brand's suites run from their target and keep the real home ([testing.md](../shared/testing.md)).
+- **Every suite file gets its own machine home from the door.** The door points `OMEGA_HOME` (and `CLAUDE_CONFIG_DIR`) at a scratch folder for the suite and every child it spawns, so a temp brand's config load never records a line in the developer's `~/.omega/brands.json` ([testing.md](../shared/testing.md)).
+  - Under web's own `npm test`, a plain runner, the folder starts empty.
+  - Under a brand's `npx omega test`, it starts with a copy of the brand list the verb runs on, so a brand's suite still finds its company. The verb itself keeps the real home.
 - **Check with `node:assert/strict`**, taken from Node itself. A resource a case opens closes in `t.after(fn)` or an `after` hook; a file whose cases are steps of one flow wraps each with `steps()`.
 - **`require(name)`** answers a module from `@omega.js/web`'s own module context, the twin of backend's `omega.require(name)`: `require('@omega.js/web/test').require('esbuild')` is web's copy, whether or not the brand installs one. A name web does not carry throws Node's own `MODULE_NOT_FOUND`.
 - **`loadModule(modulePath, { omega, document, window }, { stubs })`** bundles one module (a page module under `src/assets/js/`, a path absolute or relative to the cwd) the way the asset build does, with `__main_assets__/`, `@omega.js/client` and web's own dependencies resolved as in a build, then evaluates it in-process and resolves to its exports (`default` carries the default export).

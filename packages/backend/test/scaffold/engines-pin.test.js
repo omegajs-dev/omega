@@ -11,7 +11,6 @@ const fs = require('fs');
 
 const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const frameworkPackage = require('../../package.json');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/backend/test');
 

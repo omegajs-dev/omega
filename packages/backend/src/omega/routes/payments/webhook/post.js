@@ -116,8 +116,7 @@ export default async ({ ctx, omega }) => {
         // changes, so only this can key a single charge for GA4's `purchase` dedupe
         chargeId: chargeId || null,
         // The refund's own id, where the parser separates it from the resource the
-        // refund reversed — the key the trigger looks its amounts up by
-        // ([#510](https://github.com/Omega-JS-Stack/omega/issues/510))
+        // refund reversed: the key the trigger looks its amounts up by
         refundId: refundId || null,
       },
       error: null,

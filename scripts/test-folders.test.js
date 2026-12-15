@@ -4,6 +4,10 @@
  * docs/shared/testing.md § Mirrored suite shape. Packages only: a brand target's
  * `test/` root holds its scaffolded README.md, `_init.js` and smoke suite.
  *
+ * And every suite a run starts, the root's, each package's, brand's and brand
+ * target's, loads an omega test door, directly or through a helper of its own,
+ * since the door is what gives a suite file its own throwaway home.
+ *
  * Run: npm test -- scripts/test-folders.test.js
  */
 const assert = require('node:assert/strict');
@@ -16,6 +20,10 @@ const BAR = 15;
 const FLAT_UNDER = 10;
 // What a `test/` root holds beside the subjects: helpers, fixtures and any `_` folder.
 const SUPPORT = /^(lib|fixtures|_[^/]*)\//;
+// An omega test door: a package's by name, or a door file by path (its src, its dist or a vendored copy).
+const DOOR = /^@omega\.js\/[a-z-]+\/test$|\/test\/index\.mjs$/;
+// Each module a file loads by a literal: a require, an import() or an import.
+const LOADS = /(?:\b(?:require|import)\s*\(\s*|\bfrom\s+|^\s*import\s+)['"]([^'"]+)['"]/gm;
 
 /** `file`'s path from `folder`, with `/` between parts. */
 function pathFrom(folder, file) {
@@ -65,6 +73,44 @@ function folderProblems(root) {
     }
   }
   return problems;
+}
+
+/** The folders under `folder`, as absolute paths, none when it is missing. */
+function foldersIn(folder) {
+  if (!fs.existsSync(folder)) return [];
+  return fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join(folder, entry.name));
+}
+
+/** The file a relative load names from `dir`, or null when none is on disk. */
+function localFile(dir, spec) {
+  try {
+    return require.resolve(spec, { paths: [dir] });
+  } catch (error) {
+    // A dist file not built yet, or a path inside a fixture's text: no helper of the suite's own.
+    if (error.code === 'MODULE_NOT_FOUND') return null;
+    throw error;
+  }
+}
+
+/** Whether `file` loads an omega test door, itself or through a file of its own it loads. */
+function loadsDoor(file, seen = new Set()) {
+  if (seen.has(file)) return false;
+  seen.add(file);
+  for (const [, spec] of fs.readFileSync(file, 'utf8').matchAll(LOADS)) {
+    if (DOOR.test(spec)) return true;
+    const local = spec.startsWith('.') ? localFile(path.dirname(file), spec) : null;
+    if (local && loadsDoor(local, seen)) return true;
+  }
+  return false;
+}
+
+/** Each suite under `root` a run starts that loads no omega test door, one line naming it. */
+function doorProblems(root) {
+  const brands = foldersIn(path.join(root, 'brands'));
+  const folders = [root, ...foldersIn(path.join(root, 'packages')), ...brands, ...brands.flatMap((brand) => foldersIn(path.join(brand, 'targets')))];
+  const suites = new Set(folders.flatMap((folder) => findSuites(folder)));
+  return [...suites].filter((file) => !loadsDoor(file)).sort()
+    .map((file) => `${pathFrom(root, file)}: loads no omega test door, so it runs on the developer's own home: take describe and test from @omega.js/<package>/test`);
 }
 
 /** `count` suites under `packages/<name>/<folder>`, as writeTree takes them. */
@@ -133,5 +179,39 @@ describe('test-folders', () => {
 
   test('every package in the repo keeps the rule', () => {
     assert.deepStrictEqual(folderProblems(ROOT), []);
+  });
+});
+
+describe('test doors', () => {
+  test('a suite that takes its words from node:test or workkit-core/test and loads no omega test door fails, naming it', () => {
+    const bare = "const { test } = require('node:test');\ntest('a case', () => {});\n";
+    const problems = doorProblems(writeTree({
+      'packages/tool/package.json': '{}',
+      'packages/tool/test/pages/bare.test.js': bare,
+      'packages/tool/test/pages/kit.test.mjs': "import { test } from 'workkit-core/test';\ntest('a case', () => {});\n",
+      'packages/tool/test/pages/through-words.test.js': "const { test } = require('../lib/words.js');\ntest('a case', () => {});\n",
+      'packages/tool/test/lib/words.js': "module.exports = require('node:test');\n",
+      'packages/tool/test/pages/door.test.js': "const { test } = require('@omega.js/devkit/test');\ntest('a case', () => {});\n",
+      'packages/tool/test/pages/esm-door.test.mjs': "import { test } from '@omega.js/web/test';\ntest('a case', () => {});\n",
+      'packages/tool/test/pages/vendored-door.test.js': "const { test } = require('../../dist/vendor/devkit/test/index.mjs');\ntest('a case', () => {});\n",
+      'packages/tool/test/pages/through-door.test.js': "const { test } = require('../lib/door.js');\ntest('a case', () => {});\n",
+      'packages/tool/test/lib/door.js': "module.exports = require('@omega.js/devkit/test');\n",
+      'scripts/guard.test.js': bare,
+      'brands/acme/targets/api/package.json': '{}',
+      'brands/acme/targets/api/test/routes.test.js': bare,
+    }, 'omega-test-doors-'));
+
+    assert.deepStrictEqual(problems.map((line) => line.split(':')[0]), [
+      'brands/acme/targets/api/test/routes.test.js',
+      'packages/tool/test/pages/bare.test.js',
+      'packages/tool/test/pages/kit.test.mjs',
+      'packages/tool/test/pages/through-words.test.js',
+      'scripts/guard.test.js',
+    ]);
+    for (const line of problems) assert.match(line, /loads no omega test door/);
+  });
+
+  test('every suite in the repo loads an omega test door', () => {
+    assert.deepStrictEqual(doorProblems(ROOT), []);
   });
 });

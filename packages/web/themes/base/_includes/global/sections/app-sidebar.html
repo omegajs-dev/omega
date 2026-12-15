@@ -1,29 +1,11 @@
-{% comment %}
-  Base app sidebar, omega-* markup shared by backend + admin surfaces. The
-  CALLER assigns `data` (backend/sections/sidebar.html and
-  admin/sections/sidebar.html bind their own json) before including this.
-
-  Data shape:
-    logo:     { href, src, text, class }
-    selector: { enabled, name, env, initial, dropdown: [{label, href, icon, divider}] }   (optional)
-    links:    [{ label, href, icon, badge: {text, class} }
-               | { header: true, label }
-               | { divider: true }
-               | { label, icon, dropdown: [ …links, nested dropdowns… ] }]
-    bottom:   { vert: { enabled } }                                                      (optional)
-
-  An `icon` carries its OWN Font Awesome classes:
-  `icon: 'fa-brands fa-github'`. Every icon site below emits that string
-  verbatim and adds only its size.
-
-  Anything textual wears .omega-shell__label so the rail collapse hides it
-  (core/css/shell). Active detection via urlmatches, including nested groups.
-
-  The brand and the selector are the rail's PINNED head; everything below them
-  lives in .omega-shell__sidebar-scroll. That is the selector's escape:
-  the rail itself never clips, so its open menu leaves the 264px box instead of
-  being cut where the sidebar meets the content column.
-{% endcomment %}
+{% comment %} Base app sidebar, omega-* markup shared by backend + admin surfaces;
+  the CALLER assigns `data` (backend/ and admin/sections/sidebar.html bind their
+  own json). Data: logo { href, src, text, class }; selector (optional) { enabled,
+  name, env, initial, dropdown: [{ label, href, icon, divider }] }; links
+  [{ label, href, icon, badge: { text, class } } | { header: true, label }
+  | { divider: true } | { label, icon, dropdown: [links, nested dropdowns] }];
+  bottom (optional) { vert: { enabled } }. An `icon` carries its OWN Font Awesome
+  classes (`icon: 'fa-brands fa-github'`), emitted verbatim plus a size. {% endcomment %}
 
 <aside class="omega-shell__sidebar" id="app-sidebar">
   <!-- Brand lockup -->
@@ -75,9 +57,11 @@
     </div>
   {% endif %}
 
-  <!-- Scrolling body: nav + bottom slot (the pinned head above never clips) -->
+  <!-- Scrolling body: nav + bottom slot. The brand and selector above are the
+       PINNED head and the rail itself never clips, so the selector's open menu
+       leaves the 264px box instead of being cut where the sidebar meets the content. -->
   <div class="omega-shell__sidebar-scroll">
-    <!-- Navigation -->
+    <!-- Navigation: text wears .omega-shell__label, so the rail collapse (core/css/shell) hides it -->
     <ul class="list-unstyled mb-0">
       {% for link in data.links %}
         {% if link.divider %}

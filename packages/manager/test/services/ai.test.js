@@ -21,12 +21,12 @@ const KEYS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'];
 // The shell holds both keys, so only a case's own env can be the one missing them
 applyEnv(Object.fromEntries(KEYS.map((name) => [name, 'shell-held'])));
 
-/** Stub the real browser launch — pressEnterToOpen's seam. */
+/** Stub the real browser launch: devkit's one opener. */
 function stubBrowser(t) {
-  const promptModule = require('@omega.js/devkit/prompt');
+  const opener = require('@omega.js/devkit/open');
   const opened = [];
 
-  t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
+  t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
   return { opened };
 }

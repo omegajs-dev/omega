@@ -13,7 +13,6 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 

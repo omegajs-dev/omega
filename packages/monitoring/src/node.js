@@ -1,5 +1,5 @@
 /**
- * node — the server-side entry (#380). @omega.js/backend's Cloud Functions
+ * node: the server-side entry. @omega.js/backend's Cloud Functions
  * process boots reporting through here.
  *
  * Server errors ALWAYS report: routes, cron, and event triggers are our code by

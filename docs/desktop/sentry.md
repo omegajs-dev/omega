@@ -25,7 +25,7 @@ monitoring: {
 
 Presence-driven: a non-empty `dsn` enables sentry — no separate runtime `enabled` flag (matches
 the @omega.js/backend convention). The monitor is a KEY under `providers`
-([#425](https://github.com/Omega-JS-Stack/omega/issues/425)); @omega.js/monitoring reads that
+([#425](https://github.com/omegajs-dev/omega/issues/425)); @omega.js/monitoring reads that
 block and feeds it straight to `Sentry.init`, so nothing role-level ever reaches the SDK.
 
 ## Enable / disable rules

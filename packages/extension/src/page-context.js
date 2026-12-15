@@ -51,7 +51,7 @@ class Omega extends ClientOmega {
     // The theme module boots with this instance, like every other module
     await theme({ omega: this, options: {} });
 
-    // This surface opened: the extension's own launch event (#328 gap 7), for
+    // This surface opened: the extension's own launch event, for
     // the launch contexts only (lib/analytics.js says which).
     // login/logout ride the shared client's auth wiring.
     trackAppLaunch(this);

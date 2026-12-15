@@ -129,7 +129,7 @@ class RunSummary {
       }
     }
 
-    // Needs-interactive aggregate (#32): steps that stepped aside for lack
+    // Needs-interactive aggregate: steps that stepped aside for lack
     // of a TTY say so HERE, not just in scroll-back
     const needsInteractive = this._getNeedsInteractive();
     if (needsInteractive.length > 0) {
@@ -145,7 +145,7 @@ class RunSummary {
       }
     }
 
-    // Missing-secrets aggregate (cp114): services that skipped for lack of
+    // Missing-secrets aggregate: services that skipped for lack of
     // an env var name the exact keys HERE — and an interactive rerun asks
     // for them and saves them to the brand .env
     const missingEnv = this._getMissingEnv();
@@ -179,7 +179,7 @@ class RunSummary {
    * kill interactivity.
    */
   _buildRetryCommand() {
-    // The `manage` script IS the verb (#229), so the leading subcommand must
+    // The `manage` script IS the verb, so the leading subcommand must
     // not ride along — `npm run manage -- manage --service=x` would run
     // `omega manage manage`.
     const args = stripLeadingVerb(this.argv).join(' ').trim();
@@ -187,7 +187,7 @@ class RunSummary {
   }
 
   /**
-   * Collect missing-secret skips (cp114): service results carry
+   * Collect missing-secret skips: service results carry
    * `missingEnv: ['CLOUDFLARE_TOKEN', …]` when setup skipped for absent
    * env vars (the setup contract, lib/service-input.js).
    */
@@ -210,7 +210,7 @@ class RunSummary {
   }
 
   /**
-   * Collect needs-interactive markers (#32): any handler output sub-object
+   * Collect needs-interactive markers: any handler output sub-object
    * may carry `needsInteractive: '<what an interactive run would do>'` —
    * the convention for steps that step aside without a TTY.
    */
@@ -313,7 +313,7 @@ class RunSummary {
       return details;
     }
 
-    // Every recorded failed operation, by name (#643): the service runner
+    // Every recorded failed operation, by name: the service runner
     // records `{ operation, reason }` on `result.failed`, so a service that
     // ran past its first failure names each one instead of collapsing into a
     // single message.
@@ -335,7 +335,7 @@ class RunSummary {
   /**
    * Get human-readable warning details for a service result
    *
-   * ONE generic renderer (#643): the service runner records every warned
+   * ONE generic renderer: the service runner records every warned
    * operation as `{ operation, reason }` on `result.warned`, so the breakdown
    * names what warned and why — no per-service special cases, and no service
    * left saying "some operations had issues".

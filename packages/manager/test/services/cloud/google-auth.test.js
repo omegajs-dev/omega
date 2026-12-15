@@ -3,13 +3,16 @@
  * scope-aware token store (a cached token missing any requested scope
  * re-consents instead of 403ing), and the headless fail-fast.
  */
-const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, captureWrites, SPAWN_TIMEOUT } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const promptModule = require('@omega.js/devkit/prompt');
+const opener = require('@omega.js/devkit/open');
+const { openTtyPrompt } = require('../../lib/interactive.js');
+const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
 const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
 
@@ -155,12 +158,44 @@ describe('google-auth', () => {
     process.stdout.isTTY = true;
     t.after(() => { process.stdout.isTTY = isTTY; });
     // A flow that did open ends on its own callback, never in a browser
-    t.mock.method(promptModule, 'openInBrowser', (url) => {
+    t.mock.method(opener, 'openExternal', async (url) => {
       fetch(`${new URL(url).searchParams.get('redirect_uri')}?error=a_consent_flow_opened`).catch(() => {});
       return true;
     });
 
     await assert.rejects(headlessClient(tmpStore(null)).getAccessToken(), { code: CONSENT_REQUIRED });
+  });
+
+  test('google-auth: with no browser to open, Enter leaves the sign-in waiting, and its printed address still reaches it', async (t) => {
+    // Only the process has a stdout, and `t.mock.property` refuses a property a piped one lacks
+    const { isTTY } = process.stdout;
+    process.stdout.isTTY = true;
+    t.after(() => { process.stdout.isTTY = isTTY; });
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
+    captureConsole(t, ['log', 'info', 'warn', 'error']);
+    captureWrites(t);
+
+    // A PATH with no opener on it, so no browser can start
+    const signIn = client(tmpStore(null), { env: ownEnv({ PATH: mkTmp('omega-no-opener-') }) }).getAccessToken();
+    const ended = signIn.then(() => 'ended', () => 'ended');
+    await waitForOutput(tty.streams, 'Press Enter', SPAWN_TIMEOUT);
+    const before = tty.streams.getRendered().length;
+    tty.streams.input.write('\r');
+
+    // The failed open prints the address after the Enter
+    let address = null;
+    await t.waitFor(() => {
+      [address] = stripVTControlCharacters(tty.streams.getRendered().slice(before)).match(/https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?[^\s'"]+/) || [];
+      assert.ok(address, 'the sign-in address is printed once no browser started');
+    }, { timeout: SPAWN_TIMEOUT });
+    const pending = new Promise((resolve) => setImmediate(() => resolve('waiting')));
+    assert.strictEqual(await Promise.race([ended, pending]), 'waiting', 'the failed open did not end the sign-in');
+
+    // Google sends the person back to the printed address's loopback, here with a refusal
+    const answer = await fetch(`${new URL(address).searchParams.get('redirect_uri')}?error=access_denied`);
+    assert.ok(answer.status > 0, 'the printed address reaches the waiting sign-in');
+    await assert.rejects(signIn, /access_denied/);
   });
 
   test('google-auth: saveTokens records the granted scopes', () => {

@@ -1,11 +1,6 @@
 // bundle — three bundles (main / preload / renderer), built in parallel.
 // The NODE pair (main / preload) gets `OMEGA_BUILD_JSON` baked in as a define;
-// the renderer reads the ONE `dist/build.js` the page template loads (#743).
-//
-// The bundler is esbuild since [#737](https://github.com/Omega-JS-Stack/omega/issues/737),
-// and the file, the gulp task, the log tag and `npm run gulp -- bundle` were
-// renamed off `webpack` with it — a task named after a bundler it no longer
-// runs is a lie every reader has to unlearn.
+// the renderer reads the ONE `dist/build.js` the page template loads.
 
 // Every shared part comes from @omega.js/devkit's ONE bundle wrapper: the
 // framework-deps resolve hook (a bare-name framework dependency gets the
@@ -54,13 +49,13 @@ function buildFacts({ pkg, mode, dev }) {
     environment: mode.environment,
     version: pkg.version,
     buildTime: Date.now(),
-    // WHICH target this artifact IS, by name (#887)
+    // WHICH target this artifact IS, by name
     target: targetNameFromDir(projectRoot) || 'desktop',
     ...(dev ? { dev } : {}),
   };
 }
 
-// The wrapper's `mode`, the same three keys on every OMEGA surface (#894).
+// The wrapper's `mode`, the same three keys on every OMEGA surface.
 // Desktop's own `server` verdict stays inside the build module, which is the only
 // thing that reads it: an artifact records what it WAS BUILT as.
 function artifactMode(mode) {
@@ -112,7 +107,7 @@ module.exports = function bundleTask(done) {
     origin: devOrigin || CLASSIC_DEV_ORIGIN,
   };
 
-  // The license check (#320), once per build: a PRODUCTION build asks the
+  // The license check, once per build: a PRODUCTION build asks the
   // license server (a key that cannot be answered for THROWS, which is what
   // gates a bad-key release); a dev build is keyless by definition and never
   // phones home. The answer is stamped into the build blob below.
@@ -125,7 +120,7 @@ module.exports = function bundleTask(done) {
       const buildJson = composeBuildJson(input);
 
       // The ONE build.js, at dist/: the web root every view's shell resolves
-      // `../../build.js` against, inside a packaged asar exactly as on disk (#743).
+      // `../../build.js` against, inside a packaged asar exactly as on disk.
       buildJsonKit.writeBuildJs(outputRoot, composeClientBuildJson(input));
 
       logger.log(`bundling — environment=${mode.environment}, license=${license.status}`);
@@ -152,7 +147,7 @@ async function runBundles(buildJson, isProd) {
   };
 
   // The renderer takes the same defines MINUS the snapshot: it reads the one
-  // build.js the page template loads ahead of it (#743), so nothing is copied
+  // build.js the page template loads ahead of it, so nothing is copied
   // into a bundle a user can read.
   const { OMEGA_BUILD_JSON, ...rendererDefine } = shared.define;
   const { banner, ...rendererShared } = { ...shared, define: rendererDefine };
@@ -209,7 +204,7 @@ function buildJsonDefines(buildJson, isProd) {
     // every bundled library reads is stated here instead. Dropping it would
     // ship every library's DEVELOPMENT branch into a packaged app.
     'process.env.NODE_ENV': isProd ? '"production"' : '"development"',
-    // The bake is guarded by the schema's presence rules (#626): the brand's
+    // The bake is guarded by the schema's presence rules: the brand's
     // own resolved config says which keys it owes, and the mode says what a
     // violation costs.
     ...bakeDefinitions(process.env, { config: buildJson.config, mode: buildJson.mode }),
@@ -218,7 +213,7 @@ function buildJsonDefines(buildJson, isProd) {
 
 /**
  * The globalThis/window assignment the NODE bundles carry. The renderer takes
- * no banner at all: its snapshot is the one `dist/build.js` its shell loads (#743).
+ * no banner at all: its snapshot is the one `dist/build.js` its shell loads.
  * @param {object} buildJson - The blob the node bundles bake.
  * @returns {object} an esbuild banner
  */
@@ -229,10 +224,8 @@ function buildJsonBanner(buildJson) {
   };
 }
 
-// The keys the env schema says this build writes INTO the shipped artifact
-// ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)) — the hardcoded
-// GOOGLE_ANALYTICS_SECRET read this replaced was one of three hand-kept lists
-// for one concern. A new baked key is one schema entry and nothing here.
+// The keys the env schema says this build writes INTO the shipped artifact.
+// A new baked key is one schema entry and nothing here.
 const BAKED_KEYS = bakeKeys('desktop');
 
 /**
@@ -362,9 +355,8 @@ function preloadBundle(shared) {
  * The output name of a component entry: the directory holding its `index.js`.
  * Either separator, because glob answers `settings/index.js` on macOS and
  * Linux and `settings\index.js` on Windows, and a strip that assumed the
- * forward slash keyed EVERY Windows entry `index.js`, collapsing all three
- * renderer bundles onto one output file
- * ([#806](https://github.com/Omega-JS-Stack/omega/issues/806)).
+ * forward slash keys EVERY Windows entry `index.js`, collapsing all three
+ * renderer bundles onto one output file.
  * @param {string} rel - The entry's path relative to the components dir, as glob returned it
  * @returns {string} the key esbuild's `[name]` writes the bundle under
  */
@@ -375,7 +367,7 @@ function rendererEntryKey(rel) {
 /**
  * One browser bundle per `src/assets/js/components/<name>/index.js`, loaded by
  * the page template as a plain `<script src>` — so iife, not esm.
- * @param {object} shared - `{ define, targets, dev }`, composed once per run (no banner: #743)
+ * @param {object} shared - `{ define, targets, dev }`, composed once per run (no banner)
  * @returns {object|null} `{ name, options }`, or null when the consumer has no entries
  */
 function rendererBundle(shared) {
@@ -410,7 +402,7 @@ function rendererBundle(shared) {
       format: 'iife',
       target: shared.targets.chrome,
       dev: shared.dev,
-      // Vendored core assets (#111) — the same alias extension and web use, so
+      // Vendored core assets: the same alias extension and web use, so
       // renderer code imports shared core modules by a stable name:
       //   import appShell from '__main_assets__/js/core/app-shell.js';
       alias: {
@@ -423,7 +415,7 @@ function rendererBundle(shared) {
         global: 'globalThis',
       },
       // No banner and no snapshot define: the renderer reads the ONE
-      // `dist/build.js` its page template loads ahead of it (#743).
+      // `dist/build.js` its page template loads ahead of it.
       plugins: [emptyModulesPlugin(RENDERER_EMPTY_MODULES)],
     },
   };
@@ -459,6 +451,6 @@ module.exports.composeBuildConfig = composeBuildConfig;
 module.exports.composeBuildJson = composeBuildJson;
 module.exports.composeClientBuildJson = composeClientBuildJson;
 module.exports.rendererEntryKey = rendererEntryKey;
-// The schema-derived bake set and its reader (#627).
+// The schema-derived bake set and its reader.
 module.exports.BAKED_KEYS = BAKED_KEYS;
 module.exports.bakeDefinitions = bakeDefinitions;

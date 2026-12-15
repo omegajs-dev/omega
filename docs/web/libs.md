@@ -22,12 +22,12 @@ dir. It is layer-independent, so a consumer's own page module in
 (`core/js/pages/admin/index.js`, `core/js/layouts/modules/utilities/redirect.js`,
 `themes/classy/_theme.js`, `runtime/boot.js`). There are no exceptions: every
 bundle the pipeline builds — main, page, layout — carries the alias plugin
-([#624](https://github.com/Omega-JS-Stack/omega/issues/624) deleted the
+([#624](https://github.com/omegajs-dev/omega/issues/624) deleted the
 standalone-IIFE `js/modules/` lane that did not).
 
 `js/modules/` is therefore not an asset lane in ANY layer. A directory that
 still exists builds nothing, and the build prints one warning naming it rather
-than ignoring it in silence ([#249](https://github.com/Omega-JS-Stack/omega/issues/249)).
+than ignoring it in silence ([#249](https://github.com/omegajs-dev/omega/issues/249)).
 Shared code goes in `js/libs/`; a script that belongs to one layout goes in
 `js/layouts/<layout>.js`.
 
@@ -53,7 +53,7 @@ Two neighbours it is NOT: `js/pages/**` is keyed by URL and loads itself, and
 `js/layouts/**` is keyed by layout name and does the same — a lib is only ever
 loaded by something that imports it. A `js/pages/` file nothing imports and no
 URL claims is dead code, and the orphan guard says so
-([#469](https://github.com/Omega-JS-Stack/omega/issues/469)); a `js/libs/` file
+([#469](https://github.com/omegajs-dev/omega/issues/469)); a `js/libs/` file
 nothing imports is simply never built.
 
 ## The consumer rule: import the helper, never the library
@@ -83,18 +83,18 @@ diagram, and do not add @tanstack/charts or mermaid to a target's dependencies.
 | Module | What it is | Key exports |
 |---|---|---|
 | `admin-helpers.js` | Formatting and stat-cell helpers for the admin pages: relative timestamps, capitalization, and writing a settled Firestore count-aggregation result (or an inline error) into a stat element | `formatTimeAgo`, `capitalize`, `setStatValue`, `setStatSubValue` |
-| `alert-dismiss.js` | The site alerts' × ([#719](https://github.com/Omega-JS-Stack/omega/issues/719)): one delegated `document` click handler hiding the `.main-alert` a pressed `.main-alert-close` sits in. `core/js/main.js` calls it, so every banner `core/_includes/core/body.html` ships is dismissible on every page, an alert injected after boot included | `setupAlertDismiss` |
-| `analytics.js` | The web HOST of the analytics facade ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)): it wires the page's three seams into `@omega.js/analytics` and is the ONE way core code counts anything. Detail below | `event`, `identify`, `reset`, `configureAnalytics`, `readPlatformCookies`, `PLATFORM_COOKIES` |
+| `alert-dismiss.js` | The site alerts' × ([#719](https://github.com/omegajs-dev/omega/issues/719)): one delegated `document` click handler hiding the `.main-alert` a pressed `.main-alert-close` sits in. `core/js/main.js` calls it, so every banner `core/_includes/core/body.html` ships is dismissible on every page, an alert injected after boot included | `setupAlertDismiss` |
+| `analytics.js` | The web HOST of the analytics facade ([#328](https://github.com/omegajs-dev/omega/issues/328)): it wires the page's three seams into `@omega.js/analytics` and is the ONE way core code counts anything. Detail below | `event`, `identify`, `reset`, `configureAnalytics`, `readPlatformCookies`, `PLATFORM_COOKIES` |
 | `charts.js` | TanStack Charts behind framework helpers: lazy load, token colors, a slot to draw into, one `chart` entry for every kind. Detail below | `loadCharts`, `chartsReady`, `chartColors`, `resolveColor`, `chartSlot`, `chartDefinition`, `resolveDefinition`, `chart` |
 | `dev.js` | Development-only helpers, imported by `runtime/boot.js` only when `omega.isDevelopment()`: a click logger, a breakpoint logger on resize, and the palette's **Tools** section ("Log opening tags" and "Toggle theme"), the one home of those dev actions | default export: a function that installs all of it |
 | `graph.js` | mermaid behind framework helpers, on the charts contract: a definition in, an SVG out. Detail below | `loadGraph`, `graphReady`, `graphTheme`, `graphSlot`, `drawGraph` |
-| `initialize-tooltips.js` | Initializes every `[data-bs-toggle="tooltip"]` element as a Bootstrap tooltip, and exits early when the page has none. The ONE home for the behavior ([#99](https://github.com/Omega-JS-Stack/omega/issues/99)): each theme's `_theme.js` calls it from its DOM-ready handler instead of shipping its own copy | default export: `initializeTooltips()` |
-| `logger.js` | The web runtime's tagged console, `[@omega.js/web:<module>]` with no timestamp ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)). The methods are getters returning a bound `console` method, so devtools attributes each line to the real call site and a swapped `console` method is still seen | `createLogger(module)`, also the default export |
-| `omega-copy.js` | Declarative copy-to-clipboard ([#709](https://github.com/Omega-JS-Stack/omega/issues/709)): one delegated `document` click handler making any `data-omega-copy` element a copy control, so a page writes no JS. The copied value resolves in order — the `omegaCopyValue` property or `data-omega-copy-value` (display and clipboard may differ: a masked row copies the real credential), a selector in `data-omega-copy` (an input's value, a `<pre>`'s text), then the sibling field in the same `.input-group`. Feedback is `showNotification` ('Copied!' / 'Failed to copy' / 'Nothing to copy'). `core/js/main.js` calls it | `setupCopy` |
-| `path-prefix.js` | The browser half of base-path support ([#355](https://github.com/Omega-JS-Stack/omega/issues/355)): reads the mount off `<html data-omega-path-prefix>` (the build's own stamp — never baked into the bundle) and mounts a root-relative site path under it. Every absence — no stamp, no document, a worker scope — means the domain root | `pathPrefix()`, `siteUrl(path)` |
-| `payment-config.js` | Reads the payment config (products, providers, prices, feature values, currency) off `omega.config.payment` and the FEATURES CATALOG off `omega.config.features`, both populated by the build, so no page fetches either at runtime. A feature is defined ONCE in the catalog and a product names only its value ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)), so `getProductLimits` is the catalog-aware read: only the counted features a product gives a NUMBER | `getPaymentConfig`, `getProviders`, `getProducts`, `getProductById`, `getFeatureCatalog`, `getFeature`, `getProductFeatures`, `getProductLimits`, `getProductPrices`, `getCurrency` |
+| `initialize-tooltips.js` | Initializes every `[data-bs-toggle="tooltip"]` element as a Bootstrap tooltip, and exits early when the page has none. The ONE home for the behavior ([#99](https://github.com/omegajs-dev/omega/issues/99)): each theme's `_theme.js` calls it from its DOM-ready handler instead of shipping its own copy | default export: `initializeTooltips()` |
+| `logger.js` | The web runtime's tagged console, `[@omega.js/web:<module>]` with no timestamp ([#12](https://github.com/omegajs-dev/omega/issues/12)). The methods are getters returning a bound `console` method, so devtools attributes each line to the real call site and a swapped `console` method is still seen | `createLogger(module)`, also the default export |
+| `omega-copy.js` | Declarative copy-to-clipboard ([#709](https://github.com/omegajs-dev/omega/issues/709)): one delegated `document` click handler making any `data-omega-copy` element a copy control, so a page writes no JS. The copied value resolves in order — the `omegaCopyValue` property or `data-omega-copy-value` (display and clipboard may differ: a masked row copies the real credential), a selector in `data-omega-copy` (an input's value, a `<pre>`'s text), then the sibling field in the same `.input-group`. Feedback is `showNotification` ('Copied!' / 'Failed to copy' / 'Nothing to copy'). `core/js/main.js` calls it | `setupCopy` |
+| `path-prefix.js` | The browser half of base-path support ([#355](https://github.com/omegajs-dev/omega/issues/355)): reads the mount off `<html data-omega-path-prefix>` (the build's own stamp — never baked into the bundle) and mounts a root-relative site path under it. Every absence — no stamp, no document, a worker scope — means the domain root | `pathPrefix()`, `siteUrl(path)` |
+| `payment-config.js` | Reads the payment config (products, providers, prices, feature values, currency) off `omega.config.payment` and the FEATURES CATALOG off `omega.config.features`, both populated by the build, so no page fetches either at runtime. A feature is defined ONCE in the catalog and a product names only its value ([#647](https://github.com/omegajs-dev/omega/issues/647)), so `getProductLimits` is the catalog-aware read: only the counted features a product gives a NUMBER | `getPaymentConfig`, `getProviders`, `getProducts`, `getProductById`, `getFeatureCatalog`, `getFeature`, `getProductFeatures`, `getProductLimits`, `getProductPrices`, `getCurrency` |
 | `recaptcha.js` | reCAPTCHA v3 for any public form posting to a recaptcha-gated backend route (checkout payment intent, newsletter capture): lazy script load through `omega.dom.loadScript()`, then a token per action. Site key: `omega.config.captcha.providers.recaptcha.siteKey` | `initializeRecaptcha(siteKey)`, `getRecaptchaToken(action)` |
-| `srcset.js` | The srcset candidate parser for the browser ([#367](https://github.com/Omega-JS-Stack/omega/issues/367)): rewrites every candidate URL through a caller's function, reading a comma inside a URL (a `data:` payload, a `?w=100,200` query) as part of the URL. The FORMAT TWIN of the build-time `packages/web/src/srcset.js` — a grammar change lands in both files, and each one says so. Used by the runtime lazy-loader for the `data-srcset` lane the build passes defer | `mapSrcset(value, mapUrl)` |
+| `srcset.js` | The srcset candidate parser for the browser ([#367](https://github.com/omegajs-dev/omega/issues/367)): rewrites every candidate URL through a caller's function, reading a comma inside a URL (a `data:` payload, a `?w=100,200` query) as part of the URL. The FORMAT TWIN of the build-time `packages/web/src/srcset.js` — a grammar change lands in both files, and each one says so. Used by the runtime lazy-loader for the `data-srcset` lane the build passes defer | `mapSrcset(value, mapUrl)` |
 | `sale-name.js` | Picks the promotion name for a date. Holidays (Black Friday, Cyber Monday, Christmas, Easter) run a window of 7 days before to 3 days after their core date, and a later holiday only takes over once the earlier one's core date has passed; with no holiday active it falls back to the season (`Spring Sale`, and `End of Summer Sale` past 70% of the season), then to a plain `Sale` | `getSaleName(date)`, `getUpcomingSales(startDate, endDate)`, default `{ getSaleName, getUpcomingSales }` |
 
 ### analytics.js
@@ -116,8 +116,8 @@ once, and exports the call sites' entry points.
 | Seam | What web supplies |
 |---|---|
 | `transport` | the package's guarded browser transport — `gtag` / `fbq` / `ttq`, each checked with `typeof` before it is called |
-| `consent` | a gate over `libs/tracking-consent.js`, read LIVE, so a visitor who accepts mid-session is counted from that moment ([#383](https://github.com/Omega-JS-Stack/omega/issues/383)) |
-| `context` | `runtime: 'web'` plus the captured attribution, flattened into what the adapters read ([#384](https://github.com/Omega-JS-Stack/omega/issues/384)) |
+| `consent` | a gate over `libs/tracking-consent.js`, read LIVE, so a visitor who accepts mid-session is counted from that moment ([#383](https://github.com/omegajs-dev/omega/issues/383)) |
+| `context` | `runtime: 'web'` plus the captured attribution, flattened into what the adapters read ([#384](https://github.com/omegajs-dev/omega/issues/384)) |
 
 `environment` is NOT web's: @omega.js/client injects it from the brand's own
 `config.environment`, which is what decides whether an unknown event name throws.
@@ -145,8 +145,8 @@ ad blocker does not stub them — it keeps them from ever being defined, so a BA
 call throws a ReferenceError. Every one of these calls sits in front of the thing
 the customer just pressed, so the throw takes the action with it. That was the
 billing card's dead "Undo cancellation" button
-([#283](https://github.com/Omega-JS-Stack/omega/issues/283)), found again in 19
-other files ([#306](https://github.com/Omega-JS-Stack/omega/issues/306)). Each
+([#283](https://github.com/omegajs-dev/omega/issues/283)), found again in 19
+other files ([#306](https://github.com/omegajs-dev/omega/issues/306)). Each
 provider is checked on its own, because blockers work per list: a page that lost
 Meta still counts Google. The same reasoning covers this module's own storage
 reads (consent, attribution): a read that fails is a denial or an absence, never
@@ -163,7 +163,7 @@ this module (the guard itself, plus the identity calls) and
 
 The library is [TanStack Charts](https://tanstack.com/charts/latest) — a
 grammar (marks, scales, mappings) with a framework-neutral DOM host that
-renders SVG ([#772](https://github.com/Omega-JS-Stack/omega/issues/772)). It is
+renders SVG ([#772](https://github.com/omegajs-dev/omega/issues/772)). It is
 **Alpha**, where 0.x minors move together and may break, so the version is an
 EXACT pin in `packages/web/package.json` (`"@tanstack/charts": "0.16.0"`, no
 range) and an update is a deliberate read of its release notes.
@@ -210,7 +210,7 @@ configured `[first tick, last tick]` domain, so the axis ends exactly on its
 ticks; zero always stays on the axis, and a negative reading widens the span downwards.
 
 A tooltip names the THING being read, never the channel it rode in on
-([#800](https://github.com/Omega-JS-Stack/omega/issues/800)): a bar says
+([#800](https://github.com/omegajs-dev/omega/issues/800)): a bar says
 `label: value`, a stacked segment and a line reading say `series · label: value`,
 and a doughnut slice adds its share of the whole. The unit travels with the
 data — `format: { prefix?, suffix?, decimals? }` on any kind's data argument,
@@ -296,11 +296,11 @@ check the subdomain policy, call
 | `auth/forms.js` | FormManager wiring for the three forms (built with `autoReady: false`, since the boot sequence calls `ready()` itself), the shared validation that only checks email and password when the pressed button's `data-provider` is `email`, the provider-aware submit handler, and the signup consent UI: both checkboxes are outlined as one unit, and consent is stashed to `omega.storage` BEFORE any Firebase call so it survives the post-signup redirect for the backend's signup route | `initializeSigninForm`, `initializeSignupForm`, `initializeResetForm` |
 | `auth/email.js` | Email and password flows. Signup falls back to signing the user in when the address is already in use; reset reports success even for an unknown address, to avoid email enumeration; and each error lands on the field it belongs to (Firebase collapses wrong-email and wrong-password into one code, so both fields get the shared message) | `handleEmailSignin`, `handleEmailSignup`, `handlePasswordReset` |
 | `auth/oauth.js` | Provider flows: redirect by default, popup only inside an iframe or with `?authPopup=true`, with a popup-to-redirect fallback on blockers. Also the returning-redirect provider (a one-shot sessionStorage marker makes a redirect that came home empty loud instead of silent) and the accidental-signup reversal: Google auto-creates an account during a signin attempt, so the reversal deletes it, signs out, and shows an inline error — and marks the uid for `auth/orphan.js` when that delete fails | `shouldUseAuthPopup`, `handleRedirectResult`, `signInWithProvider`, `reverseAccidentalSignup` |
-| `auth/orphan.js` | The failed-delete backstop ([#703](https://github.com/Omega-JS-Stack/omega/issues/703)): a reversal whose `.delete()` fails leaves a live account with no consent record, and nothing about the account says so afterwards (a self-read is always allowed, and every account is consent-less until the `/user/signup` post lands), so the browser that failed the delete marks the uid in `omega.storage`. `core/js/core/auth.js` retries the delete at auth-ready for THAT uid and nothing else: an account with legal consent on record is never touched, and a deliberate signup clears the markers before Firebase is called. A second failure signs the user out, reports it, and keeps the marker for the next visit | `markOrphanedAccount`, `clearOrphanMarkers`, `retryOrphanCleanup` |
+| `auth/orphan.js` | The failed-delete backstop ([#703](https://github.com/omegajs-dev/omega/issues/703)): a reversal whose `.delete()` fails leaves a live account with no consent record, and nothing about the account says so afterwards (a self-read is always allowed, and every account is consent-less until the `/user/signup` post lands), so the browser that failed the delete marks the uid in `omega.storage`. `core/js/core/auth.js` retries the delete at auth-ready for THAT uid and nothing else: an account with legal consent on record is never touched, and a deliberate signup clears the markers before Firebase is called. A second failure signs the user out, reports it, and keeps the marker for the next visit | `markOrphanedAccount`, `clearOrphanMarkers`, `retryOrphanCleanup` |
 | `auth/session-params.js` | The URL-parameter session behaviors: `?authSignout=true` (sign out, then strip the param so reloads do not loop), `?authCustomToken=…` (admin impersonation and custom-token sign-in, which owns its own post-signin navigation), `?authPrivateKey=…` (the durable-URL lane for an OBS dock, a kiosk, or a bookmark: a custom token expires in an hour, so the key buys a fresh one at `POST /omega/user/token` on every load, is stripped from the address bar BEFORE the page moves, and is never logged, notified, or captured), `returnUrl` propagation into every auth link on the page, and the apex-domain bounce when `auth.config.allowSubdomainAuth` is false | `handleAuthSignout`, `handleCustomTokenSignin`, `handlePrivateKeySignin`, `updateReturnUrl`, `checkSubdomainAuth` |
 | `auth/errors.js` | Pure Firebase error translation, no DOM and no form state: which codes belong on the password field, the short message for each, which codes are user-caused and therefore never worth a Sentry capture, and pulling a `@omega.js/backend` blocking-function message (rate limit, disposable email) back out of the opaque `auth/internal-error` blob | `isPasswordError`, `passwordErrorMessage`, `isUserError`, `extractBlockingFunctionMessage` |
 | `auth/tracking.js` | GA4, Facebook Pixel, and TikTok Pixel events for the three auth outcomes | `trackLogin`, `trackSignup`, `trackPasswordReset` |
-| `auth/password-toggle.js` | The password eye, registered once as the `password-toggle` click trigger on `@omega.js/client`'s shared trigger registry ([#16](https://github.com/Omega-JS-Stack/omega/issues/16)). `core/js/main.js` calls it, so it is armed on every page before any page module runs, and delegation covers input groups rendered after boot | `setupPasswordToggle` |
+| `auth/password-toggle.js` | The password eye, registered once as the `password-toggle` click trigger on `@omega.js/client`'s shared trigger registry ([#16](https://github.com/omegajs-dev/omega/issues/16)). `core/js/main.js` calls it, so it is armed on every page before any page module runs, and delegation covers input groups rendered after boot | `setupPasswordToggle` |
 
 ## See also
 

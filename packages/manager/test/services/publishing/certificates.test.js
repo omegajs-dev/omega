@@ -20,7 +20,7 @@ const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js'
 const { signJwt } = require('../../../src/lib/jwt.js');
 const { API_BASE } = require('../../../src/services/certificates/lib/apple-api.js');
 const { PORTAL_CREATE_URL } = require('../../../src/services/certificates/lib/manual-walkthrough.js');
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { mintCert } = require('@omega.js/devkit/test/mint-cert');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
@@ -474,13 +474,13 @@ describe('certificates', () => {
     assert.strictEqual(jetpack.exists(appleDirOf(root)), false);
   });
 
-  test('certificates: interactive p8 rescue files the download into the signing tree and lands CSC in its .env', async () => {
+  test('certificates: interactive p8 rescue files the download into the signing tree and lands CSC in its .env', async (t) => {
     const root = stageBrand();
     const companyRoot = mkTmp('omega-certs-company-');
     const { home, downloads } = stageHome();
 
     const tty = openTtyPrompt();
-    setBrowserOpener(async () => {
+    t.mock.method(opener, 'openExternal', async () => {
       // Play the browser download: the fresh .p8 lands in Downloads
       jetpack.write(join(downloads, 'AuthKey_TEST123AB.p8'), 'fixture-p8-key');
       return true;
@@ -503,7 +503,6 @@ describe('certificates', () => {
       assert.strictEqual(jetpack.exists(join(root, '.env')), false);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -651,7 +650,7 @@ describe('certificates', () => {
     assert.match(result.state.certificateMap.DEVELOPER_ID_APPLICATION_G2.expirationDate, /^\d{4}-/);
   });
 
-  test('certificates: walkthrough stages the CSR, opens the portal, and installs the paired download', async () => {
+  test('certificates: walkthrough stages the CSR, opens the portal, and installs the paired download', async (t) => {
     const root = stageBrand();
     const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
@@ -660,7 +659,7 @@ describe('certificates', () => {
 
     const tty = openTtyPrompt();
     const opened = [];
-    setBrowserOpener(async (url) => {
+    t.mock.method(opener, 'openExternal', async (url) => {
       opened.push(url);
       // Play Apple: issue the cert from the CSR key the service just staged
       issueCert({
@@ -693,18 +692,17 @@ describe('certificates', () => {
       assert.deepStrictEqual(client.mutations(), []);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('certificates: walkthrough rejects a download of the wrong type and (s) keeps the warn contract', async () => {
+  test('certificates: walkthrough rejects a download of the wrong type and (s) keeps the warn contract', async (t) => {
     const root = stageBrand();
     const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 
     const tty = openTtyPrompt();
-    setBrowserOpener(async () => {
+    t.mock.method(opener, 'openExternal', async () => {
       // Right CSR, wrong portal choice: the CN says Developer ID APPLICATION
       issueCert({
         keyPath: join(appleDirOf(root), 'csr', 'DEVELOPER_ID_INSTALLER_G2', 'private.key'),
@@ -727,18 +725,17 @@ describe('certificates', () => {
       assert.ok(!jetpack.exists(certPath));
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('certificates: walkthrough rejects a cert that does not pair with the staged CSR key', async () => {
+  test('certificates: walkthrough rejects a cert that does not pair with the staged CSR key', async (t) => {
     const root = stageBrand();
     const { home, downloads } = stageHome();
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 
     const tty = openTtyPrompt();
-    setBrowserOpener(async () => {
+    t.mock.method(opener, 'openExternal', async () => {
       // Right CN, WRONG key — e.g. a cert issued from a Keychain Access CSR
       issueCert({
         newKeyPath: join(downloads, 'throwaway.key'),
@@ -761,7 +758,6 @@ describe('certificates', () => {
       assert.ok(!jetpack.exists(certPath));
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -789,7 +785,7 @@ describe('certificates', () => {
     assert.deepStrictEqual(result.state.bundleId, { identifier: BUNDLE_IDENTIFIER, id: 'bundle-new', platforms: ['MACOS'] });
   });
 
-  test('certificates: a missing bundleIdPrefix is ASKED for and the pass continues on it', async () => {
+  test('certificates: a missing bundleIdPrefix is ASKED for and the pass continues on it', async (t) => {
     const root = makeBrandRoot('{\n  brand: { id: "fixture-brand" },\n  certificates: { providers: { apple: {} } }, // the prefix lands here\n}\n');
     const client = fakeApple({
       bundleIds: [],
@@ -798,7 +794,7 @@ describe('certificates', () => {
     });
 
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     try {
       const run = runService(brandConfig({ apple: { bundleIdPrefix: null } }), { root, client, operations: ONLY('bundle-ids') });
@@ -815,7 +811,6 @@ describe('certificates', () => {
       assert.match(written, /\/\/ the prefix lands here/);
       assert.deepStrictEqual(opened, ['https://developer.apple.com/account/resources/identifiers/list']);
     } finally {
-      setBrowserOpener(null);
       tty.close();
     }
   });

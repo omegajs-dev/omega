@@ -37,7 +37,7 @@ module.exports = async (options = {}) => {
     return 1;
   }
 
-  // Tee the whole fan-out to <brandRoot>/logs/update.log (#623) — which target
+  // Tee the whole fan-out to <brandRoot>/logs/update.log: which target
   // was checked, what it reported, what installed.
   attachLogFile(path.join(brandRoot, 'logs', 'update.log'), { env });
 

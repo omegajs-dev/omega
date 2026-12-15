@@ -9,7 +9,7 @@ const { writeJson } = require('@omega.js/devkit/write-json');
  * shaped like the real thing (firebase-admin's cert() parses it) but with a
  * throwaway locally-generated RSA key — no live credential exists for a
  * project that doesn't exist. Real projects still require the downloaded
- * file (friction #10).
+ * file.
  */
 function buildDemoServiceAccount(projectId) {
   const { privateKey } = generateKeyPairSync('rsa', {

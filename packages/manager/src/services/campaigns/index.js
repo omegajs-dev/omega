@@ -26,7 +26,7 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const campaigns = context.brandConfig.marketing?.campaigns || {};
 
-    // The vendor is a KEY under marketing.campaigns.providers (#425) — no
+    // The vendor is a KEY under marketing.campaigns.providers: no
     // entry means none chosen and this service skips.
     const provider = chosenProvider(campaigns.providers);
     if (!provider) {
@@ -49,7 +49,7 @@ module.exports.run = createServiceRunner({
       if (gate) return gate;
     }
 
-    // The webhook key is OMEGA's OWN (#635): the shared helper mints it in
+    // The webhook key is OMEGA's OWN: the shared helper mints it in
     // place when this service runs before the workspace one did, so the
     // webhook operation can read it unconditionally.
     const webhookKeyGate = await requestServiceInput(context, serviceInputSpec('campaigns', { names: ['OMEGA_WEBHOOK_KEY'] }));

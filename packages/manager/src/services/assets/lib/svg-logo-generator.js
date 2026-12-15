@@ -40,7 +40,7 @@ function renderPathData(commands, decimals = 4) {
 /**
  * Render a text path and refuse a non-finite coordinate. One NaN poisons
  * the whole `<path>` and every raster derived from it while the step
- * still reports success, so a broken sliver ships unnoticed (#916):
+ * still reports success, so a broken sliver ships unnoticed:
  * the run fails instead, naming the font file and the text.
  *
  * @param {Object} path - opentype.js Path for the text

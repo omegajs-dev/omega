@@ -1,6 +1,6 @@
 /**
  * The @omega.js/manager CLI dispatcher — devkit's shared router over
- * src/commands/. Every verb is NAMED (#229): `omega manage` walks every
+ * src/commands/. Every verb is NAMED: `omega manage` walks every
  * service and reconciles the brand to its omega.json5, `omega dev` boots the
  * local stack, and a bare `omega` prints help and touches nothing — a CLI
  * that silently rewrites a brand because it was called with no arguments is

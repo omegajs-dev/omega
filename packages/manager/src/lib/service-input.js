@@ -39,7 +39,7 @@ async function requestServiceInput(context, spec, deps = {}) {
     return null;
   }
 
-  // Already opted out (#33): the value — or any ancestor section — is `false`.
+  // Already opted out: the value, or any ancestor section, is `false`.
   // Every service gates on its own key too; this is the backstop that keeps a
   // disabled service from ever reaching a prompt.
   if (readTriState(brandConfig, spec.disablePath).optedOut) {

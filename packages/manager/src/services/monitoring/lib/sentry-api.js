@@ -4,7 +4,7 @@
  *
  * Auth: SENTRY_AUTH_TOKEN in the brand .env (a PERSONAL auth token with
  * project+team write scopes — org tokens are CI-scoped and cannot create
- * teams/projects, cp136). Multi-region SaaS: every org carries
+ * teams/projects). Multi-region SaaS: every org carries
  * links.regionUrl; setRegionUrl() repoints the client so all org-scoped
  * calls hit the org's home region.
  */

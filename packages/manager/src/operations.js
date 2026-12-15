@@ -8,24 +8,24 @@ const OPERATIONS = {
   workspace: [
     { name: 'structure', ensure: true },  // Root workspaces + a dir per enabled target
     { name: 'config', ensure: true },     // omega.json5 loads + validates (brand and per-target)
-    { name: 'defaults', ensure: true },   // Schema-defaulted blocks the brand file lacks are materialized (#478)
-    { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none (#677)
+    { name: 'defaults', ensure: true },   // Schema-defaulted blocks the brand file lacks are materialized
+    { name: 'company', ensure: true },    // The ONE key joining this brand to its company, asked when the file carries none
     { name: 'gitignore', ensure: true },  // brand + company .gitignore marker sections (state and secrets never committed)
-    { name: 'scripts', ensure: true },    // Root scripts say `omega` + deploy exists; target scripts fill from framework projectScripts (#675)
+    { name: 'scripts', ensure: true },    // Root scripts say `omega` + deploy exists; target scripts fill from framework projectScripts
     { name: 'agents', ensure: true },     // AGENTS.md manager import; the retired scope link removed
-    { name: 'claude-settings', ensure: true }, // The two .claude settings files name the published or local omega plugin; the machine install is checked
-    { name: 'workflows', ensure: true },  // Composed .github/workflows/<target>-*.yml for targets the config no longer enables are removed (#636)
-    { name: 'env-keys', ensure: true },   // Brand-generated keys (the OMEGA_* trio + UNSUBSCRIBE_HMAC_KEY) minted into the brand .env when the cascade has none (#569)
+    { name: 'claude-settings', ensure: true }, // The brand's .claude settings turn the omega plugin on and declare no marketplace; the machine install is checked
+    { name: 'workflows', ensure: true },  // Composed .github/workflows/<target>-*.yml for targets the config does not enable are removed
+    { name: 'env-keys', ensure: true },   // Brand-generated keys (the OMEGA_* trio + UNSUBSCRIBE_HMAC_KEY) minted into the brand .env when the cascade has none
     { name: 'env-order', ensure: true },  // Brand/company .env converged onto its Default/Custom marker sections
-    { name: 'env-rules', ensure: true },  // Keys the brand's own config makes mandatory (the schema's requiredWhen) — WARNS, never fails (#626)
-    { name: 'translation-sdk', ensure: true }, // Translating web targets declare + install @anthropic-ai/claude-agent-sdk (#168)
+    { name: 'env-rules', ensure: true },  // Keys the brand's own config makes mandatory (the schema's requiredWhen): WARNS, never fails
+    { name: 'translation-sdk', ensure: true }, // Translating web targets declare + install @anthropic-ai/claude-agent-sdk
   ],
 
   repo: [
-    { name: 'repo', ensure: true },       // The SOURCE repo `<brand.id>-omega` exists at the brand's visibility (#883)
-    { name: 'website', ensure: true },    // One `<brand.id>-<name>` repo + Pages per GitHub-hosted web target (#883)
-    { name: 'runners', ensure: true },    // Org runner group serves the public repo (#872: desktop + self-hosted Windows signer)
-    { name: 'secrets', write: true },     // Each target's composed .env set published as the source repo's Actions secrets (#891), LAST: the repos it writes to mustexist
+    { name: 'repo', ensure: true },       // The SOURCE repo `<brand.id>-omega` exists at the brand's visibility
+    { name: 'website', ensure: true },    // One `<brand.id>-<name>` repo + Pages per GitHub-hosted web target
+    { name: 'runners', ensure: true },    // Org runner group serves the public repo (desktop + self-hosted Windows signer)
+    { name: 'secrets', write: true },     // Each target's composed .env set published as the source repo's Actions secrets, LAST: the repos it writes to must exist
   ],
 
   edge: [
@@ -97,7 +97,7 @@ const OPERATIONS = {
     { name: 'list', ensure: true },            // The brand's marketing list (id written back to omega.json5)
     { name: 'unsubscribe-groups', ensure: true }, // The account's ASM groups, matched by name (ids written back to omega.json5)
     { name: 'custom-fields', ensure: true },   // @omega.js/backend custom fields (@omega.js/backend's marketing SSOT)
-    { name: 'segments', ensure: true },        // @omega.js/backend segments (query_dsl diffed; __temp_ orphans swept)
+    { name: 'segments', ensure: true },        // @omega.js/backend segments (query_dsl diffed; this brand's __temp_ orphans swept)
     { name: 'event-webhook', ensure: true },   // Account-global Event Webhook → parent @omega.js/backend forwarder (min-diff PATCH)
   ],
 
@@ -151,7 +151,7 @@ const OPERATIONS = {
     { name: 'templates', write: true },     // Brand PSDs seeded from the company + logo/text layers refreshed + PNG exports
     { name: 'icons', write: true },         // macOS .icns + Windows .ico app icons (composited icon.png when the templates op made one)
     { name: 'social-icons', write: true },  // Brandmark-on-white social profile icons
-    { name: 'reconcile', write: true },     // Derived files the brand's current sources no longer name are deleted (#636)
+    { name: 'reconcile', write: true },     // Derived files the brand's current sources do not name are deleted
   ],
 
   certificates: [
@@ -162,18 +162,17 @@ const OPERATIONS = {
   ],
 
   publishing: [
-    { name: 'keys', ensure: true },     // Every developer key the declared formats need, asked through the shared setup contract (#867)
-    { name: 'listings', ensure: true }, // The per-listing store ids a human creates (config, #893), asked with a "not yet" skip
+    { name: 'keys', ensure: true },     // Every developer key the declared formats need, asked through the shared setup contract
+    { name: 'listings', ensure: true }, // The per-listing store ids a human creates (config), asked with a "not yet" skip
     { name: 'snap-name', ensure: true }, // The Snap Store name brand.id, registered once when the brand ships the snap
   ],
 
   ai: [
-    { name: 'keys', ensure: true },  // The provider API keys, asked once through the shared setup contract (#639)
+    { name: 'keys', ensure: true },  // The provider API keys, asked once through the shared setup contract
   ],
 
-  // Registered with NOTHING to do ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
-  // the `certs` copy is gone (signing material is read IN PLACE from the
-  // signing tree), and Ian kept the service itself, for the next thing that
+  // Registered with NOTHING to do: signing material is read IN PLACE from
+  // the signing tree, and the service stays for the next thing that
   // genuinely cannot ride the config hierarchy.
   disperse: [],
 
@@ -190,14 +189,14 @@ const OPERATIONS = {
   ],
 
   migrations: [
-    { name: 'targets-rename', ensure: true, local: true }, // #443: the brand's apps/ → targets/, workspaces glob following (runs ALONE — see manage.js)
-    { name: 'platform-names', ensure: true, local: true }, // #867: the brand's own `platforms.win` → `platforms.windows`, `linux.snap` → `linux.formats.snap`, config/icons/macos/ → mac/
+    { name: 'targets-rename', ensure: true, local: true }, // The brand's apps/ → targets/, workspaces glob following (runs ALONE, see manage.js)
+    { name: 'platform-names', ensure: true, local: true }, // The brand's own `platforms.win` → `platforms.windows`, `linux.snap` → `linux.formats.snap`, config/icons/macos/ → mac/
     { name: 'notifications', ensure: true }, // uid→owner + metadata/context/attribution + validate schema
     { name: 'users', ensure: true },         // plan→subscription + @omega.js/backend-schema backfill + orphan cleanup + validate
     { name: 'orders', ensure: true },        // payments-orders: legacy attribution.utm blob → first/last touches
     { name: 'payments-intents', ensure: true }, // payments-intents: legacy attribution.utm blob → first/last touches
-    { name: 'payment-provider', ensure: true }, // #428 word rename: the stored `processor` field → `provider`, across all five payment collections
-    { name: 'state-retirement', ensure: true, local: true }, // #434: the retired .omega/state.json content → config/omega.json5 + .env; the file's machine records stay (#479)
+    { name: 'payment-provider', ensure: true }, // Word rename: the stored `processor` field → `provider`, across all five payment collections
+    { name: 'state-retirement', ensure: true, local: true }, // The retired .omega/state.json content → config/omega.json5 + .env; the file's machine records stay
   ],
 
   bookmark: [

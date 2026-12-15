@@ -7,11 +7,10 @@ meta:
   {%- assign first = true -%}
   {%- for item in collections.allByUrl -%}
     {%- unless item.url -%}{%- continue -%}{%- endunless -%}
-    {%- comment -%}The ONE resolved flag, the only test this file makes. A page
-    the site tells crawlers to skip is not a site-search hit either. The rule and its
-    rationale live in sitemap.html. `catalog.include` is the separate opt-out for a page
-    that IS indexed and simply should not answer the site's own search. THIS file is the
-    catalog the search box reads, which is why the key is named for it.{%- endcomment -%}
+    {%- comment -%}The ONE resolved flag, the only test this file makes: a page the site
+    tells crawlers to skip is not a site-search hit either (the rule: sitemap.html).
+    `catalog.include` is the separate opt-out for an indexed page that should not answer
+    the site's own search; THIS file is the catalog the search box reads, hence the name.{%- endcomment -%}
     {%- if item.data.catalog.include == false -%}{%- continue -%}{%- endif -%}
     {%- if item.data.resolved.meta.index == false -%}{%- continue -%}{%- endif -%}
     {%- if item.data.post.id -%}

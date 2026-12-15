@@ -10,8 +10,6 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// The machine home this file reads the registry in is a temp one, set once for the whole file.
-require('@omega.js/devkit/test/temp-home');
 const { targetOfType } = require('@omega.js/devkit/test/target-of-type');
 
 // A brand whose one web target is named `site`, with its dir on disk.

@@ -11,16 +11,16 @@ class OmegaConfigTest extends BaseTest {
   }
 
   /**
-   * The shared schema is the required-key oracle (dogfood friction #5): the
+   * The shared schema is the required-key oracle: the
    * RESOLVED config (local ← brand root ← defaults, targets overlaid) must load
-   * and validate. The template stopped being a requirements list — its every
-   * leaf demanded keys (brand.address, brand.images, …) the canonical schema
+   * and validate. The template is no requirements list: its every
+   * leaf names keys (brand.address, brand.images, …) the canonical schema
    * calls optional, and a brand target resolves shared sections from the brand
    * root that a raw file walk can never see.
    */
   async run() {
     // A brand target legitimately has no file of its own — the brand root's
-    // omega.json5 is the config (loadConfig rides it alone since cp121c)
+    // omega.json5 is the config (loadConfig rides it alone)
     if (!hasOmegaConfig(this.self.firebaseProjectPath) && !findBrandRoot(this.self.firebaseProjectPath)) {
       this.errors = ['config/omega.json5 is missing (standalone projects carry config/omega.json5 at the target root)'];
       return false;

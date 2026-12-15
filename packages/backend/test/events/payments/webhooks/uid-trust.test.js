@@ -10,8 +10,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
  * thing stubbed.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -27,16 +26,8 @@ const RESOURCE_ID = 'sub_test_uid_trust';
 const EVENT_ID = '_test-uid-trust-evt';
 
 /** Run fn with the library's SDK replaced by one that answers with `subscription` */
-async function withStripeAnswering(subscription, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => ({ subscriptions: { retrieve: async () => subscription } });
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
+function withStripeAnswering(subscription, fn) {
+  return withStripe({ subscriptions: { retrieve: async () => subscription } }, fn);
 }
 
 /**

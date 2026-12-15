@@ -8,10 +8,22 @@
  *
  * Run (from packages/backend): npm test -- test/commands/test/stripe-live-lane.test.js
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const lane = require('../../../dist/cli/commands/test-lanes/stripe-live.js');
+const TestCommand = require('../../../dist/cli/commands/test.js');
 const { envReader } = require('../../../dist/omega/libraries/env.js');
+const { STRIPE_API_VERSION } = require('../../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, writeTree, captureConsole } = require('@omega.js/backend/test');
+
+// A stand-in Stripe CLI: it leaves the arguments it was started with beside itself,
+// says the tunnel is up, and holds until stopped
+const STRIPE_STAND_IN = `#!/usr/bin/env node
+require('node:fs').writeFileSync(require('node:path').join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2)));
+console.log('> Ready! stand-in forwarder');
+setInterval(() => {}, 1000);
+`;
 
 /** The ONE env reader, over an env of the case's own that holds this Stripe secret */
 const reader = (secret) => envReader({ env: { STRIPE_SECRET_KEY: secret } });
@@ -183,6 +195,49 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
 
     assert.ok(declaredLanes().includes(lane.LANE), `the runner must skip test/${lane.LANE}/ by default; the declared lanes are ${declaredLanes().join(', ')}`);
     assert.strictEqual(LANE_ENV, 'OMEGA_TEST_LANE', 'and the runner reads the open lane off exactly this env var');
+  });
+
+  // ─── The API version ───
+  test('the-lanes-stripe-client-asks-for-the-stated-version', async (t) => {
+    // The fixtures step is the one place the lane's client reaches Stripe, and the
+    // forwarder the one place it starts the CLI: each is recorded instead
+    captureConsole(t, ['log', 'warn', 'error']);
+    const clients = [];
+    const command = new TestCommand({ firebaseProjectPath: mkTmp('omega-lane-version-'), argv: { _: [] }, options: {}, env: ownEnv({}) });
+
+    command.lane = {
+      laneModule: {
+        ...lane,
+        ensureFixtures: async ({ stripe }) => clients.push(stripe),
+        startForwarding: async () => ({ stop: () => {} }),
+      },
+      decision: { ok: true, key: 'sk_test_lane_version' },
+    };
+
+    await command.startLane({ emulatorPorts: { hosting: 5099 }, webhookKey: '_test-key', payment: { products: [], currency: 'USD' } });
+
+    assert.strictEqual(clients.length, 1, 'the lane builds one client for its fixtures');
+    assert.strictEqual(clients[0].getApiField('version'), STRIPE_API_VERSION, 'and every request it makes names the stated version');
+  });
+
+  test('the-forwarder-runs-stripe-listen-on-the-latest-version', { skip: process.platform === 'win32' && 'the stand-in stripe is a script started by its shebang' }, async (t) => {
+    // The Stripe CLI takes no exact version: `--latest` is the one that reads the
+    // fields the backend reads, and the account's default may be older
+    const bin = writeTree({ stripe: STRIPE_STAND_IN }, 'omega-lane-listen-bin-');
+    fs.chmodSync(path.join(bin, 'stripe'), 0o755);
+
+    const { stop } = await lane.startForwarding({
+      apiKey: 'sk_test_lane_listen',
+      forwardUrl: lane.forwardUrl({ hostingPort: 5099, webhookKey: '_test-key' }),
+      log: () => {},
+      env: ownEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }),
+    });
+    t.after(stop);
+
+    const argv = JSON.parse(fs.readFileSync(path.join(bin, 'argv.json'), 'utf8'));
+
+    assert.strictEqual(argv[0], 'listen', 'the CLI is started as the forwarder');
+    assert.ok(argv.includes('--latest'), `on the latest API version, got: ${argv.filter((arg) => !arg.startsWith('sk_')).join(' ')}`);
   });
 
   test('the-forward-url-is-the-real-webhook-door', async () => {

@@ -8,9 +8,7 @@
 // ============================================
 // Custom Content Script Styles
 // ============================================
-// The "Save selection as note" button (assets/js/components/content/index.js).
-// It only ever renders on the brand's own site, which carries the --omega-*
-// token sheet, so it paints in the site's own tokens.
+// The "Save selection as note" button, in the brand site's --omega-* tokens.
 .notes-save-selection {
   position: fixed;
   right: 1rem;

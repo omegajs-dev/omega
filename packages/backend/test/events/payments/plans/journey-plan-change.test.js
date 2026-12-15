@@ -6,6 +6,7 @@
  * Requires at least two paid subscription products in config.
  */
 
+const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 describe('Payment journey: paid product A → plan-changed → paid product B', () => {
@@ -71,12 +72,15 @@ describe('Payment journey: paid product A → plan-changed → paid product B', 
           metadata: { uid: state.uid, orderId: state.orderId },
           cancel_at_period_end: false,
           canceled_at: null,
-          current_period_end: Math.floor(futureDate.getTime() / 1000),
-          current_period_start: Math.floor(Date.now() / 1000),
           start_date: Math.floor(Date.now() / 1000) - 86400 * 30,
           trial_start: null,
           trial_end: null,
-          plan: { product: payments.stripeProductIds[state.productB.id], interval: state.productB.interval },
+          items: subscriptionItems({
+            product: payments.stripeProductIds[state.productB.id],
+            interval: state.productB.interval,
+            periodStart:Math.floor(Date.now() / 1000),
+            periodEnd:Math.floor(futureDate.getTime() / 1000),
+          }),
         },
       },
     });

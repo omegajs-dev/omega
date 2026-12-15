@@ -10,7 +10,7 @@ const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/
 
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const service = require('../../../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../../../src/services/domain/lib/namecheap-api.js');
@@ -319,13 +319,13 @@ describe('domain', () => {
     assert.strictEqual(isWhitelistError(new Error('Namecheap API error: Domain not found')), false);
   });
 
-  test('domain: a whitelist rejection opens the API access page with the IP and rechecks until it passes', async () => {
+  test('domain: a whitelist rejection opens the API access page with the IP and rechecks until it passes', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     // Refused twice: the first read AND the walkthrough's first recheck, so the
     // loop has to run a second recheck before it passes
     const namecheap = fakeNamecheap({ current: ['dns1.registrar-servers.com'], rejections: 2 });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -342,7 +342,6 @@ describe('domain', () => {
       assert.deepStrictEqual(namecheap.mutations()[0].nameservers, CF_NS_SORTED);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -351,7 +350,7 @@ describe('domain', () => {
     // The whitelist stops the first read; by the recheck the IP is on the list
     // and Namecheap answers with the real problem — the domain isn't in the account
     const namecheap = fakeNamecheap({ rejections: 1, getDnsError: 'Namecheap API error: Domain not found' });
-    setBrowserOpener(async () => true);
+    t.mock.method(opener, 'openExternal', async () => true);
     const tty = openTtyPrompt();
 
     try {
@@ -370,15 +369,14 @@ describe('domain', () => {
       assert.strictEqual(namecheap.mutations().length, 0);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('domain: declining the whitelist walkthrough warns and continues', async () => {
+  test('domain: declining the whitelist walkthrough warns and continues', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ rejections: Infinity });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -393,34 +391,29 @@ describe('domain', () => {
       assert.strictEqual(namecheap.mutations().length, 0);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('domain: a whitelist rejection on a non-interactive run warns and continues, never prompting', async () => {
+  test('domain: a whitelist rejection on a non-interactive run warns and continues, never prompting', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ rejections: Infinity });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
-    try {
-      const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
+    const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
-      assert.strictEqual(result.status, 'warned');
-      assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'could not read the nameservers at Namecheap' }]);
-      assert.match(result.output.nameservers.error, /API access has not been enabled/);
-      assert.deepStrictEqual(opened, [], 'no browser, no poll — today\'s warn-and-continue');
-      assert.strictEqual(namecheap.calls.length, 1, 'the refused read is never retried without a TTY');
-    } finally {
-      setBrowserOpener(null);
-    }
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'could not read the nameservers at Namecheap' }]);
+    assert.match(result.output.nameservers.error, /API access has not been enabled/);
+    assert.deepStrictEqual(opened, [], 'no browser, no poll, so the run warns and continues');
+    assert.strictEqual(namecheap.calls.length, 1, 'the refused read is never retried without a TTY');
   });
 
-  test('domain: an accepted API call never opens the whitelist walkthrough', async () => {
+  test('domain: an accepted API call never opens the whitelist walkthrough', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'active', name_servers: CF_NS };
     const namecheap = fakeNamecheap({ current: [...CF_NS] });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -430,7 +423,6 @@ describe('domain', () => {
       assert.deepStrictEqual(opened, []);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 

@@ -25,7 +25,7 @@ module.exports = async function ensureSites(context) {
 
   const sitesUrl = `https://adsense.google.com/adsense/u/0/${accountId}/sites/list?url=${domain}`;
   // AdSense lists sites at the apex only, so an apex entry covers every
-  // subdomain of it (#631)
+  // subdomain of it
   const matchesDomain = (entry) => entry.domain === domain || entry.domain === `www.${domain}` || domain.endsWith(`.${entry.domain}`);
 
   const sites = await adsenseApi.listSites(accountId);
@@ -66,7 +66,7 @@ module.exports = async function ensureSites(context) {
 /**
  * Report a present site's approval state (READY = success, anything else =
  * warned with the console deep-link). A parent-domain match reports the
- * apex's state and says so (#631).
+ * apex's state and says so.
  */
 function reportSite(site, sitesUrl, domain) {
   const state = site.state || 'STATE_UNSPECIFIED';

@@ -51,7 +51,7 @@ module.exports = async function ensureLogoGen(context) {
   const generated = [];
 
   for (const [name, path] of missing) {
-    // An unusable outline throws (#916) and the runner turns that into a
+    // An unusable outline throws and the runner turns that into a
     // service error: a wordmark carrying NaN is never written
     const svg = name === 'wordmark'
       ? generateWordmark(brandName, loaded.font, loaded.fontPath)

@@ -13,9 +13,9 @@ const { PICKER_FLAG, parseTargetTokens } = require('@omega.js/devkit/target-pick
 // The one fan-out order (backend's API before the surfaces that call it) is the verb table's
 const { TARGET_ORDER } = require('@omega.js/devkit/verbs');
 
-// The pickers `--target=` replaced (#780). Removed, never aliased (no legacy
-// accommodations); `--only` was the collision that forced the rename, since
-// `firebase deploy --only hosting` picks a SERVICE, not a brand target.
+// The pickers `--target=` replaces, refused and never aliased: `--only`
+// collides with `firebase deploy --only hosting`, which picks a SERVICE,
+// not a brand target.
 const RETIRED_PICKERS = ['only', 'except'];
 
 // Brand-level keys the fan-out consumes; everything else forwards to the
@@ -25,7 +25,7 @@ const RETIRED_PICKERS = ['only', 'except'];
 const CONSUMED_KEYS = new Set(['_', 'env', PICKER_FLAG, 'continue-on-error', 'continueOnError']);
 
 /**
- * Refuse a retired picker (#780), loudly: silently ignoring `--only` would run
+ * Refuse a retired picker, loudly: silently ignoring `--only` would run
  * the whole brand when a subset was asked for, and aliasing it would keep the
  * firebase collision alive. A `refusal` error prints its message alone (the
  * cli-router keeps stacks for bugs), so the one sentence IS the output.
@@ -60,7 +60,7 @@ function assertKnownTargets(unknown, known) {
 }
 
 /**
- * Does this target answer to this token? A target has exactly ONE word (#886):
+ * Does this target answer to this token? A target has exactly ONE word:
  * its NAME, which is also its folder under targets/. That is the ONE matcher
  * every brand-root picker uses, so `--target=` cannot mean one thing on
  * `deploy` and another on `test`.

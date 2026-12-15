@@ -14,7 +14,7 @@ One operation, `nameservers`:
 3. **Manual registrars** — an ACTIVE zone proves the nameservers are already set (success); a
    pending zone prints the exact values to set and returns warned.
 
-Since [#662](https://github.com/Omega-JS-Stack/omega/issues/662) a brand-new zone that has no
+Since [#662](https://github.com/omegajs-dev/omega/issues/662) a brand-new zone that has no
 nameservers assigned yet is WAITED on rather than deferred: a bounded poll (six reads, 5s
 apart) gives Cloudflare the seconds it needs, and only a zone still bare after that — or a run
 with no TTY — reports warned with the rerun message.
@@ -22,7 +22,7 @@ with no TTY — reports warned with the rerun message.
 ## Config
 
 `domain` carries TWO roles, each with its own providers block
-([#425](https://github.com/Omega-JS-Stack/omega/issues/425)):
+([#425](https://github.com/omegajs-dev/omega/issues/425)):
 
 - `domain.providers.<registrar>`: the registrar, `namecheap` (reconciled via API) or
   `squarespace` (manual guidance). Presence picks one; no entry means nothing chosen and this
@@ -67,7 +67,7 @@ headless or dry run never asks: it prints the one line naming `domain.providers`
 
 - **Namecheap's API is IP-whitelisted.** The client detects its own public IP via
   `api.ipify.org`; that address must be whitelisted in the Namecheap dashboard or every call
-  is refused. Since [#698](https://github.com/Omega-JS-Stack/omega/issues/698) a refusal is
+  is refused. Since [#698](https://github.com/omegajs-dev/omega/issues/698) a refusal is
   walked rather than warned: an interactive run names the IP to add, gates on Enter to open
   the [API access page](https://ap.www.namecheap.com/settings/tools/apiaccess/) (enable, key
   reset and whitelist all live there), and rechecks the refused call until it passes — ENTER

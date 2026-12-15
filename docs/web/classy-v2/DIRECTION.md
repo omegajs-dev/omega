@@ -21,7 +21,7 @@ Where this file and a comp disagree, this file wins (it encodes Ian's latest wor
 
 ## Binding constraints (Ian, 2026-07-15 feedback round)
 
-1. **ZERO gradients** — chrome, buttons, borders, logos, text: none. The ONLY permitted fade is a monotone single-hue opacity gradient under chart lines/sparklines.
+1. **ZERO gradients**: chrome, buttons, borders, logos, text: none. The ONLY permitted fade is a monotone single-hue opacity gradient under chart lines/sparklines. The one exception is the gradient ring (§ The gradient ring below).
 2. **Dark mode is generic charcoal** — no blue/purple cast (ElevenLabs reference). Neutral grays only; color enters through the accent slot.
 3. **Search lives in the TOPBAR** (⌘K pill), never the sidebar.
 4. **Sidebar supports nested groups** (parent + chevron + tree-hairline children; open and closed states both first-class).
@@ -36,7 +36,7 @@ Light (warm paper):
 Dark (neutral charcoal, de-blued):
 `ground #0d0d0e · surface #151516 · surface-2 #1d1d1f · ink #ebebea · muted #9f9fa0 · faint #6c6c6e · line #262628 · line-strong #333336`
 
-Amendment (2026-07-31, [#152](https://github.com/Omega-JS-Stack/omega/issues/152)): light `surface-2` re-valued `#f6f6f5` to `#ececeb` — the draft value was one point off the ground and invisible when painted on it; light elevation recesses, so the second tier goes darker. Reasoning and the twins that move with it: `docs/shared/theming.md` "The three surface tiers".
+Amendment (2026-07-31, [#152](https://github.com/omegajs-dev/omega/issues/152)): light `surface-2` re-valued `#f6f6f5` to `#ececeb` — the draft value was one point off the ground and invisible when painted on it; light elevation recesses, so the second tier goes darker. Reasoning and the twins that move with it: `docs/shared/theming.md` "The three surface tiers".
 
 Accent (single hue, from `brand.color`; light/dark variants; derived hover/subtle/ring via color-mix in the comps — production derives via composeBrandTokens):
 default (playground) `#2563eb` light / `#5484ef` dark (draft-1 "ocean" — Ian retired the draft-2 purple 2026-07-16) · `accent-ink` = white on light, near-black on dark.
@@ -58,6 +58,15 @@ Geometry: radii `6/8/10/14/20` · shell `sidebar 264 / rail 68 / topbar 60` · m
 - **Primary buttons are INK** (black on light, white on dark) — Manus/ElevenLabs pattern.
 - Accent is for: links, active nav icon/state, focus rings, meters/progress, chart series-1, small signal chips, the brand dot. Never large surface fills; never text-gradient anything.
 - Status colors stay reserved for status (pills always dot+label, never color-alone).
+
+## The gradient ring (the one gradient exception)
+
+- **What it is:** `.omega-btn-ring` in `css/base/_utilities.scss`, an iridescent OUTLINE for the few surfaces that earn it: the recommended plan card, the trial CTA, the nav signup.
+
+- **Two-layer paint:** the inner layer fills the padding-box with the surface or button background; the gradient paints only the border-box ring.
+- **A PASTEL spectrum that wraps the perimeter** (conic), not a diagonal sweep, and deliberately brand-agnostic. The first stop repeats the last, so the wrap is seamless.
+- **ONE rainbow formula: the hand-mixed pastel stops.** A generic HSL ramp is not it: it reads too generic and wrecks the card border. The stops are unique to v2: the old classy gradients (aurora/sunset/rainbow) are retired, and every obvious Tailwind hex collides with older semantic tokens. Never reintroduce either.
+- **The omega dotfield mirrors the palette in canvas** (`@omega.js/client` `src/modules/motion.js`, `RAINBOW_STOPS`), interpolating between adjacent stops instead of sampling a hue wheel. Change the palette in both places or in neither: `packages/web/test/styles/rainbow.test.js` holds them equal.
 
 ## App DNA (dashboard/backend/admin surfaces)
 
@@ -89,4 +98,4 @@ Ink on paper. Glassy nav (transparent until scroll → blur + hairline; ink CTA)
 3. Auth/account/payment surfaces + dashboard/admin remake (this doc's App DNA).
 4. Showcase pass; FOUC critical-CSS/font QA rides this arc.
 5. C4 cross-target sharing (tokens → desktop/extension).
-6. Arc close: template repo cut OUTSIDE the monorepo; playground source → `Omega-JS-Stack/playground-omega` main + CI (`omega deploy` dispatch replaces direct gh-pages push); omegajs.dev wiring.
+6. Arc close: template repo cut OUTSIDE the monorepo; playground source → `omegajs-dev/playground-omega` main + CI (`omega deploy` dispatch replaces direct gh-pages push); omegajs.dev wiring.

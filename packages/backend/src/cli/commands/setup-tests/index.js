@@ -39,14 +39,14 @@ const FirestoreIndexesRequiredTest = require('./firestore-indexes-required');
 const ProjectDirectoriesTest = require('./project-directories');
 const LegacyTestsCleanupTest = require('./legacy-tests-cleanup');
 
-// The checks a custom-server target skips whole (#614) — the mode table names
+// The checks a custom-server target skips whole: the mode table names
 // them, this resolves each name to the class the list below instantiates.
 const FIREBASE_ONLY_CLASSES = new Set(FIREBASE_ONLY_SETUP_CHECKS.map((name) => require(`./${name}`)));
 
 /**
  * Get all tests in the order they should run
  *
- * A custom-server backend (#584) has no Cloud Functions deploy and no
+ * A custom-server backend has no Cloud Functions deploy and no
  * emulator, so the checks that scaffold and maintain the Firebase-only
  * artifacts are not part of its setup at all.
  *

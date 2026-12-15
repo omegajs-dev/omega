@@ -3,8 +3,7 @@
  * about the caller: geolocation (Cloudflare/App Engine header vocabulary) and
  * client traits (user agent, language, platform, mobile, origin URL).
  *
- * getClient() replaces the legacy 13 per-field getHeader* prototype methods
- * (cp263) — init() splits its result into request.geolocation + request.client.
+ * init() splits getClient()'s result into request.geolocation + request.client.
  */
 
 function getClient(headers, req) {

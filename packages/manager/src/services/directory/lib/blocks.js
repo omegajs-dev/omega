@@ -55,7 +55,7 @@ function buildEntry(config) {
     entry.brand.url = config.brand.url;
   }
 
-  // Null unless the brand declares an org (#883): half an address addresses
+  // Null unless the brand declares an org: half an address addresses
   // nothing, and an entry is better without the key than with a broken one.
   const source = sourceRepo(config);
   if (source) {

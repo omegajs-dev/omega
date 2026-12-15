@@ -5,7 +5,6 @@
 // is injected, and a checkout is a real `git init` with a real `origin` in that
 // temp dir (the origin gate reads it): no network, no remote.
 
-const { OMEGA_HOME } = require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -26,7 +25,7 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 // The env of a publish on a laptop with no key exported. It names the scratch home:
 // a publish loads the brand's config, which writes the machine registry there.
-const laptop = () => ({ OMEGA_HOME });
+const laptop = () => ({ OMEGA_HOME: process.env.OMEGA_HOME });
 
 /** A temp target dir, optionally with a local-level .env. */
 function tmpTarget(env) {
@@ -203,14 +202,14 @@ describe('env delivery: the workflow block, the bake list, and the secrets publi
     // The enclosing checkout is not the brand's repo: never arm a stranger's
     // Actions with this brand's store credentials. It REFUSES on the one drift
     // line, and gh never runs.
-    checkout(keyed, 'git@github.com:Omega-JS-Stack/omega.git');
+    checkout(keyed, 'git@github.com:omegajs-dev/omega.git');
     await assert.rejects(async () => publishTargetSecrets({
       targetDir: keyed,
       target: 'extension',
       logger: loud,
       env: laptop(),
       execFn: noGh,
-    }), { message: /origin is Omega-JS-Stack\/omega but config derives acme\/my-brand-omega: fix repo\.owner in config\/omega\.json5 or move the repo/ });
+    }), { message: /origin is omegajs-dev\/omega but config derives acme\/my-brand-omega: fix repo\.owner in config\/omega\.json5 or move the repo/ });
 
     const said = messages.join('\n');
     assert.ok(said.includes('CI already has the repo secrets'), `expected ${JSON.stringify(said)} to include ${JSON.stringify('CI already has the repo secrets')}`);

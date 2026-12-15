@@ -28,11 +28,11 @@ const { isMonorepoRoot } = require('./monorepo-root');
 const SCOPE = '@omega.js/';
 const DEFAULT_MONOREPO = path.join(os.homedir(), 'Developer', 'Repositories', 'Omega', 'omega');
 const WATCH_LOCK = path.join('.omega', 'dev-watch.lock');
-// The marker a vendor-propagation pass holds while it re-prepares frameworks
-// (#622) — the same pid-stamped shape as the watch lock, so an abandoned one
+// The marker a vendor-propagation pass holds while it re-prepares frameworks:
+// the same pid-stamped shape as the watch lock, so an abandoned one
 // reads as idle.
 const VENDOR_PROPAGATION_LOCK = path.join('.omega', 'vendor-propagation.lock');
-// Where scripts/watch-all.js tees its output (#197). A boot that did NOT spawn
+// Where scripts/watch-all.js tees its output. A boot that did NOT spawn
 // the watch reads its state from here — the file is truncated per launch and
 // its header names the pid that owns it.
 const WATCH_LOG = path.join('.temp', 'logs', 'watch-all.log');
@@ -238,7 +238,7 @@ function regenerateBrandLockfile(installRoot, { logger, env }) {
 }
 
 /**
- * Prune the install root's lockfile before a tree install (#862): npm's install
+ * Prune the install root's lockfile before a tree install: npm's install
  * honors a locked link just as its lock-only run does. Loaded lazily, as above.
  * @param {string} installRoot - The brand root (or standalone target).
  * @param {object} [logger] - Logger with log (silent when omitted).
@@ -249,8 +249,8 @@ function pruneBrandLockfile(installRoot, logger) {
 }
 
 /**
- * Throw when any @omega.js package of the tree still resolves into a checkout
- * (#862): a symlink under the install root's or any target's node_modules, or
+ * Throw when any @omega.js package of the tree still resolves into a checkout:
+ * a symlink under the install root's or any target's node_modules, or
  * a resolution that lands in a monorepo. The one check `omega i live` ends on.
  * @param {string} installRoot - The brand root (or standalone target).
  */
@@ -276,7 +276,7 @@ function assertRegistryTree(installRoot) {
 
 /**
  * Whether the install root's lockfile is missing or disagrees with its
- * manifests' @omega.js registry specs: the deploy gate's own read (#938).
+ * manifests' @omega.js registry specs: the deploy gate's own read.
  * @param {string} installRoot - The brand root (or standalone target).
  * @returns {boolean}
  */
@@ -436,7 +436,7 @@ async function restoreRegistrySpecs(options) {
     const lockBackup = fs.existsSync(lockPath) ? fs.readFileSync(lockPath, 'utf8') : null;
 
     try {
-      // BEFORE the install (#862): npm keeps a locked link whose checkout
+      // BEFORE the install: npm keeps a locked link whose checkout
       // satisfies the flipped spec, in the lock and in node_modules' hidden lock.
       pruneBrandLockfile(installRoot, logger);
       fs.rmSync(path.join(installRoot, 'node_modules', '.package-lock.json'), { force: true });
@@ -456,7 +456,7 @@ async function restoreRegistrySpecs(options) {
   } else if (brandLockfileStale(installRoot)) {
     // Nothing to flip, but the lock still disagrees (the specs were flipped
     // before the lock was ever regenerated): this verb is the fix the deploy's
-    // lockfile gate names, so it heals the lock here too (#938).
+    // lockfile gate names, so it heals the lock here too.
     await regenerateBrandLockfile(installRoot, { logger, env });
   }
 
@@ -504,8 +504,8 @@ function readLiveWatchPid(monorepoRoot) {
 }
 
 /**
- * Whether a vendor-propagation pass is re-preparing the frameworks right now
- * ([#622](https://github.com/Omega-JS-Stack/omega/issues/622)) — a marker
+ * Whether a vendor-propagation pass is re-preparing the frameworks right now:
+ * a marker
  * whose owner process is gone (a watch killed mid-pass) reads as idle.
  * @param {string} monorepoRoot - Monorepo root path.
  * @returns {boolean}
@@ -552,8 +552,8 @@ function releaseWatchLock(monorepoRoot) {
  * Asks resolution, never the manifest: a `file:` spec can be stale, an install
  * can overwrite a link, and npm-workspace hoisting puts the copy at the brand
  * root rather than the target. The first dependency of any target that lands
- * in a `packages/<name>` directory under a monorepo root answers the question
- * — a brand is linked as a whole, never one target at a time ([#587](https://github.com/Omega-JS-Stack/omega/issues/587)).
+ * in a `packages/<name>` directory under a monorepo root answers the question:
+ * a brand is linked as a whole, never one target at a time.
  * @param {string} brandRoot - Brand root path.
  * @returns {string|null} Absolute monorepo root, or null for a registry install.
  */
@@ -772,7 +772,7 @@ function startMonorepoWatch(options) {
   const { child, closed } = startProgram('npm', ['start'], { cwd: monorepoRoot, stdio: ['ignore', 'pipe', 'pipe'], ownGroup: true, stop, env });
   // Forwarded child output keeps its OWN identity — these lines come from the
   // monorepo watch, not from whatever command spawned it, so they stamp
-  // `[@omega.js/<host>:watch]` instead of borrowing the caller's logger (#12).
+  // `[@omega.js/<host>:watch]` instead of borrowing the caller's logger.
   const watchLogger = new Logger('watch');
   const forward = (stream) => {
     stream.setEncoding('utf8');
@@ -1428,7 +1428,7 @@ let warnedWatchDown = false;
 /**
  * Warn once that the monorepo's src→dist watch is not running: every framework
  * CLI boots through the freshness path, so all five surfaces get this for free.
- * The boot's own heal (#398) does not retire it — it is a boot-time repair of a
+ * The boot's own heal does not retire it: it is a boot-time repair of a
  * STALE dist, and this warning fires on a fresh one too, so the wording states
  * the standing deal rather than claiming a heal this boot may not have run.
  * @param {string} monorepoRoot - Monorepo root path.
@@ -1443,8 +1443,8 @@ function warnWatchDown(monorepoRoot) {
 
 /**
  * The loud stop for a monorepo-linked package whose dist is missing or stale
- * while its watch RUNS (#281) — the only way a 'stale-linked' result happens
- * (#398). A consumer build does not fix it: that watch owns the build and is
+ * while its watch RUNS, the only way a 'stale-linked' result happens.
+ * A consumer build does not fix it: that watch owns the build and is
  * mid-flight, so the build says what is unbuilt, where, and who is building it.
  * @param {object} result - A 'stale-linked' ensureFreshLocalDist result.
  * @returns {string} The multi-line message, stderr-bound.
@@ -1461,9 +1461,9 @@ function staleLinkedMessage(result) {
 
 /**
  * The loud stop's sibling for a monorepo-linked package whose watch-down heal
- * FAILED (#398). That heal was the dist's only chance — no watch is coming to
- * land the build — so continuing would serve code nobody built, the silent
- * fallback #281 forbids. Say which prepare broke and where to run it by hand.
+ * FAILED. That heal was the dist's only chance (no watch is coming to
+ * land the build), so continuing would serve code nobody built, the silent
+ * fallback docs/shared/local-dev.md forbids. Say which prepare broke and where to run it by hand.
  * @param {object} result - A 'heal-failed' ensureFreshLocalDist result.
  * @returns {string} The multi-line message, stderr-bound.
  */
@@ -1553,8 +1553,8 @@ async function ensureFreshLocalDist(options) {
     return { status: 'fresh', packageName, dir: realDir };
   }
 
-  // A live watch owns the copy — give its in-flight write a bounded moment to
-  // land, then heal anyway (blind trust of the lock is what masked #195)
+  // A live watch owns the copy: give its in-flight write a bounded moment to
+  // land, then heal anyway (blind trust of the lock hides a stale dist)
   if (watchPid) {
     const deadline = Date.now() + WATCH_GRACE_MS;
     while (Date.now() < deadline) {
@@ -1568,9 +1568,9 @@ async function ensureFreshLocalDist(options) {
   }
 
   // Linked into the monorepo WITH its watch running: that watch owns this dist
-  // and will land the build itself, so a consumer build stays out of it (#281).
+  // and will land the build itself, so a consumer build stays out of it.
   // Report it and let the boot stop the invocation. Watch DOWN falls through to
-  // the heal below — nothing else owns the rebuild then (#398).
+  // the heal below: nothing else owns the rebuild then.
   if (inMonorepo && watchPid) {
     return { status: 'stale-linked', packageName, dir: realDir, reason, monorepoRoot };
   }
@@ -1592,7 +1592,7 @@ async function ensureFreshLocalDist(options) {
       shell: process.platform === 'win32',
     }).closed.catch((error) => ({ code: error.message, stopped: null }));
 
-    // Whatever that prepare did, it does not get to leave the gate off (#870)
+    // Whatever that prepare did, it does not get to leave the gate off
     const guarded = inMonorepo ? keepPrepareGuarded({ monorepoRoot, packageDir: realDir }) : true;
     if (stopped !== null) throw stopError(stopped);
 
@@ -1600,15 +1600,15 @@ async function ensureFreshLocalDist(options) {
       const failure = `npm run prepare exited ${code}`;
       if (inMonorepo) {
         // The watch is down (a live one never reaches this heal), so this
-        // prepare was the dist's only chance — the boot stops on it (#398)
+        // prepare was the dist's only chance, so the boot stops on it
         return { status: 'heal-failed', packageName, dir: realDir, reason, failure, monorepoRoot };
       }
       console.warn(`omega: rebuild failed (${failure} in ${realDir}) — continuing on the stale dist`);
       return { status: 'rebuild-failed', packageName, dir: realDir };
     }
 
-    // A prepare that ended with the gate off hands a consumer install the #350
-    // door back, so a heal that could not put it back is a FAILED heal like any
+    // A prepare that ended with the gate off hands a consumer install the
+    // ungated prepare door back, so a heal that could not put it back is a FAILED heal like any
     // other: the boot stops on it rather than running on an ungated package.
     if (!guarded) {
       return {

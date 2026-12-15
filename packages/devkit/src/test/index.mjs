@@ -10,6 +10,9 @@
  * the form an ES module reads the names of.
  */
 
+// First: every suite file runs on a throwaway omega home and Claude config folder
+// of its own. So no module a verb loads may load this door.
+import './temp-home.js';
 import { SPAWN_TIMEOUT } from 'workkit-core/test';
 
 export * from 'workkit-core/test';
@@ -28,6 +31,7 @@ export { trackedFiles } from './tracked-files.js';
 export { writeTree, writeLinkedTree } from './write-tree.js';
 export { marked, fileBlock, marksOf, failureOf, totals } from './kit-output.js';
 export { verbEnv, startTestVerb, runTestVerb, timedOutOutput, askUntilEnded, runKitFixture } from './verb-child.js';
+export { machineEnv, seededMachine } from './machine-env.js';
 export { parentPid } from './parent-pid.js';
 export { stubModule } from './stub-module.js';
 export { assertStubsLoaded } from './stubs-loaded.js';

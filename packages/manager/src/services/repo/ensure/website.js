@@ -65,7 +65,7 @@ module.exports = async function ensureWebsiteRepos(context) {
     const repo = websiteRepo(brandConfig, entry.name);
     const url = targetUrl(brandConfig, entry.name);
     // The config's ONE derivation, shared with the web deploy that writes the
-    // CNAME file: a `*.github.io` address is no custom domain at all (#366).
+    // CNAME file: a `*.github.io` address is no custom domain at all.
     const host = pagesHost(brandConfig, entry.name);
     const wanted = resolveVisibility(visibility, ownerPlan, block.owner);
 

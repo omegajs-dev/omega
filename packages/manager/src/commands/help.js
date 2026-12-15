@@ -1,5 +1,5 @@
 /**
- * `omega help` — and what a bare `omega` prints (#229). The manager's own
+ * `omega help`, and what a bare `omega` prints. The manager's own
  * help, not devkit's generated listing: a brand root is where a stranger
  * lands, so the three verbs that matter come first, in the order a brand
  * actually needs them, and every line says what the verb DOES.

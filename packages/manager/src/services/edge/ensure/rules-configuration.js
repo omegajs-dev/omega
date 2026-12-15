@@ -2,12 +2,13 @@
  * Ensure configuration rules match `edge.providers.cloudflare.rules.configuration`.
  *
  * 1. Reads the http_config_settings entrypoint ruleset (or notes it needs creating).
- * 2. Diffs each configured rule by description — creates missing, updates stale, removes unconfigured.
+ * 2. Diffs each configured rule by description: creates missing, updates stale, removes
+ *    unconfigured ones that carry omega's ref.
  * 3. POSTs a new ruleset if missing; PUTs the merged ruleset if updating.
  */
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, applyRuleset, getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { fetchRuleset, applyRuleset, getZoneId, zoneGate, ruleRef, ruleBase, pruneRules } = require('../lib/ruleset-helper.js');
 
 module.exports = async function ensureRulesConfiguration(context) {
   const { cloudflareApi: api, brandRoot, brandConfig, options = {} } = context;
@@ -37,7 +38,8 @@ module.exports = async function ensureRulesConfiguration(context) {
     const currentRule = ruleIndex >= 0 ? modifiedRules[ruleIndex] : null;
 
     const expectedRule = {
-      ...(currentRule || {}),
+      ...ruleBase(currentRule, ruleName),
+      ref: ruleRef(ruleName),
       action: 'set_config',
       action_parameters: configRule.settings || {},
       expression: configRule.expression || currentRule?.expression,
@@ -54,7 +56,8 @@ module.exports = async function ensureRulesConfiguration(context) {
 
     const currentParams = JSON.stringify(currentRule.action_parameters || {});
     const needsUpdate =
-      currentParams !== JSON.stringify(expectedRule.action_parameters)
+      currentRule.ref !== expectedRule.ref
+      || currentParams !== JSON.stringify(expectedRule.action_parameters)
       || currentRule.expression !== expectedRule.expression
       || currentRule.enabled !== expectedRule.enabled;
 
@@ -65,17 +68,8 @@ module.exports = async function ensureRulesConfiguration(context) {
     }
   }
 
-  // Remove stale rules (in Cloudflare but not in config)
-  const configNames = new Set(configRulesConfig.map((r) => r.name));
-  const staleIndices = [];
-  for (let i = modifiedRules.length - 1; i >= 0; i--) {
-    if (modifiedRules[i].description && !configNames.has(modifiedRules[i].description)) {
-      console.log(`      ${chalk.dim('·')} remove ${chalk.cyan(`"${modifiedRules[i].description}"`)}`);
-      staleIndices.push(i);
-      hasChanges = true;
-    }
-  }
-  for (const i of staleIndices) modifiedRules.splice(i, 1);
+  const pruned = pruneRules(modifiedRules, configRulesConfig.map((r) => r.name));
+  hasChanges = hasChanges || pruned.removedAny;
 
   if (!hasChanges && !needsCreate) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
@@ -86,7 +80,7 @@ module.exports = async function ensureRulesConfiguration(context) {
   const output = await applyRuleset(api, zoneId, {
     ruleset,
     needsCreate,
-    rules: modifiedRules,
+    rules: pruned.rules,
     phase: 'http_config_settings',
     name: 'Configuration Rules',
     description: 'Configuration rules managed by Omega Manager',

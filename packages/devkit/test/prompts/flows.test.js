@@ -1,19 +1,19 @@
 // Tests for src/flows.js — browser-open + wait/poll flows.
 //
 // Interactive tests drive REAL keypress loops and confirm prompts through
-// the fake-stream harness (setPromptStreams); the browser opener is stubbed
-// via its own seam (setBrowserOpener) so nothing ever launches. Poll
-// intervals are shrunk to keep the suite fast.
+// the fake-stream harness (setPromptStreams); devkit's one opener is replaced
+// for the case so nothing ever launches. Poll intervals are shrunk to keep
+// the suite fast.
 
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const prompt = require('../../src/prompt');
 const flows = require('../../src/flows');
+const opener = require('../../src/open');
 const { makeStreams, waitForOutput } = require('../../src/test/prompt-streams');
 
 const afterEachHook = () => {
   prompt.setPromptStreams(null);
-  flows.setBrowserOpener(null);
 };
 
 describe('flows', () => {
@@ -29,15 +29,6 @@ describe('flows', () => {
     const seamed = prompt.getPromptStreams();
     assert.strictEqual(seamed.input, streams.input);
     assert.strictEqual(seamed.output, streams.output);
-  });
-
-  // === openBrowser ===
-  test('openBrowser routes through the seam', async (t) => {
-    t.after(afterEachHook);
-    const opened = [];
-    flows.setBrowserOpener(async (url) => { opened.push(url); return true; });
-    assert.strictEqual(await flows.openBrowser('https://example.com'), true);
-    assert.deepStrictEqual(opened, ['https://example.com']);
   });
 
   // === withSpinner ===
@@ -147,7 +138,7 @@ describe('flows', () => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: false }));
     let opened = false;
-    flows.setBrowserOpener(async () => { opened = true; return true; });
+    t.mock.method(opener, 'openExternal', async () => { opened = true; return true; });
     const result = await flows.openBrowserAndPoll({
       url: 'https://example.com/setup',
       promptMessage: 'Create the thing',
@@ -162,7 +153,7 @@ describe('flows', () => {
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
     const opened = [];
-    flows.setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const running = flows.openBrowserAndPoll({
       url: 'https://example.com/setup',
       promptMessage: 'Create the thing',
@@ -185,7 +176,7 @@ describe('flows', () => {
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
     const opened = [];
-    flows.setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const running = flows.openBrowserAndPoll({
       url: 'https://example.com/setup',
       promptMessage: 'Create the thing',

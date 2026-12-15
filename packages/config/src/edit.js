@@ -234,7 +234,7 @@ function serializeKey(key) {
  * Serialize a value for insertion. `indent` is the indentation of the line
  * the value starts on; nested lines add `unit` per depth. `comments` +
  * `path` document the keys INSIDE the inserted value: every key whose full
- * dot-path is in the map gets its comment on the line(s) above it (#478 — a
+ * dot-path is in the map gets its comment on the line(s) above it (a
  * materialized block arrives with the schema's guidance beside each key).
  * Array items carry no path, so nothing inside one is documented.
  */
@@ -318,7 +318,7 @@ function detectIndentUnit(source) {
 // ─── Single-edit application ─────────────────────────────────────────────────
 
 /**
- * Wrap a guiding comment into `// ` lines at the given indent (#478 — the
+ * Wrap a guiding comment into `// ` lines at the given indent (the
  * manage-run heal documents each block it materializes with the schema's own
  * description). Returns text ending in a newline, or '' when there is nothing
  * to say.
@@ -613,7 +613,7 @@ function writeConfigFileValues(configPath, edits, { dryRun = false, comments = {
   return { path: configPath, changed: next !== source, applied };
 }
 
-// ─── Removal (#612) ──────────────────────────────────────────────────────────
+// ─── Removal ─────────────────────────────────────────────────────────────────
 
 /**
  * Walk to the object entry a dot-path names. Returns null when any step is

@@ -5,17 +5,16 @@
 // Import this in your extension components using:
 // @use 'omega-extension' as * with ($primary: #2563EB);
 
-// App shell mechanics (#111) — the .omega-shell grid, region geometry and the
-// collapse/drawer states, vendored from @omega.js/web alongside the theme's
-// shell SKIN. Loaded BEFORE the theme (Sass emits a module's CSS at its first
-// load, @forward included) so the skin layers OVER the mechanics, exactly as
-// web's core/css/main.scss orders them.
+// App shell mechanics: the .omega-shell grid, region geometry and collapse/drawer
+// states, vendored from @omega.js/web beside the theme's shell SKIN. Loaded BEFORE
+// the theme (Sass emits a module's CSS at its first load, @forward included) so
+// the skin layers OVER the mechanics, as web's core/css/main.scss orders them.
 @use 'shell/index' as omega-shell;
 
 // Forward the theme (allows consuming project to configure it)
 @forward 'theme';
 
-// Core design tokens (C4) — the cross-target `--omega-*` contract, vendored
+// Core design tokens: the cross-target `--omega-*` contract, vendored
 // from @omega.js/web at prepare (package.json `omega.vendorAssets`). Emitted
 // BEFORE the theme so theme rules can override at equal specificity.
 @use 'tokens/index' as omega-tokens;
@@ -27,7 +26,7 @@
 @use 'core/_utilities' as *;
 @use 'core/_animations' as *;
 
-// Icon presentation (#183): the square glyph-centered box, the size scale and
+// Icon presentation: the square glyph-centered box, the size scale and
 // the spin/bounce/beat utilities, vendored VERBATIM from @omega.js/web's one
 // icon sheet at prepare (package.json `omega.vendorAssets`), same channel as
 // the tokens and shell sheets above. Never hand-written here.
@@ -37,7 +36,6 @@
 @use '_component-specific' as *;
 
 // First cross-target token consumer: native controls pick up the brand accent.
-// The full component migration onto tokens lands with the D10 skin (C4 cp109).
 body {
   accent-color: var(--omega-accent);
 }

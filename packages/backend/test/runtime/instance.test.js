@@ -20,9 +20,11 @@ const pipeline = require('../../dist/omega/pipeline.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega, FIXTURE_DIR } = require('../lib/_boot-omega.js');
 const { serveOnce } = require('../lib/_handler-cases.js');
+const { ownOmega } = require('../lib/_own-omega.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
 const { readRegistry } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, writeTree, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RANDOM_ID_8 = /^[A-Za-z0-9]{8}$/;
@@ -62,6 +64,110 @@ function bootFull(dir) {
   jetpack.write(serviceAccountPath, { project_id: projectId, private_key: privateKey, client_email: `boot@${projectId}.iam.gserviceaccount.com` });
 
   return bootWith({ runnerHost: false, serviceAccountPath, uniqueAppName: FULL_BOOT_APP }, { env: ownEnv(LOCAL_SCRIPT_ENV) });
+}
+
+// Made-up secrets, each a marker no other value holds
+const SECRETS = {
+  'admin key': 'marker-admin-key-q7',
+  'analytics secret': 'marker-analytics-secret-q7',
+  'AI key': 'marker-openai-key-q7',
+  'whitelisted key': 'marker-whitelisted-key-q7',
+};
+const CALLER_KEY = 'marker-caller-private-key-q7';
+const LINKED_TOKEN = 'marker-linked-access-token-q7';
+const UID = 'printed-caller-uid';
+const GA_ID = 'G-PRINTED';
+const CATALOG = { saves: { name: 'Saves', usage: { pace: false } } };
+const PRODUCTS = [{ id: 'basic', name: 'Basic', features: { saves: 1 } }];
+const FULL_DEPTH = { depth: Infinity, maxArrayLength: null, maxStringLength: null };
+const OMEGA_SUMMARY = ['version', 'brand', 'project', 'cwd'];
+const CTX_SUMMARY = ['id', 'tag', 'meta', 'method', 'path', 'uid'];
+const AI_REQUEST = { provider: 'openai', moderate: false, messages: [{ role: 'user', content: 'hello there' }] };
+const OPENAI_ANSWER = {
+  status: 'completed',
+  output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answered' }] }],
+  usage: { input_tokens: 3, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1 },
+};
+
+// The OpenAI provider reads its key from the process, so the marker is the process's,
+// and every instance env copied from it holds it too
+applyEnv({ OPENAI_API_KEY: SECRETS['AI key'] });
+
+const printed = (value) => util.inspect(value, FULL_DEPTH);
+
+// Every secret checked: a failure names each one shown, never prints a value
+function assertHides(text, secrets, what) {
+  const shown = Object.entries(secrets).filter(([, value]) => text.includes(value)).map(([name]) => name);
+
+  assert.deepStrictEqual(shown, [], `${what} shows the ${shown.join(', ')}`);
+}
+
+/**
+ * Record the wire for the case: OpenAI and Google are clouds, so each call off this
+ * machine is kept and answered, and a loopback call goes through.
+ * @returns {Array<{url: URL, authorization: string|null}>} Every call recorded, in order
+ */
+function recordWire(t) {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const url = new URL(String(input));
+
+    if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return realFetch(input, init);
+    calls.push({ url, authorization: new Headers(init.headers).get('authorization') });
+
+    return Response.json(url.pathname === '/v1/responses' ? OPENAI_ANSWER : {});
+  });
+
+  return calls;
+}
+
+/** The caller's document, signed in with `privateKey`. */
+function callerDoc(privateKey, overrides) {
+  return {
+    auth: { uid: UID, email: 'caller@test.dev' },
+    api: { clientId: 'client-printed', privateKey },
+    subscription: { product: { id: 'basic' }, status: 'active' },
+    usage: {},
+    ...overrides,
+  };
+}
+
+/** An instance of the case's own over a Firestore of its own, its env holding the secrets. */
+async function ownWorld({ docs = {}, env = {} } = {}) {
+  const own = await ownFirestore({ docs });
+
+  return ownOmega({
+    admin: own.admin,
+    config: { features: CATALOG, payment: { products: PRODUCTS }, analytics: { providers: { google: { id: GA_ID } } } },
+    env: { OMEGA_ADMIN_KEY: SECRETS['admin key'], GOOGLE_ANALYTICS_SECRET: SECRETS['analytics secret'], ...env },
+  });
+}
+
+/** A request's ctx, the caller signed in with `key`. */
+function requestCtx(instance, key) {
+  const req = { method: 'GET', path: '/items', headers: { authorization: `Bearer ${key}` }, query: {}, body: {} };
+
+  return new Context(instance, { req }, { functionName: 'printed' });
+}
+
+/** An instance and a request's ctx whose usage, analytics and AI services have each run. */
+async function usedWorld(t) {
+  const wire = recordWire(t);
+  const instance = await ownWorld({ docs: { [`users/${UID}`]: callerDoc(CALLER_KEY) } });
+  const ctx = requestCtx(instance, CALLER_KEY);
+
+  ctx.usage.addWhitelistKeys(SECRETS['whitelisted key']);
+  await ctx.usage.read('saves');
+  ctx.analytics.event('admin/initialized', {});
+  await ctx.ai.request(AI_REQUEST);
+  await instance.ai.request(AI_REQUEST);
+
+  const keyed = wire.filter(({ authorization }) => authorization === `Bearer ${SECRETS['AI key']}`);
+  assert.strictEqual(keyed.length, 2, 'the premise: each AI service sent with the key it keeps');
+
+  return { instance, ctx };
 }
 
 describe('the Omega instance: the export, initialize(), the members, the generators, the pipeline', () => {
@@ -136,17 +242,6 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     bootOmega(undefined, { env });
 
     assert.deepStrictEqual(Object.keys(readRegistry({ env })), [], 'the scan lists functions and records no brand line');
-  });
-
-  test('a-printed-instance-or-ctx-never-shows-the-env-it-runs-on', async () => {
-    const MARKER = 'marker-only-the-env-holds';
-    const instance = bootOmega(undefined, { env: ownEnv({ GH_TOKEN: MARKER }) });
-    const prints = (value) => util.inspect(value, { depth: Infinity, maxArrayLength: null, maxStringLength: null }).includes(MARKER);
-
-    // Booleans alone: a failure must not print what this case guards
-    assert.strictEqual(instance.env.get('GH_TOKEN') === MARKER, true, 'the instance runs on that env');
-    assert.strictEqual(prints(instance), false, 'a printed instance holds no env value');
-    assert.strictEqual(prints(new Context(instance, {}, { functionName: 'printed' })), false, 'nor does a printed ctx');
   });
 
   test('each-service-has-one-name-on-the-instance-and-no-alias', async () => {
@@ -274,5 +369,130 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian.github.io/ian-co-web', cloud: { config: {} } };
 
     assert.strictEqual(instance.getParentApiUrl(), '', 'never api.ian.github.io, a host nobody serves, and never this brand\'s own project');
+  });
+});
+
+describe('a printed instance or ctx shows its summary, never a secret', () => {
+  test('a-printed-instance-or-ctx-never-shows-the-env-it-runs-on', async () => {
+    const MARKER = 'marker-only-the-env-holds';
+    const instance = bootOmega(undefined, { env: ownEnv({ GH_TOKEN: MARKER }) });
+
+    // Booleans alone: a failure must not print what this case guards
+    assert.strictEqual(instance.env.get('GH_TOKEN') === MARKER, true, 'the instance runs on that env');
+    assert.strictEqual(printed(instance).includes(MARKER), false, 'a printed instance holds no env value');
+    assert.strictEqual(printed(new Context(instance, {}, { functionName: 'printed' })).includes(MARKER), false, 'nor does a printed ctx');
+  });
+
+  test('a-ctx-whose-services-ran-prints-no-secret-at-full-depth', async (t) => {
+    const { ctx } = await usedWorld(t);
+
+    assertHides(printed(ctx), SECRETS, 'a printed ctx');
+  });
+
+  test('the-instance-behind-that-ctx-prints-no-secret-at-full-depth', async (t) => {
+    const { instance } = await usedWorld(t);
+
+    assertHides(printed(instance), SECRETS, 'a printed instance');
+  });
+
+  test('usage-analytics-and-ai-printed-alone-show-no-secret', async (t) => {
+    const { ctx } = await usedWorld(t);
+
+    assertHides(printed(ctx.usage), SECRETS, 'a printed ctx.usage');
+    assertHides(printed(ctx.analytics), SECRETS, 'a printed ctx.analytics');
+    assertHides(printed(ctx.ai), SECRETS, 'a printed ctx.ai');
+  });
+
+  test('a-printed-ctx-never-shows-the-credentials-its-request-carries', async () => {
+    const instance = bootOmega();
+    const credentials = {
+      'Authorization header': 'marker-bearer-token-q7',
+      'omega-admin-key header': SECRETS['admin key'],
+      'session cookie': 'marker-session-cookie-q7',
+      'key in the address': 'marker-query-key-q7',
+    };
+    let text = null;
+
+    // Node's own request, its headers as the wire carried them
+    await serveOnce((req, res) => {
+      text = printed(new Context(instance, { req, res }, { functionName: 'printed' }));
+      res.end();
+    }, {
+      path: `/items?key=${credentials['key in the address']}`,
+      headers: {
+        authorization: `Bearer ${credentials['Authorization header']}`,
+        'omega-admin-key': credentials['omega-admin-key header'],
+        cookie: `__session=${credentials['session cookie']}; theme=dark`,
+      },
+    });
+
+    assert.strictEqual(typeof text, 'string', 'the ctx was printed');
+    assertHides(text, credentials, 'a printed ctx');
+  });
+
+  test('a-printed-ctx-never-shows-its-callers-private-key-or-linked-token-and-names-the-uid', async () => {
+    const connections = { github: { 4242: { type: 'oauth', token: { access_token: LINKED_TOKEN, token_type: 'bearer' } } } };
+    const instance = await ownWorld({ docs: { [`users/${UID}`]: callerDoc(CALLER_KEY, { connections }) } });
+    const ctx = requestCtx(instance, CALLER_KEY);
+
+    await ctx.authenticate();
+
+    // The premise: the caller's own document is the one signed in
+    assert.strictEqual(ctx.user.api.privateKey === CALLER_KEY, true, 'the caller holds the private key');
+    assert.strictEqual(ctx.user.connections.github[4242].token.access_token === LINKED_TOKEN, true, 'and the linked account\'s token');
+
+    const text = printed(ctx);
+
+    assertHides(text, { 'private key': CALLER_KEY, 'linked account\'s token': LINKED_TOKEN }, 'a printed ctx');
+    assert.strictEqual(text.includes(UID), true, 'a printed ctx names its caller by uid');
+  });
+
+  test('a-ctx-or-instance-inside-another-object-or-on-an-error-shows-no-secret', async (t) => {
+    const { instance, ctx } = await usedWorld(t);
+    const error = Object.assign(new Error('printed'), { ctx, omega: instance });
+
+    assertHides(printed({ ctx, omega: instance }), SECRETS, 'a printed object holding both');
+    assertHides(printed(error), SECRETS, 'a printed error carrying both');
+    assertHides(JSON.stringify({ ctx, omega: instance }), SECRETS, 'a stringified object holding both');
+    assertHides(JSON.stringify(error), SECRETS, 'a stringified error carrying both');
+  });
+
+  test('json-stringify-of-a-ctx-or-instance-answers-its-summary', async (t) => {
+    const { instance, ctx } = await usedWorld(t);
+    const ctxSummary = JSON.parse(JSON.stringify(ctx));
+    const omegaSummary = JSON.parse(JSON.stringify(instance));
+
+    assert.deepStrictEqual(Object.keys(ctxSummary).filter((key) => !CTX_SUMMARY.includes(key)), [], 'a ctx stringifies to its summary alone');
+    assert.strictEqual(ctxSummary.uid, UID, 'naming the signed-in caller');
+    assert.strictEqual(ctxSummary.method, 'GET', 'and the request\'s method');
+
+    assert.deepStrictEqual(Object.keys(omegaSummary).filter((key) => !OMEGA_SUMMARY.includes(key)), [], 'an instance stringifies to its summary alone');
+    assert.strictEqual(omegaSummary.brand, 'omega-backend-fixture', 'naming the brand by its id');
+    assert.strictEqual(omegaSummary.cwd, FIXTURE_DIR, 'and the folder it runs in');
+    assert.strictEqual(omegaSummary.version, instance.version, 'and its version');
+    assert.strictEqual(omegaSummary.project, instance.project.projectId, 'and the project by its id');
+  });
+
+  test('an-instance-never-initialized-prints-and-stringifies-without-throwing', async () => {
+    const instance = new omega.Omega();
+
+    assert.doesNotThrow(() => printed(instance), 'util.inspect of a bare instance');
+    assert.doesNotThrow(() => JSON.stringify(instance), 'JSON.stringify of a bare instance');
+  });
+
+  test('the-services-still-read-the-secrets-a-print-hides', async (t) => {
+    const adminKey = SECRETS['admin key'];
+    const instance = await ownWorld({ docs: { [`users/${UID}`]: callerDoc(adminKey, { usage: { saves: { monthly: 1, daily: 1 } } }) } });
+    const left = await requestCtx(instance, adminKey).usage.consume('saves');
+
+    assert.strictEqual(left.used, 2, 'the admin key\'s caller, past the plan\'s limit, is counted and never refused');
+
+    const wire = recordWire(t);
+    const production = await ownWorld({ env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } });
+    const sentWithSecret = () => wire.some(({ url }) => url.searchParams.get('api_secret') === SECRETS['analytics secret']);
+
+    new Context(production, {}, { functionName: 'printed' }).analytics.forUser(UID).event('admin/initialized', {});
+
+    await t.waitFor(() => assert.strictEqual(sentWithSecret(), true, 'the copy forUser() makes sends with the secret'), { timeout: SPAWN_TIMEOUT });
   });
 });

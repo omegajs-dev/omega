@@ -12,7 +12,7 @@ async function run() {
   await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/backend' });
 
   // Boot preludes: the cheap, non-interactive checks every verb passes through,
-  // filtered by the verb about to run (#890)
+  // filtered by the verb about to run
   require('@omega.js/devkit/preludes').runPreludes({ verb: process.argv[2], targetDir: process.cwd() });
 
   const Main = new (require('./index.js'))(process.argv);
@@ -26,7 +26,7 @@ async function run() {
     // A crafted refusal (devkit scaffold-guard.js) prints its message alone, the
     // same way every other framework's CLI prints it — one presentation for a
     // refused command, never a failure's ✗ on one surface and plain lines on the
-    // next (#706).
+    // next.
     if (e && e.refusal) {
       console.error(e.message);
       process.exit(1);

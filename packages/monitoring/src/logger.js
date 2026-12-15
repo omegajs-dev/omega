@@ -1,6 +1,6 @@
 /**
  * The monitoring package's log tag — the ONE identity tag every OMEGA surface
- * prints: `[@omega.js/monitoring:<module>]` ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+ * prints: `[@omega.js/monitoring:<module>]` (docs/shared/logging.md).
  *
  * The twin of @omega.js/analytics' createLogger, emitting this package's
  * segment: no timestamp, because devtools, Cloud Logging and electron-log all

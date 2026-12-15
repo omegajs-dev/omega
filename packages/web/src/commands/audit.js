@@ -15,6 +15,7 @@ const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const { isInside } = require('@omega.js/devkit/typed-path');
+const { clearLockOnExit } = require('@omega.js/devkit/chrome-lock');
 const { consumerPaths } = require('../consumer.js');
 
 const logger = new Logger('audit');
@@ -31,7 +32,7 @@ const LABELS = {
 };
 
 // The two field metrics the perceived-usability bar is read from: LCP is the
-// #467 gate (`--max-lcp`), CLS rides along because a late shift is the other
+// gate (`--max-lcp`), CLS rides along because a late shift is the other
 // half of "usable", and both come free with the performance category.
 const METRIC_AUDITS = {
   lcp: 'largest-contentful-paint',
@@ -152,7 +153,7 @@ function parseThresholds(options) {
 /**
  * The perceived-usability bar: `--max-lcp=<ms>` in both the dashed and the
  * camelized form, null when the flag is absent (report-only, same default as
- * the category thresholds). Ian's bar is 1s to usable (#467).
+ * the category thresholds). The bar to aim for is 1s to usable.
  * @param {object} options - the parsed CLI options
  * @returns {number|null} the maximum acceptable LCP in milliseconds
  */
@@ -292,23 +293,27 @@ function resolveChromePath({ env = process.env } = {}) {
 }
 
 /**
- * Launch headless Chrome for Lighthouse to drive.
+ * Launch headless Chrome for Lighthouse to drive. chrome-launcher always kills it, so its
+ * lock folder in the temp folder goes once the process has ended (devkit's chrome-lock).
  * @param {object} [options]
  * @param {object} [options.env] - the environment Chrome is found by and runs in (default: process.env)
- * @returns {Promise<object>} the chrome-launcher instance (`.port`, `.kill()`)
+ * @returns {Promise<object>} the chrome-launcher instance (`.port`, `.process`, `.kill()`)
  */
 async function launchChrome({ env = process.env } = {}) {
   const { launch } = await import('chrome-launcher');
 
+  let chrome;
   try {
-    return await launch({
+    chrome = await launch({
       chromePath: resolveChromePath({ env }) || undefined,
       chromeFlags: ['--headless', '--disable-gpu', '--no-sandbox'],
       envVars: env,
     });
   } catch (error) {
-    throw new Error(`Could not launch headless Chrome (${error.message}) — install one with \`npx puppeteer browsers install chrome\`, or point CHROME_PATH at an executable`);
+    throw new Error(`Could not launch headless Chrome (${error.message}). Install one with \`npx puppeteer browsers install chrome\`, or point CHROME_PATH at an executable`);
   }
+  clearLockOnExit(chrome.process);
+  return chrome;
 }
 
 /**

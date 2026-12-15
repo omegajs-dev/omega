@@ -1,10 +1,10 @@
 /**
- * Test: the deploy lane LOADS the .env cascade before it resolves the license.
+ * Test: the deploy LOADS the .env cascade from the project's own root before it
+ * resolves the license.
  *
- * A backend deploy runs straight from the CLI, so the key never rides the
- * artifact: it comes out of the env the verb runs on. Without the lane's
- * own load, a brand whose OMEGA_LICENSE_KEY sits in the brand-root .env
- * resolved `keyless` and gated every payment provider in production.
+ * The key never rides the artifact: it comes out of the env the verb runs on.
+ * The generated dist/.env leaves it out on purpose, so only the project root's
+ * cascade carries it, for a backend used alone and a target's own .env alike.
  *
  * The lane is driven for real up to the license call and stopped there by a
  * sentinel: nothing here stages, spawns firebase, or reaches the network.
@@ -17,34 +17,39 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 
 // Thrown from the license seam: the deploy stops there, so nothing is staged
 // and firebase is never spawned.
 class ResolvedHere extends Error {}
 
-/** A brand root holding the key, with a backend target under targets/. */
-function makeBrand() {
-  const brandRoot = fs.realpathSync(mkTmp('omega-deploy-license-'));
-  const projectDir = path.join(brandRoot, 'targets', 'backend');
+/**
+ * A backend project on disk: alone, with its config at its own root, or as a
+ * target under a brand root's targets/.
+ * @param {object} [options] - `inBrand: true` nests the target under a brand.
+ * @returns {{ root: string, projectDir: string }} The brand root (or the project itself) and the target.
+ */
+function makeProject({ inBrand = false } = {}) {
+  const root = fs.realpathSync(mkTmp('omega-deploy-license-'));
+  const projectDir = inBrand ? path.join(root, 'targets', 'backend') : root;
 
-  jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
+  jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({
     brand: { id: 'lane', name: 'Lane' },
     // NOT a demo-* project: a demo id short-circuits the check before the key
     // is ever read, which would prove nothing.
     cloud: { config: { projectId: 'lane-live' } },
     targets: { backend: { type: 'backend' } },
   }, null, 2));
-  jetpack.write(path.join(brandRoot, '.env'), 'OMEGA_LICENSE_KEY="brand-root-key"\n');
 
   // The brand's ONE version: the deploy reads it before either lane and
   // refuses a target that drifted, so the fixture carries the number at both
   // levels the way a real brand does.
-  jetpack.write(path.join(brandRoot, 'package.json'), JSON.stringify({ name: 'lane-brand', version: '0.0.0', private: true }, null, 2));
+  if (inBrand) {
+    jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'lane-brand', version: '0.0.0', private: true }, null, 2));
+  }
   // The peers declared, so the verb's alignment step installs nothing here
   jetpack.write(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lane-backend', version: '0.0.0', private: true, dependencies: frameworkPackage.peerDependencies }, null, 2));
 
-  return { projectDir };
+  return { root, projectDir };
 }
 
 /**
@@ -63,35 +68,84 @@ function deployWithSeam(t, resolveLicenseStamp) {
   return require(deployPath);
 }
 
-describe('The deploy lane loads the .env cascade before the license check', () => {
-  test('the-deploy-lane-resolves-the-license-with-the-brand-root-key', async (t) => {
-    const { projectDir } = makeBrand();
-    const attachLogFile = require('../../../dist/cli/utils/attach-log-file');
-    const seen = [];
-    t.after(attachLogFile.mark());
+/**
+ * Run `deploy --direct` up to the license check and answer what the env handed
+ * to it carried under `key`, once per call. The stamp reads its key from that
+ * env, so what it carries AT THE CALL is the whole question.
+ * @param {object} t - The case's context.
+ * @param {string} projectDir - The backend target.
+ * @param {object} [options] - `key`: the name to read (default the license key);
+ *   `env`: the shell the deploy runs in (default one without that key).
+ * @returns {Promise<Array<string|undefined>>} The values seen.
+ */
+async function seenAtLicenseCheck(t, projectDir, { key = 'OMEGA_LICENSE_KEY', env = ownEnv([key]) } = {}) {
+  const attachLogFile = require('../../../dist/cli/utils/attach-log-file');
+  const seen = [];
+  t.after(attachLogFile.mark());
 
-    // The stamp reads its key from the env it is handed, so what that one
-    // carries AT THE CALL is the whole question.
-    const DeployCommand = deployWithSeam(t, ({ env }) => {
-      seen.push(env.OMEGA_LICENSE_KEY);
-      throw new ResolvedHere();
-    });
+  const DeployCommand = deployWithSeam(t, ({ env: handed }) => {
+    seen.push(handed[key]);
+    throw new ResolvedHere();
+  });
 
-    // The direct lane is the one that resolves the license: the bare verb
-    // dispatches a runner, which runs `--direct` itself.
-    const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env: ownEnv(['OMEGA_LICENSE_KEY']) });
-    command.log = () => {};
+  // The direct lane is the one that resolves the license: the bare verb
+  // dispatches a runner, which runs `--direct` itself.
+  const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {}, env });
+  command.log = () => {};
 
-    await assert.rejects(command.execute(), ResolvedHere);
+  await assert.rejects(command.execute(), ResolvedHere);
+  return seen;
+}
 
-    assert.deepStrictEqual(seen, ['brand-root-key'], 'the cascade is loaded first, so the brand root\'s key is the one the verdict answers for');
+describe('The deploy loads the project root\'s .env cascade before the license check', () => {
+  test('a-backend-used-alone-hands-the-license-check-its-root-key', async (t) => {
+    const { projectDir } = makeProject();
+    jetpack.write(path.join(projectDir, '.env'), 'OMEGA_LICENSE_KEY="alone-root-key"\n');
+
+    assert.deepStrictEqual(await seenAtLicenseCheck(t, projectDir), ['alone-root-key'], 'nothing sits above a project alone, so its own root .env is where the key lives');
+  });
+
+  test('the-root-env-wins-over-a-dist-env-an-earlier-build-left', async (t) => {
+    const { projectDir } = makeProject();
+    jetpack.write(path.join(projectDir, '.env'), 'LANE_PROBE="root-value"\n');
+    // A development build's leftover: older, and not what this deploy is for
+    jetpack.write(path.join(projectDir, 'dist', '.env'), 'LANE_PROBE="dist-build-value"\n');
+
+    assert.deepStrictEqual(await seenAtLicenseCheck(t, projectDir, { key: 'LANE_PROBE' }), ['root-value'], 'the deploy runs on the root file, never on what the last build wrote');
+  });
+
+  test('a-target-env-key-wins-over-the-brand-root-key', async (t) => {
+    const { root, projectDir } = makeProject({ inBrand: true });
+    jetpack.write(path.join(root, '.env'), 'OMEGA_LICENSE_KEY="brand-root-key"\n');
+    jetpack.write(path.join(projectDir, '.env'), 'OMEGA_LICENSE_KEY="target-key"\n');
+
+    assert.deepStrictEqual(await seenAtLicenseCheck(t, projectDir), ['target-key'], 'the target\'s own .env is the per-target override');
+  });
+
+  test('a-brand-root-key-reaches-the-license-check-with-no-target-env', async (t) => {
+    const { root, projectDir } = makeProject({ inBrand: true });
+    jetpack.write(path.join(root, '.env'), 'OMEGA_LICENSE_KEY="brand-root-key"\n');
+
+    assert.deepStrictEqual(await seenAtLicenseCheck(t, projectDir), ['brand-root-key'], 'the cascade walks on to the brand root');
+  });
+
+  test('the-root-env-production-overlay-is-the-key-checked', async (t) => {
+    const { projectDir } = makeProject();
+    jetpack.write(path.join(projectDir, '.env'), 'OMEGA_LICENSE_KEY="base-key"\n');
+    jetpack.write(path.join(projectDir, '.env.production'), 'OMEGA_LICENSE_KEY="production-key"\n');
+
+    // A laptop's shell, whose own sniff answers development: a deploy is
+    // production all the same, so the production overlay is the one read.
+    const env = ownEnv({ OMEGA_LICENSE_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: undefined, FUNCTIONS_EMULATOR: undefined, TERM_PROGRAM: 'vscode' });
+
+    assert.deepStrictEqual(await seenAtLicenseCheck(t, projectDir, { env }), ['production-key'], 'the production overlay wins over its own .env');
   });
 
   // A refusal thrown before the stage (here the license seam) still takes the
   // direct lane's own dist/deploy.log layer off, so the tee the run started
   // under keeps receiving and the firebase transcript stops at the refusal.
   test('a-refusal-before-the-stage-leaves-the-outer-tee-receiving', async (t) => {
-    const { projectDir } = makeBrand();
+    const { projectDir } = makeProject({ inBrand: true });
     const attachLogFile = require('../../../dist/cli/utils/attach-log-file');
     const outerPath = path.join(path.dirname(path.dirname(projectDir)), 'outer.log');
     const laneLog = path.join(projectDir, 'dist', 'deploy.log');

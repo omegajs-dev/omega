@@ -40,7 +40,7 @@ module.exports = async ({ brandRoot, targets = [], options = {} }) => {
 
   const targetWork = [];
   for (const entry of targets) {
-    // A custom target's scripts are the brand's own contract (#603) — no
+    // A custom target's scripts are the brand's own contract: no
     // framework declares them, so there is nothing to sync against
     if (!entry.target) continue;
 

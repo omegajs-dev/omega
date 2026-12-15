@@ -37,7 +37,7 @@ omega.context.app = {
 
 ## Device ID resolution
 
-The walk itself is the shared one — `@omega.js/analytics`' `deriveDeviceId({ get, set, seed })`, the same call `@omega.js/client` makes on a page ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)). What this module supplies is desktop's own world: electron-store, and the MAC as the seed. Order:
+The walk itself is the shared one — `@omega.js/analytics`' `deriveDeviceId({ get, set, seed })`, the same call `@omega.js/client` makes on a page ([#396](https://github.com/omegajs-dev/omega/issues/396)). What this module supplies is desktop's own world: electron-store, and the MAC as the seed. Order:
 
 1. **Storage** — already persisted from a prior boot. Wins so we're stable across NIC swaps / VPN changes.
 2. **First non-internal MAC** from `os.networkInterfaces()`, the injected seed. Stable on a stable rig, and it hands a reinstalled app the id it had before its storage was wiped.

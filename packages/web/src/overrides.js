@@ -108,10 +108,9 @@ function buildOverrideMap({ consumerDir, siteData }) {
 /**
  * The provenance header for a materialized file, in the file's own comment
  * syntax. JSON carries no comments, so it gets none.
- * The first line opens with the `omega:consumer-override:` marker on purpose
- * ([#452](https://github.com/Omega-JS-Stack/omega/issues/452)): a materialize
- * IS the deliberate consumer copy, so the omega:guard hook — which reads the
- * first five lines — has to see it declared without anybody typing it back in.
+ * The first line opens with the `omega:consumer-override:` marker on purpose:
+ * a materialize IS the deliberate consumer copy, so the omega:guard hook (which
+ * reads the first five lines) has to see it declared without anybody typing it back in.
  * @param {object} entry - a map entry
  * @param {string[]} [notes] - extra lines
  * @returns {string} the header (empty when the format has no comment form)

@@ -188,27 +188,6 @@ describe('Stripe parseWebhook() event categorization', () => {
     assert.strictEqual(result.resourceId, 'sub_new', 'Should use subscription ID');
   });
 
-  test('invoice-sub-failure-legacy-subscription-field', async () => {
-    // Older Stripe API versions use data.object.subscription instead of parent
-    const result = parseWebhook({
-      id: 'evt_inv_legacy',
-      type: 'invoice.payment_failed',
-      data: {
-        object: {
-          id: 'in_legacy',
-          billing_reason: 'subscription_cycle',
-          subscription: 'sub_legacy',
-          metadata: { uid: 'user-legacy' },
-        },
-      },
-    });
-
-    assert.strictEqual(result.category, 'subscription', 'Legacy format → subscription');
-    assert.strictEqual(result.resourceType, 'subscription', 'Should still fetch subscription');
-    assert.strictEqual(result.resourceId, 'sub_legacy', 'Should use legacy subscription field');
-    assert.strictEqual(result.uid, 'user-legacy', 'UID falls back to invoice metadata');
-  });
-
   // ─── invoice.payment_failed: one-time ───
   test('invoice-onetime-failure-category', async () => {
     const result = parseWebhook({

@@ -15,12 +15,12 @@ const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, readTriState } = require('../../../lib/config-flow.js');
 
-// Where the gate's disable outcome lands the tri-state `false` (#608/#33).
+// Where the gate's disable outcome lands the tri-state `false`.
 // The AUDIENCE opts out on its own — a brand that accepts an org-only sign-in
 // still wants every other cloud operation, so this is never cloud.enabled.
 const AUDIENCE_PATH = 'cloud.consentAudience';
 
-// The step-aside reason the run summary's warned breakdown reads (#643)
+// The step-aside reason the run summary's warned breakdown reads
 const INTERNAL_REASON = 'consent audience is Internal — Google sign-in fails outside the org';
 
 // The console flip is a handful of clicks — poll faster than the 10s default
@@ -32,11 +32,11 @@ function audienceUrl(projectId) {
 }
 
 /**
- * Name the consent screen's BRANDING page as a manual step (#696).
+ * Name the consent screen's BRANDING page as a manual step.
  *
  * The logo, the home/privacy/terms links and the authorized domains have no
  * API at all — so the walk cannot reconcile them, and by the automation ruling
- * (#693) what cannot be automated gets NAMED instead of going unmentioned.
+ * what cannot be automated gets NAMED instead of going unmentioned.
  * The one-line checklist is the part that decides whether it is safe to touch
  * the page mid-launch: a logo upload is the only entry that costs anything.
  *
@@ -65,7 +65,7 @@ async function ensureExternalAudience(context, brand) {
     return { audience: 'External' };
   }
 
-  // Recorded opt-out (#33): the brand said Internal is fine — never ask,
+  // Recorded opt-out: the brand said Internal is fine, so never ask,
   // never warn again, just say why nothing happened
   if (readTriState(brandConfig, AUDIENCE_PATH).optedOut) {
     console.log(`      ${chalk.dim(`⊘ Consent audience: Internal — ${AUDIENCE_PATH}: false (delete the line in omega.json5 to be asked again)`)}`);
@@ -181,7 +181,7 @@ module.exports = async function ensureOAuthConsent(context) {
     console.log(`        ${chalk.dim('→')} Application: ${chalk.cyan(brandName)}`);
     console.log(`        ${chalk.dim('→')} Support email: ${chalk.cyan(supportEmail)}`);
 
-    // An API-made brand is born INTERNAL, always (#667, proven live): the
+    // An API-made brand is born INTERNAL, always (proven live): the
     // audience is READ off the new brand and taken through the same stopper
     // as any other, never assumed
     const audience = await ensureExternalAudience(context, brand);
@@ -214,7 +214,7 @@ module.exports = async function ensureOAuthConsent(context) {
       return reportExistingBrand(context, existing);
     }
 
-    // Brand creation is ORG-ONLY (#667, proven live): an org-less project
+    // Brand creation is ORG-ONLY (proven live): an org-less project
     // answers 400 "Project must belong to an organization". A known cause
     // gets named, never the generic could-not-create line
     if (error.message?.includes('must belong to an organization')) {

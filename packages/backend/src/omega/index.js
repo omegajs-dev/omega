@@ -13,6 +13,7 @@ const EventEmitter = require('events');
 const { hasOmegaConfig, loadConfig, loadEnv, formatErrors, backendProjectType, envEnvironment, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const environment = require('@omega.js/config/environment');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
+const printAs = require('./helpers/print-as.js');
 const { envReader, guardIsAdvisory, instanceEnv } = require('./libraries/env.js');
 const Context = require('./context.js');
 const pipeline = require('./pipeline.js');
@@ -173,7 +174,7 @@ class Omega extends EventEmitter {
     }
 
     // The consumer's config/omega.json5 over the framework defaults; none means
-    // defaults only, and an advisory env guard below (the framework fixture, #581)
+    // defaults only, and an advisory env guard below (the framework fixture)
     const configDefaults = loadConfig(TEMPLATES_DIR, 'backend', { record: false, env }).config;
     delete configDefaults.targets;
 
@@ -191,7 +192,7 @@ class Omega extends EventEmitter {
       this.config = configDefaults;
     }
 
-    // How this backend RUNS (#584): Cloud Functions, or the same app on PORT.
+    // How this backend RUNS: Cloud Functions, or the same app on PORT.
     // The brand's `targets.backend.projectType` decides; an explicit option wins.
     // firebase-functions loads only for the mode that has functions.
     options.projectType = options.projectType || backendProjectType(this.config);
@@ -202,7 +203,7 @@ class Omega extends EventEmitter {
       functions: options.projectType === 'firebase' ? require('firebase-functions/v1') : null,
     };
 
-    // Config-DERIVED values (#290): `config.resolved.github.repo` and the rest,
+    // Config-DERIVED values: `config.resolved.github.repo` and the rest,
     // computed once from @omega.js/config's private recipes
     this.config.resolved = resolvedConfigValues(this.config);
 
@@ -213,7 +214,7 @@ class Omega extends EventEmitter {
 
     this.sentry = null;
 
-    // Every REQUIRED env key (#581): a brand's backend refuses to boot without one,
+    // Every REQUIRED env key: a brand's backend refuses to boot without one,
     // in every environment; advisory only without a consumer config
     try {
       this.env.assertRequired('backend');
@@ -222,7 +223,7 @@ class Omega extends EventEmitter {
       console.warn(`[@omega.js/backend:index] ${e.message}`);
     }
 
-    // The keys this brand's OWN config made mandatory (#626): production refuses,
+    // The keys this brand's OWN config made mandatory: production refuses,
     // every other environment warns (a half-configured local loop is normal)
     try {
       this.env.assertRules(this.config, 'backend');
@@ -297,7 +298,7 @@ class Omega extends EventEmitter {
       this.logger.warn('⚠️ Missing config.brand.id');
     }
 
-    // Sentry: @omega.js/monitoring owns the policy (#380); `sentry` is the ONE
+    // Sentry: @omega.js/monitoring owns the policy; `sentry` is the ONE
     // capture handle (null when off)
     if (options.sentry) {
       this.sentry = require('@omega.js/monitoring/node').initialize({
@@ -419,14 +420,15 @@ class Omega extends EventEmitter {
       .onRun((context) => events.run(this, `${CRON_DIR}/daily.js`, { context }));
 
     // Frequent cron runs the inline newsletter generator (AI structure + section
-    // images + article + uploads), so it needs the v1 max timeout. A run that
-    // times out or OOMs is retried safely by the campaign lease reclaim.
+    // images + article + uploads), so it needs the v1 max timeout. A run that times
+    // out or OOMs before a campaign's send started is retried by the lease reclaim;
+    // after it, the campaign is never sent again by itself.
     functions.omega_cronFrequent = fn({memory: '256MB', timeoutSeconds: 540})
       .pubsub.schedule('*/10 * * * *')
       .onRun((context) => events.run(this, `${CRON_DIR}/frequent.js`, { context }));
   }
 
-  // Custom-server mode (#584): the same routes on an express app listening on PORT
+  // Custom-server mode: the same routes on an express app listening on PORT
   #startServer(options) {
     require('./server.js').start(this, options);
   }
@@ -488,7 +490,7 @@ class Omega extends EventEmitter {
       : this.config.brand?.url || '';
   }
 
-  // The parent's website URL (#677): the RESOLVED company IS the topology, so a
+  // The parent's website URL: the RESOLVED company IS the topology, so a
   // brand with a company resolves the parent's url, and one without (or
   // `company: { id: 'self' }`) its own. No `api.` subdomain.
   getParentUrl() {
@@ -505,12 +507,21 @@ class Omega extends EventEmitter {
   }
 
   // Whether this backend IS the webhook root: the brand names no company, or
-  // names itself as one (#677). Gates parent-only routes.
+  // names itself as one. Gates parent-only routes.
   isParent() {
     const id = this.config.company?.id;
     return !id || id === 'self';
   }
 }
+
+// A print shows who this backend is, never its config, env or Firebase app;
+// the instance a package import answers prints before initialize() too
+printAs(Omega, (omega) => ({
+  version: omega.version,
+  brand: omega.config?.brand?.id,
+  project: omega.project?.projectId,
+  cwd: omega.cwd,
+}));
 
 // The ONE instance, initialized by the consumer's src/index.js
 const omega = new Omega();

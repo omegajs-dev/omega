@@ -255,7 +255,7 @@ module.exports = [
       properties: {
         name: { type: 'string', description: 'Campaign name' },
         subject: { type: 'string', description: 'Email subject line' },
-        type: { type: 'string', enum: ['email', 'push'], default: 'email', description: 'Campaign type' },
+        type: { type: 'string', enum: require('../omega/events/cron/helpers/marketing-campaigns.js').CAMPAIGN_TYPES, default: 'email', description: 'Campaign type' },
         preheader: { type: 'string', description: 'Email preheader text' },
         template: { type: 'string', description: 'Email template name (card, plain, order, feedback)', default: 'card' },
         data: { type: 'object', description: 'Template data — content goes in data.content: { title, message (markdown), button: { text, url }, discountCode }' },

@@ -71,7 +71,7 @@ describe('workspace-dry-run', () => {
   test('a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async () => {
     // A machine whose plugin is behind: a real walk would update it, a dry run changes nothing
     const machine = createMachine({
-      marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
+      marketplaces: { omega: { source: 'github', repo: 'omegajs-dev/omega' } },
       installed: { 'omega@omega': '0.0.1' },
     });
     const env = machine.claudeOnPath();

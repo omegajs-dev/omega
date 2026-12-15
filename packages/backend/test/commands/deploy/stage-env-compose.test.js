@@ -17,7 +17,6 @@ const JSON5 = require('json5');
 const { stageFunctions, envWatchInputs, watchAndStage } = require('../../../dist/cli/utils/stage-functions.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const TestCommand = require('../../../dist/cli/commands/test.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, waitTimedOut, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 

@@ -64,5 +64,5 @@ Navigate (`navigate_page`), screenshot (`take_screenshot`), click (`click`), fil
 ## Where the knowledge lives
 
 - `docs/mcp-router/index.md` — the router guide: architecture, the meta-tools, the bundled upstreams table, config layering, and the plugin wiring.
-- `packages/mcp-router/README.md` — the package: the `omega-mcp` CLI, the overlay at `~/.omega/mcp-router/`, and the env vars.
+- `packages/mcp-router/README.md`: the package: the `omega-mcp` CLI, the overlay at `<omega home>/mcp-router/` (`OMEGA_HOME`, else `~/.omega`), and the env vars.
 - Adding a private upstream (playwright, firebase, …) is an overlay entry — it never edits the bundled defaults.

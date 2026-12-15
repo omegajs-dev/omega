@@ -13,7 +13,7 @@ const { API_BASE } = require('./apple-api.js');
  * Cert type → the provisioning profile type that consumes it, `null` for a
  * type that needs none (the walk skips those outright).
  *
- * DEVELOPER_ID types need none ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
+ * DEVELOPER_ID types need none:
  * Developer ID is DIRECT distribution, signed and notarized, and a Mac runs it
  * with no profile embedded at all. A profile is only for entitlements Apple
  * reviews, which a direct-distribution app does not carry. Requesting one

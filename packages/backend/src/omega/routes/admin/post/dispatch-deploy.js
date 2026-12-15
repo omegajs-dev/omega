@@ -1,5 +1,5 @@
 /**
- * D13: content-publish implies deploy. After a post commit lands on the
+ * Content-publish implies deploy. After a post commit lands on the
  * website repo, dispatch its build workflow — `settings.deploy: false` opts
  * out; plain code/config commits deploy nothing (scaffolded workflows carry
  * no push triggers). Non-fatal: the post exists either way; the outcome

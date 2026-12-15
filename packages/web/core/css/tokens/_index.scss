@@ -1,42 +1,11 @@
-// OMEGA core design tokens — the runtime contract every theme (and, at C4,
-// every target) consumes. CSS custom properties ONLY: themes restyle by
-// redefining tokens, components read `var(--omega-*)` and never hardcode.
-//
-// VALUES are the classy v2 sheet (docs/web/classy-v2/DIRECTION.md, Ian-approved
-// draft-2 comps): warm-paper light neutrals, de-blued charcoal dark, a single
-// brand accent slot, reserved status hues, and the Manus-split type stacks.
-// The NAMES plus the light/dark/attribute plumbing below are the contract
-// (D2: dual-theme at the token level from day one).
-//
-// The accent family is a BUILD-TIME override surface: when `brand.color`
-// is set, head.html emits inline `:root` ramps from composeBrandTokens
-// (@omega.js/devkit/brand-tokens): a light ramp AND a dark-variant ramp stamped with
-// this same plumbing — that win the cascade over these placeholders.
-//
-// Theme attribute: `data-bs-theme` is what core/js/core/appearance.js
-// stamps today (Bootstrap-era name; renames alongside the appearance UI
-// when classy retires — keyed here in exactly one place on purpose).
-//
-// Type presets: `data-omega-type` on <html> re-pairs the font tokens
-// (mix is the default pairing — serif marketing display over sans UI).
-//
-// Surface-2 moves in OPPOSITE directions per mode, on purpose (#152): dark
-// elevates by getting lighter (#1d1d1f over the #0d0d0e ground), light
-// elevates with white + shadow and RECESSES by getting darker. It shipped at
-// #f6f6f5, one point off the light ground, so anything painting it directly
-// on the page was invisible in light mode and correct in dark. #ececeb sits
-// between the ground and the hairline in the warm-neutral ramp: a visible well
-// on the ground AND on a white card, still nowhere near --omega-line-strong.
-// Its Bootstrap twins (`$classy-surface-2-light`, `--bs-secondary-bg-rgb` in
-// classy's root bridge) carry the same value and move with it.
-//
-// Status hues ship in PAIRS: `--omega-ok` and `--omega-ok-rgb` (same for
-// warn/danger). Bootstrap's translucency utilities paint from
-// `rgba(var(--bs-success-rgb), …)`, which no var() can feed a hex to, so each
-// theme's root bridge points --bs-success/-warning/-danger and their -rgb
-// companions at these — ONE green for `bg-success`, `.text-success` and every
-// token-painted glyph, in both modes (#13). A theme that re-values a status
-// hue MUST re-value its -rgb twin or the two drift apart again.
+// OMEGA core design tokens: the runtime contract every theme consumes. CSS custom
+// properties ONLY: themes restyle by redefining tokens, components read `var(--omega-*)`
+// and never hardcode. VALUES are the classy v2 sheet (docs/web/classy-v2/DIRECTION.md);
+// the NAMES plus the light/dark/attribute plumbing below are the contract. `data-bs-theme`
+// (stamped by core/js/core/appearance.js) is keyed here in exactly one place on purpose;
+// `data-omega-type` on <html> re-pairs the font tokens. Surface-2 runs OPPOSITE ways per
+// mode, a theme that re-values a status hue MUST re-value its -rgb twin, and brand.color
+// ramps override the accent at build: the why of each is in docs/shared/theming.md.
 
 @mixin light-tokens {
   --omega-ground: #f5f5f4;
@@ -124,12 +93,10 @@
   --omega-font-marketing: var(--omega-font-serif);
   --omega-font-display: var(--omega-font-ui);
 
-  // Chart series-1 rides the accent; 2–6 are the CVD-validated categorical
-  // ramp above (cool half first, warm half after — what keeps two vocabularies
-  // apart at a glance). It is ONE ramp for two surfaces: a chart series
-  // (core/js/libs/charts.js) and a `.omega-badge-tone` chip read the same slot,
-  // so the same thing is the same color wherever it appears. Muted on purpose
-  // — status is told by a dot and a label, never by color alone.
+  // Chart series-1 rides the accent; 2–6 are the CVD-validated categorical ramp above
+  // (cool half first, warm after, so two vocabularies part at a glance). ONE ramp for a
+  // chart series (core/js/libs/charts.js) and a `.omega-badge-tone` chip. Muted on
+  // purpose: status is told by a dot and a label, never by color alone.
   --omega-chart-1: var(--omega-accent);
 }
 

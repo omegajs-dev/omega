@@ -61,8 +61,6 @@ firebase.resolved.json
 /public/
 
 # ========== Custom Values ==========
-# Add your custom ignore patterns below this line
-# ...
 # SANDBOX BRAND: this backend is emulator-only (demo-sandbox-brand) and every
 # credential-shaped file below contains FAKE demo values by design. A real
 # consumer must never re-include these.

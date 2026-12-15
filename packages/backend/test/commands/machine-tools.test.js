@@ -16,7 +16,6 @@ const { MACHINE_TOOLS, machineToolLine } = require('../../dist/vendor/devkit/mac
 const { FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-type.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/backend/test');
 
 /** A backend target named `backend` on disk, its project type as given (omitted = firebase). */

@@ -13,6 +13,7 @@ const jetpack = require('fs-jetpack');
 const { runScopes } = require('@omega.js/devkit/test/run-kit');
 const { openTestRun } = require('@omega.js/devkit/test/open-run');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
+const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const build = require('../build.js');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot-app.js');
@@ -43,6 +44,7 @@ module.exports = async function ({ env = process.env, ...options }) {
   if (selfTest) {
     // The framework has no project extension of its own: boot the bundled fixture.
     if (!env.OMEGA_TEST_BOOT_PROJECT) env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
+    fixtureScratchHome(env.OMEGA_TEST_BOOT_PROJECT, [FIXTURE_PROJECT], { env });
   } else {
     await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
   }

@@ -116,7 +116,7 @@ function composeWorkflow(contents, options) {
   // what it is: a `uses:` step, which is never scoped to the target dir.
   let composed = renderInstallFirewall(contents);
 
-  // This job installs ONLY the target it belongs to (#898): the composed copy
+  // This job installs ONLY the target it belongs to: the composed copy
   // is the one that runs inside a brand, where every other target's workspace
   // (and its own engines.node pin) sits beside it.
   composed = renderInstallWorkspace(composed, { composed: true });

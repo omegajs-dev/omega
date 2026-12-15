@@ -5,8 +5,8 @@
  * the attribute contract) as `omega.motion`.
  *
  * It does NOT start the engine: that happens in core/js/first-paint.js, well
- * before this bundle exists (#585: booting reveals from here meant the hero
- * waited on firebase/auth/analytics init). This module only hands over the
+ * before this bundle exists (booting reveals from here would make the hero
+ * wait on firebase/auth/analytics init). This module only hands over the
  * running instance so `omega.motion.scan(el)` reaches it.
  */
 

@@ -15,7 +15,7 @@ const ID_PATTERN = /^[a-z0-9_-]+(?::[a-z0-9_-]+)*$/;
  * escape the directory. Split out of loadProvider so a caller that searches
  * SEVERAL directories (the connections lane: the brand's dir, then the package's)
  * can ask whether a file is there without owning a second copy of the name
- * rule ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)).
+ * rule.
  *
  * @param {string} dir - Absolute path of the providers directory
  * @param {string} name - Provider name (strictly [a-z0-9-])

@@ -65,8 +65,8 @@ export function configureAnalytics() {
  * for reasons that have nothing to do with us — a private window, a full quota,
  * a jar the visitor turned off. Every one of these reads sits in front of the
  * thing the customer just pressed, so a throw would take the action with it: the
- * same shape as the blocked-global bug ([#306](https://github.com/Omega-JS-Stack/omega/issues/306)),
- * one layer up. Consent that cannot be read is NO consent — the safe direction,
+ * same shape as a blocked tracking global, one layer up. Consent that cannot
+ * be read is NO consent: the safe direction,
  * and the only one an unreadable record can honestly claim.
  */
 function readTrackingConsent() {
@@ -239,18 +239,17 @@ function compact(block) {
 /**
  * The flat attribution the adapters read: GA4 takes the campaign fields as
  * event params, Meta takes `fbc`/`fbp` and TikTok `ttclid`/`ttp` into the
- * descriptor's match block. Mirrors the backend's `buildAttributionContext()`
- * ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)), two deliberate
- * differences: the browser sends only REAL cookies, and it carries no
- * `url`/`referrer` ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)
- * added them server-side; browser pixels read the page themselves).
+ * descriptor's match block. Mirrors the backend's `buildAttributionContext()`,
+ * two deliberate differences: the browser sends only REAL cookies, and it
+ * carries no `url`/`referrer` (the server adds them; browser pixels read the
+ * page themselves).
  *
  * @returns {object} Only the keys that resolved to a value.
  */
 function buildAttributionContext() {
   const attribution = omega.storage.get('attribution', {});
   // Last touch when there is one, else first: last is only ever written by a
-  // TAGGED visit (#384), so the fallback is what gives an organic-then-direct
+  // TAGGED visit, so the fallback is what gives an organic-then-direct
   // visitor their campaign back.
   const touch = attribution?.last || attribution?.first || {};
   const tags = touch.tags || {};

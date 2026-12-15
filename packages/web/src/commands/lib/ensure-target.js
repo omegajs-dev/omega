@@ -25,10 +25,9 @@ const { PACKAGE_JSON } = require('../../utils/package-root.js');
 const PROJECT_SCRIPTS = projectScripts(PACKAGE_JSON);
 
 /**
- * Sync the consumer manifest's omega scripts, engines floor + license (#884,
- * seeded only when the manifest states none). A manifest that
- * already says all of it is not rewritten (#590 parity: identical content is
- * not a write).
+ * Sync the consumer manifest's omega scripts, engines floor + license (the
+ * license seeded only when the manifest states none). A manifest that
+ * already says all of it is not rewritten (identical content is not a write).
  *
  * @param {string} projectDir - The target root.
  * @param {{ changed: string[] }} result - Collector.
@@ -43,8 +42,8 @@ function scaffoldPackageJson(projectDir, result) {
   const before = JSON.stringify(manifest);
   manifest.scripts = { ...manifest.scripts, ...PROJECT_SCRIPTS };
   manifest.engines = { ...manifest.engines, node: `>=${NODE_VERSION}` };
-  // The license every OMEGA target states when it states none of its own
-  // ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)): UNLICENSED is
+  // The license every OMEGA target states when it states none of its own:
+  // UNLICENSED is
   // npm's word for closed-source commercial code. A brand's own license stands.
   manifest.license = manifest.license || 'UNLICENSED';
 
@@ -81,8 +80,8 @@ function ensureTarget(options) {
     return result;
   }
 
-  // A workspace ROOT is not a target either — and unlike the case above, landing
-  // there is an accident (a verb run from the wrong cwd), so it fails LOUD (#699).
+  // A workspace ROOT is not a target either, and unlike the case above, landing
+  // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
   // ---- Node version check (warn only — the .nvmrc scaffolded below is the pin)

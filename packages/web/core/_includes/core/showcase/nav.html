@@ -1,28 +1,10 @@
 {% comment %}
-  A gallery's navigation rail — the resolved library as a SIDEBAR: every
-  entry OF ONE KIND, grouped the way that gallery's index groups them, and the
-  current entry's demo variants nested under it as ANCHOR JUMPS to that
-  variant's frame (the entry page stacks every variant, so the
-  rail scrolls to one — no tab machinery, no reload).
-
-  Kind-scoped: the two galleries are separate libraries in separate url
-  spaces, so a component rail lists components and a section rail lists
-  sections. One home for both — and for each gallery's index and entry pages —
-  so a rail that grows a group grows it everywhere it appears.
-
-  The sticky offset clears the site masthead: classy's nav is `position:
-  fixed`, and a rail pinned at the viewport top slid under it — taking the
-  back link with it, which is what made that link look dead.
-
-  Development-only surface (the engine gates the injection), so it reads the
-  sectionLibrary global directly. Neutral Bootstrap vocabulary, like the pages
-  around it — this renders under whichever theme is active.
-
-  In:  include.kind         — which library this rail is ('section'/'component')
-       include.home         — that library's index url
-       include.label        — that library's name, for the landmark + back link
-       include.current      — the entry id the page is showing ('' on the index)
-       include.variants     — that entry's demo variants (empty on the index)
+  A gallery's rail: every entry of ONE kind, grouped like its index, the current entry's
+  variants nested as anchor jumps to their stacked frames. One home for both galleries'
+  index and entry pages. The sticky offset clears classy's fixed masthead, which would
+  hide the back link. Development-only, so it reads sectionLibrary directly, in neutral
+  Bootstrap vocabulary. In: include.kind, .home (index url), .label (landmark and back
+  link), .current (entry id, '' on the index), .variants (empty on the index).
 {% endcomment %}
 <nav class="position-sticky pb-3" style="top: 5.5rem; max-height: calc(100vh - 7rem); overflow-y: auto;" aria-label="{{ include.label }}">
   <a href="{{ include.home }}" class="d-block small text-decoration-none mb-3">&larr; {{ include.label }}</a>

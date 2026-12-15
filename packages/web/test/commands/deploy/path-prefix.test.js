@@ -69,8 +69,8 @@ describe('deploy-path-prefix', () => {
   // mount: a run that read it would mount the build under the source repo's
   // name and 404 every asset.
   test('GITHUB_REPOSITORY names the source repo, so it names nothing here', () => {
-    assert.strictEqual(prefixOf({ brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }), '/');
-    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'Omega-JS-Stack/b-omega' }), '/b-web/', 'the website repo names it instead');
+    assert.strictEqual(prefixOf({ brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'omegajs-dev/b-omega' }), '/');
+    assert.strictEqual(prefixOf({ repo: { owner: 'Org' }, brand: { id: 'b' }, ...TARGETS }, { GITHUB_REPOSITORY: 'omegajs-dev/b-omega' }), '/b-web/', 'the website repo names it instead');
     assert.strictEqual(prefixOf({ ...TARGETS }), '/', 'nothing to derive → the domain root, the default prefix');
   });
 

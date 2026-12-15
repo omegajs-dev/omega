@@ -7,6 +7,7 @@
  * `structure._meta.template` picks the body shape: `field-report` reads dispatches[],
  * every other template the classic sections[].
  */
+const { sponsorshipsFor, safeUrl } = require('./templates/newsletter-shared.js');
 
 /**
  * Render a newsletter structure as markdown.
@@ -15,7 +16,7 @@
  * @param {object} args.structure - The output of generateStructure()
  * @param {object} [args.brand] - { name, url, id }
  * @param {string[]} [args.imagePaths] - Per-section image URLs (same order as sections/dispatches)
- * @param {Array<{position, html, image_url, link_url}>} [args.sponsorships] - Optional sponsorships
+ * @param {Array<{position, eyebrowText, image, headline, body, url, ctaLabel}>} [args.sponsorships] - Optional sponsorships
  * @returns {string} Markdown document
  */
 function renderMarkdown({ structure, brand, imagePaths, sponsorships }) {
@@ -51,11 +52,10 @@ function renderMarkdown({ structure, brand, imagePaths, sponsorships }) {
     parts.push(structure.intro);
   }
 
-  // Top sponsorship (above sections)
-  const topSponsorship = pickSponsorship(sponsorships, 'top');
-  if (topSponsorship) {
+  // Top sponsorships (above sections)
+  for (const sp of sponsorshipsFor(sponsorships, 'top')) {
     parts.push('---');
-    parts.push(renderSponsorshipMarkdown(topSponsorship));
+    parts.push(renderSponsorshipMarkdown(sp));
   }
 
   parts.push('---');
@@ -63,7 +63,15 @@ function renderMarkdown({ structure, brand, imagePaths, sponsorships }) {
   // ----- Body -----
   const sections = getBodySections(structure, template);
 
+  // Middle sponsorships stand before the section the HTML templates splice them at
+  const middleIdx = Math.floor(sections.length / 2);
+  const middle = sponsorshipsFor(sponsorships, 'middle');
+
   for (let i = 0; i < sections.length; i++) {
+    if (i === middleIdx) {
+      pushSponsorships(parts, middle);
+    }
+
     const block = renderSection(sections[i], i, imagePaths, template);
 
     if (!block) {
@@ -72,26 +80,15 @@ function renderMarkdown({ structure, brand, imagePaths, sponsorships }) {
 
     parts.push(block);
     parts.push('---');
-
-    // Mid-section sponsorship (after the middle dispatch)
-    const middleIdx = Math.floor(sections.length / 2);
-
-    if (i === middleIdx - 1) {
-      const midSponsorship = pickSponsorship(sponsorships, 'middle');
-
-      if (midSponsorship) {
-        parts.push(renderSponsorshipMarkdown(midSponsorship));
-        parts.push('---');
-      }
-    }
   }
 
-  // End sponsorship (above signoff)
-  const endSponsorship = pickSponsorship(sponsorships, 'end');
-  if (endSponsorship) {
-    parts.push(renderSponsorshipMarkdown(endSponsorship));
-    parts.push('---');
+  // An issue with no sections has no section for them to stand before
+  if (!sections.length) {
+    pushSponsorships(parts, middle);
   }
+
+  // End sponsorships (above signoff)
+  pushSponsorships(parts, sponsorshipsFor(sponsorships, 'end'));
 
   // ----- Footer -----
   if (structure.signoff) {
@@ -124,7 +121,7 @@ function renderMarkdown({ structure, brand, imagePaths, sponsorships }) {
   }
 
   // Join with blank-line separators; collapse any accidental triple-newlines.
-  return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  return `${parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
 }
 
 /**
@@ -227,42 +224,38 @@ function renderSection(section, idx, imagePaths, template) {
 }
 
 /**
- * Pick the first sponsorship matching the requested position. Position is
- * one of 'top' | 'middle' | 'end'. Returns null if no match.
+ * Push each sponsorship's block, each followed by a divider.
  */
-function pickSponsorship(sponsorships, position) {
-  if (!Array.isArray(sponsorships) || !sponsorships.length) {
-    return null;
+function pushSponsorships(parts, list) {
+  for (const sp of list) {
+    parts.push(renderSponsorshipMarkdown(sp));
+    parts.push('---');
   }
-
-  return sponsorships.find((s) => (s?.position || 'top') === position) || null;
 }
 
 /**
- * Render a sponsorship as markdown. Sponsorships in the HTML template are
- * styled blocks; in markdown they're a simple "Sponsored by" callout with
- * optional image and link.
+ * Render a sponsorship as markdown, from the same fields sponsorshipBlock()
+ * renders in the HTML. The image and the button label both link to its url.
  */
 function renderSponsorshipMarkdown(sp) {
-  const lines = ['**Sponsored**'];
+  // safeUrl() judges the scheme; its HTML escaping would leave &amp; in raw markdown
+  const url = safeUrl(sp.url) && String(sp.url).trim();
+  const lines = [`**${sp.eyebrowText || 'Sponsored'}**`];
 
-  if (sp.image_url && sp.link_url) {
-    lines.push(`[![Sponsor](${sp.image_url})](${sp.link_url})`);
-  } else if (sp.image_url) {
-    lines.push(`![Sponsor](${sp.image_url})`);
+  if (sp.image) {
+    const alt = String(sp.headline || sp.label || 'Sponsor').replace(/[\[\]]/g, '');
+    lines.push(`[![${alt}](${sp.image})](${url})`);
   }
 
-  if (sp.html) {
-    // Strip HTML tags for the markdown view; keep the text.
-    const text = String(sp.html).replace(/<[^>]+>/g, '').trim();
-    if (text) {
-      lines.push(text);
-    }
+  if (sp.headline) {
+    lines.push(`### ${sp.headline}`);
   }
 
-  if (sp.link_url) {
-    lines.push(`**[Learn more →](${sp.link_url})**`);
+  if (sp.body) {
+    lines.push(sp.body);
   }
+
+  lines.push(`**[${sp.ctaLabel || 'Learn more'}](${url})**`);
 
   return lines.join('\n\n');
 }

@@ -144,7 +144,7 @@ export default async ({ ctx, omega, context }) => {
       // The trial converted into a paid subscription: stamp the outcome and touch
       // NOTHING else — the subscription the user is paying for is correct as it is.
       // A lapse writes the same end state the cancel route does for a subscription
-      // the provider no longer has: cancelled, back on basic, nothing pending.
+      // gone from the provider: cancelled, back on basic, nothing pending.
       const write = outcome === 'converted'
         ? { subscription: { trial: { outcome: 'converted' } } }
         : {
@@ -225,7 +225,7 @@ function trackOutcome({ outcome, uid, userData, sub, omega, ctx }) {
     deliverConversion({
       ...conversion,
       attribution: buildAttributionContext(userData.attribution),
-      // The whole doc, read by the ONE match reader (#577)
+      // The whole doc, read by the ONE match reader
       identity: buildIdentity({ uid: uid, user: userData }),
       trackingConsent: userData.trackingConsent,
       ctx: ctx,

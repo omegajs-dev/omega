@@ -36,7 +36,7 @@ const LINK_ATTR_NAMES = new Set(['href', 'src']);
 // as an href to any HTML-shaped scan).
 const HTML_OUTPUT = /(?:^|\/)[^/.]+$|\.html$/;
 
-// Code DISPLAY, not markup (#521): a <pre> block prints escaped source, so the
+// Code DISPLAY, not markup: a <pre> block prints escaped source, so the
 // `href=` inside it is characters on the page, not a link the page emits (the
 // section gallery prints a variant's args that way). Real anchors live outside.
 const CODE_DISPLAY = /<pre\b[^>]*>[\s\S]*?<\/pre>/gi;
@@ -48,7 +48,7 @@ const EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json5');
 const LEGACY_EXCEPTIONS_FILE = path.join('config', 'link-exceptions.json');
 
 // The checks that file can excuse, one list per page each: the link check's
-// own (#430) and the four built-output audit checks (#468, src/dist-audit.js).
+// own and the four built-output audit checks (src/dist-audit.js).
 const CHECKS = ['links', 'meta', 'fragments', 'alt', 'sitemap'];
 
 /** `/foo/` and `/foo` are the same page; `/` is its own. */
@@ -246,7 +246,7 @@ function checkDistLinks(options) {
   const disk = jetpack.cwd(options.distDir);
   const files = disk.find({ matching: '**/*.html', files: true, directories: false }) || [];
   const pages = files.map((file) => [toPosix(file), disk.read(file)]);
-  // A MOUNTED build (#755) writes every root-relative URL under its base path
+  // A MOUNTED build writes every root-relative URL under its base path
   // while dist paths stay site-relative, so the emitted href has to come back
   // off the mount before it resolves — and a dead one is reported by the SITE
   // url, the one a brand's exception list is written in.

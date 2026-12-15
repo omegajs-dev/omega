@@ -8,10 +8,7 @@ const { describe, test, mkTmp, ownEnv, writeTree } = require('@omega.js/devkit/t
 const fs = require('node:fs');
 const path = require('node:path');
 
-// The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('@omega.js/devkit/test/temp-home');
-
-const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath } = require('../../src/index.js');
+const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath, COMPANY_RESOLVED_FILE } = require('../../src/index.js');
 const { ownHome } = require('../lib/_machine-home.js');
 
 // ─── Brand-monorepo hierarchy ───
@@ -115,6 +112,22 @@ function makeCompanyFixture(name, extra) {
   const parent = { id: 'acme-co', root: parentRoot, name: 'Acme Inc', url: 'https://acme-co.test' };
 
   return { workspace, parentRoot, companyRoot, brandRoot, home, parent };
+}
+
+// A company file giving the extension target its store publisher, and a brand
+// under it declaring a website alone: <files> replaces either, or adds layers.
+const COMPANY_PUBLISHER = `listings: { chrome: { publisher: 'pub-company' } }`;
+
+function companyTargetFixture(name, files) {
+  return makeCompanyFixture(name, Object.assign({
+    'parent/company/config/omega.json5': `{ targets: { extension: { ${COMPANY_PUBLISHER} } } }`,
+    'brands/acme/config/omega.json5': `{
+      brand: { id: 'acme', name: 'Acme' },
+      company: { id: 'acme-co' },
+      targets: { web: { type: 'web' } },
+    }`,
+    'brands/acme/targets/web/package.json': '{}',
+  }, files));
 }
 
 // Every layer is TWO files: its omega.json5 and the omega.<environment>.json5
@@ -1022,6 +1035,121 @@ describe('load', () => {
     // The resolved company facts are frozen in too: a deployed runtime has no
     // registry and no company tree to resolve them from.
     assert.strictEqual(config.company.name, 'Acme Inc');
+  });
+
+  // ─── Company target entries: values for the brand's targets, never a declaration ───
+  test('company layer: a target entry with no type, under a website-only brand, loads clean from the root and the website', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-untyped'));
+
+    const root = loadConfig(brandRoot, undefined, { env });
+    assert.deepStrictEqual(root.errors, []);
+    assert.deepStrictEqual(Object.keys(root.config.targets), ['web']);
+
+    const web = loadConfig(path.join(brandRoot, 'targets', 'web'), 'web', { env });
+    assert.deepStrictEqual(web.errors, []);
+    assert.deepStrictEqual(Object.keys(web.config.targets), ['web']);
+  });
+
+  test('company layer: a target entry naming its type still turns no target on for a brand without it', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-typed', {
+      'parent/company/config/omega.json5': `{ targets: { extension: { type: 'extension', ${COMPANY_PUBLISHER} } } }`,
+    }));
+
+    assert.deepStrictEqual(getEnabledTargets(loadConfig(brandRoot, undefined, { env }).config), ['web']);
+    assert.deepStrictEqual(getEnabledTargets(loadConfig(path.join(brandRoot, 'targets', 'web'), 'web', { env }).config), ['web']);
+  });
+
+  test('company layer: a brand declaring the target gets the company value, and its own value wins', () => {
+    const declared = ownHome(companyTargetFixture('company-target-declared', {
+      'brands/acme/config/omega.json5': `{
+        brand: { id: 'acme', name: 'Acme' },
+        company: { id: 'acme-co' },
+        targets: { web: { type: 'web' }, extension: { type: 'extension' } },
+      }`,
+    }));
+    const inherited = loadConfig(path.join(declared.brandRoot, 'targets', 'extension'), 'extension', { env: declared.env });
+    assert.strictEqual(inherited.enabled, true);
+    assert.strictEqual(inherited.config.listings.chrome.publisher, 'pub-company');
+
+    const own = ownHome(companyTargetFixture('company-target-own-value', {
+      'brands/acme/config/omega.json5': `{
+        brand: { id: 'acme', name: 'Acme' },
+        company: { id: 'acme-co' },
+        targets: { web: { type: 'web' }, extension: { type: 'extension', listings: { chrome: { publisher: 'pub-brand' } } } },
+      }`,
+    }));
+    const set = loadConfig(path.join(own.brandRoot, 'targets', 'extension'), 'extension', { env: own.env });
+    assert.strictEqual(set.config.listings.chrome.publisher, 'pub-brand');
+  });
+
+  test('company layer: a target the brand declares only in its production overlay gets the company value in a production load', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-brand-overlay', {
+      'brands/acme/config/omega.production.json5': `{ targets: { extension: { type: 'extension' } } }`,
+    }));
+
+    const production = loadConfig(path.join(brandRoot, 'targets', 'extension'), 'extension', { environment: 'production', env });
+    assert.strictEqual(production.enabled, true);
+    assert.strictEqual(production.config.listings.chrome.publisher, 'pub-company');
+  });
+
+  test('company layer: a company production overlay entry for a target the brand lacks loads clean, with no such target', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-company-overlay', {
+      'parent/company/config/omega.json5': `{ monitoring: { providers: { sentry: { org: 'acme-co' } } } }`,
+      'parent/company/config/omega.production.json5': `{ targets: { desktop: { startup: { mode: 'hidden' } } } }`,
+    }));
+
+    const production = loadConfig(path.join(brandRoot, 'targets', 'web'), 'web', { environment: 'production', env });
+    assert.deepStrictEqual(production.errors, []);
+    assert.deepStrictEqual(Object.keys(production.config.targets), ['web']);
+  });
+
+  test('company layer: a brand with no targets at all has none turned on by a company entry', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-brand-bare', {
+      'parent/company/config/omega.json5': `{ targets: { extension: { type: 'extension', ${COMPANY_PUBLISHER} } } }`,
+      'brands/acme/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, company: { id: 'acme-co' } }`,
+    }));
+
+    assert.strictEqual(loadConfig(path.join(brandRoot, 'targets', 'extension'), 'extension', { env }).enabled, false);
+    assert.deepStrictEqual(getEnabledTargets(loadConfig(brandRoot, undefined, { env }).config), []);
+  });
+
+  test('company layer: a backend deploy\'s composed config names only the brand\'s own targets', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-compose', {
+      'parent/company/config/omega.json5': `{ targets: { extension: { type: 'extension', ${COMPANY_PUBLISHER} } } }`,
+      'brands/acme/config/omega.json5': `{
+        brand: { id: 'acme', name: 'Acme' },
+        company: { id: 'acme-co' },
+        targets: { backend: { type: 'backend' }, web: { type: 'web' } },
+      }`,
+    }));
+
+    const { config } = composeTargetConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { env });
+    assert.deepStrictEqual(Object.keys(config.targets).sort(), ['backend', 'web']);
+  });
+
+  test('company layer: a company entry read from the generated deploy file is dropped the same way', () => {
+    // No registry line: the runner reads the company layer from the generated file alone.
+    const { brandRoot, env } = ownHome({ ...companyTargetFixture('company-target-generated'), parent: undefined });
+    fs.writeFileSync(path.join(brandRoot, COMPANY_RESOLVED_FILE), JSON.stringify({
+      config: { targets: { extension: { type: 'extension', listings: { chrome: { publisher: 'pub-company' } } } } },
+      company: { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test', images: {} },
+    }));
+
+    const { config, errors, files } = loadConfig(brandRoot, undefined, { env });
+    assert.strictEqual(files.company, path.join(brandRoot, COMPANY_RESOLVED_FILE), 'the generated file is the company layer');
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(getEnabledTargets(config), ['web']);
+  });
+
+  test('company layer: a secret-shaped key inside an entry the brand never declares still refuses the company file', () => {
+    const { brandRoot, env } = ownHome(companyTargetFixture('company-target-secret', {
+      'parent/company/config/omega.json5': `{ targets: { extension: { listings: { chrome: { clientSecret: 'x' } } } } }`,
+    }));
+
+    assert.throws(
+      () => loadConfig(path.join(brandRoot, 'targets', 'web'), 'web', { env }),
+      { message: /Secret-shaped keys in .*company.*omega\.json5.*targets\.extension\.listings\.chrome\.clientSecret/ },
+    );
   });
 
   // ─── Environment overlays ───

@@ -19,13 +19,13 @@ const logger = build.logger('release');
 module.exports = async function release(options = {}) {
   const { env } = options;
   const projectRoot = process.cwd();
-  // The DRY RUN arrives here too ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)):
+  // The DRY RUN arrives here too:
   // this verb is desktop's one dispatch call site, so the plan a preview prints
   // is built by the very call a real run sends, threading the ref and the
   // snapshot sha the same way.
   const dryRun = !!(options.dryRun || options['dry-run']);
 
-  // The whole verb in one file, from its first line (#873), the token refusal
+  // The whole verb in one file, from its first line, the token refusal
   // below included: a caller that hands the writers back afterwards then pops
   // THIS layer, never the one under it. A no-op when `omega deploy` delegated
   // here and already attached this exact path.
@@ -58,7 +58,7 @@ module.exports = async function release(options = {}) {
   // dispatched rather than the one before it.
   const since = new Date();
 
-  // 2. Deliver the brand and dispatch, through the ONE lane (#872, #915): the
+  // 2. Deliver the brand and dispatch, through the ONE lane: the
   // composed workflows to the repo's default branch when they differ, the brand
   // folder to `omega-deploy`, which is the ref this dispatches. An explicit
   // `--ref` still wins.
@@ -70,7 +70,7 @@ module.exports = async function release(options = {}) {
     ref: options.ref,
     inputs: platforms ? { platforms: String(platforms) } : undefined,
     // The brand root's one snapshot for the whole fan-out, when a brand-root
-    // deploy spawned this verb (#901): the push is done, so this run
+    // deploy spawned this verb: the push is done, so this run
     // dispatches against that sha instead of pushing over it. Nobody types it.
     snapshot: options.snapshot,
     dryRun,

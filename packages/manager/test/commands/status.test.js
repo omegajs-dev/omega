@@ -11,8 +11,6 @@ const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
 const { folder, quietly } = require('../lib/onboard-seams.js');
-// The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('@omega.js/devkit/test/temp-home');
 
 const { ENV_SCHEMA } = require('@omega.js/config');
 const { commandOnPath } = require('@omega.js/devkit/command-path');

@@ -1,10 +1,10 @@
 /**
  * Shared helpers for the extension's Chrome drivers (chromium.js, boot-app.js):
- * puppeteer, the launch, the target wait, and an evaluate's error. The bounded
- * close is devkit's `closeChrome` (`@omega.js/devkit/test/browser`).
+ * puppeteer, the launch, the target wait, and an evaluate's error. The launch is
+ * devkit's `launchBrowser` and the bounded close its `closeChrome` (`@omega.js/devkit/test/browser`).
  */
 
-const { PROTOCOL_TIMEOUT } = require('@omega.js/devkit/test/browser');
+const { launchBrowser } = require('@omega.js/devkit/test/browser');
 
 /**
  * Puppeteer, or null when it is not installed (the layers that need it skip).
@@ -20,22 +20,19 @@ function loadPuppeteer() {
 }
 
 /**
- * Launch headless Chrome with one unpacked extension loaded. MV3 workers
- * start only in the new headless mode.
+ * Launch headless Chrome with one unpacked extension loaded, through devkit's
+ * launch. MV3 workers start only in the new headless mode, puppeteer's `true`.
  * @param {object} puppeteer - The puppeteer module.
  * @param {string} extensionDir - The directory holding the extension's manifest.json.
  * @param {string[]} [args] - Chrome switches added after the load's own, e.g. `--host-resolver-rules=...`.
  * @returns {Promise<object>} The Puppeteer Browser.
  */
 function launchChrome(puppeteer, extensionDir, args = []) {
-  return puppeteer.launch({
-    headless: 'new',
-    protocolTimeout: PROTOCOL_TIMEOUT,
+  return launchBrowser({
+    puppeteer,
     args: [
       `--disable-extensions-except=${extensionDir}`,
       `--load-extension=${extensionDir}`,
-      '--no-sandbox',
-      '--disable-dev-shm-usage',
       ...args,
     ],
   });

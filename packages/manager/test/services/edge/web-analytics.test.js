@@ -11,9 +11,6 @@ const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/t
 const { join, relative } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-// The machine registry is per-machine state: fixtures write into a temp home
-require('@omega.js/devkit/test/temp-home');
-
 const {
   ZONE, RUM_SITES, brandConfig, fakeApi, runService, convergedResponses, rumSite, rumResponses,
 } = require('../../lib/edge-fixture.js');

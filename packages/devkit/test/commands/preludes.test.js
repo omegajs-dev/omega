@@ -411,7 +411,7 @@ describe('preludes', () => {
     // its own would be a repo inside a repo and a real remote to rewrite.
     const dir = mkTmp('omega-prelude-boot-');
     const config = JSON5.parse(fs.readFileSync(path.join(MONOREPO, 'brands', 'sandbox-brand', 'config', 'omega.json5'), 'utf8'));
-    config.repo = { provider: 'github', owner: 'Omega-JS-Stack' };
+    config.repo = { provider: 'github', owner: 'omegajs-dev' };
     jetpack.write(path.join(dir, 'config', 'omega.json5'), `${JSON5.stringify(config, null, 2)}\n`);
     jetpack.write(path.join(dir, 'package.json'), '{ "name": "sandbox-brand", "private": true }\n');
 
@@ -424,7 +424,7 @@ describe('preludes', () => {
     const stub = path.join(dir, 'stub-github.js');
     jetpack.write(stub, [
       `const github = require(${JSON.stringify(fs.realpathSync(path.join(__dirname, '..', '..', 'src', 'github-repo.js')))});`,
-      "const REDIRECTS = { 'Old-Org/sandbox-brand-omega': 'Omega-JS-Stack/sandbox-brand-omega' };",
+      "const REDIRECTS = { 'Old-Org/sandbox-brand-omega': 'omegajs-dev/sandbox-brand-omega' };",
       // A read with no bound would hang the boot on a stuck network: the stub refuses it.
       'github.getRepo = (owner, name, options) => {',
       "  if (!options || !(options.timeout > 0)) throw new Error('the boot read must carry a timeout');",
@@ -445,11 +445,11 @@ describe('preludes', () => {
     const first = boot();
 
     assert.strictEqual(first.status, 0, `the verb ran: ${describeRun(first)}`);
-    assert.match(first.stderr, /origin healed from Old-Org\/sandbox-brand-omega to Omega-JS-Stack\/sandbox-brand-omega/);
+    assert.match(first.stderr, /origin healed from Old-Org\/sandbox-brand-omega to omegajs-dev\/sandbox-brand-omega/);
     assert.match(first.stdout, /@omega\.js\/manager v/, 'the verb itself still ran');
     assert.doesNotMatch(first.stdout, /origin healed/, 'the heal never lands on the verb\'s stdout');
     assert.doesNotMatch(first.stderr, /config derives/, 'the config derives the repo GitHub serves it from');
-    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/omegajs-dev/sandbox-brand-omega.git');
 
     // A converged brand: the second boot mutates nothing and says nothing, which
     // is what makes the durable reconciler's walk report zero mutations.
@@ -458,6 +458,6 @@ describe('preludes', () => {
     assert.strictEqual(second.status, 0, describeRun(second));
     assert.doesNotMatch(second.stderr, /origin healed/);
     assert.doesNotMatch(second.stderr, /config derives/);
-    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/omegajs-dev/sandbox-brand-omega.git');
   });
 });

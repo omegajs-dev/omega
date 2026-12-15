@@ -3,7 +3,6 @@
 // build naming the file and the token. Each test stages a temp project and runs
 // the task fresh inside it (utils/package-project.js).
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const gulp = require('gulp');

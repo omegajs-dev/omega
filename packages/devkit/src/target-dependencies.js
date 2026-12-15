@@ -125,7 +125,7 @@ async function ensurePeerDependencies({ projectDir, package: frameworkPackage, l
 async function updateManager({ projectDir, package: frameworkPackage, log, error, safeInstall, env = process.env }) {
   const project = readProject(projectDir);
 
-  // Either section counts (friction #12) — the framework is a build-time dep,
+  // Either section counts: the framework is a build-time dep,
   // but web/backend accept dependencies too; one rule everywhere.
   const installedVersion = project.devDependencies[frameworkPackage.name] || project.dependencies[frameworkPackage.name];
 

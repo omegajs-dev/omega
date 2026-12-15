@@ -1,46 +1,16 @@
-// OMEGA motion — the shared animation / hover-effect library (C3, classy v2).
-// Token-driven (--omega-speed*, --omega-ease, --omega-shadow-*), gradient-free,
-// and reusable by every theme; at C4 the same sheet serves desktop/extension.
-//
-// Two kinds of surface:
-//   data-omega-* ATTRIBUTES — behaviors driven by the motion engine
-//     (@omega.js/client modules/motion.js, booted by core/js/core/motion.js):
-//     [data-omega-reveal="up|fade|left|right|scale"]  scroll-reveal (once)
-//     [data-omega-reveal-stagger="60"]                parent staggers child reveals
-//     [data-omega-first-paint]                        band is the first viewport: its reveals start at parse time (head starter), its rotator opens on word one
-//     [data-omega-countup]                            number counts up on first view
-//     [data-omega-rotate="2600"]                      children cycle (word rotator)
-//     [data-omega-marquee]                            seamless loop (track duplicated)
-//     [data-omega-scroll-watch="24"]                  stamps data-omega-scrolled
-//   .omega-* CLASSES — pure-CSS effects (hover lift/raise, pressable, float,
-//     caret) that need no JS at all.
-//
-// Resilience rules (load-bearing):
-//   - Reveals hide ONLY under html[data-omega-motion] (stamped by an inline
-//     head script) AND (prefers-reduced-motion: no-preference). No JS or
-//     reduced motion → everything renders visible and static.
-//   - NOTHING ABOVE THE FOLD WAITS FOR A BUNDLE. The engine's own starter
-//     rides core/js/first-paint.js (#585) — its own tiny module, loaded ahead
-//     of the main bundle and independent of images, fonts and firebase — and a
-//     first-paint band does not even wait for that: the head's inline starter
-//     stamps it at parse time (#763). This sheet is unchanged by either: one
-//     transition, one lane, started earlier.
-//   - The PurgeCSS safelist keeps every omega-* selector (src/assets.js):
-//     runtime-stamped state (data-omega-inview, data-omega-scrolled) never
-//     appears in rendered HTML for the content scan to find.
+// OMEGA motion: the shared animation and hover-effect library, token-driven
+// (--omega-speed*, --omega-ease, --omega-shadow-*), gradient-free, for every theme.
+// data-omega-* ATTRIBUTES are run by the motion engine (@omega.js/client
+// modules/motion.js); .omega-* CLASSES are pure-CSS effects that need no JS.
+// Reveals hide ONLY under html[data-omega-motion] AND no-preference, so no JS or
+// reduced motion renders everything visible. The PurgeCSS safelist keeps every omega-*
+// selector (src/assets.js), since runtime stamps never reach the content scan. The
+// attribute table and the other rules: docs/shared/theming.md § Motion library.
 
 // ─── Scroll reveal ───────────────────────────────────────────────────────────
-//
-// ONE lane: every reveal target starts out of sight under the head stamp, and
-// a data-omega-inview stamp transitions it back. What makes the hero prompt is
-// not a second lane here but WHO stamps it and WHEN. Two starters, one lane:
-//   - inside a [data-omega-first-paint] band, the head's inline starter, at
-//     PARSE time — no fetch, no module, so the first viewport's fade runs on
-//     the design's rhythm instead of waiting for a download (#763). #749
-//     briefly forced those reveals to their final state instead; the rule is
-//     gone, and the attribute now means "started early", not "exempt".
-//   - everywhere else, the engine's IntersectionObserver on scroll-in, booted
-//     by core/js/first-paint.js (#585, Ian's ruling 2026-08-26).
+// ONE lane: a reveal starts out of sight under the head stamp and data-omega-inview
+// brings it back. Inside a [data-omega-first-paint] band the head's inline starter
+// stamps it at PARSE time; everywhere else the engine's observer stamps on scroll-in.
 
 @media (prefers-reduced-motion: no-preference) {
   html[data-omega-motion] [data-omega-reveal] {
@@ -52,14 +22,10 @@
     transition-delay: var(--omega-reveal-delay, 0ms);
   }
 
-  // The first viewport is where the page's largest element lives, and Chrome
-  // reports that element painted only when its fade ENDS: every millisecond of
-  // this transition, plus the stagger ahead of it, lands on LCP. The #763
-  // proof measured it on the playground home (mobile, slow 4G): the 550ms
-  // reveal behind a 90ms stagger put LCP 750ms past first paint; 300ms behind
-  // a 40ms step, 400ms. So a first-paint band fades on its own, shorter token
-  // and everything below the fold keeps the full rhythm, where no metric
-  // watches. A theme re-times either one by setting its token.
+  // Chrome reports the largest element painted only when its fade ENDS, so this
+  // transition and its stagger land on LCP: a first-paint band fades on its own,
+  // shorter token, and below the fold keeps the full rhythm. A theme re-times either
+  // by its token; the measurements: docs/shared/theming.md § Motion library.
   html[data-omega-motion] [data-omega-first-paint] [data-omega-reveal] {
     transition-duration: var(--omega-speed-first-paint);
   }
@@ -128,12 +94,10 @@
   }
 }
 
-// The whole-surface click affordance: a card or a row that IS the click
-// target says so the way every other control does — the surface warms under
-// the pointer, pressing tints it, and the keyboard gets the same treatment
-// through :focus-visible (these are often divs carrying a button role).
-// The lift is a MODIFIER, not a `.card` rule: a card has edges to lift, a row
-// does not, and core css never names a theme's vocabulary.
+// The whole-surface click affordance: a card or row that IS the click target warms
+// under the pointer, tints on press, and gets the same through :focus-visible (often
+// a div with a button role). The lift is a MODIFIER, not a `.card` rule: a row has no
+// edges to lift, and core css never names a theme's vocabulary.
 .omega-interactive {
   cursor: pointer;
   transition:
@@ -260,18 +224,10 @@ html[data-omega-motion] [data-omega-rotate] > [data-omega-active] {
   transform: none;
 }
 
-// The rotator's above-the-fold gate (#749, kept by #763). The lane above is an
-// opacity-0 gate the head's inline starter cannot resolve — the engine owns the
-// cycle, and the hero's shipped default puts a rotator in the h1 — so half the
-// headline stayed blank until the engine stamped its first word. Inside a
-// first-paint band the first word paints with the document instead, and the
-// engine opens on that very child
-// (client modules/motion.js, setupRotate marks index 0 active), so the handover
-// shows no second word. :not(:has()) is what makes it hand over at all: the
-// words share one grid cell, and a first word pinned visible would print under
-// word two the moment the cycle moved on. Outside the no-preference block on
-// purpose, exactly like the lanes above: reduced motion holds the first word,
-// it never hides it.
+// The rotator's above-the-fold gate, which the inline starter cannot resolve (the engine
+// owns the cycle): in a first-paint band the first word paints with the document, and
+// setupRotate opens on that child. :not(:has()) hands over, since the words share one grid
+// cell; outside the no-preference block, so reduced motion holds the first word.
 html[data-omega-motion] [data-omega-first-paint] [data-omega-rotate]:not(:has([data-omega-active])) > :first-child {
   opacity: 1;
   transform: none;

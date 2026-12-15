@@ -64,7 +64,7 @@ module.exports = async function (options) {
   if (selfTest) {
     // The package has no consumer app of its own: its boot suites boot the bundled fixture.
     if (!env.OMEGA_TEST_BOOT_PROJECT) env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
-    fixtureScratchHome(env.OMEGA_TEST_BOOT_PROJECT, FIXTURE_PROJECT, { env });
+    fixtureScratchHome(env.OMEGA_TEST_BOOT_PROJECT, [FIXTURE_PROJECT], { env });
   } else {
     await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
   }

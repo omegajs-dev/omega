@@ -14,7 +14,7 @@ const PATHS = {
   defaults: path.join(PACKAGE_ROOT, 'defaults'),
   scaffold: path.join(PACKAGE_ROOT, 'scaffold'),
   runtime: path.join(PACKAGE_ROOT, 'runtime'),
-  // The default-page translations the framework ships (#621) — the cache
+  // The default-page translations the framework ships: the cache
   // src/translate/packaged-defaults.js reads and generate-defaults.js writes.
   translations: path.join(PACKAGE_ROOT, 'translations'),
 };

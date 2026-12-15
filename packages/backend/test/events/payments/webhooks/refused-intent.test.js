@@ -9,8 +9,7 @@
  * refusal fails, a fault laid over it since every admin SDK write is legal, and the
  * failure stamp after it is free to land.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -26,16 +25,8 @@ const RESOURCE_ID = 'sub_test_refused_intent';
 const EVENT_ID = '_test-refused-intent-evt';
 
 /** Run fn with the library's SDK replaced by one that answers with `subscription` */
-async function withStripeAnswering(subscription, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => ({ subscriptions: { retrieve: async () => subscription } });
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
+function withStripeAnswering(subscription, fn) {
+  return withStripe({ subscriptions: { retrieve: async () => subscription } }, fn);
 }
 
 /**
@@ -55,7 +46,7 @@ function runRefusalWhoseStampFails() {
     authUids: [OWNER_UID, FORGED_UID],
     // The stamp is the write that fails — the failure stamp that follows it lands
     // on the same doc and must still be able to
-    failPath: (path, data) => path === `payments-webhooks/${EVENT_ID}` && !!data.refusal,
+    failPath: (path, data) => path === `payments-webhooks/${EVENT_ID}` && !!data?.refusal,
   }));
 }
 

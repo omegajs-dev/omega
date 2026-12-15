@@ -48,7 +48,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('GitHub API key not configured.', { code: 500 });
   }
 
-  // The SOURCE repo this commits to, and WHICH website inside it (#887): the
+  // The SOURCE repo this commits to, and WHICH website inside it: the
   // brand's one web target by default, the named one when it runs several
   let source;
   let target;
@@ -154,7 +154,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('main(): commitAll', commitResult);
 
-  // D13: content-publish implies deploy (deploy: false opts out)
+  // Content-publish implies deploy (deploy: false opts out)
   await dispatchDeploy(ctx, octokit, data);
 
   // Track analytics

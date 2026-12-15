@@ -16,6 +16,7 @@ const ClaudeCode = require('./providers/claude-code.js');
 const TestProvider = require('./providers/test.js');
 const { emptyTokens, addTokens } = require('./tokens.js');
 const { normalizePrompt, loadContent } = require('./prompt.js');
+const printAs = require('../../helpers/print-as.js');
 
 const DEFAULT_PROVIDER = 'openai';
 
@@ -191,7 +192,7 @@ function normalizeOptions(opts) {
   }
 
   // The one load point. Segments come back resolved (prompt files read and
-  // templated), so a `path` and the universal rules can no longer compete for
+  // templated), so a `path` and the universal rules cannot compete for
   // the same slot inside a provider.
   out.prompt = [
     { role: 'system', content: rules },
@@ -288,6 +289,11 @@ function stringifyContent(content) {
 
   return String(content || '');
 }
+
+// A print shows the tokens spent, never a provider (each holds its API key) or the ctx
+printAs(AI, (ai) => ({
+  tokens: ai.tokens,
+}));
 
 const PROVIDERS = {
   openai: OpenAI,

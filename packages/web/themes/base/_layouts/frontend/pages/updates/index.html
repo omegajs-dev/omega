@@ -19,10 +19,9 @@ updates:
 ---
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
     {% component "heading/masthead", eyebrow: "Changelog", headline: resolved.hero.headline, headline_accent: resolved.hero.headline_accent, sub: resolved.hero.subheadline, first_paint: true %}

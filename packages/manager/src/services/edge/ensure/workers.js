@@ -5,8 +5,10 @@
  * names brand .env keys; route supports `{ domain }` templating. Every worker
  * also gets a FUNCTIONS_REGION plain_text binding, config's Cloud Functions region.
  *
- * A missing script or secret throws before any request. Once any worker is
- * configured, every other route of the zone and worker of the account is REMOVED.
+ * A missing script or secret throws before any request. Every upload tags the
+ * worker `omega:<brand.id>`; a worker config does not name is removed only when
+ * that is its one `omega:` tag, and a route only when it points at a worker
+ * config names or one removed this run.
  */
 const { join } = require('node:path');
 const { FUNCTIONS_REGION } = require('@omega.js/config');
@@ -17,7 +19,17 @@ const { templateObject } = require('../../../config.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { printLeftAlone } = require('../../../lib/left-alone.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+
+// The mark a worker carries for each brand that uploaded it
+const brandTag = (brandId) => `omega:${brandId}`;
+
+// Removable only when this brand's tag is the one omega tag it carries
+function ownedBy(worker, tag) {
+  const omegaTags = (worker.tags || []).filter((t) => t.startsWith('omega:'));
+  return omegaTags.length === 1 && omegaTags[0] === tag;
+}
 
 function resolveScript(brandRoot, script, { env }) {
   const brandPath = join(brandRoot, 'workers', script);
@@ -41,10 +53,11 @@ function resolveSecrets(workerConfig, { env }) {
   }));
 }
 
-function buildScriptFormData(scriptContent, env, secrets) {
+function buildScriptFormData(scriptContent, env, secrets, tags) {
   const formData = new FormData();
   formData.append('metadata', JSON.stringify({
     main_module: 'index.js',
+    tags,
     bindings: [
       ...Object.entries(env || {}).map(([key, value]) => ({
         type: 'plain_text', name: key, text: value,
@@ -99,12 +112,15 @@ module.exports = async function ensureWorkers(context) {
   const routesToCreate = [];
   const routesToUpdate = [];
 
+  const tag = brandTag(brandConfig.brand.id);
+
   for (const workerConfig of workersConfig) {
     const route = templateObject(workerConfig.route, { domain });
     const { script, secrets } = resolved.get(workerConfig);
-    const worker = { name: workerConfig.name, script, env: { FUNCTIONS_REGION, ...workerConfig.env }, secrets };
-
     const existingWorker = existingWorkers.find((w) => w.id === workerConfig.name);
+    const tags = [...new Set([...(existingWorker?.tags || []), tag])];
+    const worker = { name: workerConfig.name, script, env: { FUNCTIONS_REGION, ...workerConfig.env }, secrets, tags };
+
     if (existingWorker) {
       workersToUpdate.push(worker);
     } else {
@@ -124,12 +140,16 @@ module.exports = async function ensureWorkers(context) {
     }
   }
 
-  // Detect stale routes and workers (in Cloudflare but not in config)
+  // Stale: a worker config does not name that only this brand tagged, and a
+  // route config does not name that points at a worker config names or removes
   const configRoutePatterns = new Set(workersConfig.map((w) => templateObject(w.route, { domain })));
   const configWorkerNames = new Set(workersConfig.map((w) => w.name));
 
-  const routesToDelete = existingRoutes.filter((r) => !configRoutePatterns.has(r.pattern));
-  const workersToDelete = existingWorkers.filter((w) => !configWorkerNames.has(w.id));
+  const unnamedWorkers = existingWorkers.filter((w) => !configWorkerNames.has(w.id));
+  const workersToDelete = unnamedWorkers.filter((w) => ownedBy(w, tag));
+  const routeOwners = new Set([...configWorkerNames, ...workersToDelete.map((w) => w.id)]);
+  const unnamedRoutes = existingRoutes.filter((r) => !configRoutePatterns.has(r.pattern));
+  const routesToDelete = unnamedRoutes.filter((r) => routeOwners.has(r.script));
 
   for (const route of routesToDelete) {
     console.log(`      ${chalk.dim('·')} remove route ${chalk.cyan(route.pattern)}`);
@@ -137,6 +157,10 @@ module.exports = async function ensureWorkers(context) {
   for (const worker of workersToDelete) {
     console.log(`      ${chalk.dim('·')} remove worker ${chalk.cyan(worker.id)}`);
   }
+  printLeftAlone([
+    ...unnamedWorkers.filter((w) => !workersToDelete.includes(w)).map((w) => `worker ${w.id}`),
+    ...unnamedRoutes.filter((r) => !routesToDelete.includes(r)).map((r) => `route ${r.pattern}`),
+  ]);
 
   if (workersToCreate.length === 0 && workersToUpdate.length === 0
     && routesToCreate.length === 0 && routesToUpdate.length === 0
@@ -175,7 +199,7 @@ module.exports = async function ensureWorkers(context) {
     try {
       await api.makeRequest(`/accounts/${accountId}/workers/scripts/${worker.name}`, {
         method: 'PUT',
-        body: buildScriptFormData(worker.script, worker.env, worker.secrets),
+        body: buildScriptFormData(worker.script, worker.env, worker.secrets, worker.tags),
       });
       (isCreate ? output.workersCreated : output.workersUpdated).push(worker.name);
       console.log(`      ${chalk.green('✓')} ${isCreate ? 'Created' : 'Updated'} worker: ${chalk.cyan(worker.name)}`);

@@ -3,6 +3,7 @@ import { buildContext, connectionRecords, resolveConnection, returnUrlError } fr
 import { disabledProviderError } from './_providers.js';
 import { generateCsrfToken, generatePkcePair, encryptState } from './_state.js';
 import { buildGrantContext, runStep } from './_grant.js';
+import { leaseIsFresh, writeHeldConnection } from './_lease.js';
 
 /**
  * GET /user/connections - Read operations
@@ -15,7 +16,7 @@ export default async ({ ctx, user, data }) => {
   // `status` takes an admin's `uid` — it checks the connection AT THE PROVIDER
   // (and may delete a dead one), which a trusted server may do on a user's
   // behalf. `authorize` does not: the URL it answers is opened by the
-  // connecting user's OWN browser ([#782](https://github.com/Omega-JS-Stack/omega/issues/782))
+  // connecting user's OWN browser
   const context = await buildContext({ ctx, user, data, honorUid: data.action === 'status' });
 
   if (context.error) {
@@ -47,8 +48,7 @@ async function processAuthorize(context) {
     return ctx.respond(disabled.message, { code: disabled.code });
   }
 
-  // The optional destination this connect comes back to
-  // ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)): a caller's
+  // The optional destination this connect comes back to: a caller's
   // value, refused here — before anything is minted — when it is not a path
   const invalidReturn = returnUrlError(data);
 
@@ -132,7 +132,7 @@ async function processStatus(context) {
   const { ctx, data, targetUser } = context;
 
   // `returnUrl` belongs to `authorize` alone; a caller passing it here fails
-  // loudly rather than being silently landed nowhere (the #782 rule for `uid`)
+  // loudly rather than being silently landed nowhere (the rule a dropped `uid` follows)
   if (data.returnUrl) {
     return ctx.respond('The returnUrl parameter is only accepted by action=authorize.', { code: 400 });
   }
@@ -158,8 +158,8 @@ async function processStatus(context) {
 
 /**
  * One stored account's status: `disconnected` with no refresh token, else the
- * provider's own `status` step when it has one. A dead account is deleted when
- * the call asked for `removeInvalidTokens`.
+ * provider's own `status` step when it has one. An account the step answered
+ * `disconnected` for is deleted when the call asked for `removeInvalidTokens`.
  *
  * @param {object} context - The route context buildContext() answered
  * @param {string|null} id - The account's identity id, null when none is stored
@@ -180,6 +180,8 @@ async function checkConnection(context, id, record) {
     return 'connected';
   }
 
+  // A step that throws (the provider down, a timeout, a 500) leaves the state
+  // unknown: the answer is `error`, and only `disconnected` removes anything
   const status = await Promise.resolve().then(() => runStep(connectionProvider, 'status', buildGrantContext({
     provider: connectionProvider,
     providerName: data.provider,
@@ -189,13 +191,30 @@ async function checkConnection(context, id, record) {
     clientId,
     clientSecret,
     token: storedToken,
-  }))).catch(() => 'error');
+  }))).catch((e) => {
+    ctx.log('Connections status check failed, the record stays', { provider: data.provider, message: e.message });
+    return 'error';
+  });
 
-  if ((status === 'disconnected' || status === 'error') && data.removeInvalidTokens) {
-    await admin.firestore().doc(`users/${targetUid}`).set({
-      connections: { [data.provider]: { [id]: FieldValue.delete() } },
-      metadata: ctx.metadata({ tag: 'user/connections' }),
-    }, { merge: true });
+  if (status !== 'disconnected' || !data.removeInvalidTokens) {
+    return status;
+  }
+
+  // Removed only while the record holds the token that was checked and no
+  // refresh is in flight: a refresh may have stored a good one meanwhile
+  const removed = await writeHeldConnection({
+    admin,
+    uid: targetUid,
+    provider: data.provider,
+    id,
+    holds: (current) => current.token?.access_token === storedToken.access_token
+      && current.token?.refresh_token === storedToken.refresh_token
+      && !leaseIsFresh(current.refreshing),
+    record: FieldValue.delete(),
+    metadata: ctx.metadata({ tag: 'user/connections' }),
+  });
+
+  if (removed) {
     ctx.log(`Removed invalid token for user: ${targetUid}`);
   }
 

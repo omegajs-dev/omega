@@ -51,15 +51,6 @@ class ServiceWorker {
       const swUrl = prefix ? `${swPath}?omega-path-prefix=${encodeURIComponent(prefix)}` : swPath;
       const scope = options.scope || `${prefix}/`;
 
-      // Build config object to pass to service worker
-      const config = {
-        brand: this.omega.config.brand?.id,
-        // The ONE environment surface (#817), never the raw baked fact.
-        environment: this.omega.getEnvironment(),
-        buildTime: this.omega.config.buildTime,
-        firebase: this.omega._resolveFirebaseConfig()
-      };
-
       // Register service worker
       const registration = await navigator.serviceWorker.register(swUrl, {
         scope,
@@ -70,7 +61,7 @@ class ServiceWorker {
       this._registration = registration;
       this.omega.state.serviceWorker = registration;
 
-      // Wait for service worker to be ready and send config
+      // Wait for service worker to be ready
       await navigator.serviceWorker.ready;
 
       // Never post the config to the worker: it would have to boot Firebase

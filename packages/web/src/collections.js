@@ -85,7 +85,7 @@ function registerCollections(eleventyConfig, collectionsHolder, dynamicCollectio
   eleventyConfig.addCollection('postCategories', (api) => aggregateTaxonomy(api, { tag: 'posts', field: 'post.categories', order: byDateThenSlug }));
   eleventyConfig.addCollection('postTags', (api) => aggregateTaxonomy(api, { tag: 'posts', field: 'post.tags', order: byDateThenSlug }));
 
-  // The brand's own collections (#207): the documents, plus the taxonomy the
+  // The brand's own collections: the documents, plus the taxonomy the
   // synthesized category pages paginate over.
   for (const collection of dynamicCollections || []) {
     addContentCollection({ name: collection.name, order: byUrlAsc });

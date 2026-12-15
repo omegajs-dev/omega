@@ -2,7 +2,6 @@
 // We don't actually run electron-builder or signtool: those are external tools.
 // We verify the modules load cleanly, export the right shape, and dispatch correctly.
 
-require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path    = require('path');
 const fs      = require('fs');
 const assert = require('node:assert/strict');

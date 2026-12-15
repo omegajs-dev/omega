@@ -12,11 +12,11 @@
  */
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const JSON5 = require('json5');
 const Logger = require('@omega.js/devkit/logger');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { omegaHome } = require('@omega.js/devkit/omega-home');
 const { isPlainObject } = require('./merge.js');
 const { setAtPath } = require('./defaults.js');
 
@@ -34,8 +34,7 @@ const COMPANY_RESOLVED_FILE = path.join('config', 'company-resolved.json5');
 const REGISTRY_FILE = 'brands.json';
 
 // `company: { id: 'self' }` is the company brand itself, kept visible on
-// purpose (Ian 2026-09-12: "dont retire parent field for parent brands, i like
-// it visible").
+// purpose: a parent brand keeps its company field rather than dropping it.
 const SELF = 'self';
 
 // What the resolved `company` carries from the parent's whole load, each at its
@@ -57,17 +56,6 @@ const loading = new Set();
 
 // One warning per process for a registry file that is there but will not parse.
 let warnedUnreadable = false;
-
-/**
- * The machine home OMEGA keeps its per-machine state in. `OMEGA_HOME` moves it
- * (the test lanes point it at a temp dir so a fixture never writes a real line).
- * @param {object} [options]
- * @param {object} [options.env] - Env object (defaults to process.env).
- * @returns {string} Absolute path.
- */
-function omegaHome({ env = process.env } = {}) {
-  return env.OMEGA_HOME || path.join(os.homedir(), '.omega');
-}
 
 /**
  * The machine registry file.
@@ -349,7 +337,7 @@ function resolveCompany(brandRoot, brandConfig, { env = process.env } = {}) {
   const id = config.company && typeof config.company.id === 'string' ? config.company.id.trim() : '';
 
   // The brand's OWN statement, on every branch: whose provider account the
-  // manage walk may repoint (#677). Never the company's to answer.
+  // manage walk may repoint. Never the company's to answer.
   const webhooks = !(config.company && config.company.webhooks === false);
   const reply = (facts) => answer({ ...facts, webhooks, brandId: brand.id });
 

@@ -1,7 +1,7 @@
 /**
  * skill-claims tests: the omega plugin's skills are routers: they name repo
  * paths, sibling skills, packages, and CLI verbs. Every such name is a CLAIM
- * about the repo, and a claim that no longer holds sends a session to a file
+ * about the repo, and a claim that does not hold sends a session to a file
  * that is not there. This checks each claim against the live tree.
  *
  * Two layers: fixture self-tests (synthetic skill text carrying a claim that

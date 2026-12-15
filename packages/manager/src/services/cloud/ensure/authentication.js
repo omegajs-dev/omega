@@ -22,10 +22,10 @@ const OAUTH_REDIRECTS_PATH = 'cloud.oauthRedirectsConfigured';
 module.exports = async function ensureAuthentication(context) {
   const { firebaseApi: api, brandConfig, brandRoot, projectId, domain, options = {} } = context;
 
-  // What warned, by name (#643) — the run summary prints these as the
+  // What warned, by name: the run summary prints these as the
   // operation's reason
   const warnings = [];
-  let needsInteractive = null; // #32: set when a step steps aside for lack of a TTY
+  let needsInteractive = null; // Set when a step steps aside for lack of a TTY
 
   // === Identity Platform (upgrade only when the config GET says it's absent) ===
   let config = await api.getIdentityConfig(projectId);
@@ -140,7 +140,7 @@ module.exports = async function ensureAuthentication(context) {
       googleClientId = googleConfig.clientId;
 
       // Secrets belong in the gitignored secrets dir, never state/omega.json5.
-      // Read-compare first (#590's idiom, #623): the console's credentials
+      // Read-compare first: the console's credentials
       // barely ever move, and a manage run that rewrites an identical secret
       // file on every pass churns the mtime every watcher and backup sees.
       const secretsPath = join(brandRoot, GOOGLE_OAUTH_REL);

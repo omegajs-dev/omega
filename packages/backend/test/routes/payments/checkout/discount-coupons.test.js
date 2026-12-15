@@ -9,7 +9,7 @@
  * needs a live Stripe/Chargebee account; each provider's real `createIntent()`
  * runs. Same technique as one-time-metadata.test.js.
  */
-const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { withStripe } = require('../../../lib/_webhook-harness.js');
 const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const stripeIntent = require('../../../../dist/omega/routes/payments/intent/providers/stripe.js');
 const chargebeeIntent = require('../../../../dist/omega/routes/payments/intent/providers/chargebee.js');
@@ -48,19 +48,6 @@ function expectedCurrency(config) {
 }
 
 // ─── Stripe ──────────────────────────────────────────────────────────────────
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = StripeLib.init;
-
-  StripeLib.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    StripeLib.init = realInit;
-  }
-}
 
 /**
  * A stand-in SDK that answers the lookups and records the coupon it was asked
@@ -107,7 +94,7 @@ function sdkCapturing(captured, { couponExists = false } = {}) {
 async function stripeCheckout(omega, code, options) {
   const captured = {};
 
-  await withStripeSdk(sdkCapturing(captured, options), () => stripeIntent.createIntent({
+  await withStripe(sdkCapturing(captured, options), () => stripeIntent.createIntent({
     uid: UID,
     orderId: ORDER_ID,
     product: PRODUCT,

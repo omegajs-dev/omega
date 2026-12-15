@@ -37,7 +37,7 @@ function brandConfig(targets) {
   }`,
   }, 'cms-target-');
 
-  return loadConfig(root, 'backend', { record: false }).config;
+  return loadConfig(root, 'backend').config;
 }
 
 /**

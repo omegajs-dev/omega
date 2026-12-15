@@ -15,8 +15,8 @@ everything that depends on a backend.
 | `services` | The required Google Cloud APIs (serviceusage first — the Firebase CLI's preflight needs it — then firebase, firestore, storage, hosting, database, identitytoolkit, cloudfunctions, cloudbuild, run, artifactregistry, iap, recaptchaenterprise, fcm) plus the compute service account's Cloud Functions deploy roles. Reads the enabled set first, so a converged project is a zero-mutation no-op. |
 | `project-settings` | The GCP display name matches `brand.name`, and a web app named "Web App" exists. Diffed before writing. |
 | `oauth-consent` | The OAuth consent screen (IAP brand): application title, support email, and the AUDIENCE (below). |
-| `service-account` | The Admin SDK service account with `firebase.admin`, `firebaseauth.admin`, `datastore.owner`, `serviceusage.serviceUsageConsumer`, `cloudscheduler.admin`, its key downloaded, and `iam.serviceAccountUser` on the App Engine and compute default service accounts, the grant a runner's functions deploy needs to act as them ([#878](https://github.com/Omega-JS-Stack/omega/issues/878)). Every IAM grant diffs the policy first. |
-| `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/Omega-JS-Stack/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
+| `service-account` | The Admin SDK service account with `firebase.admin`, `firebaseauth.admin`, `datastore.owner`, `serviceusage.serviceUsageConsumer`, `cloudscheduler.admin`, its key downloaded, and `iam.serviceAccountUser` on the App Engine and compute default service accounts, the grant a runner's functions deploy needs to act as them ([#878](https://github.com/omegajs-dev/omega/issues/878)). Every IAM grant diffs the policy first. |
+| `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/omegajs-dev/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
 | `firestore` | The Firestore database (nam5 US multi-region) with Point-in-Time Recovery. |
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
 | `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy, authorized domains — all diffed via Identity Toolkit — plus Google sign-in. |
@@ -33,24 +33,24 @@ everything that depends on a backend.
   `brand.url is the hosting provider's default address (<host>): no domain to manage`: authDomain and `api.<domain>` need a domain
   the brand owns.
 - `cloud.config.projectId` — the ONE home of the project id
-  ([#23](https://github.com/Omega-JS-Stack/omega/issues/23)). Missing → an interactive run
+  ([#23](https://github.com/omegajs-dev/omega/issues/23)). Missing → an interactive run
   offers the selection/creation flow and lands it in omega.json5; otherwise the service skips.
 - `cloud.config.*` — the SDK keys (`apiKey`, `authDomain`, `databaseURL`, `projectId`,
   `storageBucket`, `messagingSenderId`, `appId`, `measurementId`), owned by `sdk-config`.
 - `cloud.billingAccount`, `cloud.organizationId` — both tri-state
-  ([#33](https://github.com/Omega-JS-Stack/omega/issues/33)): a value, `false` for a deliberate
+  ([#33](https://github.com/omegajs-dev/omega/issues/33)): a value, `false` for a deliberate
   opt-out, or missing to be asked once.
 - `cloud.supportEmail` — the consent screen's support address.
 - `cloud.oauthRedirectsConfigured` — the one-time confirm that the OAuth client's redirect
   URIs are set (there is no API for them).
 - `cloud.consentAudience: false` — the tri-state opt-out
-  ([#33](https://github.com/Omega-JS-Stack/omega/issues/33)) for the audience stopper below: the brand
+  ([#33](https://github.com/omegajs-dev/omega/issues/33)) for the audience stopper below: the brand
   accepts an org-only sign-in, so only that step goes quiet — every other cloud operation still runs.
 - `cloud.messaging.vapidKey` — the public web-push key.
 - `cloud.shared: true` — the project is shared by several brands, so only the per-brand
   operations run (`service-account`, `sdk-config`): one brand never rewrites a shared
   project's settings. The DEPLOY lane honors the same key
-  ([#882](https://github.com/Omega-JS-Stack/omega/issues/882)): the backend deploy quits with
+  ([#882](https://github.com/omegajs-dev/omega/issues/882)): the backend deploy quits with
   one line and exit 0 on every lane, so a shared project is never deployed into
   ([deploys.md](../shared/deploys.md)). The schema's `false` default is no answer, so while the
   brand's own `config/omega.json5` does not hold the key the walk asks once (default No) and
@@ -64,7 +64,7 @@ tokens cache to `.omega/auth/google-tokens.json`, and the first run prints an au
 
 An Internal consent screen admits only the owning org's Workspace users — `Error 403: org_internal` for
 every Gmail account — and **Google gives no API write for the audience**
-([#667](https://github.com/Omega-JS-Stack/omega/issues/667), proven live): the PATCH is a 404 (the method
+([#667](https://github.com/omegajs-dev/omega/issues/667), proven live): the PATCH is a 404 (the method
 does not exist), `orgInternalOnly` is output-only on create, an API-made brand is born Internal always, and
 brand creation itself is org-only. So `oauth-consent` READS the audience and stops on it instead of
 attempting a write that cannot exist:
@@ -72,7 +72,7 @@ attempting a write that cannot exist:
 - **External** — a `✓` line, no prompt, no poll.
 - **Internal, interactive** — the uniform three-outcome gate: **Yes** opens
   [the audience page](https://console.cloud.google.com/auth/audience) behind the ENTER gate and polls the
-  brand read until `orgInternalOnly` flips (the [#662](https://github.com/Omega-JS-Stack/omega/issues/662)
+  brand read until `orgInternalOnly` flips (the [#662](https://github.com/omegajs-dev/omega/issues/662)
   one-walk-finishes-the-job wait, so the flip lands in THIS run); **Skip for now** — and `s` at the poll —
   warns with the console URL and asks again next run; **Disable** lands `cloud.consentAudience: false` and
   nothing ever asks again (later runs print a dim `⊘` line).
@@ -87,10 +87,10 @@ instead of the generic could-not-create line.
 
 The consent screen's **branding** extras (logo, home/privacy/terms links, authorized domains) have no API
 at all, so nothing here can reconcile them. Per the automation ruling
-([#693](https://github.com/Omega-JS-Stack/omega/issues/693)) what cannot be automated gets NAMED, so
+([#693](https://github.com/omegajs-dev/omega/issues/693)) what cannot be automated gets NAMED, so
 `oauth-consent` prints
 [the branding page](https://console.cloud.google.com/auth/branding) with its one-line checklist
-([#696](https://github.com/Omega-JS-Stack/omega/issues/696)): links and authorized domains are safe to
+([#696](https://github.com/omegajs-dev/omega/issues/696)): links and authorized domains are safe to
 change anytime, while uploading a LOGO starts Google's verification review for External apps. It is a
 named step, not a warning — the run's status never changes for it.
 

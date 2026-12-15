@@ -56,7 +56,7 @@ function prefixUrl(url, prefix) {
 /**
  * The inverse of prefixUrl: the SITE-relative path of an already mounted URL.
  * Post-build passes that reason about routes (the translation pass composes
- * prefix-then-lang, #359) need the route the build knows, not the mounted one.
+ * prefix-then-lang) need the route the build knows, not the mounted one.
  * A path that does not carry the prefix is returned as it came.
  * @param {string} pathname - a root-relative path
  * @param {string} prefix - resolvePathPrefix output
@@ -82,8 +82,8 @@ function readPathPrefixStamp(html) {
 
 /**
  * The base path a whole BUILD carries, off the stamp `prefixHtml` leaves on
- * <html> — one answer for the post-build passes that read a dist page by page
- * (the #468 audit, the #430 link check). '' (an unmounted site) is what most
+ * <html>: one answer for the post-build passes that read a dist page by page
+ * (the built-output audit, the link check). '' (an unmounted site) is what most
  * builds answer, and the first stamped page settles it: one build, one mount.
  * @param {Iterable<string>} pages - the built pages' HTML
  * @returns {string} resolvePathPrefix output

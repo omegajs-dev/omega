@@ -19,8 +19,7 @@ import { pathPrefix } from './modules/path-prefix.js';
 import { FUNCTIONS_REGION, apiAddress } from './modules/api-address.js';
 import { loadOnce, loadFirestore, loadMessaging } from './modules/firebase-services.js';
 // The environment is the ONE module's, vendored in at prepare time like every
-// other shared contract this runtime hosts
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). Its one input in
+// other shared contract this runtime hosts. Its one input in
 // a browser is `config.environment`, the build fact every OMEGA surface bakes.
 import { getEnvironment, isDevelopment, isProduction, isTesting } from '@omega.js/config/environment';
 import { devFactMissing } from '@omega.js/config/dev-facts';
@@ -37,7 +36,7 @@ const versionLogger = createLogger('version');
 const DEV_FACT_WRITER = '`omega dev` (into the page chrome, per response) on a website, and the @omega.js/desktop and @omega.js/extension bundle tasks at build time';
 
 /**
- * The missing-dev-fact error, from the ONE home of it (#834).
+ * The missing-dev-fact error, from the ONE home of it.
  * @param {string} what - the fact that is missing, named as the caller needs it.
  * @returns {Error} the error to throw.
  */
@@ -69,7 +68,7 @@ class Omega {
       serviceWorker: null
     };
 
-    // The session probe's moments are registered ONCE per instance (#798)
+    // The session probe's moments are registered ONCE per instance
     this._sessionProbeMomentsWired = false;
 
     // Settled by initialize(): resolves with the instance, rejects with the
@@ -114,7 +113,7 @@ class Omega {
         ? this.auth.getIdToken(force)
         : null,
       onProperties: (properties) => mergeUsageIntoBindings(this.bindings, properties),
-      // A 401 is the third moment of doubt (#798): the backend refused this
+      // A 401 is the third moment of doubt: the backend refused this
       // token, so the client asks the Auth server whether the session is still
       // there at all. Fire-and-forget: the caller's error is unchanged.
       onUnauthorized: () => this.auth.probeSession(),
@@ -295,7 +294,7 @@ class Omega {
           }
         }
       },
-      // ONE home (#23): @omega.js/manager provisions the agent and writes agentId
+      // ONE home: @omega.js/manager provisions the agent and writes agentId
       // here, and the widget's presentation settings sit beside it — there is
       // no second `chatsy` blob to keep in sync.
       inbound: {
@@ -581,7 +580,7 @@ class Omega {
 
       // Analytics follows auth: the identity on every runtime (user_id =
       // uuidv5(uid, namespace)), plus the login/logout events on the runtimes
-      // that own them — web's auth pages fire their own (#328 gap 8)
+      // that own them; web's auth pages fire their own
       this.analytics.handleAuthChange(user);
 
       // Update Chatsy with current user
@@ -693,7 +692,7 @@ class Omega {
     const provided = this.config.dev?.origin;
 
     if (!provided) {
-      // The classic `https://localhost:4000` assumption is gone (#834): a wrong
+      // No `https://localhost:4000` is assumed: a wrong
       // dev origin fails as a silent connection refusal, which is the worst
       // possible way for a guess to be wrong.
       throw _devFactMissing('dev website origin');
@@ -731,15 +730,14 @@ class Omega {
 
   getApiUrl(environment, url) {
     // Precedence: passed environment > query string > the one environment
-    // surface (#817), which reads the same baked `config.environment` this used
-    // to compare by hand.
+    // surface, which reads the baked `config.environment`.
     const searchParams = new URLSearchParams(window.location.search);
     const queryEnv = searchParams.get('_dev_apiEnvironment');
     const env = environment
       || queryEnv
       || this.getEnvironment();
 
-    // Scheme and host follow what the provided dev map says is running (N7):
+    // Scheme and host follow what the provided dev map says is running:
     // the shared chain answers the mkcert proxy, else the hosting emulator,
     // else throws by name.
     if (this._localStack(env)) {
@@ -795,7 +793,7 @@ class Omega {
 
   // The web build's public config filter inlines `settings: null` when a
   // brand sets none, and Chatsy's constructor rejects a null blob — omit the
-  // key instead so the widget applies its own defaults (#377).
+  // key instead so the widget applies its own defaults.
   _chatsyOptions(config) {
     return config.settings ? { settings: config.settings } : {};
   }
@@ -846,8 +844,8 @@ class Omega {
     }
 
     try {
-      // The manifest is served from the site's own mount (#364): under a URL
-      // path (#355) a root-relative fetch lands off-site and 404s forever. No
+      // The manifest is served from the site's own mount: under a URL
+      // path a root-relative fetch lands off-site and 404s forever. No
       // stamp means the domain root and an unchanged URL.
       const response = await fetch(`${pathPrefix()}/build.json?cb=${Date.now()}`);
       if (!response.ok) {

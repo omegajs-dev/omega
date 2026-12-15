@@ -50,9 +50,8 @@ function resolveConfigPath(projectDir) {
 /**
  * The environment an overlay chain composes for. A lane that KNOWS the
  * environment its artifact is for (a production build, a deploy stage) names it
- * ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)), exactly the way
- * composeTargetEnv() already takes one for the `.env.<environment>` overlay
- * beside it (#586); anything else gets `fallback`. One vocabulary, so a name
+ * exactly the way composeTargetEnv() takes one for the `.env.<environment>`
+ * overlay beside it; anything else gets `fallback`. One vocabulary, so a name
  * outside it is a caller defect and fails loud rather than resolving to no
  * overlay at all.
  * @param {string} [environment] - The environment the caller named, or undefined.
@@ -73,9 +72,9 @@ function resolveOverlayEnvironment(environment, fallback) {
 }
 
 /**
- * ONE layer's environment overlay (#856): the `omega.<environment>.json5`
+ * ONE layer's environment overlay: the `omega.<environment>.json5`
  * beside its own base file, the config mirror of the `.env` + `.env.<environment>`
- * pair (#586). Only ONE environment is ever asked for, so an overlay named for
+ * pair. Only ONE environment is ever asked for, so an overlay named for
  * any other word is not a layer and is never read (nothing to warn about: it is
  * simply not part of the chain).
  * @param {string|null} basePath - The layer's omega.json5 path, or null when the layer has none.
@@ -109,7 +108,7 @@ function overlayPath(basePath, environment) {
  * local-layer file is absent (the brand file is the config) — a target-dir-only
  * probe made every framework gate fail soft with an EMPTY config there
  * (desktop audit hard-failed loud; the extension build silently baked a
- * bundle with no brand config — the cp142 rehearsal catch).
+ * bundle with no brand config).
  * @param {string} projectDir
  * @returns {boolean}
  */
@@ -120,8 +119,7 @@ function hasOmegaConfig(projectDir) {
 
   // Mirror loadConfig's TARGET_SUBDIR → target-root fallback so probe and load
   // always agree — a probe-false/load-success split makes framework gates
-  // proceed with an empty config (the cp142-class failure this probe exists
-  // to prevent).
+  // proceed with an empty config, the failure this probe exists to prevent.
   return TARGET_SUBDIRS.includes(path.basename(path.resolve(projectDir)))
     && resolveConfigPath(path.dirname(path.resolve(projectDir))) !== null;
 }
@@ -201,7 +199,7 @@ function findBrandConfigPath(projectDir) {
  * config, never by anything inside the runtime cwd or the staged build output.
  * Reading only `functions/` left a STANDALONE project resolving from dist/ (the
  * view `omega test` loads) looking one level too low, so its company layer
- * vanished ([#257](https://github.com/Omega-JS-Stack/omega/issues/257)).
+ * vanished.
  * @param {string} projectDir - Target dir, brand root, or a TARGET_SUBDIR of one (functions/, dist/).
  * @returns {string} Absolute brand (or standalone-project) root.
  */
@@ -213,13 +211,31 @@ function companyHostRoot(projectDir) {
 }
 
 /**
- * The inheritable company layer: the company file minus `brands` — the
- * discovery roots are company plumbing and mean nothing inside a brand.
+ * The inheritable company layer: the company file minus `brands` (the discovery
+ * roots mean nothing inside a brand) and minus each `targets` entry the brand
+ * never declares, so a company gives values to a brand's targets and never
+ * declares one. With no entry left, the layer has no `targets` at all.
+ * @param {object|null} config - A company file or its overlay, already gated raw.
+ * @param {string[]} declared - The target names the brand's own layers hold.
+ * @returns {object|null} The layer to merge, or null with no file.
  */
-function stripCompanyPlumbing(config) {
+function stripCompanyPlumbing(config, declared) {
   if (!config) return null;
-  const { brands, ...inheritable } = config;
-  return inheritable;
+  const { brands, targets, ...inheritable } = config;
+  const kept = Object.keys(targets || {}).filter((name) => declared.includes(name));
+  if (!kept.length) return inheritable;
+
+  return { ...inheritable, targets: Object.fromEntries(kept.map((name) => [name, targets[name]])) };
+}
+
+/**
+ * The target names a brand declares itself: the `targets` keys of each layer
+ * it authors (the brand file, the target's file, and the overlay of each).
+ * @param {...(object|null)} layers - The brand's own raw layers.
+ * @returns {string[]}
+ */
+function ownTargetNames(...layers) {
+  return layers.flatMap((layer) => (layer && isPlainObject(layer.targets) ? Object.keys(layer.targets) : []));
 }
 
 /**
@@ -241,7 +257,7 @@ function resolveBrandRoot(startDir) {
     // A backend's functions/ dir carries the target's config (functions/config/)
     // but is never a root itself — its target dir one level up is. Its staged
     // dist/ carries the same compose output and is no more a root than
-    // functions/ is ([#299](https://github.com/Omega-JS-Stack/omega/issues/299)).
+    // functions/ is.
     if (!TARGET_SUBDIRS.includes(path.basename(dir)) && resolveConfigPath(dir)) {
       const grandparent = path.dirname(path.dirname(dir));
       // `apps` here is DETECTION, not compatibility: a brand with the old folder name must
@@ -475,8 +491,8 @@ function loadConfig(projectDir, target, options) {
   }
   const brandPath = findBrandConfigPath(projectDir);
 
-  // The local-layer file is OPTIONAL inside a brand monorepo (Ian 2026-07-13:
-  // the brand file's targets section IS the per-target home) — a target with
+  // The local-layer file is OPTIONAL inside a brand monorepo (the brand
+  // file's targets section IS the per-target home): a target with
   // no omega.json5 of its own rides the brand file alone. Standalone
   // projects (no brand config above) still require their own file.
   if (!localPath && !brandPath) {
@@ -487,7 +503,7 @@ function loadConfig(projectDir, target, options) {
   const brand = brandPath ? readConfigFile(brandPath) : null;
 
   // The company layer comes from the brand's typed `company: { id }` through the
-  // ONE resolver (#677), which also answers for a runner that received a
+  // ONE resolver, which also answers for a runner that received a
   // generated layer instead of a machine to resolve on.
   const company = resolveCompany(companyHostRoot(projectDir), brand || local, { env });
   const companyPath = company.configFile;
@@ -501,7 +517,8 @@ function loadConfig(projectDir, target, options) {
     companyPath, company: company.config, brandPath, brand, localPath, local, environment,
   });
 
-  const inherited = stripCompanyPlumbing(company.config);
+  const ownTargets = ownTargetNames(brand, brandOverlay, local, localOverlay);
+  const inherited = stripCompanyPlumbing(company.config, ownTargets);
 
   // ─── Resolve ─────────────────────────────────────────────────────────────
   // The chain, weakest first: every layer's base file, the brand root's seo
@@ -509,7 +526,7 @@ function loadConfig(projectDir, target, options) {
   // layer above. Each entry contributes shared, then targets[name], below.
   const layers = [
     inherited,
-    stripCompanyPlumbing(companyOverlay),
+    stripCompanyPlumbing(companyOverlay, ownTargets),
     brand,
     brandSeo,
     brandOverlay,
@@ -521,7 +538,7 @@ function loadConfig(projectDir, target, options) {
   const hasTargets = layers.some((layer) => !!(layer && layer.targets));
   const targets = deepMerge(...layers.map((layer) => (layer ? layer.targets : null)));
 
-  // WHICH target this is comes from its dir name (#886): targets/community is
+  // WHICH target this is comes from its dir name: targets/community is
   // the `community` entry. Only brand-monorepo targets resolve through the
   // walk: a standalone project's dir name is arbitrary, so it is named by what
   // its own file declares for the framework it runs.
@@ -554,8 +571,8 @@ function loadConfig(projectDir, target, options) {
   // a base to stack the name on (shop.shop.acme.test, https://admin.localhost:4000).
   // The rules: docs/shared/config.md § Targets.
   if (target && name !== target && !config.url) {
-    // A layer's environment overlay IS that layer's statement of brand.url
-    // (#856), so a development brand.url is a brand-layer value like any
+    // A layer's environment overlay IS that layer's statement of brand.url,
+    // so a development brand.url is a brand-layer value like any
     // other: the targets under it keep deriving their own names off it.
     // A filled Pages address IS the brand layer's url: no layer stated one.
     const brandLayerUrl = (filledBrandUrl ? config.brand.url : null)
@@ -593,7 +610,7 @@ function loadConfig(projectDir, target, options) {
 
   // Every brand run writes its own line in the machine registry, which is what
   // makes a sibling brand's `company: { id }` resolvable here without anyone
-  // maintaining a map (#677). Never fails the load.
+  // maintaining a map. Never fails the load.
   if (options.record !== false) {
     recordBrand({
       id: config.brand && config.brand.id,
@@ -656,8 +673,9 @@ function composeTargetConfig(projectDir, target, options) {
     companyPath, company: company.config, brandPath, brand, localPath, local, environment,
   });
 
-  const inherited = stripCompanyPlumbing(company.config);
-  const inheritedOverlay = stripCompanyPlumbing(companyOverlay);
+  const ownTargets = ownTargetNames(brand, brandOverlay, local, localOverlay);
+  const inherited = stripCompanyPlumbing(company.config, ownTargets);
+  const inheritedOverlay = stripCompanyPlumbing(companyOverlay, ownTargets);
 
   // The chain, weakest first: every layer's base file, the brand root's seo
   // sidecar in its slot, then its environment overlay, exactly the order
@@ -687,7 +705,7 @@ function composeTargetConfig(projectDir, target, options) {
 
   // The resolved company rides the upload like every other layer above it: the
   // deployed runtime has no registry and no company tree, so the facts have to
-  // be frozen in here (#677).
+  // be frozen in here.
   config.company = companyFacts(companyHostRoot(targetRoot), config, { env });
 
   return { config, files: { local: localPath, brand: brandPath, company: companyPath } };

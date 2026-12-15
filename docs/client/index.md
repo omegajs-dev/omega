@@ -137,7 +137,7 @@ import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 omega.request(WAKEUP_ROUTE, { wakeup: true });
 ```
 
-**One route, every surface.** `WAKEUP_ROUTE` (`/omega/health`) is exported by `modules/request.js` and named by every caller instead of "the route I am about to need": a wakeup never runs a route, so a per-caller route would be a dozen spellings of one warm function — and desktop main and the extension cannot reach a web-side constant anyway ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+**One route, every surface.** `WAKEUP_ROUTE` (`/omega/health`) is exported by `modules/request.js` and named by every caller instead of "the route I am about to need": a wakeup never runs a route, so a per-caller route would be a dozen spellings of one warm function — and desktop main and the extension cannot reach a web-side constant anyway ([#644](https://github.com/omegajs-dev/omega/issues/644)).
 
 **Where it fires.** Every entry point whose first user action is a backend call warms it on load, never awaited:
 
@@ -163,7 +163,7 @@ Deliberately NOT pinging: the payment confirmation page (its check is a Firestor
 
 ### The session probe (`omega.auth.probeSession()`)
 
-One forced token refresh at a moment of doubt, and nothing else ([#798](https://github.com/Omega-JS-Stack/omega/issues/798)). Firebase asks the Auth server about a persisted session at page load and at the hourly refresh and at no other moment, so a revoked, disabled or deleted account keeps an open tab signed in until a reload, and a dev stack whose auth emulator restarted leaves the page holding a session the server no longer has. The probe never asks OUR backend, so dev and production run the same code.
+One forced token refresh at a moment of doubt, and nothing else ([#798](https://github.com/omegajs-dev/omega/issues/798)). Firebase asks the Auth server about a persisted session at page load and at the hourly refresh and at no other moment, so a revoked, disabled or deleted account keeps an open tab signed in until a reload, and a dev stack whose auth emulator restarted leaves the page holding a session the server no longer has. The probe never asks OUR backend, so dev and production run the same code.
 
 `probeSession()` exchanges the refresh token with the Auth server (`getIdToken(user, true)`) and classifies the answer:
 

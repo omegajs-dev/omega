@@ -17,24 +17,10 @@
 // Token re-value + Bootstrap bridge (--omega-* contract, light/dark)
 @import 'css/base/root';
 
-// ── The classy FLOOR ────────────────────────────────────────────────────────
-// Fall-through surfaces render BASE markup (omega-* classes), and the
-// structural css for that vocabulary lives in classy's partials, which are
-// deliberately TOKEN-PURE, so a full sibling theme imports them directly
-// and they paint through THIS theme's token re-values (paper/ink/frames),
-// no classy Bootstrap involved. The floor reaches past app/auth to
-// the marketing vocabulary (omega-cta, omega-stats, omega-price-card,
-// omega-person, omega-rowlist, omega-duo, and the rest) because newsflash
-// now renders the base 404/about/contact/pricing/team/taxonomy surfaces
-// unforked.
-// Imported EARLY on purpose: the floor sits UNDER the theme's own voice, so
-// later newsflash rules win every collision (e.g. classy's .badge base).
-// NOT imported: classy's typography (its h1-h6 element rules would beat the
-// Fraunces headings this theme sets through Bootstrap vars), layout/general
-// (fixed-nav clearance rhythm; the sticky masthead needs none), and
-// layout/nav (fixed glassy bar; the masthead re-skins .omega-nav below).
-// Partial/consumer themes take the whole-chain hatch instead
-// (`@forward 'omega:theme'` — see docs/shared/theming.md).
+// ── The classy FLOOR: token-pure partials (docs/shared/theming.md § "CSS fall-through") ──
+// Imported EARLY so later rules win (e.g. classy's .badge); it carries the marketing vocabulary
+// (omega-cta, omega-person, ...) for the unforked base pages. NOT imported: typography (beats the
+// Fraunces headings), layout/general (the sticky masthead needs no nav clearance), layout/nav.
 @import '../classy/css/layout/shell';
 @import '../classy/css/layout/footer';
 @import '../classy/css/app/panels';

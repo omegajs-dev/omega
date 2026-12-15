@@ -8,23 +8,11 @@
  * the expand, and the metadata a charge inherits from its PaymentIntent run for real.
  */
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
+const { stripeAccount, withStripe } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 const CHARGE_ID = 'ch_test_fetch_charge';
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
-}
 
 /** A stand-in SDK that records the retrieve call and answers with `charge` */
 function sdkReturning(charge, calls) {
@@ -48,7 +36,7 @@ describe('Stripe fetchResource() charge retrieval', () => {
       metadata: { uid: '_test-charge-uid', orderId: '1111-2222-3333', productId: 'credits-100' },
     };
 
-    const resource = await withStripeSdk(sdkReturning(charge, calls), () => {
+    const resource = await withStripe(sdkReturning(charge, calls), () => {
       return Stripe.fetchResource('charge', CHARGE_ID, {});
     });
 
@@ -73,7 +61,7 @@ describe('Stripe fetchResource() charge retrieval', () => {
       },
     };
 
-    const resource = await withStripeSdk(sdkReturning(charge, []), () => {
+    const resource = await withStripe(sdkReturning(charge, []), () => {
       return Stripe.fetchResource('charge', CHARGE_ID, {});
     });
 
@@ -90,12 +78,24 @@ describe('Stripe fetchResource() charge retrieval', () => {
       payment_intent: { id: 'pi_test_fetch_charge', metadata: { uid: '_test-intent-uid', orderId: '7777-8888-9999' } },
     };
 
-    const resource = await withStripeSdk(sdkReturning(charge, []), () => {
+    const resource = await withStripe(sdkReturning(charge, []), () => {
       return Stripe.fetchResource('charge', CHARGE_ID, {});
     });
 
     assert.strictEqual(Stripe.getUid(resource), '_test-charge-uid', 'The charge is the newer record of the two');
     assert.strictEqual(Stripe.getOrderId(resource), '7777-8888-9999', 'What only the intent carries still comes through');
+  });
+
+  test('the-charge-comes-back-with-its-refunds', async () => {
+    // Stripe lists a charge's refunds only when asked to, so a refund's reason
+    // is there only on a charge fetched that way
+    const stripe = stripeAccount({
+      charges: [{ id: CHARGE_ID, amount_refunded: 999, currency: 'usd', payment_intent: null, metadata: {}, refunds: [{ id: 're_test_fetch_charge', amount: 999, currency: 'usd', reason: 'requested_by_customer' }] }],
+    });
+
+    const resource = await withStripe(stripe, () => Stripe.fetchResource('charge', CHARGE_ID, {}));
+
+    assert.strictEqual(Stripe.toRefundDetails(resource).reason, 'requested_by_customer', 'The refund\'s reason is on the fetched charge');
   });
 
   test('a-failed-retrieve-throws-rather-than-answering-with-the-payload', async () => {
@@ -112,7 +112,7 @@ describe('Stripe fetchResource() charge retrieval', () => {
     let threw = null;
 
     try {
-      await withStripeSdk(sdk, () => Stripe.fetchResource('charge', CHARGE_ID, {}));
+      await withStripe(sdk, () => Stripe.fetchResource('charge', CHARGE_ID, {}));
     } catch (e) {
       threw = e;
     }

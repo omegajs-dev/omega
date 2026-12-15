@@ -48,9 +48,7 @@
 // ============================================
 // The rundown — stroked step numerals on dashed rows
 // ============================================
-// (The latest feed uses .newsflash-feed__item's BASE layout from
-// _editorial.scss: square art thumb + text. Only the rundown swaps the
-// thumb for a numeral.)
+// The latest feed keeps .newsflash-feed__item's BASE layout (_editorial.scss); the rundown has numerals.
 .newsflash-feed__num {
   font-family: $nf-font-display;
   font-style: italic;

@@ -37,7 +37,7 @@ function nearestManifest(startDir) {
  * A refusal: crafted text a human is meant to read, flagged so every surface
  * prints it the same way — the message alone, nothing added. `@omega.js/backend`'s
  * bin and devkit's cli-router both branch on the flag, so a refused command
- * never renders as a bug (a red ✗ there, a raw stack here) ([#706](https://github.com/Omega-JS-Stack/omega/issues/706)).
+ * never renders as a bug (a red ✗ there, a raw stack here).
  *
  * @param {string} message - The lines to print verbatim.
  * @returns {Error} The flagged error to throw.

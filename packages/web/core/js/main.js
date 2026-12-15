@@ -25,7 +25,7 @@ function configured(configKey, { defaultOn = false } = {}) {
     const enabled = defaultOn ? moduleConfig?.enabled !== false : !!moduleConfig?.enabled;
 
     if (!enabled) {
-      // Truthful either way (#23): an absent section and a section that says
+      // Truthful either way: an absent section and a section that says
       // `enabled: false` are different answers, so they get different words.
       const why = moduleConfig ? `${configKey} is disabled` : `${configKey} is not configured`;
       console.log(`Skipping ${name} (${why})`);
@@ -43,11 +43,11 @@ function configured(configKey, { defaultOn = false } = {}) {
  * last entry, complete, runs once every one of them has settled.
  */
 const MODULES = [
-  // FIRST (#383): the consent gate queues Google Consent Mode's default before
+  // FIRST: the consent gate queues Google Consent Mode's default before
   // any provider script can load, and nothing else may count an event ahead of
   // that decision.
   { name: 'analytics-loader.js', load: (context) => analyticsLoaderModule(context) },
-  // …and the page's own analytics seams go in beside it (#386), so an event
+  // …and the page's own analytics seams go in beside it, so an event
   // fired by shared client code (a vert click, a notification prompt) is
   // gated on this visitor's consent and carries their attribution, on a page
   // whose own call sites never loaded.
@@ -58,15 +58,15 @@ const MODULES = [
   { name: 'service-worker.js', load: (context) => serviceWorkerModule(context) },
   { name: 'language-switcher.js', load: (context) => languageSwitcherModule(context) },
 
-  // Web's own click trigger on the shared registry (#16), registered here so
+  // Web's own click trigger on the shared registry, registered here so
   // every page has it (the auth pages and the styleguide both carry the eye)
   { name: 'password-toggle', load: ({ omega }) => setupPasswordToggle(omega) },
 
-  // The site alerts' × (#719): delegated, so the banners body.html ships
+  // The site alerts' ×: delegated, so the banners body.html ships
   // hidden are dismissible on every page with no per-alert wiring
   { name: 'alert-dismiss', load: () => setupAlertDismiss() },
 
-  // Every copy control on the site (#709): one delegated handler, so a
+  // Every copy control on the site: one delegated handler, so a
   // `data-omega-copy` button is wired on every page, including the rows a
   // page module renders after boot
   { name: 'copy', load: () => setupCopy() },
@@ -81,7 +81,7 @@ const MODULES = [
     load: () => import('__main_assets__/js/core/dev-palette.js').then(({ default: devPalette }) => devPalette()),
   },
 
-  // Missing-icon loudness (Ian 2026-07-16): every icon the build could not
+  // Missing-icon loudness: every icon the build could not
   // resolve becomes a console.error in dev
   {
     name: 'dev-icon-audit.js',

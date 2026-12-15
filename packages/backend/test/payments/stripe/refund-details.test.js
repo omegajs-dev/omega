@@ -11,36 +11,14 @@
  * account. Everything under test runs for real.
  */
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
+const { stripeAccount, withStripe } = require('../../lib/_webhook-harness.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 const CHARGE_ID = 'ch_test_refund_details';
+const INTENT_ID = 'pi_test_refund_details';
 const SUBSCRIPTION_ID = 'sub_test_refund_details';
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
-}
-
-/** A stand-in SDK that records every charge retrieve and answers with `charge` */
-function sdkReturning(charge, calls) {
-  return {
-    charges: {
-      retrieve: async (id) => {
-        calls.push(id);
-        return charge;
-      },
-    },
-  };
-}
 
 /** A Stripe charge refunded for `amountCents` */
 function charge(amountCents, reason) {
@@ -49,6 +27,7 @@ function charge(amountCents, reason) {
     object: 'charge',
     amount_refunded: amountCents,
     currency: 'usd',
+    payment_intent: INTENT_ID,
     refunds: { data: [{ id: 're_test', amount: amountCents, currency: 'usd', reason: reason }] },
   };
 }
@@ -62,49 +41,53 @@ describe('Stripe getRefundDetails() reads the charge Stripe answered for', () =>
   test('reads-the-charge-already-in-hand', async () => {
     // The one-time refund path resolves to the charge itself: it is already the
     // provider's answer, so there is nothing to look up a second time.
-    const calls = [];
+    const stripe = stripeAccount();
+    const { ctx } = ownContext(ownOmega());
 
-    const details = await withStripeSdk(sdkReturning(null, calls), () => {
-      return Stripe.getRefundDetails(charge(999, 'requested_by_customer'), { raw: envelope(99999, 'fraudulent') });
+    const details = await withStripe(stripe, () => {
+      return Stripe.getRefundDetails(charge(999, 'requested_by_customer'), { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'charge', ctx });
     });
 
     assert.strictEqual(details.amount, '9.99', 'The amount comes off the fetched charge');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the fetched charge');
     assert.strictEqual(details.reason, 'requested_by_customer', 'The reason comes off the fetched charge');
-    assert.strictEqual(calls.length, 0, 'A charge already in hand is not fetched again');
+    assert.deepStrictEqual(stripe.called('charges.retrieve'), [], 'A charge already in hand is not fetched again');
   });
 
   test('looks-the-charge-up-when-the-resource-is-not-one', async () => {
     // The subscription refund path: the resource is the subscription, which
     // carries no refund fields at all, so the charge is read back by the id
-    // the envelope names.
-    const calls = [];
+    // the envelope names. Stripe lists a charge's refunds only when asked to.
+    const { refunds, ...refunded } = charge(999, 'requested_by_customer');
+    const stripe = stripeAccount({
+      charges: [{ ...refunded, refunds: refunds.data }],
+      invoices: [{
+        id: 'in_test_refund_details',
+        parent: { type: 'subscription_details', subscription_details: { subscription: SUBSCRIPTION_ID, metadata: {} } },
+        payments: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: INTENT_ID } }],
+      }],
+    });
     const subscription = { id: SUBSCRIPTION_ID, object: 'subscription', status: 'active' };
+    const { ctx } = ownContext(ownOmega());
 
-    const details = await withStripeSdk(sdkReturning(charge(999, 'requested_by_customer'), calls), () => {
-      return Stripe.getRefundDetails(subscription, { raw: envelope(99999, 'fraudulent') });
+    const details = await withStripe(stripe, () => {
+      return Stripe.getRefundDetails(subscription, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', ctx });
     });
 
-    assert.strictEqual(calls.length, 1, 'The charge is read back from Stripe');
-    assert.strictEqual(calls[0], CHARGE_ID, 'By the id the payload names: an identifier, nothing more');
+    assert.deepStrictEqual([...new Set(stripe.called('charges.retrieve').map((call) => call.args[0]))], [CHARGE_ID], 'By the id the payload names: an identifier, nothing more');
     assert.strictEqual(details.amount, '9.99', 'The amount is Stripe\'s, not the envelope\'s');
-    assert.strictEqual(details.reason, 'requested_by_customer', 'And so is the reason');
+    assert.strictEqual(details.reason, 'requested_by_customer', 'And so is the reason, off the refunds Stripe was asked to list');
   });
 
   test('a-failed-charge-lookup-throws-rather-than-answering-with-the-payload', async () => {
-    // An amount that cannot be verified is not written at all.
-    const error = new Error(`No such charge: '${CHARGE_ID}'`);
-
-    error.code = 'resource_missing';
-    error.statusCode = 404;
-
+    // An amount that cannot be verified is not written at all. The account
+    // holds no such charge, so Stripe answers it as missing.
+    const { ctx } = ownContext(ownOmega());
     let threw = null;
 
     try {
-      await withStripeSdk({ charges: { retrieve: async () => {
-        throw error;
-      } } }, () => {
-        return Stripe.getRefundDetails({ id: SUBSCRIPTION_ID, object: 'subscription' }, { raw: envelope(99999, 'fraudulent') });
+      await withStripe(stripeAccount(), () => {
+        return Stripe.getRefundDetails({ id: SUBSCRIPTION_ID, object: 'subscription' }, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', ctx });
       });
     } catch (e) {
       threw = e;

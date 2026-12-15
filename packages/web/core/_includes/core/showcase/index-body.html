@@ -1,19 +1,10 @@
 {% comment %}
-  A gallery INDEX's listing — one row per resolved entry of ONE kind,
-  grouped by its category folder, linking that entry's own page. The two
-  galleries mirror each other, so this is ONE home: a listing that grows a
-  column grows it on both, and neither can drift into describing its library
-  differently.
-
-  Auto-generated from the resolved library: a new `_sections`/`_components`
-  folder appears here with zero authoring, and each row chips the layer that
-  owns it (a consumer override says `consumer`).
-
-  Development-only surface (the engine gates the whole `defaults/showcase/`
-  dir), so it reads the sectionLibrary global directly. Neutral Bootstrap
-  vocabulary, like the pages around it.
-
-  In:  include.kind — which library to list ('section' / 'component')
+  A gallery INDEX's listing: one row per resolved entry of ONE kind, grouped by category
+  folder, linking the entry's page. ONE home for both galleries, so neither can drift.
+  A new `_sections`/`_components` folder appears with zero authoring, each row chipping
+  the layer that owns it. Development-only (the engine gates `defaults/showcase/`), so it
+  reads the sectionLibrary global directly, in neutral Bootstrap vocabulary.
+  In: include.kind ('section' / 'component').
 {% endcomment %}
 {% for group in sectionLibrary.groups %}
   {% if group.kind == include.kind %}

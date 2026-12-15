@@ -11,6 +11,10 @@
 
 const { deepFreeze } = require('./deep-freeze.js');
 
+// The one Stripe API version every client omega builds asks for, and every webhook
+// endpoint the manager creates names: the installed library's own version
+const STRIPE_API_VERSION = '2026-08-26.dahlia';
+
 const PAYMENT_PROVIDERS = deepFreeze({
   stripe: {
     id: 'stripe',
@@ -78,4 +82,4 @@ function paymentProvider(id) {
   return Object.hasOwn(PAYMENT_PROVIDERS, id) ? PAYMENT_PROVIDERS[id] : null;
 }
 
-module.exports = { PAYMENT_PROVIDERS, paymentProvider };
+module.exports = { PAYMENT_PROVIDERS, paymentProvider, STRIPE_API_VERSION };

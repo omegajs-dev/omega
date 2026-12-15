@@ -1,5 +1,5 @@
 /**
- * argv shaping — the one rule about the leading VERB (#229).
+ * argv shaping: the one rule about the leading VERB.
  *
  * Every manager invocation now names its command (`omega manage --service=x`),
  * so anything that REBUILDS an invocation from the raw argv — the run

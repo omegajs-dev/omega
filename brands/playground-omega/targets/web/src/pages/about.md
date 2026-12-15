@@ -1,7 +1,6 @@
 ---
-# ═══ OMEGA Playground about page (see index.md header for the 2026-08-21
-# rebrand rationale — the playground says what it is instead of wearing a
-# fiction). Picture-first: the photo leads, a second sits beside the letter,
+# ═══ OMEGA Playground about page (the playground says what it is; see the
+# index.md header). Picture-first: the photo leads, a second sits beside the letter,
 # the table band breaks the read. Then the familiar bands: timeline with era
 # labels, principles, team CTA. Meta-only frontmatter.
 layout: blueprint/about

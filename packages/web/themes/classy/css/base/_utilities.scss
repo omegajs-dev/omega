@@ -22,10 +22,8 @@
 }
 
 // ============================================
-// Ink panel — the always-dark slab (CTA band, code tiles). Deliberately
-// near-constant across modes: in light it's the contrast moment, in dark it
-// reads as a lifted surface. Redefines the local token scope so anything
-// inside paints correctly.
+// Ink panel: the always-dark slab (CTA band, code tiles), near-constant across modes
+// on purpose (light's contrast moment, dark's lifted surface); its local token scope paints the inside.
 // ============================================
 .omega-ink-panel {
   --omega-surface: #1d1d20;
@@ -181,8 +179,7 @@
   color: var(--omega-accent) !important;
 }
 
-// Legacy interaction/soft-color names still referenced by pages awaiting
-// their skin-arc remake — mapped onto the v2 language.
+// Interaction/soft-color names some pages still use, mapped onto the v2 language.
 .hover-flex {
   transition: border-color var(--omega-speed) var(--omega-ease);
 
@@ -195,9 +192,8 @@
   background: var(--omega-accent-subtle) !important;
 }
 
-// Legacy gradient class names — neutralized to flat token paint so any
-// straggler markup renders clean while its surface awaits the skin-arc
-// remake. New surfaces must NOT use these.
+// Gradient class names, neutralized to flat token paint so markup still carrying
+// them renders clean. New surfaces must NOT use these.
 .bg-gradient-rainbow,
 .bg-gradient-primary,
 .bg-gradient-aurora,
@@ -220,24 +216,8 @@
 }
 
 // ============================================
-// Gradient ring — the deliberate gradient exception: an
-// iridescent OUTLINE for the few surfaces that earn it (recommended plan
-// card, trial CTA, nav signup). Two-layer paint: the inner layer fills
-// padding-box with the surface/button bg, the gradient paints only the
-// border-box ring: a PASTEL spectrum that
-// wraps the perimeter (conic), not a diagonal sweep — modern rainbow,
-// deliberately brand-agnostic. Stops are hand-mixed and unique to v2:
-// legacy classy gradients (aurora/sunset/rainbow) are retired, and every
-// obvious Tailwind hex collides with legacy semantic tokens — never
-// reintroduce either. First stop repeats last so the wrap is seamless.
-//
-// ONE rainbow formula: the hand-mixed PASTEL stops below
-// are it — a generic HSL ramp is not (it reads too generic and wrecks the
-// card border). The omega dotfield mirrors this exact palette in canvas
-// (`@omega.js/client` src/modules/motion.js, RAINBOW_STOPS), interpolating
-// between adjacent stops instead of sampling a hue wheel. Change the
-// palette in both places or in neither — packages/web/test/styles/rainbow.test.js
-// holds them equal.
+// Gradient ring: the one gradient exception (docs/web/classy-v2/DIRECTION.md § The gradient ring).
+// Change these stops with the dotfield's RAINBOW_STOPS: test/styles/rainbow.test.js holds them equal.
 // ============================================
 @property --omega-ring-angle {
   syntax: '<angle>';

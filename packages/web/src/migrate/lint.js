@@ -36,7 +36,7 @@ function knownNames() {
   if (registry) return registry;
   const engine = new Liquid({ jekyllInclude: true });
   registerLiquid(engine, {});
-  // The target shape the lane converts INTO (#489): `{% section %}` and its
+  // The target shape the lane converts INTO: `{% section %}` and its
   // siblings are registered by the framework, not template-kit, so without
   // them a fully converted tree could never lint clean. No resolution roots —
   // the lint asks which NAMES the engine knows, never what they render.

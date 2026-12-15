@@ -5,7 +5,7 @@
  * loading is directory-injectable via the adapter options (`options.logos.dir`)
  * — no hardcoded node_modules path like the Ruby had.
  *
- * ICONS are not a tag ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)):
+ * ICONS are not a tag:
  * authoring is native Font Awesome markup (`<i class="fa-solid fa-rocket">`),
  * which @omega.js/web inlines at build and upgrades at runtime — one system,
  * nothing to learn, and it works for markup JS creates.

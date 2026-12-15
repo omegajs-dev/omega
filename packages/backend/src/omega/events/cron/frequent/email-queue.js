@@ -1,7 +1,9 @@
 import moment from 'moment';
-
-// Must match the SEND_AT_LIMIT in email.js
-const SEND_AT_LIMIT = 71;
+import { PROCESSING_LEASE_SECONDS } from '../helpers/marketing-campaigns.js';
+import { SEND_AT_LIMIT } from '../../../libraries/email/constants.js';
+// firebase-admin v13 dropped the admin.firestore.FieldValue static: import
+// the modular way (same pattern as admin/send-email.js).
+import { FieldValue } from 'firebase-admin/firestore';
 
 // Permanent failures (bad data, deleted user) are removed immediately.
 // Temporary failures (network, SendGrid outage) retry up to MAX_RETRIES
@@ -9,17 +11,17 @@ const SEND_AT_LIMIT = 71;
 const MAX_RETRIES = 5;
 
 /**
- * Email queue provider cron job
+ * Email queue provider cron job: sends each `emails-queue` email now within
+ * SendGrid's 71-hour window back through the full email.send() pipeline. Emails
+ * land here when their `sendAt` passed that limit (email.js → saveToEmailQueue).
  *
- * Picks up emails from the `emails-queue` collection that are now within
- * SendGrid's 71-hour scheduling window and sends them back through the
- * full email.send() pipeline (build, resolve recipients, send, audit trail).
- *
- * Emails land in this queue when their `sendAt` exceeds the 71-hour limit
- * at the time of the original send() call (see email.js → saveToEmailQueue).
+ * Each email is claimed (`sendStartedAt`) before its send and removed after it, so
+ * one whose removal never landed is never sent again: it is skipped while its claim
+ * is under PROCESSING_LEASE_SECONDS old, and dropped once it is older.
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
+  const now = moment().unix();
   const cutoff = moment().add(SEND_AT_LIMIT, 'hours').unix();
 
   // Query emails that are now within the SendGrid scheduling window
@@ -40,32 +42,97 @@ export default async ({ ctx, omega, context }) => {
   let sent = 0;
   let dropped = 0;
   let retried = 0;
+  let skipped = 0;
 
-  await Promise.allSettled(snapshot.docs.map(async (doc) => {
-    const data = doc.data();
-    const { settings } = data;
+  const results = await Promise.allSettled(snapshot.docs.map(async (doc) => {
     const emailId = doc.id;
-    const retries = data.retries || 0;
+    const ref = doc.ref;
+    const claim = await claimQueuedEmail(admin, ref, now);
+
+    if (claim.skip) {
+      ctx.log(`Queued email ${emailId} is being sent by another run, skipping`);
+      skipped++;
+      return;
+    }
+
+    if (claim.staleSince) {
+      ctx.error(`Dropping queued email ${emailId}: its send started at ${moment.unix(claim.staleSince).toISOString()} and was never confirmed, so it may have gone out`);
+      dropped++;
+      return;
+    }
+
+    if (!claim.data) {
+      return;
+    }
+
+    const { settings } = claim.data;
+    const retries = claim.data.retries || 0;
+    let result;
 
     try {
-      const result = await email.send(settings);
-      ctx.log(`Queued email ${emailId} ${result.status}`);
-      await doc.ref.delete();
-      sent++;
+      result = await email.send(settings);
     } catch (e) {
       const isPermanent = e.code >= 400 && e.code < 500;
 
       if (isPermanent || retries >= MAX_RETRIES) {
         ctx.error(`Dropping queued email ${emailId} after ${retries} retries: ${e.message}`);
-        await doc.ref.delete();
+        await ref.delete();
         dropped++;
       } else {
         ctx.warn(`Queued email ${emailId} failed (retry ${retries + 1}/${MAX_RETRIES}): ${e.message}`);
-        await doc.ref.set({ retries: retries + 1, lastError: e.message }, { merge: true });
+        await ref.set({ retries: retries + 1, lastError: e.message, sendStartedAt: FieldValue.delete() }, { merge: true });
         retried++;
       }
+
+      return;
+    }
+
+    ctx.log(`Queued email ${emailId} ${result.status}`);
+    sent++;
+
+    // The send went out: a removal that fails leaves the claim, never a retry
+    try {
+      await ref.delete();
+    } catch (e) {
+      ctx.error(`Queued email ${emailId} was sent but not removed from the queue, its claim keeps it from sending again: ${e.message}`);
     }
   }));
 
-  ctx.log(`Completed! (${sent} sent, ${dropped} dropped, ${retried} retried)`);
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      ctx.error(`Failed to process queued email ${snapshot.docs[i].id}: ${result.reason?.message}`, result.reason);
+    }
+  });
+
+  ctx.log(`Completed! (${sent} sent, ${dropped} dropped, ${retried} retried, ${skipped} skipped)`);
 };
+
+/**
+ * Claim one queued email in a transaction that reads it again: `{ data }` once
+ * `sendStartedAt` is written, `{ skip }` while another run's claim is under the lease,
+ * `{ staleSince }` once that claim is older and the email is removed, `{}` when it is gone.
+ */
+function claimQueuedEmail(admin, ref, now) {
+  return admin.firestore().runTransaction(async (tx) => {
+    const fresh = await tx.get(ref);
+
+    if (!fresh.exists) {
+      return {};
+    }
+
+    const data = fresh.data();
+
+    if (data.sendStartedAt && data.sendStartedAt > now - PROCESSING_LEASE_SECONDS) {
+      return { skip: true };
+    }
+
+    if (data.sendStartedAt) {
+      tx.delete(ref);
+      return { staleSince: data.sendStartedAt };
+    }
+
+    tx.set(ref, { sendStartedAt: now }, { merge: true });
+
+    return { data };
+  });
+}

@@ -1,13 +1,13 @@
 /**
- * The @omega.js/web CLI dispatcher — devkit's shared router over
- * src/commands/. `omega` with no command prints help: setup is retired and
- * every verb runs the local scaffold itself ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
+ * The @omega.js/web CLI dispatcher: devkit's shared router over
+ * src/commands/. `omega` with no command prints help: there is no setup verb,
+ * and every verb runs the local scaffold itself.
  */
 const path = require('node:path');
 
 // Resolve the .env cascade from the consumer project before any command runs
 // (shell > local .env > brand .env > company .env). The target name delivers
-// the schema's `deliverAs` renames into process.env (#678) — the brand's
+// the schema's `deliverAs` renames into process.env: the brand's
 // GOOGLE_ANALYTICS_SECRET_WEB arrives as GOOGLE_ANALYTICS_SECRET.
 require('@omega.js/config').loadEnv(process.cwd(), { target: 'web' });
 

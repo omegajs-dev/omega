@@ -3,7 +3,6 @@
 // --omega-accent ramp, on a real fixture project through the real sass task.
 // Offline: a temp consumer with the scaffold's own main.scss, against dist assets.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');

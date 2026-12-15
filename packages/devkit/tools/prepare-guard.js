@@ -178,7 +178,7 @@ function rewire(options) {
  * The ONE check every lane that runs a package's prepare makes on the way out:
  * the manifest holds the gate, restored when prepare-package's own string is
  * what sits there. No lane carries a copy of the gated string, they all read
- * this one ([#870](https://github.com/Omega-JS-Stack/omega/issues/870)).
+ * this one.
  * @param {object} [options]
  * @param {string} [options.packageDir] - The prepared package (default cwd).
  * @returns {{guarded: boolean, restored: boolean, prepare: string|undefined, warning: string|undefined}}

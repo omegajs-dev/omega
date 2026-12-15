@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const { mkdirSync, writeFileSync } = fs;
 const { join } = require('node:path');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const { getBaselineKnowledge } = require('../../src/services/chat/lib/baseline-knowledge.js');
 const service = require('../../src/services/chat/index.js');
@@ -402,12 +402,12 @@ describe('chat', () => {
       assert.strictEqual(result.state, null);
     });
 
-    test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
+    test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async (t) => {
       const config = brandConfig({ chatsy: { agentId: null } });
       const project = await projectFor(config);
       const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
       const opened = [];
-      setBrowserOpener(async (url) => { opened.push(url); return true; });
+      t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
       const tty = openTtyPrompt();
 
       try {
@@ -423,7 +423,6 @@ describe('chat', () => {
         assert.ok(written.includes('// agentId lands here')); // comment survived
       } finally {
         tty.close();
-        setBrowserOpener(null);
       }
     });
 

@@ -3,7 +3,7 @@
  * Engine default account (gen 1, plus the deploy's own preflight) and the
  * compute default account (gen 2). Named here once, so the operation that
  * grants a role ON them and the operation that grants roles TO them spell them
- * the same way (#878).
+ * the same way.
  */
 
 /**

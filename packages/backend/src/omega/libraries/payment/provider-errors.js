@@ -14,7 +14,7 @@
 const PAYPAL_STATUS = /^PayPal API (\d{3})\b/;
 
 /**
- * Does this provider error mean the resource no longer exists?
+ * Does this provider error mean the resource is gone?
  *
  * @param {Error} e - The error a provider call threw
  * @returns {boolean}

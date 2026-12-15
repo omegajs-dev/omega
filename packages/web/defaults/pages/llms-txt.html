@@ -3,12 +3,10 @@ permalink: /llms.txt
 meta:
   index: false
 ---
-{%- comment -%}
-llms.txt (llmstxt.org): the brand summary an LLM reads instead of crawling the
-site. Pages and Posts walk the sitemap's collection and its one resolved index
+{%- comment -%} llms.txt (llmstxt.org): the brand summary an LLM reads instead of crawling
+the site. Pages and Posts walk the sitemap's collection and its one resolved index
 flag; a site-wide noindex empties every section. A section with no lines prints
-no heading, and a consumer file at /llms.txt suppresses this one.
-{%- endcomment -%}
+no heading, and a consumer file at /llms.txt suppresses this one. {%- endcomment -%}
 {%- assign brand = resolved.config.brand -%}
 {%- assign site_dark = false -%}
 {%- if resolved.config.meta.index == false -%}{%- assign site_dark = true -%}{%- endif -%}

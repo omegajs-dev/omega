@@ -24,7 +24,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('GitHub API key not configured.', { code: 500 });
   }
 
-  // The SOURCE repo this commits to, and WHICH website inside it (#887):
+  // The SOURCE repo this commits to, and WHICH website inside it:
   // `path` is SITE-relative, and the target's folder is what turns it into a
   // repo path
   let source;

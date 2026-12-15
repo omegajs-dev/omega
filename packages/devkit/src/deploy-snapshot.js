@@ -422,7 +422,7 @@ async function pushWorkflowFiles({ brandRoot, owner, repo, branch, token, fetchF
     }
   }
 
-  // What the branch holds that this brand no longer composes. The same double
+  // What the branch holds that this brand does not compose now. The same double
   // lock as the local prune: the GENERATED header and the composed naming, so
   // a hand-written workflow is never a candidate. No listing means no files.
   const composed = new Set(files.map((file) => file.name));

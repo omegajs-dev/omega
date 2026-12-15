@@ -19,7 +19,7 @@ const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.j
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
 const isTrialing = require('../../../../dist/omega/routes/payments/cancel/_is-trialing.js');
 
-const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { withStripe } = require('../../../lib/_webhook-harness.js');
 const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const PayPalLib = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 
@@ -37,7 +37,7 @@ const DAY = 24 * 60 * 60;
  * exists for. A trialing one expires exactly when its trial does; a paid one
  * carries no trial at all.
  */
-function youngSubscriber(omega, { uid, trialing }) {
+function youngSubscriber({ uid, trialing }) {
   const nowUNIX = Math.floor(Date.now() / 1000);
   const trialEndUNIX = nowUNIX + (14 * DAY);
   const stamp = (unix) => ({ timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix });
@@ -139,7 +139,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
   // ─── the route ───
   test('a-trial-cancel-is-not-blocked-by-the-24-hour-guard', async () => {
     const { omega } = await emulator();
-    const user = youngSubscriber(omega, { uid: '_test-cancel-trialing-young', trialing: true });
+    const user = youngSubscriber({ uid: '_test-cancel-trialing-young', trialing: true });
 
     const sent = await cancelInProduction(omega, user);
 
@@ -152,7 +152,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     const { omega } = await emulator();
     // A paid cancel still meets the guard. Same age, same everything; only the
     // trial differs.
-    const user = youngSubscriber(omega, { uid: '_test-cancel-paid-young', trialing: false });
+    const user = youngSubscriber({ uid: '_test-cancel-paid-young', trialing: false });
 
     const sent = await cancelInProduction(omega, user);
 
@@ -237,13 +237,13 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
       },
     };
 
-    const trialLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: true, omega }));
+    const trialLogs = await withStripe(sdk, () => cancelVia(stripeCancel, { trialing: true, omega }));
 
     assert.deepStrictEqual(calls, [{ verb: 'cancel', id: 'sub_test_immediacy' }], 'A trial must reach subscriptions.cancel; cancel_at_period_end would serve the trial out');
     assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and the log names the cancel it performed');
 
     calls.length = 0;
-    const paidLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: false, omega }));
+    const paidLogs = await withStripe(sdk, () => cancelVia(stripeCancel, { trialing: false, omega }));
 
     assert.strictEqual(calls.length, 1, 'A paid cancel is one call too');
     assert.strictEqual(calls[0].verb, 'update', 'A paid subscription is scheduled, never cancelled outright');
@@ -314,7 +314,7 @@ describe('Payment cancel endpoint: a trial cancels immediately', () => {
     assert.strictEqual(trialEvent.raw.type, 'customer.subscription.deleted', 'A trial cancel is the DELETED event: the subscription ends now');
     assert.strictEqual(trialSubscription.status, 'canceled', 'with the subscription already cancelled');
     assert.strictEqual(trialSubscription.cancel_at_period_end, false, 'and nothing scheduled for later');
-    assert.ok(trialSubscription.current_period_end <= Math.floor(Date.now() / 1000), 'the period ends now, not in a month');
+    assert.ok(trialSubscription.items.data[0].current_period_end <= Math.floor(Date.now() / 1000), 'the period, on its item, ends now, not in a month');
 
     const paidLogs = await cancelVia(testCancel, { trialing: false, omega });
     const paidEventId = paidLogs.join('\n').match(/payments-webhooks\/([\w-]+)/)?.[1];

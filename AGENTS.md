@@ -29,6 +29,7 @@
   - The rule (and its "within reason" line) lives in [docs/shared/local-dev.md](docs/shared/local-dev.md) and ships to brand sessions via the brand guide.
 - Root `npm test` is the whole battery on the kit's runner (`workkit test --pool=1`, a slow file stating its own limit with `suiteTimeout(<ms>)`): the root's own suites (guards, corpus, the pack smoke, the end-to-end files, which skip on CI), then every workspace package one at a time.
   - A package narrows with `npm test -- <files>` in its folder, a root suite with `npm test -- <file>` at the root. The tiers and when each gates: [docs/shared/testing.md](docs/shared/testing.md).
+- **Code comments**: the length limit, and what a comment never holds, live in [CONTRIBUTING.md § Code comments](CONTRIBUTING.md#code-comments); a root suite fails on each comment that breaks them.
 
 ## Project state
 

@@ -56,16 +56,10 @@ for the same reason — the checkout button only works on /pricing. {% endcommen
                 </div>
               {% endif %}
 
-              {% comment %} The features, through the SAME component /pricing's
-              cards render: the catalog's definitions carry their hover
-              explanations here too. The tier note between the two lists reads
-              `and:` — the ONE wording, here and on /pricing, because a thing
-              never renders differently in two places.
-              {% endcomment %}
-              {% comment %} The composer splits a plan's features into the set
-              every plan shares and that plan's extras; a plan hand-authored in
-              a page body carries neither, so its whole list is the shared one.
-              {% endcomment %}
+              {% comment %} The features, through the SAME component /pricing's cards render
+              (hover definitions included), with the tier note `and:` between the lists, the ONE
+              wording on both. The composer splits a plan's features into the shared set and its
+              extras; a page-body plan carries neither, so its list is the shared one. {% endcomment %}
               {% assign plan_common = plan.commonFeatures %}
               {% if plan.commonFeatures == nil and plan.extraFeatures == nil %}
                 {% assign plan_common = plan.features %}

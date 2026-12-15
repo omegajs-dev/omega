@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 
 const { missingEnvKeys } = require('@omega.js/config');
 const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } = require('../../../src/config.js');
@@ -39,19 +39,16 @@ applyEnv(SHIP_KEYS);
 const EDGE_KEYS = { EDGE_CLIENT_ID: 'edge-client', EDGE_API_KEY: 'edge-key' };
 const CHROME_KEYS = { CHROME_CLIENT_ID: 'chrome-client', CHROME_CLIENT_SECRET: 'chrome-secret', CHROME_REFRESH_TOKEN: 'chrome-refresh' };
 
-/** Stub the real browser launch: pressEnterToOpen's seam and the config flow's. */
+/** Stub the real browser launch: devkit's one opener, which every ask opens through. */
 function stubBrowser() {
-  const promptModule = require('@omega.js/devkit/prompt');
   const opened = [];
 
-  const open = mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
-  setBrowserOpener(async (url) => { opened.push(url); return true; });
+  const open = mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
   return {
     opened,
     restore: () => {
       open.mock.restore();
-      setBrowserOpener(null);
       setPromptStreams(null);
     },
   };

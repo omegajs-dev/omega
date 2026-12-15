@@ -36,7 +36,7 @@ No config of its own; it reads the brand's targets, `repo.owner`, and
 ## Gotchas
 
 - **A custom-mode backend has no `firebase.json`** to demand
-  ([#584](https://github.com/Omega-JS-Stack/omega/issues/584)): that is the one Firebase-only
+  ([#584](https://github.com/omegajs-dev/omega/issues/584)): that is the one Firebase-only
   check, noted with its reason instead of failed. The staged `dist/` check still runs — a
   custom backend builds like any other.
 - **Not ported from omega-manager**: the `build.json` check (a UJM artifact — `@omega.js/web`

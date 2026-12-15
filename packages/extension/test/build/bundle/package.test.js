@@ -5,8 +5,6 @@
 // store descriptions, and the build hook paths and ctx. Each test stages a temp
 // project and requires the task fresh inside it (utils/package-project.js).
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
-
 const path = require('path');
 const fs   = require('fs');
 const JSON5 = require('json5');

@@ -191,7 +191,7 @@ function attachHeaderProperties(self, options, error) {
     code: options.code,
     tag: self.tag,
     // What the counter already KNOWS, never a read of its own. The counter is
-    // lazy ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)), so a
+    // lazy, so a
     // route that counted nothing reports nothing, and this header builder
     // stays synchronous.
     usage: {

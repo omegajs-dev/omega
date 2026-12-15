@@ -234,7 +234,7 @@ SENDGRID_API_KEY="<account-wide>"
 
 The webhook key is shared because it has to be the same value the parent forwards to each child. Rotate by updating every brand's env in lockstep.
 
-`UNSUBSCRIBE_HMAC_KEY` has no dashboard behind it: `omega manage` mints it into the brand `.env` when the cascade serves none and disperse composes it into the backend's own ([#569](https://github.com/Omega-JS-Stack/omega/issues/569)). A brand's backend **refuses to boot without it, in every environment** ([#581](https://github.com/Omega-JS-Stack/omega/issues/581) — the boot guard validates every required key of the env schema at once and names them all) — signing an email with nothing, and only finding out at a real customer's first receipt, is the failure that bought this guard. There is ONE reader of the key, `libraries/env.js`, on both the signing and the verifying side.
+`UNSUBSCRIBE_HMAC_KEY` has no dashboard behind it: `omega manage` mints it into the brand `.env` when the cascade serves none and disperse composes it into the backend's own ([#569](https://github.com/omegajs-dev/omega/issues/569)). A brand's backend **refuses to boot without it, in every environment** ([#581](https://github.com/omegajs-dev/omega/issues/581) — the boot guard validates every required key of the env schema at once and names them all) — signing an email with nothing, and only finding out at a real customer's first receipt, is the failure that bought this guard. There is ONE reader of the key, `libraries/env.js`, on both the signing and the verifying side.
 
 ### Provider dashboard setup
 
@@ -318,7 +318,7 @@ Existing users created BEFORE the consent system has no `consent` field. They ne
 
 **Idempotency guard:** skip docs where `consent.legal.grantedAt.source` already has a non-null value (those went through the new signup flow or a prior migration run).
 
-There is no frontend gate to sequence this against: OMEGA's web auth listener carries no page-load consent guard — UJM's `ENFORCE_CONSENT_GUARD` was deleted rather than ported, so a doc without `consent.legal.status === 'granted'` never signs anybody out ([#700](https://github.com/Omega-JS-Stack/omega/issues/700)).
+There is no frontend gate to sequence this against: OMEGA's web auth listener carries no page-load consent guard — UJM's `ENFORCE_CONSENT_GUARD` was deleted rather than ported, so a doc without `consent.legal.status === 'granted'` never signs anybody out ([#700](https://github.com/omegajs-dev/omega/issues/700)).
 
 After the migration: optionally run a re-opt-in drip campaign to legally recover marketing consent for the users you bulk-revoked.
 

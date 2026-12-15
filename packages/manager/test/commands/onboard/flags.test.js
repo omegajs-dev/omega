@@ -10,7 +10,6 @@ const path = require('node:path');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
 const { folder, readConfig, quietly } = require('../../lib/onboard-seams.js');
-require('@omega.js/devkit/test/temp-home');
 const { recordBrand } = require('@omega.js/config');
 const { parseArgv } = require('@omega.js/devkit/argv');
 

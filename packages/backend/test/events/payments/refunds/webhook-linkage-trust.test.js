@@ -10,8 +10,7 @@
  * is the ONE thing stubbed. `provider=test` is exempt: it is its own API and looks
  * nothing up.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, stripeAccount, withStripe } = require('../../../lib/_webhook-harness.js');
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 const assert = require('node:assert/strict');
@@ -74,41 +73,46 @@ function existingOrder({ provider, resourceId }) {
 
 // ── Stripe ──────────────────────────────────────────────────────────────────
 
-/** A Stripe charge refunded for 42.00, linked to `subscription` and owned by `uid` */
-function stripeCharge({ subscription, uid }) {
+const STRIPE_INTENT_ID = 'pi_test_linkage';
+
+/** A Stripe charge refunded for 42.00, paid through the subscription's invoice and made under `uid` */
+function stripeCharge({ uid }) {
   return {
     id: STRIPE_CHARGE_ID,
     object: 'charge',
     amount_refunded: 4200,
     currency: 'usd',
-    subscription: subscription,
+    payment_intent: STRIPE_INTENT_ID,
     metadata: { uid: uid, orderId: ORDER_ID },
-    refunds: { data: [{ id: 're_test_linkage', amount: 4200, currency: 'usd', reason: 'requested_by_customer' }] },
+    refunds: [{ id: 're_test_linkage', amount: 4200, currency: 'usd', reason: 'requested_by_customer' }],
   };
 }
 
-/** The Stripe subscription refund: the charge is a second lookup, keyed by the envelope */
+/** The Stripe refund, stored as the route stores it: the charge is placed on the subscription its invoice names */
 function runStripeRefund({ charge }) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => ({
-    charges: { retrieve: async () => charge },
-    subscriptions: { retrieve: async () => subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: STRIPE_SUBSCRIPTION_ID }) },
+  const { refunds, ...payload } = charge;
+  const stripe = stripeAccount({
+    subscriptions: [subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: STRIPE_SUBSCRIPTION_ID })],
+    invoices: [{
+      id: 'in_test_linkage',
+      billing_reason: 'subscription_cycle',
+      parent: { type: 'subscription_details', subscription_details: { subscription: STRIPE_SUBSCRIPTION_ID, metadata: { uid: UID, orderId: ORDER_ID } } },
+      payments: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: STRIPE_INTENT_ID } }],
+    }],
+    charges: [charge],
   });
 
-  return runTrigger({
+  return withStripe(stripe, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
-    resourceId: STRIPE_SUBSCRIPTION_ID,
+    resourceId: STRIPE_CHARGE_ID,
     eventId: EVENT_ID,
     eventType: 'charge.refunded',
-    resourceType: 'subscription',
-    category: 'subscription',
+    resourceType: 'charge',
+    category: 'one-time',
     provider: 'stripe',
-    payload: { ...charge, id: STRIPE_CHARGE_ID },
-  }).finally(() => {
-    Stripe.init = realInit;
-  });
+    payload: { ...payload, refunds: { object: 'list', data: refunds } },
+  }));
 }
 
 // ── PayPal ──────────────────────────────────────────────────────────────────
@@ -246,26 +250,11 @@ function chargebeeCreditNote(subscriptionId) {
 }
 
 describe('A refund record that belongs to another order is refused, never written onto this one', () => {
-  test('stripe: a charge made under another subscription is refused', async () => {
-    const { store } = await runStripeRefund({
-      charge: stripeCharge({ subscription: 'sub_someone_else', uid: OTHER_UID }),
-    });
-
-    const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-    assert.strictEqual(event.refusal?.reason, 'refund-not-linked', 'the record the provider answered with is about another order');
-    assert.strictEqual(event.refusal?.resourceId, STRIPE_SUBSCRIPTION_ID, 'the stamp names the resource the event claimed');
-    assert.strictEqual(event.refusal?.linkedTo, 'sub_someone_else', 'and the one the refund record actually belongs to');
-    assert.strictEqual(event.status, 'completed', 'no retry can relate two unrelated records, so the decision is terminal');
-    assert.ok(!store.get(`users/${UID}`), 'nothing is written for an event that imported another order\'s numbers');
-    assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'no order either');
-  });
-
-  test('stripe: a charge carrying another customer\'s uid is refused too', async () => {
-    // The charge names no subscription at all: the uid it was made under is
-    // the back-pointer, and it belongs to someone else.
+  test('stripe: a charge carrying another customer\'s uid is refused', async () => {
+    // The charge was made under a uid that belongs to someone else: the record
+    // is about another customer, whatever subscription it paid.
     const { store, logs } = await runStripeRefund({
-      charge: stripeCharge({ subscription: null, uid: OTHER_UID }),
+      charge: stripeCharge({ uid: OTHER_UID }),
     });
 
     assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.refusal?.reason, 'refund-not-linked', 'a refund made under another uid is another customer\'s refund');
@@ -275,7 +264,7 @@ describe('A refund record that belongs to another order is refused, never writte
 
   test('stripe: the refund that DOES belong to this subscription still writes', async () => {
     const { store } = await runStripeRefund({
-      charge: stripeCharge({ subscription: STRIPE_SUBSCRIPTION_ID, uid: UID }),
+      charge: stripeCharge({ uid: UID }),
     });
 
     const event = store.get(`payments-webhooks/${EVENT_ID}`);

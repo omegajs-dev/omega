@@ -1,10 +1,8 @@
 /**
- * esbuild plugin form of the `@dev-only` strip (#18, #736).
+ * esbuild plugin form of the `@dev-only` strip.
  *
- * A thin binding to the ONE cut in `strip-dev-blocks.js` (the webpack loader
- * twin was deleted with the last webpack lane in
- * [#738](https://github.com/Omega-JS-Stack/omega/issues/738)), and
- * unconditional — the lane that registers the plugin decides WHEN. `bundle.js`
+ * A thin binding to the ONE cut in `strip-dev-blocks.js`, and
+ * unconditional: the lane that registers the plugin decides WHEN. `bundle.js`
  * registers it for production builds only, so a dev build keeps its warnings
  * and simulation hooks.
  */

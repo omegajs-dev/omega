@@ -185,7 +185,7 @@ function rumResponses({ sites = [], pages = null, forbidden: denied = false, wri
   return responses;
 }
 
-/** Every read a fully-converged default-config zone answers. */
+/** Every read a fully-converged default-config zone answers, each rule carrying omega's ref. */
 function convergedResponses(config) {
   const cacheRules = config.edge.providers.cloudflare.cacheRules;
   const redirect = config.edge.providers.cloudflare.rules.redirect[0];
@@ -209,7 +209,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': {
       id: 'rs-cache', kind: 'zone', phase: 'http_request_cache_settings', name: 'Cache Rules', description: 'managed',
       rules: cacheRules.map((rule, i) => ({
-        id: `cr${i + 1}`, description: rule.name, expression: rule.expression, enabled: rule.enabled,
+        id: `cr${i + 1}`, description: rule.name, ref: `omega: ${rule.name}`, expression: rule.expression, enabled: rule.enabled,
         action: 'set_cache_settings',
         action_parameters: {
           cache: true,
@@ -233,7 +233,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_dynamic_redirect/entrypoint': {
       id: 'rs-redirect', kind: 'zone', phase: 'http_request_dynamic_redirect', name: 'Redirect Rules',
       rules: [{
-        id: 'rr1', description: redirect.name, expression: redirect.expression, enabled: redirect.enabled,
+        id: 'rr1', description: redirect.name, ref: `omega: ${redirect.name}`, expression: redirect.expression, enabled: redirect.enabled,
         action: 'redirect',
         action_parameters: {
           from_value: {
@@ -248,7 +248,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_response_headers_transform/entrypoint': {
       id: 'rs-rh',
       rules: [{
-        id: 'rh1', description: 'CSP: Allow iframe from self', expression: 'true', action: 'rewrite',
+        id: 'rh1', description: 'CSP: Allow iframe from self', ref: 'omega: CSP: Allow iframe from self', expression: 'true', action: 'rewrite',
         action_parameters: { headers: { 'Content-Security-Policy': { operation: 'set', value: csp } } },
         enabled: true,
       }],
@@ -256,7 +256,7 @@ function convergedResponses(config) {
     'GET /zones/zone-1/rulesets/phases/http_request_firewall_custom/entrypoint': {
       id: 'rs-sec', description: '',
       rules: [{
-        id: 'sr1', description: sec.name, action: 'skip',
+        id: 'sr1', description: sec.name, ref: `omega: ${sec.name}`, action: 'skip',
         action_parameters: { products: sec.skipProducts, phases: sec.skipPhases, ruleset: sec.skipRuleset },
         expression: sec.expression, enabled: sec.enabled, logging: { enabled: sec.logging },
       }],

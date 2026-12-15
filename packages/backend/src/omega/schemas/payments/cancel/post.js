@@ -8,6 +8,6 @@ export default() => ({
   confirmed: { type: 'boolean', required: true },
   // REQUEST to bypass route-level guards (e.g. 24-hour subscription age). Any client
   // can send it; the route honors it only for an admin or outside a real deployment,
-  // and ignores it with a warning otherwise ([#212]).
+  // and ignores it with a warning otherwise.
   skipGuards: { type: 'boolean', default: false },
 });

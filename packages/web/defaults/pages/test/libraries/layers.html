@@ -9,21 +9,10 @@ meta:
   index: false
 ---
 
-<!--
-  ASSET-LAYER TEST PANEL
-  Shows the three-layer page-asset cascade (CSS and JS), loaded in this order:
-    1. Global   — the framework's own page-specific file
-    2. Theme    — the active theme's page-specific file
-    3. Consumer — the consuming project's page-specific file
-  Each dot starts RED. A layer turns ITS OWN dot green when it loads (CSS via a
-  selector, JS by setting the dot's color). A RED dot = that layer has no file
-  for this page (the normal state for layers nobody customized).
-
-  The Consumer layer only loads if the consuming project has its own files at
-  src/assets/{css,js}/pages/test/libraries/layers/index.*. To prove it live,
-  create those files in the project — each turns its dot green on the next
-  build; delete them to flip the dots back.
--->
+<!-- Each layer's own page file turns ITS dot green (CSS via a selector, JS by
+  setting the dot's color). To prove the Consumer layer live, create
+  src/assets/{css,js}/pages/test/libraries/layers/index.* in the project: each
+  turns its dot green on the next build; delete them to flip the dots back. -->
 <section class="py-5">
   <div class="container" style="max-width: 720px;">
     <h1 class="mb-2">Asset layers</h1>

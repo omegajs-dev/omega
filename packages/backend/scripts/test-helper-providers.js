@@ -2,7 +2,7 @@
 
 /**
  * Test helper: look a contact up in SendGrid and Beehiiv, or remove it from both,
- * through the provider helpers production uses. Run it from the consumer's functions
+ * through the provider helpers production uses. Run it from the backend target's `dist/`
  * directory, which holds the `.env`, `config/omega.json5` and `service-account.json` it reads.
  *
  *   node <omega>/packages/backend/scripts/test-helper-providers.js find  user@example.com
@@ -22,15 +22,15 @@ const serviceAccountPath = path.join(cwd, 'service-account.json');
 
 // --- sanity checks ---
 if (!fs.existsSync(envPath)) {
-  console.error(`✗ Missing ${envPath} — run from the consumer's functions/ dir`);
+  console.error(`✗ Missing ${envPath}: run from the backend target's dist/ dir`);
   process.exit(1);
 }
 if (!fs.existsSync(configPath)) {
-  console.error(`✗ Missing ${configPath} — run from the consumer's functions/ dir`);
+  console.error(`✗ Missing ${configPath}: run from the backend target's dist/ dir`);
   process.exit(1);
 }
 if (!fs.existsSync(serviceAccountPath)) {
-  console.error(`✗ Missing ${serviceAccountPath} — run from the consumer's functions/ dir`);
+  console.error(`✗ Missing ${serviceAccountPath}: run from the backend target's dist/ dir`);
   process.exit(1);
 }
 
@@ -58,22 +58,17 @@ if (!process.env.BEEHIIV_API_KEY) {
 }
 
 // --- boot the instance so providers can read its config.marketing.* ---
-// The providers read '../../../index.js', which is the one Omega instance.
-// We need to load @omega.js/backend from the consumer's node_modules (not the @omega.js/backend repo's own src)
-// so it picks up the consumer's config + service account.
+// The providers read '../../../index.js', so the instance and both providers load from
+// this package's one dist/ copy; initialize() reads the settings from the folder it runs in.
 try {
-  require(path.join(cwd, 'node_modules', '@omega.js/backend')).initialize({});
+  require('../dist/omega/index.js').initialize({});
 } catch (e) {
-  console.error('✗ Failed to boot @omega.js/backend from consumer node_modules:', e.message);
+  console.error('✗ Failed to boot @omega.js/backend from dist/:', e.message);
   process.exit(2);
 }
 
-// --- load providers by direct path ---
-const sendgridProviderPath = path.join(cwd, 'node_modules', '@omega.js/backend', 'src', 'omega', 'libraries', 'email', 'providers', 'sendgrid.js');
-const beehiivProviderPath = path.join(cwd, 'node_modules', '@omega.js/backend', 'src', 'omega', 'libraries', 'email', 'providers', 'beehiiv.js');
-
-const sendgrid = require(sendgridProviderPath);
-const beehiiv = require(beehiivProviderPath);
+const sendgrid = require('../dist/omega/libraries/email/providers/sendgrid.js');
+const beehiiv = require('../dist/omega/libraries/email/providers/beehiiv.js');
 
 // --- commands ---
 async function find(email) {
@@ -90,7 +85,7 @@ async function find(email) {
   } else if (!sgContact) {
     console.log('  ⊘ not found');
   } else {
-    console.log(`  ✓ found — id=${sgContact.id || '?'}, email=${sgContact.email || '?'}`);
+    console.log(`  ✓ found: id=${sgContact.id || '?'}, email=${sgContact.email || '?'}`);
   }
 
   console.log('\n── Beehiiv ──');
@@ -99,7 +94,7 @@ async function find(email) {
   } else if (!bhContact) {
     console.log('  ⊘ not found');
   } else {
-    console.log(`  ✓ found — id=${bhContact.id || '?'}, email=${bhContact.email || '?'}, status=${bhContact.status || '?'}`);
+    console.log(`  ✓ found: id=${bhContact.id || '?'}, email=${bhContact.email || '?'}, status=${bhContact.status || '?'}`);
   }
 
   return { sgContact, bhContact };

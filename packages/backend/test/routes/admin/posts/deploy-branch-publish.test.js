@@ -36,7 +36,7 @@ applyEnv({ GH_TOKEN: 'fixture-dispatch-token' });
 function octokitDouble({ deployBranch = true, held = {}, refStatus = 404 } = {}) {
   const writes = [];
   // Every git-data call the trees lane makes, in order, so a test can assert
-  // WHICH ref moved to WHAT and how many blobs were uploaded for it.
+  // WHICH ref points at WHAT and how many blobs were uploaded for it.
   const git = { blobs: [], trees: [], commits: [], refs: [] };
   const notFound = (message) => Object.assign(new Error(message), { status: 404 });
   const refFailure = (message) => Object.assign(new Error(message), { status: refStatus });

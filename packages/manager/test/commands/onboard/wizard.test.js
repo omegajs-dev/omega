@@ -17,11 +17,6 @@ const { driveWizard } = require('../../lib/onboard-seams.js');
 const { recordBrand } = require('@omega.js/config');
 const { startRegistry } = require('@omega.js/devkit/test/loopback-registry');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega. Tests that need their own
-// home still override it per test.
-require('@omega.js/devkit/test/temp-home');
-
 const { runOnboard, deriveId, deriveName, deriveUrl, deriveEmail } = require('../../../src/onboard.js');
 const { runManage } = require('../../../src/manage.js');
 const { buildScaffoldPlan } = require('../../../src/lib/scaffold.js');
@@ -624,7 +619,7 @@ describe('onboard', () => {
     assert.strictEqual(report.valid, true);
     assert.ok(asked.includes('Claude'), 'the install was offered');
     const { records, installed, settings } = machine.state();
-    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'omegajs-dev/omega']);
     assert.strictEqual(installed['omega@omega'][0].scope, 'user');
     assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
   });

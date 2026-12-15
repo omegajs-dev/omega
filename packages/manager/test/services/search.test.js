@@ -2,8 +2,8 @@
  * Search service tests — the Search Console domain property + DNS verification +
  * sitemaps against recording fakes for both APIs. Proves skip semantics,
  * the converged zero-mutation no-op, the one-pass verify flow (TXT via
- * Cloudflare, verify once, pending → warned + rerun converges), stale-token
- * replacement, the no-API ga-link warn, missing-only sitemap submission
+ * Cloudflare, verify once, pending → warned + rerun converges), another
+ * account's verification record left standing, the no-API ga-link warn, missing-only sitemap submission
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
@@ -184,7 +184,9 @@ describe('search', () => {
     assert.strictEqual(result.state.verificationMethod, 'DNS_TXT');
   });
 
-  test('search: stale verification records are replaced, not accumulated', async () => {
+  // Another google-site-verification record proves the domain to another
+  // Google account, and several may stand side by side
+  test('search: another verification record at the domain stays beside the one omega adds', async () => {
     const gsc = fakeGsc({
       listSites: [],
       getVerificationToken: { token: TOKEN },
@@ -194,7 +196,7 @@ describe('search', () => {
     });
     const cf = fakeCf({
       txtRecords: [
-        { id: 'rec-old', type: 'TXT', name: DOMAIN, content: '"google-site-verification=oldStaleToken"' },
+        { id: 'rec-other', type: 'TXT', name: DOMAIN, content: '"google-site-verification=anotherAccountToken"' },
         { id: 'rec-spf', type: 'TXT', name: DOMAIN, content: 'v=spf1 include:_spf.google.com -all' },
       ],
     });
@@ -204,10 +206,9 @@ describe('search', () => {
       cloudflare: cf,
     });
 
-    const deletes = cf.mutations().filter((c) => c.httpMethod === 'DELETE');
-    assert.strictEqual(deletes.length, 1); // the stale google token — the SPF record is untouched
-    assert.match(deletes[0].endpoint, /rec-old/);
-    assert.strictEqual(cf.mutations().filter((c) => c.httpMethod === 'POST').length, 1);
+    assert.deepStrictEqual(cf.mutations().filter((c) => c.httpMethod === 'DELETE'), []);
+    const posts = cf.mutations().filter((c) => c.httpMethod === 'POST');
+    assert.deepStrictEqual(posts.map((c) => c.body.content), [`"${TOKEN}"`]);
   });
 
   test('search: verification still propagating warns and defers the add', async () => {
@@ -304,10 +305,10 @@ describe('search', () => {
       listSitemaps: [{ path: SITEMAP_URL }],
     });
 
-    // pressEnterToOpen launches via prompt's openInBrowser — stub it
-    const promptModule = require('@omega.js/devkit/prompt');
+    // pressEnterToOpen launches through devkit's one opener, so stub it
+    const opener = require('@omega.js/devkit/open');
     const opened = [];
-    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
 

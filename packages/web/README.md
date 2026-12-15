@@ -125,7 +125,7 @@ in ~20 s total.
 | [service-worker.js](src/service-worker.js) | `buildServiceWorker()` — esbuild iife bundle of the consumer's `src/service-worker.js` (or the packaged `sw/entry.js`) to dist root `/service-worker.js`; `writeBuildMeta()` — the build manifest at `/build.js` (JSONP config transport for the worker) + `/build.json` (page-side; the client version check reads `timestamp`, the `/status` page shows the rest: theme, package versions, repo, commit) |
 | [build.js](src/build.js) | `buildSite()` — assets → service worker/meta → static → imagemin → Eleventy → PurgeCSS orchestration with per-phase timings (what `omega build` runs) |
 | [imagemin.js](src/imagemin.js) | Responsive image matrix (the UJM imagemin successor): 320/640/1024 + original × source-format + webp @ q80 over `dist/assets/images` (favicon dir exempt), content-addressed cache at the brand `.omega`, `devImageFallback()` dev-server middleware |
-| [inline-icons.js](src/inline-icons.js) | Build-time icon inlining ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)): the engine's `omega-inline-icons` transform fills every empty `<i>` whose classes name an icon — Font Awesome or the `omega-flag-*` namespace — with that icon's SVG, in markup byte-identical to what the runtime watcher (`runtime/icons.js`) would produce, so static chrome costs zero fetches and no icon renders two ways. A name the set has no file for is left empty and marked `data-omega-icon-missing` |
+| [inline-icons.js](src/inline-icons.js) | Build-time icon inlining ([#619](https://github.com/omegajs-dev/omega/issues/619)): the engine's `omega-inline-icons` transform fills every empty `<i>` whose classes name an icon — Font Awesome or the `omega-flag-*` namespace — with that icon's SVG, in markup byte-identical to what the runtime watcher (`runtime/icons.js`) would produce, so static chrome costs zero fetches and no icon renders two ways. A name the set has no file for is left empty and marked `data-omega-icon-missing` |
 | [minify-html.js](src/minify-html.js) | Production HTML minification (UJM minifyHtml successor) — Rust minifier with the legacy extraction dance (JSON-LD minified as JSON, inline scripts esbuild-minified, IE conditionals preserved); engine mounts it as a transform for `environment: 'production'`, .html outputs only |
 | [purge.js](src/purge.js) | Cloudflare cache purge (UJM cloudflare-purge successor, de-ITW'd — direct API, brand's own `CLOUDFLARE_TOKEN`): zone from config `cloudflare.zone` or brand-url apex lookup; `omega purge` command, auto after `omega deploy --direct`, CI workflow step when the secret exists |
 | [paths.js](src/paths.js) | Packaged content locations (themes/core/defaults/scaffold/runtime/translations) + `resolveClientEntry()` |
@@ -190,7 +190,7 @@ in ~20 s total.
   renders the configured `advertising.providers.adsense.client` or an
   honest comment — that client id is the ONE adsense switch, the same
   presence that renders the ad units and has the manager manage the account
-  ([#527](https://github.com/Omega-JS-Stack/omega/issues/527)).
+  ([#527](https://github.com/omegajs-dev/omega/issues/527)).
 - `defaults/sample-posts/**`, `sample-team/**`, `sample-updates/**` — the
   shared sample-content corpus (spec §8: 11 posts, 4 teammates, 4 updates),
   injected as virtual collection templates in **development builds only**,
@@ -261,20 +261,20 @@ domain — pass nothing. It is normalized defensively (leading slash added,
 trailing slash stripped); `/` and unset both mean the domain root, and then no
 pass runs at all, so the output is byte-for-byte what it has always been.
 
-**`omega deploy` fills it for you** ([#358](https://github.com/Omega-JS-Stack/omega/issues/358)), so an ordinary
+**`omega deploy` fills it for you** ([#358](https://github.com/omegajs-dev/omega/issues/358)), so an ordinary
 gh-pages brand never types the variable: a `brand.url` naming a domain of your
 own means the site serves at that domain's root (the CNAME both lanes publish
 cannot carry a path) → `/`; a `brand.url` naming a `*.github.io` address means
-the path IT carries is the mount → `/<name>/` ([#366](https://github.com/Omega-JS-Stack/omega/issues/366));
+the path IT carries is the mount → `/<name>/` ([#366](https://github.com/omegajs-dev/omega/issues/366));
 `brand.url` unset resolves, in the config loader, to that default project
 address `https://<owner>.github.io/<name>`, so it mounts the same way →
-`/<name>/` ([#1145](https://github.com/Omega-JS-Stack/omega/issues/1145)). `--direct` sets it around the build it runs itself; the
+`/<name>/` ([#1145](https://github.com/omegajs-dev/omega/issues/1145)). `--direct` sets it around the build it runs itself; the
 scaffolded CI workflow derives it remotely through the same function
 (`@omega.js/web/deploy`'s `targetPathPrefix()`, which reads the repo from the
 config alone). An explicitly exported value always
 wins, and `omega dev` / a bare `omega build` stay at the root.
 
-The direct lane deploys **both** Pages shapes ([#361](https://github.com/Omega-JS-Stack/omega/issues/361)): with a
+The direct lane deploys **both** Pages shapes ([#361](https://github.com/omegajs-dev/omega/issues/361)): with a
 `brand.url` naming your own domain it writes the CNAME and reports that domain;
 without one it publishes a project site at the derived
 `https://<owner>.github.io/<name>/`, mounted under the matching base path, with
@@ -304,7 +304,7 @@ project site already carries the path — nothing prefixes them twice. Pinned by
 `test/pages/routing/path-prefix.test.js`.
 
 The translation pass reads the same stamp and composes **prefix, then
-language** ([#359](https://github.com/Omega-JS-Stack/omega/issues/359)): a mounted link's route is read from
+language** ([#359](https://github.com/omegajs-dev/omega/issues/359)): a mounted link's route is read from
 underneath the base path — which is also the route the exclusion list is
 matched on — and the language segment mounts after it, `/workkit/es/pricing`.
 Pinned by `test/translate/site.test.js`.
@@ -313,7 +313,7 @@ Pinned by `test/translate/site.test.js`.
 
 Every build emits `/service-worker.js` + `/build.js` + `/build.json`;
 @omega.js/client registers the worker at scope `/` on every page load
-(`updateViaCache: 'none'`). Under a base path ([#360](https://github.com/Omega-JS-Stack/omega/issues/360)) it
+(`updateViaCache: 'none'`). Under a base path ([#360](https://github.com/omegajs-dev/omega/issues/360)) it
 registers `<prefix>/service-worker.js` at scope `<prefix>/` — the only scope a
 script served from there can claim — and hands the prefix to the worker as the
 `omega-path-prefix` query param on that URL, since a worker has no document to
@@ -340,7 +340,7 @@ the SW (`serviceWorker.enabled: false`) gets the origin swept clean instead
 ## The page paint contract
 
 Every page this framework ships, and every page a brand builds on it, obeys one
-contract about its first frame ([#637](https://github.com/Omega-JS-Stack/omega/issues/637)):
+contract about its first frame ([#637](https://github.com/omegajs-dev/omega/issues/637)):
 static content paints immediately and no page hides its DOM waiting for auth
 (the global auth policy owns redirects); user data arrives through
 `data-omega-bind` with skeletons, filled by @omega.js/client at auth settle; an
@@ -579,7 +579,7 @@ fictional defaults (the dispersal-era `### ALL PAGES ###` marker convention
 is dead — pinned by a contract test).
 
 Trial and refund claims are GATED — the framework states neither on its own
-([#273](https://github.com/Omega-JS-Stack/omega/issues/273)). A trial is
+([#273](https://github.com/omegajs-dev/omega/issues/273)). A trial is
 catalog data: `resolved.pricing.trialDays` is the one number a page may speak
 UNIVERSALLY ("every paid plan starts with an N-day free trial"), so it exists
 only when every PAID plan agrees on it — a catalog whose paid plans carry

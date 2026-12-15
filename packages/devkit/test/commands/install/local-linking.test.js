@@ -273,7 +273,7 @@ describe('local', () => {
   });
 
   test('linkLocalPackages skips deps already resolving to the monorepo copy under its file: spec', async () => {
-    const scratch = writeLinkedTree({}, 'omega-local-test-', { '@omega.js/client': path.join(FAKE_MONOREPO, 'packages', 'client') });
+    const scratch = writeLinkedTree({}, 'omega-link-test-', { '@omega.js/client': path.join(FAKE_MONOREPO, 'packages', 'client') });
     // The spec is relative to the folder, so the manifest follows it.
     const clientSpec = `file:${path.relative(scratch, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/')}`;
     fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
@@ -290,7 +290,7 @@ describe('local', () => {
   test('linkLocalPackages flips a registry pin even when a parent node_modules already resolves local', async () => {
     // An in-repo brand resolves every @omega.js package through the monorepo
     // root's workspace links, so the tree alone must never excuse a registry pin.
-    const scratch = mkTmp('omega-local-pin-');
+    const scratch = mkTmp('omega-link-pin-');
     const webPackage = path.join(scratch, 'packages', 'web');
     fs.mkdirSync(webPackage, { recursive: true });
     fs.writeFileSync(path.join(webPackage, 'package.json'), JSON.stringify({ name: '@omega.js/web', version: '0.51.0' }));
@@ -317,7 +317,7 @@ describe('local', () => {
     // Two targets whose @omega.js deps exist ONLY in the fake monorepo: a per-dep
     // `npm install <path>` of target-a would die on target-b's registry-unresolvable
     // spec. The tree-wide flip must link both offline.
-    const scratch = mkTmp('omega-local-brand-');
+    const scratch = mkTmp('omega-link-brand-');
     fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
       name: 'scratch-brand', private: true, workspaces: ['targets/*'],
     }));

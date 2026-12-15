@@ -61,8 +61,8 @@ function displayConnections() {
 
   let hasEnabledProviders = false;
 
-  // The CONFIG is the list (#771): every provider a brand enables gets a card
-  // — the one the page template rendered for it, or the warning card below
+  // The CONFIG is the list: every provider a brand enables gets a card,
+  // the one the page template rendered for it, or the warning card below
   // saying what its config entry is missing.
   Object.keys(availableProviders).forEach(providerId => {
     const providerSettings = availableProviders[providerId];
@@ -174,8 +174,7 @@ function updateConnectCard(providerId, providerSettings) {
 
   const canConnect = Object.keys(linkedAccounts(providerId)).length < connectionLimit(providerSettings);
 
-  // Set description. The CONFIG is the only source
-  // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): the framework's
+  // Set description. The CONFIG is the only source: the framework's
   // config defaults carry one for every packaged provider, a brand's own entry
   // carries its own, and a provider with neither gets the generic line
   if ($description) {

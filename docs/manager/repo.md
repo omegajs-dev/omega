@@ -1,7 +1,7 @@
 # The repo service: every repo the brand owns
 
 The `repo` service reconciles the brand's GitHub side, in the two ROLES a brand has
-([#883](https://github.com/Omega-JS-Stack/omega/issues/883)):
+([#883](https://github.com/omegajs-dev/omega/issues/883)):
 
 | Role | Repo | Holds |
 |---|---|---|
@@ -12,7 +12,7 @@ A third repo, `<brand.id>-releases`, exists for every brand that ships artifacts
 desktop lane provisions it (`deploy-precheck`), not this service.
 
 No repo NAME is configured anywhere: every name derives from the `<brand.id>-<role>` rule
-([#809](https://github.com/Omega-JS-Stack/omega/issues/809)) through `@omega.js/config`'s
+([#809](https://github.com/omegajs-dev/omega/issues/809)) through `@omega.js/config`'s
 `sourceRepo` / `websiteRepo` / `releasesRepo`, the same functions the deploy lanes,
 the CMS and the dispatch read. A repo name that must differ is a brand id that must differ.
 
@@ -52,7 +52,7 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   `gh-pages` branch with the target url's host as the custom domain. Pages cannot be
   configured before that branch exists, which the FIRST deploy pushes, so a fresh repo
   reports "Pages configures after the first deploy" and the next walk finishes the job.
-- **`runners`** ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): the org's Actions runner groups allow this repo. It runs
+- **`runners`** ([#872](https://github.com/omegajs-dev/omega/issues/872)): the org's Actions runner groups allow this repo. It runs
   only where all three hold: the brand has a desktop target, the SOURCE repo is PUBLIC (the
   brand root's `package.json` says so), and the Windows signing strategy is `self-hosted`
   (`targets.<desktop target>.platforms.win.signing.strategy`, absent = self-hosted). Then it
@@ -62,20 +62,20 @@ A web target says where it is hosted with `targets.<name>.hosting.provider` (def
   runner groups and skips; a 403/404 reading them (a token without the org-admin scope) warns
   with the same link. A group that allows public repositories but is scoped to selected
   repositories (`visibility: selected`) is read one level deeper
-  ([#879](https://github.com/Omega-JS-Stack/omega/issues/879)):
+  ([#879](https://github.com/omegajs-dev/omega/issues/879)):
   `GET /orgs/{org}/actions/runner-groups/{id}/repositories`, and a source repo the list leaves
   out FAILS the walk exactly the same way (unless a later allowing group serves it), because
   the dispatch queues forever with the checkbox green. A 403 on that read warns with the link,
   like the groups read.
   Under the same three conditions the step ALSO reads the brand's composed workflows
-  ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)): the brand root's
+  ([#875](https://github.com/omegajs-dev/omega/issues/875)): the brand root's
   `.github/workflows/*.yml`, where GitHub actually runs them. A `push` or `pull_request`
   trigger in any workflow that puts a job on a self-hosted label gets ONE warning line naming
   the file and the trigger, because a workflow reaching the signing box fires on a dispatch and
   nothing else ([../shared/deploys.md](../shared/deploys.md)). It WARNS rather than fails: the
   file is the brand's to fix and every legitimate deploy still runs, and a stray trigger never
   softens the runner-group error it may ride with.
-- **`secrets`** ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), LAST, because it
+- **`secrets`** ([#891](https://github.com/omegajs-dev/omega/issues/891)), LAST, because it
   publishes into the repos the roles above make: every target dir the brand maps gets its
   composed `.env` set published as the SOURCE repo's Actions secrets, through the ONE function
   each framework's deploy precheck calls (`publishTargetSecrets`, `@omega.js/devkit/target-secrets`).
@@ -110,7 +110,7 @@ pages Acme-Org/acme-web: gh-pages -> acme.com
 This split is the whole point of #883: the built site used to force-push `gh-pages` onto the
 SOURCE monorepo, so a free org had to publish its source to serve its site.
 
-## The LOCAL side: the origin heal ([#890](https://github.com/Omega-JS-Stack/omega/issues/890))
+## The LOCAL side: the origin heal ([#890](https://github.com/omegajs-dev/omega/issues/890))
 
 This service reconciles GitHub. The remote your CLONE points at is healed one layer
 lower, by the devkit boot prelude that runs before EVERY verb
@@ -121,7 +121,7 @@ in one line (`origin healed from <old> to <new>`).
 
 The redirect is the authority there, not the config, so the heal runs config or no
 config. Then the WHOLE slug GitHub answered is compared with the source repo the config
-derives, case-insensitively ([#934](https://github.com/Omega-JS-Stack/omega/issues/934),
+derives, case-insensitively ([#934](https://github.com/omegajs-dev/omega/issues/934),
 `@omega.js/config`'s `repoDrift`), so a rename drifts as surely as a transfer. A mismatch
 is stated in one line and nothing more at boot (`origin is <slug> but config derives
 <derived>: fix repo.owner in config/omega.json5 or move the repo`): the prelude runs before

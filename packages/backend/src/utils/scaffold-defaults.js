@@ -29,7 +29,7 @@ const FILE_MAP = {
   'test/README.md': { mergeLines: true },
   // The deploy workflow is FRAMEWORK-owned: re-rendered on every verb so the
   // generated env block tracks the schema and the pinned node tracks the
-  // framework ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+  // framework.
   [WORKFLOW]: { overwrite: true },
   // The socket-free suite is FRAMEWORK-owned: re-copied on every verb so a
   // brand always runs the shipped check of the connect trap.
@@ -75,7 +75,7 @@ function scaffoldDefaults(options) {
   if (!seed.standalone) {
     fileMap['CHANGELOG.md'] = { retire: true };
     fileMap['docs/**/*'] = { retire: true };
-    // CI (#265): GitHub runs workflows from the REPO ROOT only, so a per-target
+    // CI: GitHub runs workflows from the REPO ROOT only, so a per-target
     // .github/workflows/ in a brand monorepo can never fire. It is composed
     // into the brand root below instead, scoped to this target's path.
     fileMap['.github/**/*'] = { skip: true };

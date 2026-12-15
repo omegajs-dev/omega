@@ -14,22 +14,10 @@
 // CSS custom properties (light/dark bridge)
 @import 'css/base/root';
 
-// ── The classy FLOOR ────────────────────────────────────────────────────────
-// Fall-through surfaces render BASE markup (omega-* classes), and the
-// structural css for that vocabulary lives in classy's partials, which are
-// deliberately TOKEN-PURE, so a full sibling theme imports them directly
-// and they paint through THIS theme's token re-values (ink/paper/accents).
-// The floor reaches past app/auth to the marketing vocabulary
-// (omega-cta, omega-stats, omega-price-card, omega-band, omega-compare, and
-// the rest) because neobrutalism renders the base pricing page and the
-// base marketing sections unforked.
-// Imported EARLY on purpose: the floor sits UNDER the theme's own voice, so
-// later neobrutalist rules win every collision.
-// NOT imported: classy's typography (its element rules would beat the
-// Archivo headings this theme sets), layout/general (fixed-nav clearance
-// rhythm; the flush ink bar needs none), and layout/nav (fixed glassy bar;
-// _navigation.scss re-skins .omega-nav below).
-// Contract: docs/shared/theming.md § "CSS fall-through".
+// ── The classy FLOOR: token-pure partials (docs/shared/theming.md § "CSS fall-through") ──
+// Imported EARLY so later rules win; it carries the marketing vocabulary (omega-cta, omega-band, ...)
+// for the unforked base pages. NOT imported: typography (beats the Archivo headings), layout/general
+// (the flush ink bar needs no nav clearance), layout/nav (_navigation.scss re-skins .omega-nav).
 @import '../classy/css/layout/shell';
 @import '../classy/css/layout/footer';
 @import '../classy/css/app/panels';

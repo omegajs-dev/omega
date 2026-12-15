@@ -12,7 +12,6 @@ const fs = require('node:fs');
 const {
   calls, folder, emptyGitConfig, readConfig, CONSOLE_METHODS, quietly, driveWizard, ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
-require('@omega.js/devkit/test/temp-home');
 
 const { runOnboard } = require('../../../src/onboard.js');
 const Main = require('../../../src/cli.js');

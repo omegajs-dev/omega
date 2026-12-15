@@ -75,8 +75,7 @@ function dropDrift(lock, drift, root) {
 /**
  * Prune `root`'s package-lock.json in place: the stale path entries, then the
  * @omega.js entries the deploy gate refuses. The lock-only regeneration runs it
- * first, and so does `omega i live` before its tree install
- * ([#862](https://github.com/Omega-JS-Stack/omega/issues/862)), since that
+ * first, and so does `omega i live` before its tree install, since that
  * install honors the lock's old links just the same.
  *
  * @param {object} options

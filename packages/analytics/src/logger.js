@@ -1,6 +1,6 @@
 /**
  * The analytics package's log tag — the ONE identity tag every OMEGA surface
- * prints: `[@omega.js/analytics:<module>]` ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+ * prints: `[@omega.js/analytics:<module>]` (docs/shared/logging.md).
  *
  * This package runs on BOTH surfaces (a browser bundle and a Cloud Function),
  * so it follows the runtime shape: no timestamp — devtools and Cloud Logging

@@ -9,8 +9,7 @@
  * records each report. The Stripe SDK is stubbed: `provider=test` passes Stripe's
  * shape through, so neither refusal can arise there.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -22,19 +21,6 @@ const ORDER_ID = '5500-5500-5500';
 const RESOURCE_ID = 'sub_test_refusal_report';
 const EVENT_ID = '_test-refusal-report-evt';
 const EVENT_TYPE = 'customer.subscription.updated';
-
-/** Run fn with the library's SDK replaced by `sdk`, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
-}
 
 /** Stripe's own "that object does not exist" shape, as the SDK throws it */
 function resourceMissing() {
@@ -56,7 +42,7 @@ function resourceMissing() {
  * @param {boolean} [options.reporting] - Whether a DSN is configured at all
  */
 function runSubscriptionUpdated({ sdk, payloadUid = OWNER_UID, reporting = true }) {
-  return withStripeSdk(sdk, () => runTrigger({
+  return withStripe(sdk, () => runTrigger({
     uid: payloadUid,
     orderId: ORDER_ID,
     resourceId: RESOURCE_ID,

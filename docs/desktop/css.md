@@ -32,7 +32,7 @@ Compiles to `dist/assets/css/main.bundle.css` (Bootstrap + classy theme + your g
 
 ## Theme integration
 
-The `@use 'omega-desktop'` entry pulls in Bootstrap 5 + @omega.js/desktop's classy theme. Appearance (`system`/`light`/`dark`) defaults from `config.theme.appearance` and is applied + kept live on `<html data-bs-theme>` by `omega.theme` (OS-following, runtime-switchable, persisted override, see [themes.md](themes.md)). Theme variables (`$primary`, `$dark`, `$classy-bg-*`, typography, borders) are overridable via the `with (...)` block, and `$primary` arrives from `brand.color` through the generated `dist/assets/scss/_brand.scss` unless a literal replaces `brand.$primary` ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)). See [themes.md](themes.md) for the full variable reference.
+The `@use 'omega-desktop'` entry pulls in Bootstrap 5 + @omega.js/desktop's classy theme. Appearance (`system`/`light`/`dark`) defaults from `config.theme.appearance` and is applied + kept live on `<html data-bs-theme>` by `omega.theme` (OS-following, runtime-switchable, persisted override, see [themes.md](themes.md)). Theme variables (`$primary`, `$dark`, `$classy-bg-*`, typography, borders) are overridable via the `with (...)` block, and `$primary` arrives from `brand.color` through the generated `dist/assets/scss/_brand.scss` unless a literal replaces `brand.$primary` ([#912](https://github.com/omegajs-dev/omega/issues/912)). See [themes.md](themes.md) for the full variable reference.
 
 ## Icon presentation
 
@@ -42,36 +42,9 @@ Icon CSS is ONE sheet for every omega target, vendored from @omega.js/web at pre
 
 Dashboard/admin windows use the `.omega-shell` layout — a sidebar + topbar + main grid with a collapsible desktop rail and a mobile drawer. Two layers ship, both vendored from @omega.js/web at prepare: the MECHANICS (`dist/assets/css/shell/_index.scss` — the grid, region geometry, states, and the `--omega-shell-*` tokens, loaded by the `omega-desktop` entry before the theme) and the theme's SKIN (`dist/assets/themes/<theme-id>/css/layout/_shell.scss`, layered over it). Nothing to import — `@use 'omega-desktop'` gets both.
 
-Emit this markup in the window's HTML:
+Emit the shell markup in the window's HTML; its one home, with the toggles, states and API, is [shared/theming.md § The app shell markup](../shared/theming.md#the-app-shell-markup).
 
-```html
-<div class="omega-shell" data-omega-shell>
-  <aside class="omega-shell__sidebar" id="app-sidebar">
-    <!-- pinned head (brand, selector) sits here, outside the scroll region -->
-    <div class="omega-shell__sidebar-scroll">
-      <!-- nav scrolls HERE (the rail itself clips nothing, so popovers can
-           escape); text that should hide in the collapsed rail wears
-           .omega-shell__label -->
-    </div>
-  </aside>
-
-  <header class="omega-shell__topbar">
-    <div class="omega-shell__topbar-start">
-      <button data-shell-toggle="drawer" aria-expanded="false" aria-controls="app-sidebar">☰</button>
-      <button data-shell-toggle="collapse" aria-expanded="true" aria-controls="app-sidebar">⇤</button>
-    </div>
-    <div class="omega-shell__topbar-end"><!-- account menu, actions --></div>
-  </header>
-
-  <main class="omega-shell__main"><!-- page content --></main>
-
-  <div class="omega-shell__scrim" data-shell-dismiss></div>
-</div>
-```
-
-The renderer instance wires the behavior during `omega.initialize()` (the vendored `__main_assets__/js/core/app-shell.js`, the same module @omega.js/web runs), so a view that renders the markup needs no script of its own. The API is `omega.shell` (`isCollapsed`, `isOpen`, `setCollapsed`, `setOpen`, `toggleCollapsed`, `toggleOpen`).
-
-The module is delegated and declarative: `[data-shell-toggle="collapse"]` toggles the rail, `[data-shell-toggle="drawer"]` toggles the mobile drawer, `[data-shell-dismiss]` (and Escape) closes it. It stamps the state on the container: `data-shell-collapsed="true"` (persisted under the `shell.collapsed` storage key) and `data-shell-open="true"`, which is what the CSS keys off. Add `.omega-shell--locked` when `main` should never scroll (the page manages its own interior scroll).
+The renderer instance wires the behavior during `omega.initialize()` (the vendored `__main_assets__/js/core/app-shell.js`, the same module @omega.js/web runs), so a view that renders the markup needs no script of its own. The API is `omega.shell`.
 
 ## Bootstrap-first convention
 

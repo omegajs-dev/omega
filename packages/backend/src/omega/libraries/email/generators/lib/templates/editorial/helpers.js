@@ -50,7 +50,7 @@ function pullQuoteFrom(body) {
 }
 
 /**
- * Remove a sentence from a body. Used to avoid duplicating the pull-quote
+ * Remove a sentence from a body, so the pull-quote is not duplicated
  * in the running body text.
  */
 function stripSentence(body, sentence) {
@@ -64,9 +64,9 @@ function stripSentence(body, sentence) {
 }
 
 /**
- * "Issue 0863 · May 12, 2026"-style line. The number is monotonically
- * increasing since 2024-01-01, so a daily newsletter gets a stable
- * issue number per day.
+ * The masthead line: the prefix, the number and the date. The number counts
+ * the days since computeIssueNumber()'s epoch, so a daily newsletter gets a
+ * stable issue number per day.
  */
 function issueLine({ now, prefix }) {
   const d = now || new Date();

@@ -2,7 +2,7 @@
 {% assign demo = args.demo %}
 {% assign hero_demo_on = false %}
 {% if demo.enabled or args.demo_html != blank %}{% assign hero_demo_on = true %}{% endif %}
-{% comment %} demo.placement: side (legacy parity) — the demo sits BESIDE the copy
+{% comment %} demo.placement: side sets the demo BESIDE the copy
 instead of centred under the CTAs; anything else keeps the centred stack. {% endcomment %}
 {% assign hero_demo_side = false %}
 {% if hero_demo_on and demo.placement == "side" %}{% assign hero_demo_side = true %}{% endif %}
@@ -94,13 +94,10 @@ centred product frame never stacks under one either. {% endcomment %}
       </div>
     </div>
   {% elsif demo.type == "video" %}
-    {% comment %} Legacy parity: the player rides omega_video, so the file
-    lazy-loads like every other media on the page. Autoplay is ALWAYS muted —
-    a hero never makes sound nobody asked for — and controls stay on unless
-    the author turns them off, so an unauthored video plays only on click.
-    The flag rides as a STRING both ways: a bare variable holding false/nil
-    falls back to its own literal name at the call site (template-kit's
-    preferLiteral lane), which would mute every video. {% endcomment %}
+    {% comment %} The player rides omega_video, so the file lazy-loads like every other media.
+    Autoplay is ALWAYS muted, and controls stay on unless the author turns them off.
+    The flag rides as a STRING both ways: a bare false/nil variable falls back to its own literal
+    name at the call site (template-kit's preferLiteral), which would mute every video. {% endcomment %}
     {% if demo.options.autoplay or demo.options.muted %}{% assign video_muted = "true" %}{% else %}{% assign video_muted = "false" %}{% endif %}
     <div class="{% unless hero_demo_side %}mx-auto {% endunless %}{{ demo.options.class }}">
       <div class="card overflow-hidden">
@@ -110,11 +107,10 @@ centred product frame never stacks under one either. {% endcomment %}
       </div>
     </div>
   {% elsif demo.type == "custom" %}
-    {% comment %} Two ways to fill the custom slot. `demo.name` names a
-    consumer's own animation folder (src/_hero/<name>/, whose style.scss
-    and script.js ride the section asset lanes); `demo.options.content` is
-    finished markup authored at the call site. A named folder wins — it is the
-    more specific answer, and authoring both means one of them is a leftover. {% endcomment %}
+    {% comment %} Two ways to fill the custom slot: `demo.name` names a consumer's own animation
+    folder (src/_hero/<name>/, whose style.scss and script.js ride the section asset lanes);
+    `demo.options.content` is finished markup authored at the call site. A named folder wins: it
+    is the more specific answer, and authoring both means one of them is a leftover. {% endcomment %}
     <div id="hero-demo-custom" class="mx-auto {{ demo.options.class }}">
       {% if demo.name %}
         {% hero_animation demo.name %}
@@ -133,12 +129,10 @@ centred product frame never stacks under one either. {% endcomment %}
 the side placement can set it BESIDE the demo; the centred default renders it
 in place, unchanged. {% endcomment %}
 {% capture hero_copy %}
-    {% comment %} The optional breadcrumb trail — ordered crumbs above the
-    headline cluster, the LAST one the current page and never a link. Inline
-    list items, so the trail inherits the hero's own alignment (centred by
-    default, start in the side placement) with no new CSS. Authors keep it
-    consistent with the BreadcrumbList JSON-LD foot.html emits; this arg is the
-    on-page trail only and generates none of it. {% endcomment %}
+    {% comment %} The optional breadcrumb trail: ordered crumbs above the headline cluster, the LAST
+    the current page and never a link. Inline list items, so it inherits the hero's alignment with
+    no new CSS. Authors keep it consistent with the BreadcrumbList JSON-LD foot.html emits; this
+    arg is the on-page trail only and generates none of it. {% endcomment %}
     {% if args.breadcrumb and args.breadcrumb.size > 0 %}
       <nav class="small text-muted mb-3" aria-label="Breadcrumb" data-omega-reveal>
         <ol class="list-unstyled mb-0">
@@ -201,8 +195,8 @@ in place, unchanged. {% endcomment %}
     {% endiftruthy %}
 
     {% comment %} An authored button class replaces the default; an authored icon
-    leads the label and takes the arrow nudge's place (legacy parity — a button
-    carries ONE glyph). No icon, no class = today's render. {% endcomment %}
+    leads the label and takes the arrow nudge's place (a button
+    carries ONE glyph). No icon, no class = the default render. {% endcomment %}
     {% assign primary_btn_class = args.primary_button.class | default: "btn-adaptive" %}
     {% assign secondary_btn_class = args.secondary_button.class | default: "btn-outline-adaptive" %}
     <div class="omega-hero__ctas" data-omega-reveal>
@@ -239,15 +233,9 @@ in place, unchanged. {% endcomment %}
 {% comment %} ── The demo module — a slot's finished markup wins over the typed lanes {% endcomment %}
 {% capture hero_demo_module %}{% if args.demo_html != blank %}{{ args.demo_html }}{% else %}{{ hero_demo_content }}{% endif %}{% endcapture %}
 
-{% comment %} The hero IS the first viewport, so data-omega-first-paint on
-the band starts its reveals AT PARSE TIME: the head's inline starter sees the
-band the moment the parser hands it over, waits one frame and stamps
-data-omega-inview itself, mirroring the stagger below. The copy therefore fades
-in on the design's own rhythm without waiting for first-paint.js to download and
-its observer to fire — that wait is what put ~2.0s on the playground homepage's
-2,588ms mobile LCP (the element is p.omega-hero__sub). The attribute
-carries the same treatment to markup the template never sees, the demo slots a
-consumer authors. {% endcomment %}
+{% comment %} The hero IS the first viewport: data-omega-first-paint starts its reveals AT PARSE
+TIME (the head's inline starter stamps data-omega-inview a frame after the parser hands it over),
+not on first-paint.js's observer, which costs mobile LCP; consumer demo slots too. {% endcomment %}
 <!-- ═══ Hero ═══ -->
 <section class="omega-hero omega-dotgrid{% if hero_demo_side %} omega-hero--side{% endif %}" data-omega-first-paint data-omega-dotfield>
   <div class="container" data-omega-reveal-stagger="40">
@@ -282,11 +270,10 @@ consumer authors. {% endcomment %}
       </div>
     {% endif %}
 
-    {% comment %} A side demo IS the hero visual — the centred frame never
-    renders beside it, authored on or not. The same doctrine covers a
-    VIDEO demo in any placement: a frame stacked under a centred video is two
-    visuals for one hero. The dashboard mock earns its own band below when a
-    page still wants it (a second section instance). {% endcomment %}
+    {% comment %} A side demo IS the hero visual: the centred frame never renders beside it,
+    authored on or not, nor under a VIDEO demo in any placement (two visuals for one hero).
+    A page that still wants the dashboard mock gives it its own band below (a second
+    section instance). {% endcomment %}
     {% if args.frame.enabled != false and hero_demo_side == false and hero_demo_video == false %}
       <!-- Floating product frame (pure-CSS product mock; ambient float + tilt) -->
       <div class="omega-hero__frame omega-float" data-omega-reveal="scale" aria-hidden="true">

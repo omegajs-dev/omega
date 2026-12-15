@@ -20,7 +20,7 @@ class ExtensionAuth extends Auth {
   openPage(options = {}) {
     const { extension, logger, config } = this.omega;
 
-    // The /token page lives on the BRAND site (wave-5 F9): background.js
+    // The /token page lives on the BRAND site: background.js
     // watches the same brand.url host for the redirect. Never authDomain:
     // it is an auth concern that must stay free to change independently.
     const brandUrl = config.brand?.url;

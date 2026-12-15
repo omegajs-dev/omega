@@ -57,7 +57,7 @@ export default async ({ ctx, user, data }) => {
   }
 
   // A TRIAL is never offered this: cancelling a trial ends access immediately
-  // (#267) and nothing has been paid, so "off your next cycle" is not the offer
+  // and nothing has been paid, so "off your next cycle" is not the offer
   // that state needs. The billing card gates the same way, off the same rule.
   if (isTrialing(subscription)) {
     ctx.log(`Winback rejected: uid=${uid}, subscription is still in its free trial`);
@@ -148,7 +148,7 @@ export default async ({ ctx, user, data }) => {
     await providerModule.applyOffer({ resourceId, uid, subscription, discount, ctx });
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to apply the winback offer via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
     return ctx.respond('We could not apply your discount right now. Please try again shortly.', { code: 500 });
   }

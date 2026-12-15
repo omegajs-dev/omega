@@ -30,7 +30,7 @@ const BRAND_LINES = [
   ENV_FILE,
   '.env.*',
   '',
-  '# Claude Code settings for this machine alone (a linked brand\'s local omega plugin)',
+  '# Claude Code settings for this machine alone (your own permissions and plugins)',
   LOCAL_SETTINGS_FILE,
   '',
   '# OS',

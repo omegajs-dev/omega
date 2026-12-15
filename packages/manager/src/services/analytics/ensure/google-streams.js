@@ -57,12 +57,12 @@ module.exports = async function ensureGoogleStreams(context) {
   const enhancedMeasurement = brandConfig.analytics?.providers?.google?.enhancedMeasurement || {};
 
   const streams = {};
-  // What warned, by name (#643) — joined into the operation's reason
+  // What warned, by name: joined into the operation's reason
   const warnings = [];
   const planned = [];
   const configEdits = {};
 
-  // Every declared target, by NAME with its TYPE (#886): the type picks the
+  // Every declared target, by NAME with its TYPE: the type picks the
   // stream's display name and its virtual subdomain, while a web target
   // measures on ITS OWN url, so a second web target named `community` gets
   // the community stream instead of a second root-domain one.
@@ -128,7 +128,7 @@ module.exports = async function ensureGoogleStreams(context) {
 
     // Measurement Protocol secret — the brand .env holds the last resolved
     // value, so a failed listing below degrades to it instead of to nothing
-    // The brand .env key is the env schema's, keyed by TYPE (#678)
+    // The brand .env key is the env schema's, keyed by TYPE
     const secretEnvName = streamSecretEnvName(entry.type);
     let apiSecret = env[secretEnvName] || null;
     try {

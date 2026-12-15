@@ -1,7 +1,7 @@
 ---
 # A page IN the user app: rides the omega-shell (backend/core/minimal
-# → sidebar + topbar + main) instead of the old bespoke cover treatment with
-# its fixed header + close button. The base layout brings the authenticated
+# → sidebar + topbar + main), never a cover page with a fixed header and
+# close button. The base layout brings the authenticated
 # policy; the section rail below is page-owned (hash-driven JS contract).
 # The layout page-header stays OFF: each section stamps the same anatomy
 # (frontend/sections/account-section-header.html) so the visible title tracks
@@ -114,12 +114,10 @@ config:
 <!-- Main Content with Sidebar -->
 <div class="container-fluid px-0 d-flex flex-column flex-grow-1">
   <div class="row flex-grow-1">
-    <!-- Section rail (page-owned: hash-driven, not the app sidebar) — speaks
-         the shell sidebar dialect (omega-side__*) so the whole backend reads
-         as one surface; .nav-link stays purely as the JS hook. The row fills
-         the panel and the rail draws a full-height lane divider, so every
-         section shares ONE skeleton — the rail box must never track whichever
-         column happens to be tallest. -->
+    <!-- Section rail (page-owned: hash-driven, not the app sidebar), in the shell
+         sidebar dialect (omega-side__*) so the backend reads as one surface;
+         .nav-link stays purely as the JS hook. The rail draws a full-height lane
+         divider, so its box never tracks whichever column is tallest. -->
     <nav class="col-lg-3 d-none d-lg-block hairline-end" aria-label="Account navigation">
       <div class="position-sticky" style="top: 1rem;">
         <span class="omega-side__label mt-0">Settings</span>
@@ -761,17 +759,6 @@ config:
           </div>
         </div>
 
-        <!-- <div class="card mb-3">
-          <div class="card-body">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-              <h5 class="card-title mb-0">Two-Factor Authentication</h5>
-              <span id="2fa-status"></span>
-            </div>
-            <p class="card-text">Add an extra layer of security to your account.</p>
-            <button id="2fa-btn" class="btn btn-adaptive">Enable 2FA</button>
-          </div>
-        </div> -->
-
         <div class="card">
           <div class="card-header d-flex justify-content-between align-items-center">
             <h6 class="mb-0 d-inline-flex align-items-center"><i class="fa-solid fa-desktop fa-md me-2"></i> Active sessions</h6>
@@ -915,13 +902,10 @@ config:
               </p>
             </div>
 
-            <!-- Billing details — EVERY slot shows in EVERY paid state: the
-                 price, the cadence and the date line. A slot the subscription
-                 does not record says so with the muted placeholder instead of
-                 dropping out and leaving the row looking half-built. The
-                 date's LABEL is the claim it makes (renews / access until /
-                 ended / next billing), so a cancelled account can still say
-                 when it ended, and a suspended one claims no date at all. -->
+            <!-- Billing details: EVERY slot (price, cadence, date) shows in EVERY paid
+                 state, an unrecorded one as the muted placeholder, never dropping out.
+                 The date's LABEL is its claim (renews / access until / ended / next
+                 billing): a cancelled account says when it ended, a suspended one no date. -->
             <div id="billing-details" class="mb-3" data-omega-bind="@show billing.details.visible" hidden>
               <div class="row small text-muted">
                 <div class="col-sm-4 mb-1">
@@ -936,12 +920,10 @@ config:
               </div>
             </div>
 
-            <!-- Active discount — the saving already on the
-                 subscription, which the card used to say nothing about at all:
-                 a winback accept applied a real discount and the customer had
-                 no way to see it. Both halves are real TEXT (what comes off,
-                 and which bills it comes off), never a colored pill alone, and
-                 the whole row is hidden when there is no discount. -->
+            <!-- Active discount: the saving already on the subscription (a winback
+                 accept applies a real one). Both halves are real TEXT (what comes off,
+                 and which bills it comes off), never a colored pill alone, and the
+                 whole row is hidden when there is no discount. -->
             <div id="billing-discount" class="d-flex flex-wrap align-items-center gap-2 mb-3" data-omega-bind="@show billing.discount.show" hidden>
               <span class="omega-chip omega-chip--accent">
                 <i class="fa-solid fa-tag fa-xs"></i>
@@ -1052,11 +1034,10 @@ config:
               <h6 class="mb-0 d-inline-flex align-items-center text-danger"><i class="fa-solid fa-ban fa-md me-2"></i> Cancel your subscription</h6>
             </div>
             <div class="card-body">
-              <!-- What this cancel actually does. A TRIAL ends on the spot,
-                   so the questionnaire says so rather than repeating the
-                   paid promise the warning dialog just contradicted. Both
-                   variants read the ONE flag; the paid copy is the default
-                   render, so a page whose JS never runs shows today's text. -->
+              <!-- What this cancel actually does. A TRIAL ends on the spot, so the
+                   questionnaire says so rather than repeat the paid promise. Both
+                   variants read the ONE flag; the paid copy is the default render,
+                   so a page whose JS never runs shows it. -->
               <p class="card-text small text-muted" data-omega-bind="@hide billing.cancelForm.trial">
                 If you cancel, your subscription will remain active until the end of your current billing period. After that, you'll be downgraded to the free plan and will lose access to premium features. You can resubscribe at any time.
               </p>
@@ -1111,16 +1092,10 @@ config:
           </div>
         </div>
 
-        <!-- Winback offer — shown BEFORE the questionnaire, and only for a PAID
-             cancel. The customer is pitched a discount on the next cycle
-             while they are still here to keep; accepting applies it and calls
-             the cancel off, declining opens the questionnaire unchanged and the
-             NEXT cancel attempt is pitched again. The offer is the
-             BRAND's (payment.winback in omega.json5), so the number is bound
-             from state and never spelled out here.
-             It wears the exit popup's treatment: centered, one mark, one
-             headline, one line under it. A pitch reads like a pitch and gets
-             out of the way. -->
+        <!-- Winback offer: shown BEFORE the questionnaire, only for a PAID cancel.
+             Accepting applies a discount on the next cycle and calls the cancel off;
+             declining opens the questionnaire, and the NEXT attempt is pitched again.
+             The offer is the BRAND's (payment.winback), so the number is bound from state. -->
         <div class="modal fade" id="cancel-winback-modal" tabindex="-1" aria-labelledby="cancel-winback-title" aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content overflow-hidden">
@@ -1153,13 +1128,10 @@ config:
           </div>
         </div>
 
-        <!-- Trial cancel warning — shown BEFORE the questionnaire, and only for
-             a trial. A trial cancel takes effect immediately, the exact
-             opposite of the accordion's own "until the end of your billing
-             period" copy, so the consequence is stated while the choice is
-             still open. "Keep my trial" is the dismiss; confirming opens the
-             questionnaire the paid flow goes straight to. Same treatment as the
-             offer beside it: one mark, one headline, one line. -->
+        <!-- Trial cancel warning: shown BEFORE the questionnaire, only for a trial.
+             A trial cancel takes effect immediately, the opposite of the paid "until
+             the end of your billing period" copy, so it is stated while the choice is
+             open. "Keep my trial" dismisses; confirming opens the questionnaire. -->
         <div class="modal fade" id="cancel-trial-warning-modal" tabindex="-1" aria-labelledby="cancel-trial-warning-title" aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content overflow-hidden">
@@ -1192,14 +1164,10 @@ config:
           </div>
         </div>
 
-        <!-- Retention warning: shown BEFORE the questionnaire, and only for a
-             cancel the other two dialogs have nothing to say to, with
-             no save offer on the table and no trial to end. What leaving might
-             cost is stated the way the retention policy states it: data MAY be
-             removed, never a promise that it will be. "Keep my account" is the
-             dismiss; "Cancel anyway" opens the questionnaire the flow used to
-             go straight to. Same treatment as the two above it: one
-             mark, one headline, one line. -->
+        <!-- Retention warning: shown BEFORE the questionnaire, only for a cancel with
+             no save offer and no trial to end. What leaving might cost is stated the
+             way the retention policy states it: data MAY be removed, never a promise
+             that it will be. "Keep my account" dismisses; "Cancel anyway" goes on. -->
         <div class="modal fade" id="cancel-retention-modal" tabindex="-1" aria-labelledby="cancel-retention-title" aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content overflow-hidden">
@@ -1287,11 +1255,9 @@ config:
       </section>
 
       <!-- Orders Section -->
-      <!-- The purchase history. A one-time purchase writes nothing to the user
-           doc and payments-orders is admin-only to clients, so this list is the
-           ONLY place a customer can see one — which is what the confirmation
-           page and the receipt email have always promised them. Rows are
-           rendered by sections/orders.js off GET /user/orders. -->
+      <!-- The purchase history: a one-time purchase writes nothing to the user doc and
+           payments-orders is admin-only, so this list is the ONLY place a customer sees one,
+           as confirmation and receipt promise. Rows: sections/orders.js off GET /user/orders. -->
       <section id="orders-section" class="account-section d-none">
         {% include frontend/sections/account-section-header.html title="Orders" icon="fa-solid fa-receipt" %}
 

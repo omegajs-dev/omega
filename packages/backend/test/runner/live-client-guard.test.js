@@ -6,7 +6,6 @@
  * refuses the brand's service account. Offline: the connect trap is armed, so
  * nothing these cases do can leave the machine.
  */
-require('../../dist/vendor/devkit/test/temp-home.js');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');

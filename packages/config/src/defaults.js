@@ -19,9 +19,8 @@ function hasDefault(rule) {
 }
 
 /**
- * Whether a rule's default is WRITTEN into a brand's file, not merely resolved
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)). `materialize:
- * false` means resolution-only: the fact stays at the layer that owns it.
+ * Whether a rule's default is WRITTEN into a brand's file, not merely resolved.
+ * `materialize: false` means resolution-only: the fact stays at the layer that owns it.
  * @param {object} rule
  * @returns {boolean}
  */
@@ -167,7 +166,7 @@ function collectPlan(incoming, present, prefix, plan) {
 function missingDefaults(config, target) {
   // Resolution-only defaults are skipped whole: a `materialize: false` rule's
   // value belongs to the framework, and writing it here would hand a brand a
-  // copy to drift ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
+  // copy to drift
   const writable = defaultsFrom(defaultRules(target).filter(isMaterialized));
 
   return planMerge(writable, config || {}).added;

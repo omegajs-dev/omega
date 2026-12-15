@@ -3,7 +3,7 @@
  *
  * Bundle ID = composeBundleId(certificates.providers.apple.bundleIdPrefix, brand.id)
  * — reverse-DNS prefix (config; the onboard wizard derives it from the
- * company/brand domain, and a brand without one is ASKED, #635) + the brand
+ * company/brand domain, and a brand without one is ASKED) + the brand
  * id with hyphens as dots, e.g.
  * com.itwcreativeworks.omega.playground. Platforms derive from the enabled
  * targets (desktop → MACOS, mobile → IOS) and ride the returned state for
@@ -32,7 +32,7 @@ module.exports = catchAgreements(async (context) => {
 
   const appleConfig = brandConfig.certificates.providers?.apple || {};
 
-  // A value the brand must supply is ASKED for, not demanded (#635). The
+  // A value the brand must supply is ASKED for, not demanded. The
   // service already gated on its App Store Connect credentials, hence
   // `gate: false`; a skip/disable/headless run steps aside warned, because a
   // brand that never set a prefix is an unconfigured brand, not a broken one.

@@ -17,7 +17,6 @@ const EmulatorCommand = require('../../../dist/cli/commands/emulator.js');
 const { addressInUsePort } = require('../../../dist/cli/commands/emulator-lost-port.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../../dist/vendor/config/index.js');
 const { readProcessRow } = require('../../../dist/vendor/devkit/process-tree.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const { describe, test, mkTmp, ownEnv, changedEnvNames, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../../package.json');
 
@@ -331,7 +330,7 @@ describe('emulator boot bumps and retries once when a port is taken mid-bind', (
   });
 
   test('a-second-bind-failure-names-the-port-and-its-holder', async (t) => {
-    // Twice on the same wall is not a race any more: the report names the port, and the holder lsof finds
+    // Twice on the same wall is no race: the report names the port, and the holder lsof finds
     // for it (this test process), and never signals it.
     const project = await makeProject();
     const auth = holdPublishedAuth(project.projectDir, { every: true });

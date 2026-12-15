@@ -19,9 +19,9 @@ const logger = createLogger('blog-search');
 const INDEX_URL = '/blog/index.json';
 
 // Module
-// (The newsletter form binding moved to the section that renders it —
+// (The newsletter form binding lives in the section that renders it,
 // themes/base/_sections/marketing/newsletter-cta/section.js, initialized
-// by the §7 presence init on any page composing the band.)
+// by the sections' DOM-presence init on any page composing the band.)
 export default () => {
   return new Promise(async function (resolve) {
     // Initialize when DOM is ready

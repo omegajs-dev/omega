@@ -1,21 +1,17 @@
 /**
  * The framework's own contexts in a real Chrome: a scratch target with a consumer's
- * one-line entry per context, bundled by the real `bundle` task as a testing build
- * and loaded unpacked. Each entry leaves its instance and class on `globalThis`, so
- * a suite runs code against the real worker and the real pages.
+ * one-line entry per context, bundled by the real `bundle` task and loaded unpacked
+ * behind the run's offline switch. Each entry leaves its instance and class on
+ * `globalThis`, so a suite runs code against the real worker and the real pages.
  */
-require('../../dist/vendor/devkit/test/temp-home.js');
 const path = require('node:path');
 const { ownEnv, callPage, evaluateInWorker } = require('@omega.js/extension/test');
 const { closeChrome } = require('../../dist/vendor/devkit/test/browser.js');
 const { inProject } = require('../../dist/test/utils/package-project.js');
 const { loadPuppeteer } = require('../../dist/test/runners/helpers.js');
-const { launchBuilt } = require('../../dist/test/runners/boot-app.js');
+const { launchBuilt, OFFLINE_ARGS } = require('../../dist/test/runners/boot-app.js');
 const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('../../dist/test/runners/service-worker.js');
 const { extensionTarget } = require('./_extension-target.js');
-
-// No host but this machine answers, whatever a context asks for.
-const OFFLINE = ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'];
 
 // The contexts that run in a document, each on a page `<name>.html` of the extension.
 const PAGES = ['popup', 'options', 'sidepanel', 'page', 'content', 'offscreen'];
@@ -25,11 +21,11 @@ const entry = (name) => `import omega, { Omega } from '@omega.js/extension/${nam
 Object.assign(globalThis, { omega, Omega });
 `;
 
-// No `brand.url`, so a fresh install opens no tab, and no `cloud`, so no session is restored.
+// No `cloud`, so no session is restored, and a `brand.url` only when one is asked for.
 // A page never initializes itself: its boot pings the local API, which the suite names first.
-const FILES = {
+const scratchFiles = (url) => ({
   'config/omega.json5': `{
-    brand: { id: 'scratch', name: 'Scratch' },
+    brand: { id: 'scratch', name: 'Scratch'${url ? `, url: '${url}'` : ''} },
     targets: { extension: { type: 'extension' } },
   }`,
   'src/assets/js/components/background/index.js': `${entry('background')}
@@ -51,22 +47,33 @@ omega.initialize();
     [`src/assets/js/components/${name}/index.js`, entry(name)],
     [`dist/${name}.html`, `<!doctype html>\n<title>${name}</title>\n<body></body>\n<script src="/build.js"></script>\n<script src="/assets/js/components/${name}.bundle.js"></script>\n`],
   ])),
-};
+});
 
 /**
- * Bundle and load the scratch extension, for one suite file's `before`.
+ * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built.
+ * @param {{url?: string, environment?: string, files?: object}} [options] - The brand's `brand.url`, the
+ *   environment the build bakes (`testing` by default), and more `{ relativePath: content }` files of the target
+ * @returns {Promise<string>} The target's folder
+ */
+async function bundledTarget({ url, environment = 'testing', files = {} } = {}) {
+  const dir = extensionTarget({ ...scratchFiles(url), ...files });
+  // No license key, so a production build asks no license server.
+  const env = ownEnv({ OMEGA_ENVIRONMENT: environment, OMEGA_BUILD_MODE: undefined, OMEGA_LICENSE_KEY: undefined });
+  const failure = await inProject(dir, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
+  if (failure) throw failure;
+  return dir;
+}
+
+/**
+ * Bundle and load the scratch extension as a testing build, for one suite file's `before`.
+ * @param {{url?: string}} [options] - The brand's `brand.url`, none by default
  * @returns {Promise<{inWorker: Function, openPage: Function, close: Function}>} `inWorker(fn, ...args)` answers
  *   what `fn` answers in the live worker; `openPage(t, context)` opens a page of case `t`'s own on one of
  *   PAGES, whose `run(fn, ...args)` does the same there; `close()` ends Chrome.
  */
-async function omegaExtension() {
-  const dir = extensionTarget(FILES);
-  const env = ownEnv({ OMEGA_ENVIRONMENT: 'testing', OMEGA_BUILD_MODE: undefined });
-  const failure = await inProject(dir, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
-  if (failure) throw failure;
-
-  const root = path.join(dir, 'dist');
-  const { browser, loaded } = await launchBuilt(loadPuppeteer(), { dir: root, manifestPath: path.join(root, 'manifest.json'), args: OFFLINE });
+async function omegaExtension({ url } = {}) {
+  const root = path.join(await bundledTarget({ url }), 'dist');
+  const { browser, loaded } = await launchBuilt(loadPuppeteer(), { dir: root, manifestPath: path.join(root, 'manifest.json'), args: OFFLINE_ARGS });
   // The suite holds no `close` until this answers, so a failed attach closes its Chrome here.
   const session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS).catch(async (error) => {
     await closeChrome(browser);
@@ -85,4 +92,4 @@ async function omegaExtension() {
   };
 }
 
-module.exports = { omegaExtension, PAGES };
+module.exports = { omegaExtension, bundledTarget, PAGES };

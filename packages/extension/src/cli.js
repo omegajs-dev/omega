@@ -4,7 +4,7 @@ const { createCliRouter } = require('@omega.js/devkit/cli-router');
 
 // Resolve the .env cascade from the project root
 // (shell > local .env > brand .env > company .env). The target name delivers
-// the schema's `deliverAs` renames into process.env (#678) — the brand's
+// the schema's `deliverAs` renames into process.env: the brand's
 // GOOGLE_ANALYTICS_SECRET_EXTENSION arrives as GOOGLE_ANALYTICS_SECRET.
 require('@omega.js/config').loadEnv(process.cwd(), { target: 'extension' });
 

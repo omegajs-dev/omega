@@ -35,7 +35,7 @@ const DEFAULT_WORKFLOW_MODES = ['ci', 'bake'];
 /**
  * The mode a key the schema does not declare travels in, per target: the
  * target's own FILE mode where it has one (backend, whose workflow writes the
- * `.env` its upload ships with), the runner env everywhere else (#835).
+ * `.env` its upload ships with), the runner env everywhere else.
  *
  * A custom key declares no delivery, so it takes the channel its target
  * already uses for the keys it composes. A packaged app carries no `.env`, so

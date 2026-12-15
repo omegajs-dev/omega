@@ -17,23 +17,23 @@ const { buildAttributionContext, buildIdentity } = require('../../../libraries/a
 
 /**
  * Track payment events across analytics platforms (non-blocking)
- * @param {object} options - Also ctx, the owner's uid, and the webhook's provider and eventType
- * @param {string} options.category - 'subscription' | 'one-time'
- * @param {string|null} options.transitionName - The detected transition
+ * @param {object} options - Also ctx, the owner's uid, the webhook's provider and eventType,
+ *   its `category` ('subscription' | 'one-time') and its `transitionName`, if any
  * @param {object} options.unified - The unified subscription/purchase object
  * @param {object} options.order - The order doc about to be written (attribution, request, consent)
  * @param {object} [options.userDoc] - The owner's user doc: the email/phone the match data hashes
  * @param {object|null} [options.refundDetails] - The library's { amount, currency, reason }
  * @param {object|null} [options.before] - The subscription as it stood BEFORE this event
  * @param {string|null} [options.chargeId] - THIS charge's own provider id, where the event names one
+ * @param {boolean|null} [options.firstCharge] - Whether that charge was the subscription's first (resolveFirstCharge()), null when not known
  */
-function trackPayment({ category, transitionName, eventType, unified, order, userDoc, refundDetails, before, uid, provider, chargeId, ctx }) {
+function trackPayment({ category, transitionName, eventType, unified, order, userDoc, refundDetails, before, uid, provider, chargeId, firstCharge, ctx }) {
   const omega = ctx.omega;
   const config = omega.config;
 
   try {
     // Resolve what kind of payment event this is
-    const resolved = resolvePaymentEvent(category, transitionName, eventType, unified, order, refundDetails, before);
+    const resolved = resolvePaymentEvent(category, transitionName, eventType, unified, order, refundDetails, before, firstCharge);
 
     if (!resolved) {
       ctx.log(`trackPayment: skipped — no trackable event (category=${category}, transition=${transitionName || 'null'}, eventType=${eventType})`);
@@ -46,11 +46,10 @@ function trackPayment({ category, transitionName, eventType, unified, order, use
 
     deliverConversion({
       event: resolved.event,
-      params: buildParams({ resolved, currency, provider, order, chargeId }),
+      params: buildParams({ resolved, currency, provider, order, chargeId, firstCharge }),
       attribution: buildAttributionContext(order?.attribution),
       // The doc goes in whole: the ONE reader takes every match parameter off
-      // it, so this call site never decides which key an address lives under
-      // ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
+      // it, so this call site never decides which key an address lives under.
       identity: buildIdentity({
         uid,
         user: userDoc,
@@ -70,9 +69,9 @@ function trackPayment({ category, transitionName, eventType, unified, order, use
  * The canonical commerce params every money event carries.
  * GA4's vocabulary IS the canonical one; Meta and TikTok reshape it in the catalog.
  */
-function buildParams({ resolved, currency, provider, order, chargeId }) {
+function buildParams({ resolved, currency, provider, order, chargeId, firstCharge }) {
   return {
-    transaction_id: resolveTransactionId({ resolved, order, chargeId }),
+    transaction_id: resolveTransactionId({ resolved, order, chargeId, firstCharge }),
     value: resolved.value,
     currency: currency,
     items: [{
@@ -87,8 +86,7 @@ function buildParams({ resolved, currency, provider, order, chargeId }) {
     is_trial: resolved.isTrial,
     is_recurring: resolved.isRecurring,
     // The plan a switch came FROM — only a plan change has one, and `items` above
-    // is always the plan they moved TO
-    // ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
+    // is always the plan they switched TO.
     ...(resolved.previous ? {
       previous_item_id: resolved.previous.productId,
       previous_item_name: resolved.previous.productName,
@@ -110,23 +108,23 @@ const CHARGE_KEYED_EVENTS = ['trial_convert', 'subscription_renew', 'payment_rec
 /**
  * The `transaction_id` this fire carries: ONE id per CHARGE, since GA4 deduplicates on it
  * and a subscription's id would drop every renewal (docs/shared/analytics.md § The
- * placement rule). THE ONE KNOWN GAP: a refund of a SUBSCRIPTION's first charge names its
- * invoice, while that purchase went out under the order id, so GA4 never nets the two.
+ * placement rule). A refund nets against its purchase only under the purchase's own id.
  * @param {object} options
  * @param {object} options.resolved - The resolved payment event
  * @param {object} [options.order] - The order doc this event is about
  * @param {string|null} [options.chargeId] - The provider's id for this charge
+ * @param {boolean|null} [options.firstCharge] - Whether that charge was the subscription's first
  * @returns {string|undefined}
  */
-function resolveTransactionId({ resolved, order, chargeId }) {
+function resolveTransactionId({ resolved, order, chargeId, firstCharge }) {
   if (ORDER_KEYED_EVENTS.includes(resolved.event)) {
     return order?.id || resolved.resourceId;
   }
 
   if (CHARGE_KEYED_EVENTS.includes(resolved.event)) {
-    // The one-time refund: the order names the single charge it reverses, and
-    // that purchase was reported under the order id.
-    if (resolved.event === 'refund' && resolved.category === 'one-time') {
+    // A refund of the charge the purchase went out under: a one-time order's single
+    // charge, or a subscription's first. Both purchases were reported under the order id.
+    if (resolved.event === 'refund' && (resolved.category === 'one-time' || firstCharge === true)) {
       return order?.id || resolved.resourceId;
     }
 
@@ -175,9 +173,10 @@ function resolveEventId(resolved, order) {
  * @param {object} order - The order doc
  * @param {object|null} [refundDetails] - The library's { amount, currency, reason }
  * @param {object|null} [before] - The subscription as it stood BEFORE this event
+ * @param {boolean|null} [firstCharge] - Whether this charge was the subscription's first
  * @returns {object|null} null tracks nothing; `event` is the canonical name, `reason` the finer why the logs read
  */
-function resolvePaymentEvent(category, transitionName, eventType, unified, order, refundDetails, before) {
+function resolvePaymentEvent(category, transitionName, eventType, unified, order, refundDetails, before, firstCharge) {
   const productId = unified.product?.id;
   const productName = unified.product?.name;
   const frequency = unified.payment?.frequency || null;
@@ -189,8 +188,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
   const value = resolveActualValue(price, isTrial, order?.discount);
 
   // `category` rides along: a refund's transaction id turns on it (a one-time
-  // order names one charge, a subscription names many —
-  // [#656](https://github.com/Omega-JS-Stack/omega/issues/656)). It also feeds
+  // order names one charge, a subscription names many). It also feeds
   // each item's `item_category`.
   const base = { category, productId, productName, frequency, resourceId, isTrial };
 
@@ -223,7 +221,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
 
     // A win-back is a returning customer buying again — a purchase, at what they
     // actually paid. Its checkout arrives on a payment event, so without this the
-    // renewal branch below claimed it and reported recurring revenue ([#218]).
+    // renewal branch below would claim it and report recurring revenue.
     if (transitionName === 'subscription-winback') {
       return { ...base, event: 'purchase', reason: 'winback-purchase', value, isRecurring: false };
     }
@@ -284,9 +282,9 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
       return { ...base, event: 'trial_lapse', reason: 'trial-lapsed', value: price, isRecurring: false };
     }
 
-    // The first REAL charge after a trial. It arrives exactly like a renewal — no
-    // transition, a payment event — so before [#407] it was reported as one, and
-    // the funnel's most valuable step was indistinguishable from month two.
+    // The first REAL charge after a trial. It arrives exactly like a renewal (no
+    // transition, a payment event), so without this check it reads as one, and
+    // the funnel's most valuable step is indistinguishable from month two.
     if (isTrialConversion({ transitionName, eventType, unified, before })) {
       return {
         ...base,
@@ -297,6 +295,12 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
         value: resolveActualValue(price, false, order?.discount),
         isRecurring: false,
       };
+    }
+
+    // The subscription's first charge, arriving as a payment of its own after the
+    // purchase it paid for was reported: reporting it again counts the sale twice
+    if (!transitionName && isPaymentEvent(eventType) && firstCharge === true) {
+      return null;
     }
 
     // A payment event with no transition is a renewal, always at full price (a discount
@@ -439,6 +443,27 @@ function resolveRefundValue(refundDetails, unified, price) {
 }
 
 /**
+ * Whether this charge was its subscription's first: asked only for a transition-less payment
+ * or a subscription refund, never after a trial (that first charge is the conversion).
+ * @returns {Promise<boolean|null>} null when not asked or not answered (one warning); never rejects
+ */
+async function resolveFirstCharge({ library, category, transitionName, eventType, unified, before, resource, chargeId, provider, ctx }) {
+  const reported = transitionName === 'payment-refunded' || (!transitionName && isPaymentEvent(eventType));
+  const beganWithTrial = unified?.trial?.claimed === true || before?.trial?.claimed === true;
+
+  if (category !== 'subscription' || !chargeId || !library.isFirstCharge || !reported || beganWithTrial) {
+    return null;
+  }
+
+  try {
+    return await library.isFirstCharge(resource, chargeId, { ctx });
+  } catch (e) {
+    ctx.warn(`FIRST CHARGE UNKNOWN: ${provider} could not say whether charge ${chargeId} was the first of ${unified?.payment?.resourceId || 'its subscription'}, so ${eventType} is reported as if it were not: ${e.message}`);
+    return null;
+  }
+}
+
+/**
  * Check if a webhook event type represents a payment being made
  */
 function isPaymentEvent(eventType) {
@@ -460,12 +485,14 @@ function isPaymentEvent(eventType) {
 module.exports = {
   trackPayment,
   // The trial-lapse sweep reports the outcomes no webhook ever announces, and both
-  // paths have to agree on what "still inside the trial" means ([#407]).
+  // paths have to agree on what "still inside the trial" means.
   isInsideTrial,
   // The pipeline stamps `trial.outcome` on the charge this books as the conversion,
   // and that stamp is what makes the NEXT charge a renewal — so the write and the
-  // label read one predicate rather than a copy each ([#697]).
+  // label read one predicate rather than a copy each.
   isTrialConversion,
+  // The pipeline asks it before it tracks a payment or a subscription refund
+  resolveFirstCharge,
   // Exported for testing
   resolvePaymentEvent,
   isPaymentEvent,

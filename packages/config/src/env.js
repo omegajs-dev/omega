@@ -16,7 +16,7 @@ const path = require('node:path');
 const { findBrandRoot } = require('./load.js');
 const { resolveCompany } = require('./company.js');
 const { ENV_SCHEMA, envFileGroups, envSchemaEntry } = require('./env-schema.js');
-// The one vocabulary lives with the one environment module (#817); this file
+// The one vocabulary lives with the one environment module; this file
 // re-exports it so the .env overlay names and the runtime answer stay one list.
 const { ENV_ENVIRONMENTS } = require('./environment.js');
 
@@ -57,7 +57,7 @@ function envEnvironment({ env = process.env } = {}) {
 
 /**
  * The files ONE layer of the chain contributes, WEAKEST first: its `.env`, then
- * the `.env.<environment>` overlay that wins over it (#586). A layer with no
+ * the `.env.<environment>` overlay that wins over it. A layer with no
  * path contributes nothing; existence is not checked here.
  *
  * @param {string|null} envPath - The layer's base .env path.

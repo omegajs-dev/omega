@@ -1,6 +1,6 @@
 /**
  * The client's runtime log tag — the ONE identity tag every OMEGA surface
- * prints: `[@omega.js/client:<module>]` ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)).
+ * prints: `[@omega.js/client:<module>]`.
  *
  * No timestamp on purpose: devtools already stamps runtime lines. The
  * build-time twin (`@omega.js/devkit/logger`) is the one that prefixes

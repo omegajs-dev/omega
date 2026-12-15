@@ -95,7 +95,7 @@ class Sentry {
             // is the fallback for a surface that ships no version yet.
             version: this.omega.config.version || this.omega.config.buildTime,
           }),
-          // The ONE environment surface (#817), never the raw baked fact: the
+          // The ONE environment surface, never the raw baked fact: the
           // instance's getEnvironment() is the same module every other OMEGA
           // target answers from, so an artifact that baked no environment
           // throws by name here instead of tagging every event `undefined`.

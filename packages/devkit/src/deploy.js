@@ -1,5 +1,5 @@
 /**
- * Deploy executor — the ONE dispatch path for deliberate deploys (D13/D9).
+ * Deploy executor: the ONE dispatch path for deliberate deploys.
  *
  * Commits never auto-publish: scaffolded workflows carry no push triggers, so
  * publishing is an explicit dispatch of the SAME CI build — from the local
@@ -26,9 +26,9 @@ const {
   ghHeaders,
   shortSha,
 } = require('./deploy-snapshot.js');
-// The remote-url parse this module published before the boot prelude needed it
-// too (#890): it lives in the remote boundary now, re-exported here unchanged.
-// The origin gate (#934) lives there too, beside the one origin read.
+// The remote-url parse lives in the remote boundary, which the boot prelude
+// reads too, and is re-exported here unchanged. The origin gate lives there
+// too, beside the one origin read.
 const { parseRemoteUrl, assertOriginMatches } = require('./git-remote.js');
 
 const API_BASE = 'https://api.github.com';
@@ -187,7 +187,7 @@ async function dispatchWorkflow(plan, options = {}) {
 /**
  * The LANE half of the two lines a dispatch prints, one spelling for all four
  * verbs: `<mode> lane, ref <ref>`, plus the snapshot sha when the brand root
- * pushed one for this run ([#901](https://github.com/Omega-JS-Stack/omega/issues/901)),
+ * pushed one for this run,
  * so a fan-out's log shows every target dispatching the SAME snapshot.
  *
  * @param {{ mode: string, ref: string }} lane - The resolved lane.
@@ -231,8 +231,7 @@ function checkLaneOrigin(lane, steps, { env }) {
 }
 
 /**
- * The lockfile gate, where the lane ships the brand's OWN lock
- * ([#938](https://github.com/Omega-JS-Stack/omega/issues/938)): a registry
+ * The lockfile gate, where the lane ships the brand's OWN lock: a registry
  * (unlinked) snapshot. A linked lane regenerates its lock in the pack step, and
  * a lane with no snapshot ships nothing, so neither has a lock of its own to
  * check. Read-only, so the dry run runs it too.
@@ -284,7 +283,7 @@ async function deliverLane(options) {
   });
 
   // The gh-pages HEAL, on the name just read and before anything is written to
-  // it (#922): published output is where the next web deploy's force-push wipes
+  // it: published output is where the next web deploy's force-push wipes
   // whatever the compose step put there, so the default branch moves back to
   // main first and the rest of the lane uses the healed name.
   const branch = await steps.heal({
@@ -349,7 +348,7 @@ async function deliverLane(options) {
     }
   }
 
-  // Then the ref itself (#902): GitHub resolves the branch on its side, so a
+  // Then the ref itself: GitHub resolves the branch on its side, so a
   // dispatch sent in the same second as the push can still resolve to the
   // PREVIOUS commit and build a tree this deploy never pushed. Both callers get
   // the wait from here, so every target of a run dispatches a settled ref.
@@ -386,11 +385,11 @@ async function deployViaDispatch(options) {
 
   const lane = options.dir ? resolveDeployLane({ dir: options.dir, execFn: options.execFn, env }) : null;
   // What this deploy dispatches against, for the line it prints and for the
-  // follower's head check (#902): the caller's snapshot when it has one, else
+  // follower's head check: the caller's snapshot when it has one, else
   // whatever the lane's own delivery pushed below.
   let sha = options.snapshot || null;
 
-  // A sha only means something on the lane that pushes one (#901). A brand
+  // A sha only means something on the lane that pushes one. A brand
   // with no repo snapshots nothing, so a sha claiming to be on its ref is a
   // ref this run never wrote: loud, at the boundary, before a step has run.
   if (options.snapshot && !(lane && lane.mode === 'snapshot')) {
@@ -409,7 +408,7 @@ async function deployViaDispatch(options) {
 
   if (options.dryRun) {
     // The origin and lockfile gates only read, so a dry run refuses what the
-    // real run would (#934, #938), as the version gate already does.
+    // real run would, as the version gate already does.
     if (lane) {
       checkLaneOrigin(lane, steps, { env });
       checkLaneLockfile(lane, steps);
@@ -439,7 +438,7 @@ async function deployViaDispatch(options) {
       logger.log(`Dispatching against the run's snapshot ${shortSha(options.snapshot)} on ${target.owner}/${target.repo}#${plan.body.ref} (the brand root pushed it once for every target)`);
     }
   } else if (lane) {
-    // Whatever this lane delivers, it is delivered in ONE place (#901), so a
+    // Whatever this lane delivers, it is delivered in ONE place, so a
     // brand-root fan-out can run the very same delivery once for every target
     // of a run instead of once per target.
     const delivered = await deliverLane({

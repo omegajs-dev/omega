@@ -4,7 +4,6 @@
 // dependencies, so nothing installs: a satisfied target installing nothing is
 // exactly what makes ensureTarget safe on every verb.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 

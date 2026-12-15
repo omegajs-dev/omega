@@ -1,10 +1,5 @@
 // bundle — one esbuild pass over every browser entry point the project has.
-//
-// The bundler is esbuild since [#738](https://github.com/Omega-JS-Stack/omega/issues/738),
-// and the file, the gulp task and the log tag were renamed off `webpack` with
-// it — a task named after a bundler it no longer runs is a lie every reader has
-// to unlearn. @babel/preset-env went with webpack: esbuild's `target` IS the
-// syntax floor, stated once below.
+// esbuild's `target` IS the syntax floor, stated once below.
 
 // Every shared part comes from @omega.js/devkit's ONE bundle wrapper: the
 // framework-deps resolve hook (a bare-name framework dependency gets the
@@ -46,7 +41,7 @@ const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
-// Themes are per-framework (#261) — a shared theme.id naming a WEB theme falls
+// Themes are per-framework: a shared theme.id naming a WEB theme falls
 // back to the extension's default instead of aliasing a directory that isn't there.
 const themesDir = path.resolve(rootPathPackage, 'dist/assets/themes');
 const themeId = resolveThemeId(config.theme?.id, { themesDir, logger });
@@ -162,7 +157,7 @@ async function runBundle() {
   // OMEGA_BUILD_JSON: frozen at build time and written ONCE, as `dist/build.js`
   // at the extension's own root: the page template loads it with a script tag,
   // background.js with importScripts, and package.js copies it into every
-  // packaged raw dir ([#743](https://github.com/Omega-JS-Stack/omega/issues/743)).
+  // packaged raw dir.
   const buildJson = await composeBuildJson();
   buildJsonKit.writeBuildJs(path.resolve(process.cwd(), 'dist'), buildJson);
 
@@ -242,7 +237,7 @@ function substituteTemplates(files, replacements) {
 function buildFacts() {
   const environment = build.getEnvironment();
 
-  // The live sibling website's published origin, or null when none is up (#262)
+  // The live sibling website's published origin, or null when none is up
   const devWebsiteOrigin = build.getDevWebsiteOrigin();
 
   // The local stack's facts, resolved per build so a rebuild follows a restarted
@@ -255,8 +250,7 @@ function buildFacts() {
     ports: { ...CLASSIC_PORTS, ...readSiblingPorts(rootPathProject), ...envPorts() },
     origin: devWebsiteOrigin || CLASSIC_DEV_ORIGIN,
     // A local-stack number like every other one here, so it rides the local
-    // stack's own map and never a second legacy fact beside it
-    // ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)).
+    // stack's own map and never a second fact beside it.
     liveReloadPort: config.liveReloadPort || build.getLiveReloadPort(),
   };
 
@@ -266,7 +260,7 @@ function buildFacts() {
     environment,
     version: project.version,
     buildTime: Date.now(),
-    // WHICH target this artifact IS, by name (#887)
+    // WHICH target this artifact IS, by name
     target: targetNameFromDir(rootPathProject) || 'extension',
     ...(dev ? { dev } : {}),
   };
@@ -274,7 +268,7 @@ function buildFacts() {
 
 /**
  * The Measurement Protocol API secret, the ONE .env value sanctioned into a
- * browser artifact (`publicAtRest`, #626): the service worker sends GA4 events
+ * browser artifact (`publicAtRest`): the service worker sends GA4 events
  * itself, and a packaged extension ships no .env. It is added AFTER the subset
  * gate, which refuses secret-shaped keys outright, and only when the build env
  * carries it.
@@ -319,7 +313,7 @@ async function composeBuildJson() {
 
 /**
  * The compile-time replacements every bundle carries. OMEGA_BUILD_JSON is NOT
- * one of them any more (#743): the snapshot is `dist/build.js`, loaded once per
+ * one of them: the snapshot is `dist/build.js`, loaded once per
  * context, and framework and consumer code reads it off `self`.
  * @returns {object} an esbuild define map
  */
@@ -534,6 +528,6 @@ module.exports.bundleTask = bundleTask;
 module.exports.buildFacts = buildFacts;
 module.exports.composeBuildJson = composeBuildJson;
 module.exports.bundleDefines = bundleDefines;
-// The schema-derived bake set and its reader (#627).
+// The schema-derived bake set and its reader.
 module.exports.BAKED_KEYS = BAKED_KEYS;
 module.exports.readBakedEnv = readBakedEnv;

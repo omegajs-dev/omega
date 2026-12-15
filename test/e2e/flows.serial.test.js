@@ -43,6 +43,8 @@ const state = {};
 // the deterministic password and lives on the brand's host (personaEmail). One
 // persona per area, so no area's writes can perturb another's.
 const { TEST_ACCOUNT_PASSWORD: PASSWORD, TEST_ACCOUNTS, seedOrderFixture } = require('../../packages/backend/src/test/test-accounts.js');
+// A provider subscription's items in the backend's stated Stripe version: the plan and period live there
+const { subscriptionItems } = require('../../packages/backend/src/omega/libraries/payment/providers/test.js');
 // The password FORMS' own persona, which the lane asks the roster for
 const FORMS_PERSONA_LOCALPART = '_test.flows-signin';
 const PERSONA_IDS = {
@@ -504,7 +506,7 @@ async function setUp() {
   state.brandId = backendConfig.brand?.id;
   // The billing journeys' paid tier: the same product the checkout area buys
   state.paidProduct = (backendConfig.payment?.products || []).find((product) => product.id === 'premium');
-  // The id a provider puts on the plan. Brands with no real Stripe product carry
+  // The id a provider puts on the subscription item's price. Brands with no real Stripe product carry
   // the `_test_<id>` sentinel the resolver maps back (the backend's test intent
   // provider): either way the pipeline resolves the same plan.
   state.planProductId = state.paidProduct?.stripe?.productId || `_test_${state.paidProduct?.id}`;
@@ -1171,12 +1173,15 @@ function flowCases() {
             cancel_at_period_end: false,
             cancel_at: null,
             canceled_at: null,
-            current_period_end: Math.floor(periodEnd.getTime() / 1000),
-            current_period_start: nowUNIX,
             start_date: nowUNIX - (86400 * 14),
             trial_start: nowUNIX - (86400 * 14),
             trial_end: nowUNIX,
-            plan: { product: state.planProductId, interval: 'month' },
+            items: subscriptionItems({
+              product: state.planProductId,
+              interval: 'month',
+              periodStart: nowUNIX,
+              periodEnd: Math.floor(periodEnd.getTime() / 1000),
+            }),
           },
         },
       });

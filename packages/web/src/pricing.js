@@ -34,7 +34,7 @@ function normalizeValue(value) {
  * @param {object} product - catalog entry (payment.products)
  * @param {object} catalog - the top-level `features` catalog
  * @returns {Array<object>} [{ id, name, icon, definition, value }]
- * @throws {Error} on the pre-#647 features LIST, naming the migration
+ * @throws {Error} on a features LIST (the old shape), naming the migration
  */
 function composeFeatures(product, catalog) {
   const values = (product && product.features) || {};
@@ -85,7 +85,7 @@ function composePlan(product, catalog) {
       monthly: monthly,
       annually: annually,
       // What the card shows in "$N /month" while the annual toggle is active.
-      // FLOORS (#477 — legacy parity): the monthly equivalent never claims
+      // FLOORS, as the legacy card did: the monthly equivalent never claims
       // more than a twelfth of what is actually charged.
       annuallyPerMonth: annually > 0 ? Math.floor(annually / 12) : 0,
     },
@@ -170,9 +170,9 @@ function composeComparison(plans) {
 }
 
 /**
- * The catalog a page may show: `hidden: true` is presentation-only (#348), so
- * it drops here ONCE and every reader — the composer below, the `omega build`
- * empty-catalog warning — asks this one question.
+ * The catalog a page may show: `hidden: true` is presentation-only, so
+ * it drops here ONCE and every reader (the composer below, the `omega build`
+ * empty-catalog warning) asks this one question.
  * @param {object} payment - resolved config `payment` section
  * @returns {Array<object>} the non-hidden products, in catalog order
  */
@@ -185,7 +185,7 @@ function visibleProducts(payment) {
  * Compose the pricing view-model from the shared payment section and the
  * features catalog.
  * @param {object} payment - resolved config `payment` section
- * @param {object} [features] - resolved config `features` catalog (#647)
+ * @param {object} [features] - resolved config `features` catalog
  * @returns {object|null} { plans, oneTime, enterprise, billing, savingsPercent, trialDays, lowestPrice (the lowest paid plan's at-rest price, 0 when every plan is free), comparison } or null when the catalog is empty
  */
 function composePricing(payment, features) {

@@ -4,7 +4,6 @@
 // brand inside the framework monorepo) the remote is the ENCLOSING repo, which
 // holds no such workflow.
 
-require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');

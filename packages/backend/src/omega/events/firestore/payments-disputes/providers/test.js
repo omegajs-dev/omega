@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
  * Test dispute provider: the Stripe provider's two functions, against the emulator's
@@ -123,9 +124,9 @@ module.exports = {
     const nowTs = powertools.timestamp(new Date(), { output: 'string' });
     const nowUNIX = powertools.timestamp(nowTs, { output: 'unix' });
 
-    // The plan the pipeline resolves the product back out of. Without it the
+    // The price the pipeline resolves the product back out of. Without it the
     // cancelled subscription writes a null product, which is not what a real
-    // `customer.subscription.deleted` carries — Stripe names the plan on the way
+    // `customer.subscription.deleted` carries: Stripe names the price on the way
     // out. Falls back to the `_test_<id>` sentinel, like the payment processors.
     const products = ctx.omega.config.payment?.products || [];
     const product = products.find((p) => p.id === match.productId);
@@ -143,12 +144,15 @@ module.exports = {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: now,
-      current_period_end: now,
-      current_period_start: now - (30 * 86400),
       start_date: now - (30 * 86400),
       trial_start: null,
       trial_end: null,
-      plan: { product: stripeProductId, interval: 'month' },
+      items: TestLib.subscriptionItems({
+        product: stripeProductId,
+        interval: 'month',
+        periodStart: now - (30 * 86400),
+        periodEnd: now,
+      }),
     };
 
     await admin.firestore().doc(`payments-webhooks/${eventId}`).set({

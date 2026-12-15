@@ -72,8 +72,8 @@ export default async ({ ctx, context, change }) => {
       ctx.log(`Dispute ${alertId}: no matching charge found`);
 
       // Still send email to alert brand about unmatched dispute. No testing-mode
-      // gate — the mailer's own seam captures a testing send instead of delivering
-      // it ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+      // gate: the mailer's own seam captures a testing send instead of delivering
+      // it.
       const emailStatus = await sendDisputeEmail({ alert, match: null, result: null, alertId, ctx });
       await disputeRef.set({ actions: { email: emailStatus } }, { merge: true });
 
@@ -112,8 +112,8 @@ export default async ({ ctx, context, change }) => {
     }, { merge: true });
 
     // Send email alert — awaited, because the dispute doc records its outcome. No
-    // testing-mode gate — the mailer's own seam captures a testing send instead of
-    // delivering it ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+    // testing-mode gate: the mailer's own seam captures a testing send instead of
+    // delivering it.
     const emailStatus = await sendDisputeEmail({ alert, match, result, alertId, ctx });
     await disputeRef.set({ actions: { email: emailStatus } }, { merge: true });
 

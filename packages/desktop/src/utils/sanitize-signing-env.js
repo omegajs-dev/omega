@@ -10,7 +10,7 @@ const SIGNING_ENV_KEYS = [
   'CSC_KEY_PASSWORD',
   'CSC_NAME',
   // electron-builder's OWN Windows cert name — @omega.js/desktop's signer reads
-  // WIN_EV_TOKEN_PATH ([#337](https://github.com/Omega-JS-Stack/omega/issues/337)).
+  // WIN_EV_TOKEN_PATH.
   'WIN_CSC_LINK',
   'WIN_CSC_KEY_PASSWORD',
   'WIN_EV_TOKEN_PATH',

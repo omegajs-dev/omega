@@ -48,7 +48,7 @@ const pageUrl = (id) => normalize(`/${id.replace(/\.html$/, '').replace(/(^|\/)i
 /**
  * Every HTML page a build wrote, read once for all four checks.
  *
- * Code DISPLAY is stripped exactly as the link scan strips it (#521): a `<pre>`
+ * Code DISPLAY is stripped exactly as the link scan strips it: a `<pre>`
  * block prints escaped source, so the `<img>` inside a docs snippet is
  * characters on the page, not an image the page emits.
  *
@@ -69,7 +69,7 @@ function readDistPages(distDir) {
 
 /**
  * One tag's attributes, lowercased names to values, through the link scan's
- * quote-aware attribute reader (#601) — the quote that OPENED a value is the
+ * quote-aware attribute reader: the quote that OPENED a value is the
  * quote that closes it.
  * @param {string} tag - the raw tag, `<` to `>`
  * @returns {Object<string, string>}
@@ -284,7 +284,7 @@ function decodeFragment(fragment) {
 
 /**
  * Split one check's findings into the ones that fail and the declarations that
- * have quietly started passing — the link check's rule ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)),
+ * have quietly started passing: the link check's rule,
  * applied per page: an exception standing over a fixed page masks the next
  * regression there, so the declared list has to shrink.
  *

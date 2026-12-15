@@ -3,13 +3,13 @@
 > Every event any OMEGA surface counts — a web page, the desktop main process, the
 > extension, a Cloud Function — is declared ONCE in a catalog and fired through ONE
 > call, and each provider hears it in its own dialect
-> ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+> ([#328](https://github.com/omegajs-dev/omega/issues/328)).
 
 This file is the CONTRACT, not a migration report: the package and its catalog are built
-([#382](https://github.com/Omega-JS-Stack/omega/issues/382)), the web consent gate is built
-([#383](https://github.com/Omega-JS-Stack/omega/issues/383)), the server-side delivery is
-built ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)), and every front-end call
-site now fires through the facade ([#386](https://github.com/Omega-JS-Stack/omega/issues/386)).
+([#382](https://github.com/omegajs-dev/omega/issues/382)), the web consent gate is built
+([#383](https://github.com/omegajs-dev/omega/issues/383)), the server-side delivery is
+built ([#385](https://github.com/omegajs-dev/omega/issues/385)), and every front-end call
+site now fires through the facade ([#386](https://github.com/omegajs-dev/omega/issues/386)).
 New code writes to what is below.
 
 ## The shape
@@ -26,7 +26,7 @@ interop.
 | `catalog.js` | The SSOT: one entry per canonical event, with every provider mapping |
 | `adapters/resolve.js` | The shared adapter mechanism (catalog lookup → mapping → payload) |
 | `adapters/google.js` · `meta.js` · `tiktok.js` | One file per provider: where attribution attaches |
-| `transports/browser.js` | Executes a descriptor against the page globals, guarded ([#306](https://github.com/Omega-JS-Stack/omega/issues/306)) |
+| `transports/browser.js` | Executes a descriptor against the page globals, guarded ([#306](https://github.com/omegajs-dev/omega/issues/306)) |
 | `consent.js` | The consent seam — `createConsentGate(providerFn)`, categories, `GRANT_ALL` |
 | `core.js` | GA4 Measurement Protocol semantics (device_id/client_id/user_id derivation, payload shape) |
 | `logger.js` | This package's `[@omega.js/analytics:<module>]` tag ([logging.md](logging.md)) |
@@ -48,7 +48,7 @@ One fire walks three steps per provider, in this order:
 
 Nothing in that walk throws at a visitor. A transport that could not deliver returns
 `false`, and the dev log is the only trace. That guard is the WHOLE contract for an
-unconfigured or blocked provider ([#606](https://github.com/Omega-JS-Stack/omega/issues/606)):
+unconfigured or blocked provider ([#606](https://github.com/omegajs-dev/omega/issues/606)):
 no surface defines a placeholder `gtag`/`fbq`/`ttq`, because a stub only makes a pixel
 that never loaded read as present. @omega.js/web's page chrome carries none, and
 `test/analytics/blocked.test.js` fails any template or module that names one.
@@ -70,7 +70,7 @@ globals.
 | Host | transport | consent | context | environment |
 |---|---|---|---|---|
 | web page (`@omega.js/web` `core/js/libs/analytics.js`) | the guarded browser transport | the banner's record, read live | attribution + `runtime: 'web'` | — |
-| `@omega.js/client` | the browser transport on web; the Measurement Protocol in the extension; NONE in a desktop renderer, which forwards over the IPC bridge instead ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)) | — | `runtime` in the extension | the brand's `config.environment` |
+| `@omega.js/client` | the browser transport on web; the Measurement Protocol in the extension; NONE in a desktop renderer, which forwards over the IPC bridge instead ([#411](https://github.com/omegajs-dev/omega/issues/411)) | — | `runtime` in the extension | the brand's `config.environment` |
 | `@omega.js/desktop` main process | its own Measurement Protocol fetch, and the ONE sender for the whole install — its own windows' events included | — | `runtime: 'electron'` | the app's dev flag |
 | `@omega.js/backend` | the three HTTP APIs (`libraries/analytics/conversions.js`) | the order's/user's snapshot | the order's attribution | — |
 
@@ -84,7 +84,7 @@ is the platform dedupe key both halves of a two-sided event name (Meta's fourth 
 argument `eventID`, TikTok's `event_id`). GA4 has no event-id slot — it deduplicates
 ecommerce on the `transaction_id` PARAM instead
 ([Google](https://support.google.com/analytics/answer/12313109),
-[#656](https://github.com/Omega-JS-Stack/omega/issues/656)), which is why both halves of a
+[#656](https://github.com/omegajs-dev/omega/issues/656)), which is why both halves of a
 `purchase` send the same one. `providers` restricts a fire to the providers THIS side owns —
 which is how a `both` event splits without double-counting.
 
@@ -159,7 +159,7 @@ add_to_cart: {
 - **`method`** — the rare fourth key, browser only: the provider's own PIXEL METHOD to call
   instead of its tracked-event command, for a signal the platform manages itself rather than
   exposing as a trackable name. Exactly one mapping names one today, TikTok's `page_view` →
-  `ttq.page()` ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)); it takes no name
+  `ttq.page()` ([#409](https://github.com/omegajs-dev/omega/issues/409)); it takes no name
   and no payload, the pixel reads the page, and `name`/`kind` stay declared for the catalog
   and the fire log.
 - **`actionSource`** — the fifth key, Meta only and SERVER only: the `action_source` this
@@ -167,12 +167,12 @@ add_to_cart: {
   asks that it be accurate, and its enum names the case itself, `system_generated`, "for
   example, a subscription renewal that's set to auto-pay each month". So
   `subscription_renew`, `payment_recovered` and `trial_convert` declare it: a card was billed
-  with nobody on the site ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)). A
+  with nobody on the site ([#498](https://github.com/omegajs-dev/omega/issues/498)). A
   cancellation the subscriber clicked is a website conversion like any other and declares
   nothing.
 
 **The two commerce dialects**, as the 2026-09-02 standards review against the live references
-left them ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)). The browser and the
+left them ([#498](https://github.com/omegajs-dev/omega/issues/498)). The browser and the
 server halves send the SAME payload for one event, because that is what they deduplicate on:
 
 - **Meta** `custom_data` carries `content_ids` AND `contents` (`{ id, quantity, item_price }`,
@@ -207,7 +207,7 @@ names their platform does not define, and those are `custom` here.
 
 **Every name, kind and param is checked LIVE against the platform's own spec before it is
 written or changed** (Ian 2026-08-27,
-[#652](https://github.com/Omega-JS-Stack/omega/issues/652)) — never from memory, because a
+[#652](https://github.com/omegajs-dev/omega/issues/652)) — never from memory, because a
 platform renames and retires events (TikTok retired `CompletePayment` for `Purchase`, and
 `ClickButton` was never on its standard list at all). The pages sit in the catalog
 header so no edit can miss them:
@@ -234,7 +234,7 @@ catalog, so a malformed entry fails without new test code.
 **Naming.** Canonical names are snake_case and follow GA4's standard names where one exists
 (`file_download`, not `download`). A custom name is `{category}_{action}` with the action in
 PRESENT/imperative form — `trial_start`, `subscription_cancel`, `user_delete`, never the past
-tense of the fact ([#416](https://github.com/Omega-JS-Stack/omega/issues/416)) — because that
+tense of the fact ([#416](https://github.com/omegajs-dev/omega/issues/416)) — because that
 is how GA4, Meta and TikTok all name a conversion; a platform's own standard WIRE name stays
 verbatim wherever a mapping uses one (Meta and TikTok both spell it `StartTrial`), but a PascalCase
 wire WE coin for a `custom` mapping obeys the same tense rule as the canonical it carries
@@ -262,7 +262,7 @@ When both halves fire, both must carry the SAME event id so the platform collaps
 one conversion (Meta's deduplication, TikTok's `event_id`). Sending both without the id is
 double-counting; sending only the server half loses the retargeting signal — which is exactly
 the hole the commented-out purchase pixel left
-([#302](https://github.com/Omega-JS-Stack/omega/issues/302)).
+([#302](https://github.com/omegajs-dev/omega/issues/302)).
 
 **GA4 deduplicates `purchase` on `transaction_id`** — web streams only, and never on an
 empty string ([Google](https://support.google.com/analytics/answer/12313109)). It has no
@@ -271,18 +271,18 @@ events split it three different ways:
 
 | Event | The dedupe id | Browser half | Server half |
 |---|---|---|---|
-| `sign_up` | `sign_up.<uid>` — the uid is the only thing both sides hold before either fires | GA4 + Meta + TikTok (`libs/auth/tracking.js`) | Meta + TikTok (`routes/user/signup` → `libraries/analytics/signup.js`, the post-auth request — never the auth trigger, which has no request behind it, [#577](https://github.com/Omega-JS-Stack/omega/issues/577)) |
+| `sign_up` | `sign_up.<uid>` — the uid is the only thing both sides hold before either fires | GA4 + Meta + TikTok (`libs/auth/tracking.js`) | Meta + TikTok (`routes/user/signup` → `libraries/analytics/signup.js`, the post-auth request — never the auth trigger, which has no request behind it, [#577](https://github.com/omegajs-dev/omega/issues/577)) |
 | `purchase` | `purchase.<order id>` for the ad platforms, and the same `<order id>` as `transaction_id` for GA4 | GA4 + Meta + TikTok (`pages/payment/confirmation/modules/tracking.js`) | GA4 + Meta + TikTok (`events/firestore/payments-webhooks/analytics.js`) |
 | `trial_start` | `trial_start.<order id>` | Meta + TikTok (`pages/payment/confirmation/modules/tracking.js`) — GA4's `trial_start` is a CUSTOM event with no dedupe, so the server keeps it | GA4 + Meta + TikTok (`events/firestore/payments-webhooks/analytics.js`) |
 
 GA4 rides the browser purchase because the id makes it safe, and the browser is where the
 session, the campaign and the `client_id` are — a webhook has none of them
-([#656](https://github.com/Omega-JS-Stack/omega/issues/656)). And the browser half fires
+([#656](https://github.com/omegajs-dev/omega/issues/656)). And the browser half fires
 `trial_start`, not `purchase`, on a trial checkout: `?track=true` rides EVERY checkout, and
 two different event NAMES never deduplicate, so the old browser Purchase collapsed into
 nothing and each platform counted it as a second conversion beside the server's trial. The
 value was never the defect — the intent route already sends `amount=0` on a trial's
-confirmation URL ([#654](https://github.com/Omega-JS-Stack/omega/issues/654)).
+confirmation URL ([#654](https://github.com/omegajs-dev/omega/issues/654)).
 
 **`transaction_id` is ONE CHARGE's id, never the subscription's** (Ian 2026-08-27):
 
@@ -290,11 +290,11 @@ confirmation URL ([#654](https://github.com/Omega-JS-Stack/omega/issues/654)).
 |---|---|---|
 | First purchase — a paid checkout, a one-time buy, or a trial start | the ORDER id | The only id the confirmation page holds, so both halves match |
 | Renewal, recovery, trial conversion | the provider's own charge id (Stripe/Chargebee invoice, PayPal sale), carried on the webhook event as `chargeId` | A subscription bills against one order forever; the subscription id collapsed every renewal after the first into a GA4 duplicate |
-| Refund | the id of the charge it reverses — the provider's `chargeId` on a subscription, the ORDER id on a one-time buy (its single charge, and no provider names one on the refund) | So GA4 nets the two |
+| Refund | the id its purchase went out under: the ORDER id on a one-time buy (its single charge, and no provider names one on the refund) and on a subscription's FIRST charge (the provider's `isFirstCharge()` answer), the provider's `chargeId` on any later charge | So GA4 nets the two |
 | Everything else (cancel, uncancel, plan change, lapse) | the subscription id | A GA4 CUSTOM event with no dedupe, and the subscription really is its subject |
 | THE EXCEPTION — the trial-lapse sweep's own `trial_convert` (`events/cron/daily/trial-lapse-sweep.js`) | the subscription id | The provider never announced the charge (PayPal fires no trial-end event at all), so this path has no invoice to name. `trial.outcome` is stamped once, which keeps it to one fire |
 
-- **Known gap: the refund of a subscription's first charge.** The refund names that charge's invoice, while its purchase went out under the order id, so GA4 books the refund without netting the two.
+- **A subscription's first charge is reported once.** Its purchase went out when the subscription started, so the payment event the provider sends for that charge reports nothing ([payment-system.md § Subscription Transitions](../backend/payment-system.md#subscription-transitions)).
 - **A renewal, recovery, trial conversion or subscription refund whose webhook names no charge id** takes the webhook delivery's id, never the order's.
 
 Revenue is the server's, because a browser cannot be trusted with it; a registration's GA4
@@ -319,10 +319,10 @@ timezone — no network call, nothing to consent to before consent exists
   direction.
   - **The join rule**: a country joins only when its law genuinely requires opt-in consent for
     tracking cookies and that is verified; when in doubt it stays out
-    ([#423](https://github.com/Omega-JS-Stack/omega/issues/423)). Quebec's Law 25 qualifies but
+    ([#423](https://github.com/omegajs-dev/omega/issues/423)). Quebec's Law 25 qualifies but
     cannot be expressed — America/Montreal aliases to America/Toronto — so Canada stays out.
 - **Everywhere else**: auto opt-in, scripts load immediately, and a first visit sees **no
-  banner at all** ([#391](https://github.com/Omega-JS-Stack/omega/issues/391)) — only the
+  banner at all** ([#391](https://github.com/omegajs-dev/omega/issues/391)) — only the
   small Cookies Settings tab, which reopens the full panel for anyone who wants to turn things
   off. There is nothing to gate and nothing worth interrupting, so `cookie_banner_show` fires
   only where the banner actually shows.
@@ -344,7 +344,7 @@ which is what changing what a category COVERS requires.
   `packages/web/core/js/core/analytics-loader.js`, and it runs FIRST in `main.js` — nothing
   may count an event ahead of that decision. That loader counts NOTHING of its own: the Meta
   and TikTok page views it used to fire raw at pixel init now go through the facade like every
-  other event ([#409](https://github.com/Omega-JS-Stack/omega/issues/409)), restricted to the
+  other event ([#409](https://github.com/omegajs-dev/omega/issues/409)), restricted to the
   pixel that just installed, since GA4 counts its own page view off the `config` command.
 - **A save that grants nothing IS the denial** — Accept none and an all-off panel are the
   same answer and fire the same `cookie_consent_deny`. That fire is made AFTER the record is
@@ -358,7 +358,7 @@ which is what changing what a category COVERS requires.
   when no host injects a gate is `GRANT_ALL` — desktop, extension and backend have no banner
   to gate on.
 - The same consent state gates the server-side match-data enrichment
-  ([#302](https://github.com/Omega-JS-Stack/omega/issues/302)): an opted-out user sends
+  ([#302](https://github.com/omegajs-dev/omega/issues/302)): an opted-out user sends
   nothing, from either side.
 - **Absence is not denial.** Server-side, a null or absent `trackingConsent` snapshot
   GRANTS both categories — only an explicit `false` blocks. Legacy orders predating the
@@ -390,14 +390,14 @@ Attribution is captured once and CARRIED; no event assembles its own.
   adapter attaches it the way ITS provider wants: GA4 takes campaign fields as flat event
   params, while Meta (`fbc`, `fbp`) and TikTok (`ttclid`, `ttp`) take theirs in the
   descriptor's `userData` match block, never in the event's custom data. The touch's
-  `url`/`referrer` ride the same slot server-side ([#497](https://github.com/Omega-JS-Stack/omega/issues/497)):
+  `url`/`referrer` ride the same slot server-side ([#497](https://github.com/omegajs-dev/omega/issues/497)):
   Meta sends `event_source_url`, TikTok a `page` object, GA4 nothing — omitted entirely
   when the touch carried no url. A call site never hand-attaches attribution.
 
-Capture and storage are [#384](https://github.com/Omega-JS-Stack/omega/issues/384); the
+Capture and storage are [#384](https://github.com/omegajs-dev/omega/issues/384); the
 server-side delivery with full match data (hashed email/phone, IP, user agent, click ids) is
-[#385](https://github.com/Omega-JS-Stack/omega/issues/385);
-[#302](https://github.com/Omega-JS-Stack/omega/issues/302) owns the deep spec for both.
+[#385](https://github.com/omegajs-dev/omega/issues/385);
+[#302](https://github.com/omegajs-dev/omega/issues/302) owns the deep spec for both.
 
 ## Running paid ads
 
@@ -442,7 +442,7 @@ decides whether to keep doing it.**
 
 **Exclusion audiences are what a churn event is for.** Neither ad platform can subtract
 revenue and neither optimizes against an event, but both can build an AUDIENCE from a custom
-one ([#415](https://github.com/Omega-JS-Stack/omega/issues/415)). So the two churn moments
+one ([#415](https://github.com/omegajs-dev/omega/issues/415)). So the two churn moments
 reach them as custom events worth zero: `subscription_cancel` as `SubscriptionCancel`,
 `refund` as `Refund`, both `value: 0` because sending the real amount would ADD to the
 return the ads manager reports. Build the platform's exclusion audience off those two, and
@@ -450,7 +450,7 @@ spend stops chasing people who already left. `trial_lapse` is deliberately NOT i
 a lapsed trialist is a win-back audience worth RETARGETING, not somebody to hide ads from.
 
 **The Measurement Protocol secret ships inside extension and desktop bundles, and that is an
-accepted tradeoff** ([#413](https://github.com/Omega-JS-Stack/omega/issues/413), Ian's ruling
+accepted tradeoff** ([#413](https://github.com/omegajs-dev/omega/issues/413), Ian's ruling
 2026-08-20). Those runtimes have no page pixels, so they report through GA4's Measurement
 Protocol, which requires an `api_secret` in the request: a distributed bundle therefore
 carries one, and anyone who unpacks it can extract it. The exposure is bounded and known: an
@@ -477,7 +477,7 @@ nothing per fire.
 
 This one line is the whole dev trace. It replaced web core's `setupTrackingInterceptors()`
 (`packages/web/core/js/libs/dev.js`), which retired with the call-site rewire
-([#386](https://github.com/Omega-JS-Stack/omega/issues/386)): monkey-patching the globals
+([#386](https://github.com/omegajs-dev/omega/issues/386)): monkey-patching the globals
 only ever saw the calls that survived the page's own guards, while the walk above reports the
 skips too, and why.
 
@@ -486,7 +486,7 @@ skips too, and why.
 **A server conversion is delivered in PRODUCTION and nowhere else.** An emulator boot seeds
 personas, every seeded account fired the server half of `sign_up`, and Meta delivered dozens
 of fake registrations to the brand's live pixel — a dev run polluting the ad data the
-optimizer bids on ([#464](https://github.com/Omega-JS-Stack/omega/issues/464)). So
+optimizer bids on ([#464](https://github.com/omegajs-dev/omega/issues/464)). So
 `deliverConversion` carries the gate `@omega.js/monitoring` and the Measurement Protocol
 helper already carry: any non-production environment (development OR testing, the intentional
 `!isProduction()` check) delivers nothing.
@@ -518,7 +518,7 @@ beside the transport rather than inside the catalog, in exactly one module per r
   each platform's own key and rides in the shape that platform's spec asks for: RAW for Meta,
   which only RECOMMENDS hashing and whose own Pixel example passes a bare id, and SHA-256 for
   TikTok, whose Events API REQUIRES the digest
-  ([#410](https://github.com/Omega-JS-Stack/omega/issues/410)). Every OTHER match
+  ([#410](https://github.com/omegajs-dev/omega/issues/410)). Every OTHER match
   key is SHA-256 hashed before it reaches a pixel, normalized per that platform's own spec
   (Meta hashes a phone as bare digits, TikTok as E.164), and the rules live in
   `@omega.js/analytics/identity`. The server's match data agrees key for key: `match-data.js`
@@ -526,12 +526,12 @@ beside the transport rather than inside the catalog, in exactly one module per r
   (`metaPhoneHash` / `tiktokPhoneHash`, the browser's own key names, plus
   `tiktokExternalIdHash`), so a pixel event and a server conversion for one person present
   identical match keys
-  ([#392](https://github.com/Omega-JS-Stack/omega/issues/392)).
+  ([#392](https://github.com/omegajs-dev/omega/issues/392)).
 - **every runtime** — `@omega.js/client`'s `setUserId` / `setUserProperties`, which SEND on
   web through the page's gtag and ride the Measurement Protocol payload elsewhere. The one
   carve-out is a bridged desktop renderer: main owns identity, so its renderer forwards
   `setUserProperties` over the bridge and `setUserId` throws loudly
-  ([#480](https://github.com/Omega-JS-Stack/omega/issues/480)). The
+  ([#480](https://github.com/omegajs-dev/omega/issues/480)). The
   cross-surface value is `uuidv5(uid, namespace)`: the same human is the same `user_id` on a
   page, in the desktop app, in the extension and from a Cloud Function.
 
@@ -549,14 +549,14 @@ used.
 `client_id` is `uuidv5(deviceId, namespace)`, and the deviceId under it comes from ONE
 derivation — `core.deriveDeviceId({ get, set, seed })` — with each target injecting its own
 world, on the `createRequest(deps)` mold
-([#396](https://github.com/Omega-JS-Stack/omega/issues/396)):
+([#396](https://github.com/omegajs-dev/omega/issues/396)):
 
 | Target | Persistence | Seed |
 |---|---|---|
 | web · extension (`@omega.js/client`) | `localStorage._omega_device_id` | none — a page can read nothing about the machine, so the generated UUID IS the id |
 | desktop main (`lib/context.js`), for the whole install | electron-store `context.deviceId` | the first non-internal MAC, so a reinstalled app resolves the id it had before its storage was wiped |
 
-A desktop RENDERER derives none and persists none ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)):
+A desktop RENDERER derives none and persists none ([#411](https://github.com/omegajs-dev/omega/issues/411)):
 its client is bridged, its events are delivered by main's sender, and main's id is the
 install's identity. A renderer minting its own would be the identity fork the bridge exists to
 prevent — one install counted as two GA clients.
@@ -575,7 +575,7 @@ payload rather than replacing it — providers need the stable client id for ses
 
 **The plumbing exists for EVERY match parameter each platform accepts, even where a brand does
 not yet hold the value** (Ian's ruling, 2026-08-24,
-[#577](https://github.com/Omega-JS-Stack/omega/issues/577)). An empty value compacts away as
+[#577](https://github.com/omegajs-dev/omega/issues/577)). An empty value compacts away as
 it always has; what is never acceptable is a parameter the platform reads and we never wired.
 Meta scored the playground's StartTrial 6.2/10 and its CompleteRegistration around 4/10 while
 every server event carried `em` + `external_id` alone — and the account doc already held the
@@ -599,7 +599,7 @@ Every key below is hashing-required except the last four.
 | `fn` / `ln` | `personal.name.first` / `.last` | lowercase, no punctuation, SHA-256 |
 | `ct` | `personal.location.city` | lowercase, no punctuation and NO SPACES (`newyork`), SHA-256 |
 | `st` | `personal.location.region` | the 2-character ANSI code in lowercase (a US state NAME is looked up); other countries lowercase with no spaces, SHA-256 |
-| `zp` | `personal.location.postalCode` — the account page's optional postal-code field ([#663](https://github.com/Omega-JS-Stack/omega/issues/663)); the bag key keeps Meta's own name | lowercase, no spaces or dashes, first five digits of a US zip, SHA-256 |
+| `zp` | `personal.location.postalCode` — the account page's optional postal-code field ([#663](https://github.com/omegajs-dev/omega/issues/663)); the bag key keeps Meta's own name | lowercase, no spaces or dashes, first five digits of a US zip, SHA-256 |
 | `country` | `personal.location.country` | ISO 3166-1 alpha-2, lowercase, SHA-256 — a country NAME sends nothing |
 | `db` | `personal.birthday` (the `$timestamp` pair) | `YYYYMMDD` in UTC, SHA-256 |
 | `ge` | `personal.gender` | the lowercase initial, and Meta accepts `f`/`m` alone — anything else sends nothing |
@@ -621,7 +621,7 @@ Meta's: `sha256_email_address` and `sha256_phone_number` (E.164 WITH the `+`), a
 `sha256_street` keeps its digits, while `city`, `region` (the region NAME, not a code) and
 `postal_code` ride in the CLEAR and `country` is UPPERCASE alpha-2. The address comes off the
 account: `personal.location.street` and `personal.location.postalCode` are the account page's
-optional fields ([#663](https://github.com/Omega-JS-Stack/omega/issues/663)). The account's own
+optional fields ([#663](https://github.com/omegajs-dev/omega/issues/663)). The account's own
 `personal.location` wins over the request's geolocation, which stays the fallback.
 
 **Where the signup's match data comes from.** The server half of `sign_up` fires from the
@@ -638,7 +638,7 @@ route's own `flags.signupProcessed` gate keeps it to one fire per account. The d
   were empty — KEY NAMES ONLY, because a hashed email is still that person's email:
   `deliverConversion: sign_up → meta blocked (dev) sent em,external_id,client_ip_address,client_user_agent; empty ph,fn,ln,… | tiktok …`
 - the dev palette's **Ad match keys** section (the one dev surface,
-  [#342](https://github.com/Omega-JS-Stack/omega/issues/342)) shows the browser's side: the
+  [#342](https://github.com/omegajs-dev/omega/issues/342)) shows the browser's side: the
   consent state, which pixel scripts loaded, which platform cookies exist right now, and the
   stored attribution's keys. The checkout intent's response echoes the cookie key names the
   SERVER received, which is where a blocked pixel shows up.

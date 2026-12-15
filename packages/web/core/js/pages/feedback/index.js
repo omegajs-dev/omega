@@ -140,7 +140,7 @@ function showReviewModal(reviewURL, data) {
   const $copyBtn = document.getElementById('review-modal-copy');
   if ($copyBtn && $feedbackTextarea) {
     $copyBtn.addEventListener('click', () => {
-      // The clipboard rejects on a real refusal since #726: confirm only what
+      // The clipboard rejects on a real refusal: confirm only what
       // was copied, and never leave the rejection unhandled.
       omega.utilities.clipboardCopy($feedbackTextarea.value)
         .then(() => {

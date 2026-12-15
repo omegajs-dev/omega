@@ -15,10 +15,6 @@ const jetpack = require('fs-jetpack');
 
 const { recordBrand } = require('@omega.js/config');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const targets = require('../../../src/services/update/write/targets.js');
 
 // Counted on disk: dist/ is excluded from the fingerprint sweep, so the build

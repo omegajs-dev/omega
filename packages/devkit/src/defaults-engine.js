@@ -301,8 +301,8 @@ function mergeJson5Defaults(existingConfig, newConfig) {
     }
 
     // Consumer-only keys survive at every level, except a leftover 'default'
-    // sentinel: that is the framework's unset marker for a key it no longer
-    // declares, so it leaves with the key (#926).
+    // sentinel: that is the framework's unset marker for a key it dropped from
+    // its defaults, so it leaves with the key.
     for (const key in source) {
       if (!Object.prototype.hasOwnProperty.call(newDefaults, key) && source[key] !== 'default') {
         target[key] = source[key];

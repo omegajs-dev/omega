@@ -110,7 +110,7 @@ const tray = {
   // the build falls back to config/icons/<platform>/<file>. Null when nothing is found.
   _defaultIconPath() {
     // The icon dirs are OMEGA's vocabulary (mac/windows/linux), so the OS is
-    // read through the one translation point (#867). Electron runs nowhere else,
+    // read through the one translation point. Electron runs nowhere else,
     // so an unknown OS falling back to linux is the safe read.
     const platform = require('../utils/platform.js').desktopPlatform() || 'linux';
     // INPUT name (what consumers ship in config/icons/<platform>/ or global/) is always tray.png.

@@ -151,7 +151,7 @@ function _summary(event, order, data, theme) {
   if (computed.promoCode) {
     // A code is percent-based or amount-based (the two shapes a provider coupon
     // comes in) — quote whichever it is, the amount in the same money format the
-    // rows around it use ([#239](https://github.com/Omega-JS-Stack/omega/issues/239))
+    // rows around it use
     const promoOff = computed.promoPercent != null
       ? `${computed.promoPercent}% off`
       : `$${computed.promoAmount} off`;
@@ -315,8 +315,7 @@ function _ctaButton(event, brand, order) {
 
   // A one-time receipt sends the customer to the ORDERS list, which is where
   // that purchase actually appears — the account page's other sections are all
-  // subscription surfaces, and a one-time purchase writes nothing to any of them
-  // ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+  // subscription surfaces, and a one-time purchase writes nothing to any of them.
   const accountUrl = order?.type === 'one-time'
     ? `${brandUrl}/dashboard/account#orders`
     : `${brandUrl}/dashboard/account`;

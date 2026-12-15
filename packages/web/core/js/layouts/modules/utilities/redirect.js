@@ -1,5 +1,5 @@
 /**
- * Redirect layout module (`js/layouts/modules/utilities/redirect.js`, #624) —
+ * Redirect layout module (`js/layouts/modules/utilities/redirect.js`):
  * the JS half of the `modules/utilities/redirect` layout, loaded on every page
  * that layout renders and on nothing else.
  *
@@ -59,7 +59,7 @@ const performRedirect = () => {
       if (isAbsoluteUrl) {
         redirectUrl = new URL(config.url);
       } else {
-        // Construct URL from site base, under the path the site is mounted at (#355)
+        // Construct URL from site base, under the path the site is mounted at
         const path = config.url.startsWith('/') ? config.url : `/${config.url}`;
         redirectUrl = new URL(`${siteUrlBase.origin}${siteUrl(path)}`);
       }

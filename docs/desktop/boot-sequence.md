@@ -18,7 +18,7 @@
 7b. **`authFlow`**: the sign-in round trip in the user's default browser (`omega.openAuthFlow()`); dev/test return through a loopback listener, since the scheme isn't OS-registered there.
 8. **`appState`** — first-launch / launch-count / crash-sentinel / version-change.
 8b. **`context`**: session id, deviceId, OS info, the async geolocation fetch. After storage (it writes deviceId), before analytics (which reads it).
-8c. **`usage`**: opens / hours-total / hours-this-session, recorded on quit.
+8c. **`usage`**: opens / hours-total / hours-this-session. After `appState`, whose launch count, install date and last launch and quit times it reads; it stores only `hoursTotal` and has no quit listener ([usage.md](usage.md)).
 9. `await app.whenReady()`.
 10. **`autoUpdater`** — electron-updater, never blocks.
 11. **`tray`**, **`menu`**, **`contextMenu`**: file-based definitions from `src/integrations/{tray,menu,context-menu}/index.js`. Disable any of them at runtime via `omega.<name>.disable()` (no config flag).

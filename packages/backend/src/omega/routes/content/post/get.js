@@ -14,7 +14,7 @@ export default async ({ ctx, omega, data, analytics }) => {
     return ctx.respond('GitHub API key not configured.', { code: 500 });
   }
 
-  // The SOURCE repo this reads from, and WHICH website inside it (#887): the
+  // The SOURCE repo this reads from, and WHICH website inside it: the
   // search is scoped to that target's folder, so two websites sharing one
   // backend never answer for each other
   let source;

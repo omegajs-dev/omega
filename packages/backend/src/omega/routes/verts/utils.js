@@ -2,7 +2,7 @@
  * Shared utilities for the verts routes (house inventory).
  *
  * Owns the in-memory inventory cache (one Firestore read per instance per
- * TTL interval — Ian's ruling: runtime serving stays cheap), the selection
+ * TTL interval, so runtime serving stays cheap), the selection
  * scoring pipeline (eligibility → contextual match score → weighted random),
  * and the mapping of a stored vert onto the shared unit-document renderer in
  * @omega.js/client (this package holds no unit template of its own).

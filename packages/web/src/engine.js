@@ -203,13 +203,13 @@ function buildConfig(eleventyConfig, options) {
   // whole (OMEGA_BUILD_JSON below) and @omega.js/client maps it onto its own contract.
   // A bridge here is a second home for a value the browser already has.
 
-  // Pricing view-model (C2): payment.products is the ONLY plan source — the
+  // Pricing view-model: payment.products is the ONLY plan source; the
   // seed surfaces as resolved.pricing (cascade still lets consumer frontmatter
   // override presentation). A composed VIEW of the config, not config itself,
   // so it rides the build-fact global. null = honest empty state.
   site.pricing = composePricing(config.payment, config.features);
 
-  // Brand accent ramp (C3/D6): brand.color → the --omega-accent-* family,
+  // Brand accent ramp: brand.color → the --omega-accent-* family,
   // emitted by head.html after the CSS bundles. null (no/invalid color) =
   // the token sheet's neutral placeholder stands.
   site.brandTokens = composeBrandTokens(config.brand?.color);
@@ -220,7 +220,7 @@ function buildConfig(eleventyConfig, options) {
   site.license = options.license || KEYLESS_STAMP;
 
   // ---- Theme layer chain: active theme → base → core
-  // (consumer-local themes/<id> beats the packaged theme — C3 tier 2)
+  // (consumer-local themes/<id> beats the packaged theme)
   const themeLayers = resolveThemeLayers({ activeTheme, consumerDir: options.consumerDir, themesDir });
   const layers = [...themeLayers, coreDir];
 
@@ -302,7 +302,7 @@ function buildConfig(eleventyConfig, options) {
   // (search → magnifying-glass).
   const fa = resolveFontAwesomeRoots({ env: options.env });
 
-  // The resolved library with meta — the showcase/docs data source (spec §9).
+  // The resolved library with meta: the showcase/docs data source (omega-sections-spec.md §9).
   // Registered unconditionally (deterministic data model, ~20 json5 reads);
   // only the PAGES consuming it are development-gated below.
   eleventyConfig.addGlobalData('sectionLibrary', buildSectionLibrary({

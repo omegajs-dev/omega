@@ -67,7 +67,7 @@ collapse.show();
 
 `assets/js/bootstrap.bundle.js` is a COMMITTED prebuilt artifact — no gulp task
 rebuilds it, so a normal build never regenerates it. The checked-in bytes are a
-legacy webpack UMD build, from before [#737](https://github.com/Omega-JS-Stack/omega/issues/737)
+legacy webpack UMD build, from before [#737](https://github.com/omegajs-dev/omega/issues/737)
 took webpack out of desktop.
 
 Rebuild only when the vendored Bootstrap source is upgraded, with esbuild — the

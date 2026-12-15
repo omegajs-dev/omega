@@ -32,7 +32,7 @@ function loadBrand(targetsBackend) {
 
   try {
     return {
-      config: loadConfig(root, 'backend', { record: false }).config,
+      config: loadConfig(root, 'backend').config,
       heal: missingDefaults(brandFile, 'backend'),
     };
   } finally {

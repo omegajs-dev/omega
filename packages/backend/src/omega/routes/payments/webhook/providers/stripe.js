@@ -72,7 +72,7 @@ module.exports = {
     let uid = null;
     // The invoice this event is about, when it is about one. A one-time purchase
     // has exactly one charge and the order names it, so only the SUBSCRIPTION
-    // branches fill this in ([#656]).
+    // branches fill this in.
     let chargeId = null;
 
     if (eventType.startsWith('customer.subscription.')) {
@@ -83,13 +83,12 @@ module.exports = {
       uid = dataObject.metadata?.uid || null;
 
     } else if (INVOICE_EVENTS.has(eventType)) {
-      // Invoice outcome (renewal or failure) — inspect billing_reason to determine
+      // Invoice outcome (renewal or failure): inspect billing_reason to determine
       // category. A subscription invoice resolves to the SUBSCRIPTION it belongs
-      // to, so the pipeline re-fetches live subscription state either way.
+      // to, so the pipeline re-fetches live subscription state either way. One whose
+      // payload names no subscription is placed by the pipeline's placeEvent().
       const billingReason = dataObject.billing_reason || '';
-      const subscriptionId = dataObject.parent?.subscription_details?.subscription
-        || dataObject.subscription
-        || null;
+      const subscriptionId = dataObject.parent?.subscription_details?.subscription || null;
 
       if (billingReason.startsWith('subscription') && subscriptionId) {
         // Subscription-related invoice
@@ -99,7 +98,6 @@ module.exports = {
         // The invoice IS the charge — one per renewal, recovery and conversion.
         chargeId = dataObject.id || null;
         uid = dataObject.parent?.subscription_details?.metadata?.uid
-          || dataObject.subscription_details?.metadata?.uid
           || dataObject.metadata?.uid
           || null;
       } else {
@@ -125,36 +123,12 @@ module.exports = {
       }
 
     } else if (eventType === 'charge.refunded') {
-      // Refund event — the charge object contains an invoice ID which links to a subscription
-      const invoiceId = dataObject.invoice;
-      const subscriptionId = dataObject.subscription
-        || dataObject.metadata?.subscriptionId
-        || null;
-
-      if (subscriptionId) {
-        // Subscription-related refund
-        category = 'subscription';
-        resourceType = 'subscription';
-        resourceId = subscriptionId;
-        // The invoice the reversed charge was paid against, so the refund can
-        // name the same id GA4 recorded that charge under ([#656]).
-        chargeId = invoiceId || null;
-      } else if (invoiceId) {
-        // Has invoice — likely subscription-related, will resolve via fetchResource
-        category = 'subscription';
-        resourceType = 'invoice';
-        resourceId = invoiceId;
-        chargeId = invoiceId;
-      } else {
-        // One-time payment refund — no subscription, no invoice, so the charge
-        // itself is the resource. Dropping it (category = null) meant the refund
-        // of a one-time purchase never entered the pipeline at all
-        // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
-        category = 'one-time';
-        resourceType = 'charge';
-        resourceId = dataObject.id;
-      }
-
+      // Refund event: always answered as its charge. A charge names no invoice in the
+      // stated API version, so the pipeline's placeEvent() asks Stripe whether it paid a
+      // subscription's invoice and, when it did, moves the event onto that subscription.
+      category = 'one-time';
+      resourceType = 'charge';
+      resourceId = dataObject.id;
       uid = dataObject.metadata?.uid || null;
     }
 

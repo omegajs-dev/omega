@@ -199,7 +199,7 @@ Transactional.prototype.build = async function (settings) {
 
   // Raw HTML override — caller provides complete HTML, skip MJML. INTERNAL callers
   // only: the external lanes reject `html` through prepare.internalOnlyFieldFault()
-  // before they ever reach here ([#125](https://github.com/Omega-JS-Stack/omega/issues/125)).
+  // before they ever reach here.
   if (settings.html) {
     email.content = [{ type: 'text/html', value: settings.html }];
   }
@@ -260,9 +260,8 @@ Transactional.prototype.send = async function (settings) {
 
   if (send instanceof Error) {
     // SendGrid's own `errors` array is the diagnostic. A network-level failure rejects
-    // with the raw axios error instead, whose `config` echoes the request — headers and
-    // all, the API key included — so the fallback is the message, never the error whole
-    // ([#632](https://github.com/Omega-JS-Stack/omega/issues/632)).
+    // with the raw axios error instead, whose `config` echoes the request (headers and
+    // all, the API key included), so the fallback is the message, never the error whole.
     const details = send?.response?.body?.errors || send?.response?.body || send.message;
     ctx.error('Email send failed:', details);
     throw errorWithCode(`Failed to send email: ${JSON.stringify(details)}`, 500);

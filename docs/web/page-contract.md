@@ -2,7 +2,7 @@
 
 What every page owes a visitor in its first frame, and what it may make them
 wait for. Ratified by Ian on 2026-08-27
-([#637](https://github.com/Omega-JS-Stack/omega/issues/637)) after the checkout
+([#637](https://github.com/omegajs-dev/omega/issues/637)) after the checkout
 page held its prices behind a cold backend.
 
 The rules are five. They apply to every page in `packages/web/core/js/pages/`
@@ -23,7 +23,7 @@ That listener also owns the MID-SESSION case: it redirects the moment
 @omega.js/client's session probe signs a dead session out, so a revoked,
 disabled or deleted account leaves an `authenticated` page for sign-in with no
 reload ([the session probe](../client/index.md#the-session-probe-omegaauthprobesession),
-[#798](https://github.com/Omega-JS-Stack/omega/issues/798)).
+[#798](https://github.com/omegajs-dev/omega/issues/798)).
 
 ## 2. User data arrives through bindings
 

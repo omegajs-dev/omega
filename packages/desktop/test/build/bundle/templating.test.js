@@ -1,7 +1,6 @@
 // Build-layer tests for lib/templating.js (render, buildPageVars, renderPage)
 // and the html task that renders every view through them.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');

@@ -197,7 +197,7 @@ describe('deploy-github', () => {
     const lines = [];
 
     await waitForRef({
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       repo: 'playground-omega',
       ref: 'main',
       sha: 'd09a5882bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -212,10 +212,10 @@ describe('deploy-github', () => {
     });
 
     assert.strictEqual(seen.length, 3, 'it stopped at the poll that carried this deploy\'s sha');
-    assert.strictEqual(seen[0].url, 'https://api.github.com/repos/Omega-JS-Stack/playground-omega/git/ref/heads/main');
+    assert.strictEqual(seen[0].url, 'https://api.github.com/repos/omegajs-dev/playground-omega/git/ref/heads/main');
     assert.strictEqual(seen[0].authorization, `Bearer ${TOKEN}`);
     assert.strictEqual(lines.length, 2, 'one line per stale answer');
-    assert.match(lines[0], /Omega-JS-Stack\/playground-omega#main still resolves to cf6718c, waiting for d09a588/);
+    assert.match(lines[0], /omegajs-dev\/playground-omega#main still resolves to cf6718c, waiting for d09a588/);
   });
 
   test('waitForRef gives up loudly, naming the ref, the pushed sha and what GitHub reported', async () => {

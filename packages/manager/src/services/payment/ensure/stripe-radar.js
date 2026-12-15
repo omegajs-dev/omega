@@ -5,7 +5,7 @@
  * no-API manual-action pattern (the search service's ga-link): print the desired
  * rules + the Dashboard deep-link, confirm interactively, and stay warned
  * until confirmed. A confirmation nothing can re-check is the one kind of
- * reconcile flag config keeps (#434): it lands at
+ * reconcile flag config keeps: it lands at
  * `payment.providers.stripe.radarConfirmed`. Rules come from
  * payment.providers.stripe.radar — manager defaults with per-brand
  * override. Cannot mutate by construction.

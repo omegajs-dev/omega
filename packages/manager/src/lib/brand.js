@@ -14,8 +14,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 
-// resolveBrandRoot moved into @omega.js/config (cp73c) — the hierarchy walk
-// has ONE home there, alongside findBrandRoot and the env cascade.
+// resolveBrandRoot lives in @omega.js/config: the hierarchy walk has ONE
+// home there, alongside findBrandRoot and the env cascade.
 const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, backendProjectType } = require('@omega.js/config');
 const { DEFAULTS, templateObject } = require('../config.js');
 const { customTargetNames } = require('./custom-target.js');
@@ -59,7 +59,7 @@ function discoverTargets(brandRoot) {
   // workspace service reports the real problem.
   let declared = {};
   let customNames = new Set();
-  // How the backend RUNS (#584): 'firebase' (Cloud Functions) or 'custom'
+  // How the backend RUNS: 'firebase' (Cloud Functions) or 'custom'
   // (its own server on a container host). Read from the same raw view, since
   // it steers which verbs the fan-outs may dispatch at that target.
   let backendMode = 'firebase';
@@ -69,7 +69,7 @@ function discoverTargets(brandRoot) {
       const raw = JSON5.parse(fs.readFileSync(brandConfigPath, 'utf8'));
       declared = raw.targets && typeof raw.targets === 'object' ? raw.targets : {};
       customNames = new Set(customTargetNames(raw));
-      // By TYPE, never by key: the backend may be named anything (#886)
+      // By TYPE, never by key: the backend may be named anything
       backendMode = backendProjectType(Object.values(declared).find((target) => target && target.type === 'backend'));
     }
   } catch {
@@ -95,7 +95,7 @@ function discoverTargets(brandRoot) {
 
     const targetPath = path.join(targetsDir, entry.name);
 
-    // A custom target (#603) has no framework to map to: the brand's own
+    // A custom target has no framework to map to: the brand's own
     // declaration is the whole mapping, and `target` stays null on purpose
     if (customNames.has(entry.name)) {
       targets.push({
@@ -110,7 +110,7 @@ function discoverTargets(brandRoot) {
     }
 
     // The brand's own declaration of this NAME says which framework runs
-    // here (#886). Only a dir the brand never names falls through to the
+    // here. Only a dir the brand never names falls through to the
     // dir's own file, and a dir neither names is unmapped.
     const brandType = typeof declared[entry.name]?.type === 'string' ? declared[entry.name].type : null;
     const declaredTargets = brandType ? null : readDeclaredTargets(targetPath);
@@ -121,8 +121,8 @@ function discoverTargets(brandRoot) {
       dir: `targets/${entry.name}`,
       path: targetPath,
       target,
-      // Backend only: the mode decides which verbs its framework can serve
-      // (#584). Every other target has one shape, so it carries no key.
+      // Backend only: the mode decides which verbs its framework can serve.
+      // Every other target has one shape, so it carries no key.
       ...(target === 'backend' ? { projectType: backendMode } : {}),
       declaredTargets,
     });

@@ -7,7 +7,7 @@
  * dies and leaves the real server behind.
  *
  * Both pids go to the file named by TREE_MARKER, so the test can check each
- * one directly instead of guessing at a process tree that no longer exists.
+ * one directly instead of guessing at a process tree that is gone.
  */
 
 const { spawn } = require('node:child_process');

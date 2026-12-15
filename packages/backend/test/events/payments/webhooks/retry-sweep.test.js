@@ -10,6 +10,7 @@
  * about the same subscription twice.
  */
 const powertools = require('node-powertools');
+const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 
@@ -223,11 +224,9 @@ function subscriptionResource({ resourceId, uid, orderId, stripeProductId, inter
     metadata: uid ? { uid, orderId } : { orderId },
     cancel_at_period_end: false,
     canceled_at: null,
-    current_period_start: nowUNIX,
-    current_period_end: nowUNIX + 86400 * 30,
     start_date: nowUNIX,
     trial_start: null,
     trial_end: null,
-    plan: { product: stripeProductId, interval: interval },
+    items: subscriptionItems({ product: stripeProductId, interval: interval, periodStart: nowUNIX, periodEnd: nowUNIX + 86400 * 30 }),
   };
 }

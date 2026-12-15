@@ -36,6 +36,23 @@ function toUnifiedSubscription(rawSubscription, options) {
   return Stripe.toUnifiedSubscription(rawSubscription, { config: MOCK_CONFIG, ...options });
 }
 
+/**
+ * The subscription's `items`, holding one item: in the stated API version the item is
+ * where a subscription's period and price live, and the subscription names neither
+ */
+function item({ product, interval, start, end } = {}) {
+  return {
+    items: {
+      object: 'list',
+      data: [{
+        ...(start !== undefined ? { current_period_start: start } : {}),
+        ...(end !== undefined ? { current_period_end: end } : {}),
+        price: { product: product, recurring: interval ? { interval: interval } : null },
+      }],
+    },
+  };
+}
+
 describe('Stripe toUnifiedSubscription() transformation', () => {
   // ─── Status mapping ───
   test('status-active', async () => {
@@ -78,81 +95,64 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.status, 'cancelled', 'Unknown status → cancelled');
   });
 
-  // ─── Product resolution ───
-  test('product-resolves-from-plan-product', async () => {
-    const result = toUnifiedSubscription({ plan: { product: 'prod_plus' } });
-    assert.strictEqual(result.product.id, 'plus', 'Should resolve to plus');
-    assert.strictEqual(result.product.name, 'Plus', 'Should have correct name');
+  // ─── The item: period and price ───
+  test('reads-the-period-and-the-price-off-its-item', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const result = toUnifiedSubscription({ status: 'active', ...item({ product: 'prod_plus', interval: 'month', start: now, end: now + 86400 * 30 }) });
+
+    assert.strictEqual(result.expires.timestampUNIX, now + 86400 * 30, 'The end date is the item\'s period end');
+    assert.strictEqual(result.payment.frequency, 'monthly', 'The frequency is the item\'s price\'s interval');
+    assert.strictEqual(result.product.id, 'plus', 'The product is the item\'s price\'s product');
   });
 
-  test('product-resolves-pro-from-plan-product', async () => {
-    const result = toUnifiedSubscription({ plan: { product: 'prod_pro' } });
+  // ─── Product resolution ───
+  test('product-resolves-pro-from-the-item-price', async () => {
+    const result = toUnifiedSubscription(item({ product: 'prod_pro' }));
     assert.strictEqual(result.product.id, 'pro', 'Should resolve to pro');
     assert.strictEqual(result.product.name, 'Pro', 'Should have correct name');
   });
 
-  test('product-resolves-from-items-array', async () => {
-    const result = toUnifiedSubscription({
-      items: { data: [{ price: { product: 'prod_plus' } }] },
-    });
-    assert.strictEqual(result.product.id, 'plus', 'Should resolve from items.data[0].price.product');
-  });
-
   test('product-resolves-legacy-product-id', async () => {
-    const result = toUnifiedSubscription({
-      items: { data: [{ price: { product: 'prod_pro_old' } }] },
-    });
+    const result = toUnifiedSubscription(item({ product: 'prod_pro_old' }));
     assert.strictEqual(result.product.id, 'pro', 'Legacy product ID → pro');
     assert.strictEqual(result.product.name, 'Pro', 'Legacy product ID → Pro name');
   });
 
   test('product-falls-back-to-basic-on-unknown-product', async () => {
-    const result = toUnifiedSubscription({ plan: { product: 'prod_nonexistent' } });
+    const result = toUnifiedSubscription(item({ product: 'prod_nonexistent' }));
     assert.strictEqual(result.product.id, 'basic', 'Unknown product → basic');
     assert.strictEqual(result.product.name, 'Basic', 'Unknown product → Basic name');
   });
 
-  test('product-falls-back-to-basic-on-missing-plan', async () => {
+  test('product-falls-back-to-basic-on-missing-item', async () => {
     const result = toUnifiedSubscription({});
-    assert.strictEqual(result.product.id, 'basic', 'No plan → basic');
+    assert.strictEqual(result.product.id, 'basic', 'No item → basic');
   });
 
   test('product-falls-back-to-basic-without-config', async () => {
-    const result = Stripe.toUnifiedSubscription({ plan: { product: 'prod_plus' } }, {});
+    const result = Stripe.toUnifiedSubscription(item({ product: 'prod_plus' }), {});
     assert.strictEqual(result.product.id, 'basic', 'No config → basic');
   });
 
   // ─── Frequency resolution ───
-  test('frequency-month', async () => {
-    const result = toUnifiedSubscription({ plan: { interval: 'month' } });
-    assert.strictEqual(result.payment.frequency, 'monthly', 'month → monthly');
-  });
-
   test('frequency-year', async () => {
-    const result = toUnifiedSubscription({ plan: { interval: 'year' } });
+    const result = toUnifiedSubscription(item({ interval: 'year' }));
     assert.strictEqual(result.payment.frequency, 'annually', 'year → annually');
   });
 
   test('frequency-week', async () => {
-    const result = toUnifiedSubscription({ plan: { interval: 'week' } });
+    const result = toUnifiedSubscription(item({ interval: 'week' }));
     assert.strictEqual(result.payment.frequency, 'weekly', 'week → weekly');
   });
 
   test('frequency-day', async () => {
-    const result = toUnifiedSubscription({ plan: { interval: 'day' } });
+    const result = toUnifiedSubscription(item({ interval: 'day' }));
     assert.strictEqual(result.payment.frequency, 'daily', 'day → daily');
   });
 
   test('frequency-null-when-missing', async () => {
     const result = toUnifiedSubscription({});
     assert.strictEqual(result.payment.frequency, null, 'Missing interval → null');
-  });
-
-  test('frequency-from-items-recurring', async () => {
-    const result = toUnifiedSubscription({
-      items: { data: [{ price: { recurring: { interval: 'year' } } }] },
-    });
-    assert.strictEqual(result.payment.frequency, 'annually', 'items recurring year → annually');
   });
 
   // ─── Trial resolution ───
@@ -183,7 +183,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     const result = toUnifiedSubscription({
       cancel_at_period_end: true,
       cancel_at: futureTimestamp,
-      current_period_end: futureTimestamp,
+      ...item({ end: futureTimestamp }),
     });
     assert.strictEqual(result.cancellation.pending, true, 'cancel_at_period_end → pending');
     assert.ok(result.cancellation.date.timestampUNIX > 0, 'Should have cancellation date');
@@ -193,7 +193,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     const futureTimestamp = Math.floor(Date.now() / 1000) + 86400 * 30;
     const result = toUnifiedSubscription({
       cancel_at_period_end: true,
-      current_period_end: futureTimestamp,
+      ...item({ end: futureTimestamp }),
     });
     assert.strictEqual(result.cancellation.pending, true, 'Should be pending');
   });
@@ -217,12 +217,6 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
   });
 
   // ─── Expiration and start date ───
-  test('expires-from-period-end', async () => {
-    const futureTimestamp = Math.floor(Date.now() / 1000) + 86400 * 30;
-    const result = toUnifiedSubscription({ current_period_end: futureTimestamp });
-    assert.ok(result.expires.timestampUNIX > 0, 'Should have expiration');
-  });
-
   test('expires-defaults-to-epoch-when-missing', async () => {
     const result = toUnifiedSubscription({});
     assert.strictEqual(result.expires.timestampUNIX, 0, 'Missing period_end → epoch');
@@ -283,9 +277,7 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     const result = toUnifiedSubscription({
       id: 'sub_full_test',
       status: 'active',
-      plan: { product: 'prod_pro', interval: 'month' },
-      current_period_end: now + 86400 * 30,
-      current_period_start: now,
+      ...item({ product: 'prod_pro', interval: 'month', start: now, end: now + 86400 * 30 }),
       start_date: now - 86400 * 60,
       cancel_at_period_end: false,
       canceled_at: null,
@@ -414,9 +406,8 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       cancel_at_period_end: true,
       cancel_at: now + 86400 * 11,
       canceled_at: null,
-      current_period_end: now + 86400 * 11,
       start_date: now - 86400 * 3,
-      plan: { product: 'prod_plus', interval: 'month' },
+      ...item({ product: 'prod_plus', interval: 'month', end: now + 86400 * 11 }),
     });
 
     assert.strictEqual(result.status, 'active', 'Trialing + cancel → still active');
@@ -434,9 +425,8 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       trial_end: now - 86400,
       cancel_at_period_end: false,
       canceled_at: now,
-      current_period_end: now - 86400,
       start_date: now - 86400 * 14,
-      plan: { product: 'prod_plus', interval: 'month' },
+      ...item({ product: 'prod_plus', interval: 'month', end: now - 86400 }),
     });
 
     assert.strictEqual(result.status, 'cancelled', 'Failed trial → cancelled');
@@ -454,9 +444,8 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       trial_end: now - 86400 * 16,
       cancel_at_period_end: false,
       canceled_at: null,
-      current_period_end: now + 86400 * 14,
       start_date: now - 86400 * 30,
-      plan: { product: 'prod_pro', interval: 'month' },
+      ...item({ product: 'prod_pro', interval: 'month', end: now + 86400 * 14 }),
     });
 
     assert.strictEqual(result.status, 'active', 'Active with past trial → active');
@@ -473,11 +462,10 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: null,
-      current_period_end: now + 86400 * 20,
       start_date: now - 86400 * 40,
       trial_start: null,
       trial_end: null,
-      plan: { product: 'prod_pro', interval: 'month' },
+      ...item({ product: 'prod_pro', interval: 'month', end: now + 86400 * 20 }),
     });
 
     assert.strictEqual(result.status, 'active', 'Reactivated → active');
@@ -492,11 +480,10 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       cancel_at_period_end: true,
       cancel_at: now + 86400 * 5,
       canceled_at: null,
-      current_period_end: now + 86400 * 5,
       start_date: now - 86400 * 60,
       trial_start: null,
       trial_end: null,
-      plan: { product: 'prod_plus', interval: 'month' },
+      ...item({ product: 'prod_plus', interval: 'month', end: now + 86400 * 5 }),
     });
 
     assert.strictEqual(result.status, 'suspended', 'Past due → suspended');
@@ -512,9 +499,8 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
       trial_end: now - 86400,
       cancel_at_period_end: false,
       canceled_at: null,
-      current_period_end: now + 86400,
       start_date: now - 86400 * 14,
-      plan: { product: 'prod_plus', interval: 'month' },
+      ...item({ product: 'prod_plus', interval: 'month', end: now + 86400 }),
     });
 
     assert.strictEqual(result.status, 'suspended', 'Trial ended + payment failed → suspended');

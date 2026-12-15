@@ -150,8 +150,7 @@ function button(btn) {
 /**
  * Full footer — company wordmark, footer text, divider, links, copyright, address.
  *
- * The parent/legal entity is the RESOLVED company
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)): `company.name`
+ * The parent/legal entity is the RESOLVED company: `company.name`
  * and `company.images.wordmark`, filled by the loader from the brand's
  * `company: { id }`, where a brand with no company resolves to its own name.
  * An unset wordmark renders NO wordmark — never another company's logo.

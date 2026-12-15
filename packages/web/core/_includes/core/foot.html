@@ -48,15 +48,10 @@
 
           <hr class="my-4">
 
-          <!-- Social proof: the subscriber line keeps its faces.
-               Four real faces by default: i.pravatar.cc's
-               adult portraits (img=5, 8, 16, 60 at 64px; img=1..4
-               include a toddler and a shirtless smoker) and they
-               SHIP with the framework (core/images/exit-popup, bridged to
-               /assets/images/core by the static-asset channel) because the
-               framework never loads an external image at runtime. A brand
-               replaces them through client.exitPopup.config.avatars, and an
-               explicit empty list drops back to neutral glyph slots. -->
+          <!-- Social proof: four adult faces from i.pravatar.cc (img=5, 8, 16, 60 at 64px;
+               img=1..4 hold a toddler and a smoker) SHIP in core/images/exit-popup,
+               since the framework never loads an external image at runtime. A brand sets
+               client.exitPopup.config.avatars; an explicit empty list shows glyph slots. -->
           {% assign _exit_avatars = resolved.config.client.exitPopup.config.avatars %}
           {% unless _exit_avatars %}
             {% assign _exit_avatars = "/assets/images/core/exit-popup/subscriber-1.jpg,/assets/images/core/exit-popup/subscriber-2.jpg,/assets/images/core/exit-popup/subscriber-3.jpg,/assets/images/core/exit-popup/subscriber-4.jpg" | split: "," %}
@@ -86,14 +81,10 @@
   </div>
 </div>
 
-<!-- JS bundles: ESM with code splitting — @omega.js/client + the boot runtime live
-     in a shared chunk both bundles import, so the singleton initializes once.
-     Module scripts are deferred and execute in document order: main (bootMain)
-     always runs before the page module (bootPage).
-     Each entry's static chunks are preloaded beside it (modulePreloads, from
-     the manifest's js.imports), so the browser fetches the whole chain at once
-     instead of one hop per round trip; a chunk two entries share is linked
-     once, and a chunk only import() reaches is never linked. -->
+<!-- JS bundles: @omega.js/client and the boot runtime share one chunk, so the singleton
+     initializes once; deferred modules run in document order, so bootMain runs before
+     bootPage. Each entry's static chunks are preloaded beside it (modulePreloads), so the
+     chain fetches at once; a shared chunk links once, an import()-only one never. -->
 {% for chunk in modulePreloads[assetManifest.js.main] %}
 <link rel="modulepreload" href="{{ chunk }}"/>
 {% endfor %}
@@ -155,25 +146,10 @@
   }
 </script>
 
-<!-- Analytics providers: the CONFIG rides in `OMEGA_BUILD_JSON.config.analytics`
-     above,
-     and the loaders are injected at runtime by core/js/core/analytics-loader.js
-     once consent allows the provider's category. The chrome emitting the
-     snippets directly is what made the old cookie banner decorative — every
-     pixel had already fired by the time it appeared.
-
-     No stub for an unconfigured provider: the guarded browser transport
-     (@omega.js/analytics/transports/browser) checks `typeof` per provider and a
-     missing global is a SILENT no-op, so an empty gtag/fbq/ttq only made a
-     provider that never loaded look present. -->
-
-<!-- Script - Google Adsense -->
-{% comment %}
-{% iftruthy resolved.config.advertising.providers.adsense.client %}
-  <!-- client is the embed-ready ca-pub-… form (schema) — never prefix it -->
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{ resolved.config.advertising.providers.adsense.client }}" crossorigin="anonymous"></script>
-{% endiftruthy %}
-{% endcomment %}
+<!-- Analytics providers: no snippet here, so no pixel fires before consent. The config
+     rides in `OMEGA_BUILD_JSON.config.analytics`, and core/js/core/analytics-loader.js
+     injects each loader once consent allows its category. No stub either: the browser
+     transport checks `typeof` per provider, and a stub fakes a provider that never loaded. -->
 
 <!-- The brand's schema.org type — the node every other block cross-references
      as "<resolved.config.url>#<type>". `brand.type` is optional config, so it carries the
@@ -259,26 +235,6 @@
       "@type": "Place",
       "name": "Worldwide"
     }
-    {% comment %}
-      "founder": {
-        "@type": "Person",
-        "name": "{{ resolved.config.brand.founder }}"
-      },
-      "slogan": "{{ resolved.config.brand.slogan }}",
-      "hasOfferCatalog": {
-        "@type": "OfferCatalog",
-        "name": "Our Services",
-        "itemListElement": [
-          {
-            "@type": "Offer",
-            "itemOffered": {
-              "@type": "Service",
-              "name": "{{ resolved.config.brand.service }}"
-            }
-          }
-        ]
-      },
-    {% endcomment %}
   }
 </script>
 
@@ -355,19 +311,6 @@
       "worksFor": {
         "@id": "{{ resolved.config.url }}#{{ brand-type }}"
       }
-      {% comment %}
-      "sameAs": [
-        resolved.team.socials
-        {%- for social in resolved.config.socials -%}
-          {% assign platform = social[0] %}
-          {% assign username = social[1] %}
-
-          {%- iftruthy username -%}
-            "{% omega_social platform %}",
-          {%- endiftruthy -%}
-        {%- endfor -%}
-      ]
-      {% endcomment %}
     }
   </script>
 {% endiftruthy %}

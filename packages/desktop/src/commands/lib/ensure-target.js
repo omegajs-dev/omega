@@ -27,9 +27,9 @@ const package = build.getPackage('main');
 
 /**
  * Sync the consumer manifest: the omega verb scripts, the npm-private latch,
- * the license (#884, seeded only when the manifest states none), and the
+ * the license (seeded only when the manifest states none), and the
  * electron main entry (the gulp `bundle` task's output bundle).
- * Identical content is not a write (#590).
+ * Identical content is not a write.
  */
 function setupScripts(projectDir, result) {
   projectDir = projectDir || build.getRootPath('project');
@@ -43,9 +43,8 @@ function setupScripts(projectDir, result) {
   // Electron consumer projects should not be published to npm
   project.private = true;
 
-  // The license every OMEGA target states when it states none of its own
-  // ([#884](https://github.com/Omega-JS-Stack/omega/issues/884)): UNLICENSED is
-  // npm's word for closed-source commercial code, and electron-builder reads
+  // The license every OMEGA target states when it states none of its own:
+  // UNLICENSED is npm's word for closed-source commercial code, and electron-builder reads
   // the field for the packaged app's metadata. A brand's own license is kept.
   project.license = project.license || 'UNLICENSED';
 
@@ -82,7 +81,7 @@ function ensureNvmrc(projectDir, requiredMajor, result) {
 }
 
 /**
- * Warn when the running Node major is not the target's pin. Never fatal (#15):
+ * Warn when the running Node major is not the target's pin. Never fatal:
  * the pin is written, the remaining steps complete, and manage runs spawn
  * verbs under the app's own Node anyway.
  */
@@ -156,8 +155,7 @@ async function copyDefaults(projectDir, engineLogger, { env } = {}) {
       // scaffolded: it is an optional per-key override a HUMAN writes, and no
       // machine ever writes one.
       '_.gitignore': { mergeLines: true, template: templateContext },
-      // The one TRACKED file under config/certs/ ([#913](https://github.com/Omega-JS-Stack/omega/issues/913)),
-      // and framework-owned like the workflow YAMLs: it explains where signing
+      // The one TRACKED file under config/certs/, and framework-owned like the workflow YAMLs: it explains where signing
       // material really lives, so a target keeps the explanation that matches
       // the ignore rules the scaffold just wrote, never an older one.
       'config/certs/README.md': { overwrite: true },
@@ -231,8 +229,7 @@ function removeRetiredCertsIgnore(projectDir, engineLogger) {
 
 /**
  * The framework must BE a dependency of the target: everything below it reads
- * the installed version. A `file:` spec is no finding of its own
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the deploy
+ * the installed version. A `file:` spec is no finding of its own: the deploy
  * snapshot packs every locally linked package into the mirror it pushes, so a
  * local install is exactly what the deploy is built for.
  */
@@ -274,7 +271,7 @@ async function ensureTarget(options) {
   }
 
   // A workspace ROOT is not a target either — and unlike the case above, landing
-  // there is an accident (a verb run from the wrong cwd), so it fails LOUD (#699).
+  // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
   // The Electron-bundled Node major, offline: the framework's pinned runtime.

@@ -10,10 +10,8 @@ body {
 }
 
 // ============================================
-// Accent blocks: .text-bg-* (Bootstrap) get the hard neobrutalist edge when
-// used as full-bleed section/decorative blocks. Bootstrap already sets the
-// background + a readable contrast color; we just square the corners.
-// (Borders/shadows are added per-component where needed, e.g. .neo-showcase__num.)
+// Accent blocks: .text-bg-* (Bootstrap) as full-bleed blocks get square corners; Bootstrap sets
+// the background + contrast color, and borders/shadows come per-component (e.g. .neo-showcase__num).
 // ============================================
 .text-bg-primary,
 .text-bg-secondary,
@@ -25,12 +23,9 @@ body {
 }
 
 // ============================================
-// Base voice re-tunes: the omega-* type vocabulary the fall-through
-// surfaces speak (classy's typography partial is deliberately NOT imported;
-// these are the pieces base markup actually uses, in the neobrutalist voice)
+// Base voice re-tunes: base markup's omega-* type, neobrutalist (classy's typography is NOT imported)
 // ============================================
-// Marketing display: chunky grotesk (Archivo via --omega-font-marketing),
-// accents get the ink-marker swipe (the neo-accent treatment on base markup).
+// Marketing display: chunky Archivo grotesk (--omega-font-marketing); accents get the ink-marker swipe.
 .omega-display {
   font-family: var(--omega-font-marketing);
   font-weight: 900;

@@ -111,7 +111,7 @@ async function runMigration(context, options) {
   const execute = isExecute(context);
   const verbose = context.options?.verbose || false;
   // A CLI value arrives as a STRING, and `--limit 0` means "no limit": the bare
-  // read made "0" truthy and capped the batch at zero documents (#920).
+  // read takes "0" as truthy and caps the batch at zero documents.
   const limit = Number(context.options?.limit) || 0;
   const ids = context.options?.ids ? String(context.options.ids).split(',').map((id) => id.trim()) : null;
   const batchSize = limit ? Math.min(options.batchSize || 500, limit) : (options.batchSize || 500);

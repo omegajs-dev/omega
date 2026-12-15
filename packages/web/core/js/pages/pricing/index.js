@@ -18,8 +18,8 @@ export default () => {
 
     // Warm the backend the moment the page loads: every plan button leads to
     // checkout, and checkout's first call is a backend POST. Fire-and-forget
-    // and unauthenticated — the backend answers a wakeup before it loads a
-    // route ([#637](https://github.com/Omega-JS-Stack/omega/issues/637)).
+    // and unauthenticated: the backend answers a wakeup before it loads a
+    // route.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 
     // Setup promo countdown (wait until mouse is not over nav)

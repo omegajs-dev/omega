@@ -12,7 +12,7 @@ async function run() {
   await require('@omega.js/devkit/local').freshnessBoot({ packageName: '@omega.js/extension' });
 
   // Boot preludes: the cheap, non-interactive checks every verb passes through,
-  // filtered by the verb about to run (#890)
+  // filtered by the verb about to run
   require('@omega.js/devkit/preludes').runPreludes({ verb: process.argv[2], targetDir: process.cwd() });
 
   // The router owns --help/--version, so both route through the alias table

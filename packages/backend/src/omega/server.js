@@ -1,5 +1,5 @@
 /**
- * Custom-server mode (projectType `custom`, #584): the framework's and the
+ * Custom-server mode (projectType `custom`): the framework's and the
  * consumer's routes on one express app listening on PORT, for a container host.
  * Every route runs the same request pipeline the deployed `omega_api` does.
  */

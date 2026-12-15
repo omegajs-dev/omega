@@ -45,7 +45,7 @@ function envLayerEntries(label, root) {
 /**
  * The merge-chain files OUTSIDE the target tree that its build still reads:
  * brand config/.env, and the company pair when the brand names a company
- * whose tree resolves on this machine (#677). A brand-config edit must dirty
+ * whose tree resolves on this machine. A brand-config edit must dirty
  * every target's fingerprint, or the converged skip serves stale output.
  */
 function chainFiles(brandRoot, { env }) {

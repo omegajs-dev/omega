@@ -19,7 +19,6 @@ const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const BuildCommand = require('../../dist/cli/commands/build.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { writeJson } = require('../../dist/vendor/devkit/write-json.js');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureWrites } = require('@omega.js/backend/test');
 

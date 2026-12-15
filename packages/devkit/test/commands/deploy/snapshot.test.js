@@ -215,7 +215,7 @@ async function pushWithCompany({ base, brandRoot, bare }) {
 
   await pushSnapshot({
     brandRoot,
-    owner: 'Omega-JS-Stack',
+    owner: 'omegajs-dev',
     repo: 'playground-omega',
     ref: 'main',
     token: TOKEN,
@@ -320,7 +320,7 @@ describe('deploy-snapshot', () => {
 
     const sha = await pushSnapshot({
       brandRoot,
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       repo: 'playground-omega',
       ref: 'main',
       token: TOKEN,

@@ -79,7 +79,7 @@ function runService(config, { recaptcha, options = {}, secret = true, vars = {},
 
 // ─── Interactive add-domain confirm (manual-only poll + state stamp) ─────────
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../lib/interactive.js');
 
 // ─── The ask is the ONLY path to a key ──────────────────
@@ -279,13 +279,13 @@ describe('captcha', () => {
     assert.strictEqual(api.calls.length, 1);
   });
 
-  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5', async () => {
+  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5', async (t) => {
     // "nothing like this should be left for the consumer to remember":
     // the value has a config home, so the service asks for it there and writes
     // it, rather than printing a key name and skipping.
     const api = fakeRecaptcha();
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(fixtureConfigSource({ domainsConfirmed: [DOMAIN] }));
 
@@ -307,14 +307,13 @@ describe('captcha', () => {
       assert.deepStrictEqual(opened, ['https://www.google.com/recaptcha/admin']);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('site-key: interactive run opens the console and stamps the confirmed domain list', async () => {
+  test('site-key: interactive run opens the console and stamps the confirmed domain list', async (t) => {
     const api = fakeRecaptcha(); // invalid-input-response = valid secret
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(fixtureConfigSource());
 
@@ -337,7 +336,6 @@ describe('captcha', () => {
       assert.deepStrictEqual(opened, ['https://www.google.com/recaptcha/admin']);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -384,10 +382,10 @@ describe('captcha', () => {
     }
   });
 
-  test('site-key: a stamped domain list never re-prompts, even interactively', async () => {
+  test('site-key: a stamped domain list never re-prompts, even interactively', async (t) => {
     const api = fakeRecaptcha();
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt(); // interactive — without the stamp the flow WOULD prompt
 
     try {
@@ -399,16 +397,15 @@ describe('captcha', () => {
       assert.deepStrictEqual(opened, []); // no browser, no prompt — the run resolved unattended
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('site-key: a stamp carrying the old www twin confirms without churn and narrows to bare', async () => {
+  test('site-key: a stamp carrying the old www twin confirms without churn and narrows to bare', async (t) => {
     // dropping the www recommendation must not re-prompt every brand that
     // already confirmed [domain, www.domain] — the bare domain is already listed
     const api = fakeRecaptcha();
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt(); // interactive — a stale stamp WOULD prompt
 
     try {
@@ -426,23 +423,20 @@ describe('captcha', () => {
       assert.doesNotMatch(source, /www\./);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('site-key: a stamp for a different domain still re-prompts', async () => {
+  test('site-key: a stamp for a different domain still re-prompts', async (t) => {
     // The narrowing must not swallow a genuinely changed brand.url
     const api = fakeRecaptcha();
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
     // No tty here — the unconfirmed path falls through to the printed guidance
     const config = brandConfig();
     config.captcha.providers.recaptcha.domainsConfirmed = ['old-brand.test'];
     const brandRoot = makeBrandRoot(fixtureConfigSource({ domainsConfirmed: ['old-brand.test'] }));
     const result = await runService(config, { recaptcha: api, brandRoot });
-
-    setBrowserOpener(null);
 
     assert.strictEqual(result.status, 'success');
     // The stale stamp is left exactly as it was — nothing was confirmed, so

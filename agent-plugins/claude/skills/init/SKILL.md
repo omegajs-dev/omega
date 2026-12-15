@@ -41,7 +41,7 @@ Ask what the person is building. From the answer, propose ONE card: brand id, na
 
 - Check `gh api user` first (it proves a token; `gh auth status` refuses a working `GH_TOKEN`). When `gh` is missing or not signed in, say so, name the fix (`gh auth login`), and stop.
 - Show the repo name `<brand-id>-omega`, the owner, and that the repo is private. Ask once.
-- On yes, create it from the template so GitHub shows "generated from": `gh repo create <owner>/<brand-id>-omega --private --template Omega-JS-Stack/brand-template`.
+- On yes, create it from the template so GitHub shows "generated from": `gh repo create <owner>/<brand-id>-omega --private --template omegajs-dev/brand-template`.
 - Wait until the new repo shows its first commit: `gh api repos/<owner>/<brand-id>-omega/commits` answers with one.
 - Clone it: in place for an empty folder (`gh repo clone <owner>/<brand-id>-omega .`), else into a new subfolder.
 

@@ -18,8 +18,7 @@ $dark:      #111827 !default;
 // ============================================
 // Surfaces (light + dark mode)
 // ============================================
-// Define your page/card backgrounds for each mode. _root.scss bridges these
-// into CSS variables so dark-mode switching needs no recompilation.
+// Per-mode page/card backgrounds; _root.scss makes them CSS variables, so dark mode needs no recompile.
 $theme-bg-light:         #FFFFFF !default;
 $theme-surface-light:    #F3F4F6 !default;
 $theme-bg-dark:          #0B0B0F !default;
@@ -43,8 +42,7 @@ $avatar-sizes: (
 // ============================================
 // Forward Bootstrap with our configuration
 // ============================================
-// Pass your overridden tokens into Bootstrap so .btn/.card/.form-control etc.
-// are generated with your colors. Add/remove forwards as your theme needs.
+// Your tokens reach Bootstrap here, so .btn/.card/.form-control get your colors; adjust the list to fit.
 @forward '../bootstrap/scss/bootstrap.scss' with (
   $primary: $primary,
   $secondary: $secondary,

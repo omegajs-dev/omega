@@ -39,7 +39,7 @@ const STEPS = [
  * @param {string} input.projectDir - The target root.
  * @param {object} input.options - The parsed CLI options (`secrets: false` = opted out).
  * @param {object} input.logger - `{ log, warn, error }`.
- * @param {boolean} [input.dryRun] - Plan only; handed to every step (#895).
+ * @param {boolean} [input.dryRun] - Plan only; handed to every step.
  * @param {object} [input.env] - The environment every step runs in (default: process.env).
  * @returns {Promise<{ skipped: string }|{ ran: string[] }>} The steps that ran, or the opt-out marker.
  */

@@ -5,8 +5,7 @@
  *                        the company brand: `company: { id: 'self' }`)
  *
  * That is the whole surface: a brand JOINS a company by naming it with
- * `company: { id }` in its own config, so nothing else needs a command
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+ * `company: { id }` in its own config, so nothing else needs a command.
  */
 const chalk = require('chalk').default;
 

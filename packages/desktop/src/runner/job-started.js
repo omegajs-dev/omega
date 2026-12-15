@@ -9,7 +9,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-// ONE trusted event (#923): every publish path (`omega deploy`, a CMS button, a
+// ONE trusted event: every publish path (`omega deploy`, a CMS button, a
 // plain HTTP call) dispatches `workflow_dispatch` at the deploy ref, and its
 // actor is the deploy token's user, the same account the box owner signs in as.
 const DISPATCH_EVENTS = ['workflow_dispatch'];

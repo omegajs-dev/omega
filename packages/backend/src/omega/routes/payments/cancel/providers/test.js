@@ -1,5 +1,6 @@
 const powertools = require('node-powertools');
 const isTrialing = require('../_is-trialing.js');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
  * Test cancel provider
@@ -66,12 +67,15 @@ module.exports = {
       cancel_at_period_end: !trialing,
       cancel_at: trialing ? now : periodEnd,
       canceled_at: trialing ? now : null,
-      current_period_end: trialing ? now : periodEnd,
-      current_period_start: now - (30 * 86400),
       start_date: now - (30 * 86400),
       trial_start: trialing ? (now - 86400) : null,
       trial_end: trialing ? now : null,
-      plan: { product: stripeProductId, interval: 'month' },
+      items: TestLib.subscriptionItems({
+        product: stripeProductId,
+        interval: 'month',
+        periodStart: now - (30 * 86400),
+        periodEnd: trialing ? now : periodEnd,
+      }),
     };
 
     const nowTs = powertools.timestamp(new Date(), { output: 'string' });

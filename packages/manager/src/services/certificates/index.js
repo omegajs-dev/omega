@@ -31,7 +31,7 @@ const APPSTORE_KEYS_URL = 'https://appstoreconnect.apple.com/access/api';
 
 /**
  * Find the user-placed App Store Connect API key (AuthKey_*.p8) in the signing
- * tree, company tier FIRST (one Apple account per company, #892). Auto-detected
+ * tree, company tier FIRST (one Apple account per company). Auto-detected
  * by prefix so no path config is needed.
  *
  * @param {object} tree - The brand's signing tree
@@ -124,7 +124,7 @@ async function rescueAuthKey(tree, { env }) {
 async function resolveAppleSecrets(context, tree, signingRoot) {
   const { dryRun = false, env = process.env } = context.options || {};
 
-  // The shared setup contract (#608): an interactive run walks the App Store
+  // The shared setup contract: an interactive run walks the App Store
   // Connect keys page and takes the three ids right here; a headless one steps
   // aside loudly, and "disable" retires the service for this brand.
   const gate = await requestServiceInput(context, serviceInputSpec('certificates'));

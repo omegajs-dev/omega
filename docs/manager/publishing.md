@@ -1,6 +1,6 @@
 # The publishing service, every ship credential in one ask
 
-- The `publishing` service ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)) owns what a brand needs before it can SHIP:
+- The `publishing` service ([#867](https://github.com/omegajs-dev/omega/issues/867)) owns what a brand needs before it can SHIP:
   - the developer keys a store or a signing job cannot publish without;
   - the per-listing values only a human can get from a store: a listing's id, and Chrome's publisher ID;
   - the Snap Store name, the one thing it provisions, because `snapcraft` can register it. No other store creates a listing for us and no signing vendor mints a credential.
@@ -56,7 +56,7 @@ reads the held names and prints the registration it would make. The step's runne
 ride the run options (`options.execFn`, `options.prompt`), so a test stands in for `snapcraft`
 and for the Enter prompt.
 
-- A listing id is CONFIG, never `.env` ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)): it is the id in the listing URL every user sees, so it is public by design.
+- A listing id is CONFIG, never `.env` ([#893](https://github.com/omegajs-dev/omega/issues/893)): it is the id in the listing URL every user sees, so it is public by design.
 - Chrome's publisher ID sits beside it: it names the account that owns the listing and is no secret.
 
 `CHROME_EXTENSION_ID`, `FIREFOX_EXTENSION_ID` and `EDGE_PRODUCT_ID` are retired env keys and a

@@ -90,7 +90,7 @@ function buildUserDoc({ ctx, user, tag }) {
 async function healUserDoc({ ctx, admin, uid }) {
   // The auth user is the proof the doc SHOULD exist. A verified ID token outlives
   // a deleted account by up to an hour, and recreating a doc for one would mint
-  // exactly the auth-less zombie the payment guards refuse (#399).
+  // exactly the auth-less zombie the payment guards refuse.
   const authUser = await getAuthUser(admin, uid);
 
   if (!authUser) {

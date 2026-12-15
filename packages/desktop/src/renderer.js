@@ -46,7 +46,7 @@ class Omega extends ClientOmega {
   async initialize(overrides) {
     // Merge runtime overrides on top of build-time config.
     // OMEGA_BUILD_JSON comes off the window: the view's shell loads the ONE
-    // `dist/build.js` ahead of this bundle (#743), which is also what makes it
+    // `dist/build.js` ahead of this bundle, which is also what makes it
     // readable from DevTools.
     const config = Object.assign({}, window.OMEGA_BUILD_JSON?.config || {}, overrides || {});
 

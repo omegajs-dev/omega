@@ -12,11 +12,7 @@ pagination:
   generatePageOnEmptyData: true
 
 # NO eleventyExcludeFromCollections here, unlike every other paginated default:
-# /blog is the canonical blog listing and belongs in sitemap.xml, and
-# a page cannot be listed in a walk it is not part of. Eleventy adds only page
-# 0 of a paginated template to collections (TemplateMap: `counter === 0`), so
-# this exposes /blog and never /blog/page/N — and a SUPPRESSED default (a
-# consumer owns /blog) renders with `permalink: false`, which every machine
-# file skips on `unless item.url`. The taxonomy generators keep the key: their
-# `size: 1` pagination makes page 0 one arbitrary TERM.
+# /blog belongs in sitemap.xml, and Eleventy adds only page 0 of a paginated
+# template to collections, so /blog/page/N stays out. The whole rule:
+# @omega.js/manager/docs/web/index.md, the listing exemption.
 ---

@@ -565,7 +565,7 @@ describe('runner command: the box config walk and private HOME', () => {
     assert.ok(written.includes('WIN_CSC_KEY_PASSWORD="old-pin"'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('WIN_CSC_KEY_PASSWORD="old-pin"')}`);   // Enter kept it, rewritten in place quoted
     assert.ok(written.includes('OMEGA_RUNNER_ORGS=acme,ghost'), `expected ${JSON.stringify(written)} to include ${JSON.stringify('OMEGA_RUNNER_ORGS=acme,ghost')}`);     // the question never finished
 
-    // The saved list named an org the token cannot admin any more: said once, before the checkbox.
+    // The saved list names an org the token cannot admin: said once, before the checkbox.
     const warns = logged.filter((l) => l[0] === 'warn').map((l) => l[1]).join('\n');
     assert.ok(warns.includes('ghost'), `expected ${JSON.stringify(warns)} to include ${JSON.stringify('ghost')}`);
     assert.ok(warns.includes('no longer administers'), `expected ${JSON.stringify(warns)} to include ${JSON.stringify('no longer administers')}`);

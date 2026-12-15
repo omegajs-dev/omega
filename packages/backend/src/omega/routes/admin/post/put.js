@@ -29,7 +29,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('GitHub API key not configured.', { code: 500 });
   }
 
-  // The SOURCE repo this commits to, and WHICH website inside it (#887): the
+  // The SOURCE repo this commits to, and WHICH website inside it: the
   // read below is scoped to that target, so an edit lands in the same folder
   // the create wrote to
   let source;
@@ -94,7 +94,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   ctx.log('main(): uploadPost', uploadResult);
 
-  // D13: content-publish implies deploy (deploy: false opts out)
+  // Content-publish implies deploy (deploy: false opts out)
   await dispatchDeploy(ctx, octokit, data);
 
   // Track analytics
@@ -116,7 +116,7 @@ async function fetchPost(ctx, url, target) {
     tries: 1,
     query: {
       url: url,
-      // The read route searches inside THIS target's folder (#887)
+      // The read route searches inside THIS target's folder
       target: target,
     },
   });

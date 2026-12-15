@@ -16,8 +16,11 @@ const jetpack = require('fs-jetpack');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { IN_APP_GLOBAL, appDoorSource } = require('../app-door.js');
 const { runInWindow } = require('./window-run.js');
+const { containOpenExternal } = require('./contain-open-external.js');
 const { endRun } = require('../../utils/end-run.js');
 const { handedValues } = require('@omega.js/devkit/test/handed');
+
+containOpenExternal();
 
 // macOS: flip the accessory policy at require time. A launching regular-policy app steals
 // the keyboard focus even with no window focused, and the instance is only initialized

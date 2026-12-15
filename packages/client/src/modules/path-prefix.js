@@ -1,5 +1,5 @@
 /**
- * The base path this page is mounted under (#355), read off the stamp the web
+ * The base path this page is mounted under, read off the stamp the web
  * build's HTML pass writes on `<html data-omega-path-prefix>`.
  *
  * Mirrors the web package's runtime helper (core/js/libs/path-prefix.js) rather

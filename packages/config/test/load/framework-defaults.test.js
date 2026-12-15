@@ -9,9 +9,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 
-// A load records its brand in the machine registry: keep that off the real one.
-require('@omega.js/devkit/test/temp-home');
-
 const { loadConfig, TARGETS } = require('../../src/index.js');
 
 const PACKAGES = path.join(__dirname, '..', '..', '..');

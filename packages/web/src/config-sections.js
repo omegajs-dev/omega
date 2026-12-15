@@ -36,8 +36,8 @@ const DEAD_SITE_SECTIONS = new Set([...CONFIG_SECTIONS, 'meta']);
 // dynamic-pages' readCollection guard. The guard lane fails any other
 // `site.<key>` read in the framework's own templates.
 const SITE_FACT_KEYS = [
-  'targets',      // the curated per-target display view (#85)
-  'target',       // WHICH target this build is: `{ name, type }` (#887)
+  'targets',      // the curated per-target display view
+  'target',       // WHICH target this build is: `{ name, type }`
   'posts',        // the indexed collections, Jekyll doc shape
   'team',
   'updates',
@@ -48,7 +48,7 @@ const SITE_FACT_KEYS = [
   'characters',   // the literal-character set templates interpolate
   'pricing',      // the payment view-model composePricing built
   'brandTokens',  // the --omega-accent-* ramp composeBrandTokens built
-  'license',      // the deploy-time license stamp (#320) — gates the attribution
+  'license',      // the deploy-time license stamp: gates the attribution
 ];
 
 // The census: what counts as a READ, one answer for `omega migrate`, the engine's

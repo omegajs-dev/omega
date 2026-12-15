@@ -19,7 +19,7 @@ products' active plans deactivated so no new subscription lands on them). A prod
 `trial.days` gets TWO plans per paid interval — the trial twin and the skip-trial twin,
 named `<Display> (Monthly)` and `<Display> (Monthly, no trial)` — because PayPal puts a
 trial on the PLAN, so a buyer who is not owed one needs a plan with no free cycle on it
-([#761](https://github.com/Omega-JS-Stack/omega/issues/761)). Neither twin is a duplicate
+([#761](https://github.com/omegajs-dev/omega/issues/761)). Neither twin is a duplicate
 or a stale copy of the other, so a rerun creates and deactivates nothing; a brand that
 already ships trials needs ONE manage run to mint the new twins.
 
@@ -29,7 +29,7 @@ already ships trials needs ONE manage run to mint the new twins.
 stored state at all: a 404 on the deterministic id means "create it").
 
 **Coinbase Commerce** — **nothing**, and that is the whole design
-([#642](https://github.com/Omega-JS-Stack/omega/issues/642)). A crypto charge is created ad
+([#642](https://github.com/omegajs-dev/omega/issues/642)). A crypto charge is created ad
 hoc at checkout, so there is no catalog to reconcile, and its webhook endpoint is set by hand
 in the Coinbase dashboard (the API manages none). Its entire manage-time surface is the
 CREDENTIAL, which the setup contract asks for in `setup` — gated on
@@ -40,6 +40,11 @@ the key and then skips, saying so.
 Every webhook operation matches by exact URL, deletes every OTHER endpoint on the brand's API
 host (stale twins — endpoints on other hosts are never touched), re-enables an endpoint the
 provider auto-disabled, and diffs the event set.
+
+- **`stripe-webhook` creates its endpoint in `STRIPE_API_VERSION`** (`@omega.js/config`), the one Stripe API version every omega client speaks ([docs/backend/payment-system.md](../backend/payment-system.md#stripe-is-spoken-to-in-one-stated-api-version)).
+- Stripe never changes an existing endpoint's version, so an endpoint at the brand's URL with another major (the word after the dot) or none is REPLACED: the new one is created first, then the old one deleted.
+- Both may deliver one event meanwhile, and the backend keeps one document per event id. A second run changes nothing; one in the same major is kept.
+- A dry run creates and deletes nothing and prints the plan.
 
 ## Config
 
@@ -74,7 +79,7 @@ narrows a run to one provider's operations.
   false` turns the whole profile sync off.
 - **Radar rules and Enhanced Dispute Protection have no API.** They print the desired rules
   plus a Dashboard deep-link and stay warned until confirmed; the confirmation is one of the
-  few reconcile flags config keeps ([#434](https://github.com/Omega-JS-Stack/omega/issues/434)).
+  few reconcile flags config keeps ([#434](https://github.com/omegajs-dev/omega/issues/434)).
 - **Chargebee does not return `enabled_events`**, so event drift cannot be diffed: events are
   set on CREATE only, and changing them means delete + recreate.
 - **Chargebee has no daily billing cycle**, and its one-time `once` prices are not managed yet

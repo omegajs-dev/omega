@@ -640,7 +640,7 @@ function getPlatformName(platform) {
 }
 
 // Get device icon based on device type. The map carries the FULL Font Awesome
-// class string (#929) and the emit adds only the size: a platform mark lives in
+// class string and the emit adds only the size: a platform mark lives in
 // the brands family, which a `fa-solid` wrapper could never reach.
 function getDeviceIcon(device) {
   const deviceLower = (device || '').toLowerCase();

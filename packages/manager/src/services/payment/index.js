@@ -100,7 +100,7 @@ module.exports.run = createServiceRunner({
       };
     }
 
-    // The webhook key is OMEGA's OWN (#635): the shared helper mints it in
+    // The webhook key is OMEGA's OWN: the shared helper mints it in
     // place when this service runs before the workspace one did, so every
     // webhook operation below can read it unconditionally.
     const gate = await requestServiceInput(context, serviceInputSpec('payment', { names: ['OMEGA_WEBHOOK_KEY'] }));

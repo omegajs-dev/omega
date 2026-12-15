@@ -179,7 +179,7 @@ async function ensureApiDomain(context, zone, apiDomain) {
         console.log(`      ${chalk.green('✓')} Restored domain${claim?.pending ? chalk.dim(' (claim pending DNS verification)') : ''}`);
       } else {
         console.log(`      Adding domain: ${chalk.cyan(fullDomain)}...`);
-        // A claim still running is pending DNS verification, a normal state (#56)
+        // A claim still running is pending DNS verification, a normal state
         const claim = await api.createCustomDomain(projectId, projectId, fullDomain);
         console.log(`      ${chalk.green('✓')} Added domain to Firebase${claim?.pending ? chalk.dim(' (claim pending DNS verification)') : ''}`);
       }

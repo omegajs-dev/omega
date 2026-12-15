@@ -1,7 +1,7 @@
 // Core Font Awesome Customizations
 // Extended icon sizing and display utilities
 //
-// This sheet is the ONE home of icon presentation across every target (#183).
+// This sheet is the ONE home of icon presentation across every target.
 // It is deliberately self-contained (plain css, its own $fa-sizes map, its own
 // keyframes) so @omega.js/desktop and @omega.js/extension can vendor it
 // verbatim at prepare through their package.json `omega.vendorAssets`, the same
@@ -30,15 +30,10 @@ $fa-sizes: (
 // Base Icon Styles
 // ============================================
 
-// A rendered icon is a SQUARE, glyph-centered box (#180). The hook is the
-// stamp the renderers leave on the <i> they fill — data-omega-fa, written by
-// the build-time inlining pass and by @omega.js/client's runtime watcher
-// alike (#619) — never a class an author has to remember; `.fa` stays for
-// hand-authored wrappers around a glyph (the account page's provider logos
-// are `div.fa fa-3xl`). Without the box the 1em svg sits on the text baseline
-// and any transform orbits a point below the glyph (the spin wobble).
-// Both branches qualify with `i` so the box outranks the vertical-align in
-// the size classes below.
+// A rendered icon is a SQUARE, glyph-centered box keyed on the data-omega-fa stamp
+// both renderers leave, so a transform turns about the glyph (docs/shared/icons.md);
+// `.fa` stays for hand-authored wrappers. Both branches qualify with `i` so the box
+// outranks the vertical-align in the size classes below.
 i.fa,
 i[data-omega-fa] {
   display: inline-flex;
@@ -55,10 +50,9 @@ i[data-omega-fa] {
   }
 }
 
-// The child sizing itself stays UNQUALIFIED, exactly as it was before the box
-// arrived: non-`i` markup wears `.fa` as a plain wrapper (the account page's
-// provider logos are `div.fa fa-3xl`) and still owes its glyph 1em. The offset
-// rides along for that case only — inside the flex box above a flex item
+// The child sizing stays UNQUALIFIED: non-`i` markup wears `.fa` as a plain wrapper
+// (the account page's provider logos are `div.fa fa-3xl`) and still owes its glyph
+// 1em. The offset is for that case only, since a flex item inside the box above
 // ignores vertical-align.
 .fa svg,
 .fa img,
@@ -102,11 +96,10 @@ i[data-omega-fa] {
   transform-origin: center;
 }
 
-// fa-bounce and fa-beat are in core markup already (core/_includes/core/body.html
-// alerts), so they get the same deal as fa-spin: Font Awesome's utility name,
-// our own minimal keyframes under that same name. FA's own keyframes are built
-// on a stack of custom-property knobs we do not ship, and copying them would
-// drag that config surface in for two alert icons.
+// fa-bounce (the core/_includes/core/body.html alerts) and fa-beat get fa-spin's
+// deal: Font Awesome's utility name over our own minimal keyframes. FA's own are
+// built on a stack of custom-property knobs we do not ship, and copying them would
+// drag that config surface in.
 @keyframes fa-bounce {
   0%,
   50%,

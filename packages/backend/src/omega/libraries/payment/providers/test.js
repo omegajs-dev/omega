@@ -110,8 +110,7 @@ const Test = {
    * so the charge of record is whichever one it already holds: the fetched
    * resource when the event resolved to the charge itself, otherwise the event's
    * own body. Never a real Stripe lookup — there is no Stripe account behind a
-   * test-provider event to answer one
-   * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
+   * test-provider event to answer one.
    */
   async getRefundDetails(resource, options = {}) {
     const charge = resource?.object === 'charge'
@@ -119,6 +118,39 @@ const Test = {
       : this.extractResource(options.raw);
 
     return Stripe.toRefundDetails(charge);
+  },
+
+  /**
+   * Place a webhook from this provider's own event, where Stripe's library asks Stripe:
+   * a refunded charge this provider made for a subscription names it as `subscription`
+   */
+  async placeEvent(event, { raw }) {
+    const subscriptionId = event.type === 'charge.refunded'
+      ? this.extractResource(raw)?.subscription
+      : null;
+
+    if (!subscriptionId) {
+      return event;
+    }
+
+    return { ...event, category: 'subscription', resourceType: 'subscription', resourceId: subscriptionId };
+  },
+
+  /**
+   * The `items` of a subscription this provider makes up, in the stated Stripe version's
+   * shape: the period (unix seconds) and the price live on the one item, never on the
+   * subscription. `product` may be the `_test_<id>` sentinel.
+   */
+  subscriptionItems({ product, interval, periodStart, periodEnd }) {
+    return {
+      object: 'list',
+      data: [{
+        object: 'subscription_item',
+        current_period_start: periodStart,
+        current_period_end: periodEnd,
+        price: { product: product, recurring: { interval: interval } },
+      }],
+    };
   },
 
   /**
@@ -186,12 +218,12 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
     object: 'subscription',
     status: status,
     metadata: { orderId: unified.payment?.orderId || null, uid: ownerUid || null },
-    plan: {
+    items: Test.subscriptionItems({
       product: stripeProductId,
       interval: INTERVAL_MAP[frequency] || 'month',
-    },
-    current_period_end: unified.expires?.timestampUNIX || 0,
-    current_period_start: unified.payment?.startDate?.timestampUNIX || 0,
+      periodStart: unified.payment?.startDate?.timestampUNIX || 0,
+      periodEnd: unified.expires?.timestampUNIX || 0,
+    }),
     start_date: unified.payment?.startDate?.timestampUNIX || 0,
     cancel_at_period_end: unified.cancellation?.pending || false,
     cancel_at: unified.cancellation?.pending ? unified.cancellation?.date?.timestampUNIX : null,

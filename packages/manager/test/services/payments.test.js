@@ -13,9 +13,10 @@ const assert = require('node:assert/strict');
 const { describe, test, ownEnv, applyEnv, changedEnvNames, captureConsole } = require('@omega.js/devkit/test');
 const { parseEnv } = require('node:util');
 
-const { generatedEnvKeys } = require('@omega.js/config');
+const { generatedEnvKeys, STRIPE_API_VERSION } = require('@omega.js/config');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/payment/index.js');
+const { StripeAPI } = require('../../src/services/payment/lib/stripe-api.js');
 const workspaceEnvKeys = require('../../src/services/workspace/ensure/env-keys.js');
 const { openTtyPrompt } = require('../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
@@ -181,8 +182,30 @@ function stripeConverged() {
         { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000 },
       ]
       : [{ id: 'price_o', active: true, unit_amount: 500 }]),
-    listWebhookEndpoints: { data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }] },
+    listWebhookEndpoints: { data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }] },
   };
+}
+
+/**
+ * A converged Stripe account whose webhook endpoints change as a run creates and deletes
+ * them; a create is made in the stated version, as StripeAPI asks (the stripe-api case).
+ */
+function stripeWithEndpoints(endpoints) {
+  const responses = stripeConverged();
+
+  responses.listWebhookEndpoints = () => ({ data: structuredClone(endpoints) });
+  responses.createWebhookEndpoint = (url, events) => {
+    const created = { id: `we_new_${endpoints.length}`, url, status: 'enabled', enabled_events: events, api_version: STRIPE_API_VERSION };
+
+    endpoints.push(created);
+    return structuredClone(created);
+  };
+  responses.deleteWebhookEndpoint = (id) => {
+    endpoints.splice(endpoints.findIndex((endpoint) => endpoint.id === id), 1);
+    return { id, deleted: true };
+  };
+
+  return fakeStripe(responses);
 }
 
 function paypalPlan(id, intervalUnit, value, trialDays) {
@@ -511,10 +534,10 @@ describe('payment', () => {
     // offer their credential-entry flow first in an interactive run
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), payment: { providers: { paypal: false, chargebee: false } } });
 
-    // pressEnterToOpen launches via prompt's openInBrowser — stub it
-    const promptModule = require('@omega.js/devkit/prompt');
+    // pressEnterToOpen launches through devkit's one opener, so stub it
+    const opener = require('@omega.js/devkit/open');
     const opened = [];
-    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(writebackSource(config));
 
@@ -546,8 +569,8 @@ describe('payment', () => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), payment: { providers: { paypal: false, chargebee: false } } });
 
-    const promptModule = require('@omega.js/devkit/prompt');
-    t.mock.method(promptModule, 'openInBrowser', () => true);
+    const opener = require('@omega.js/devkit/open');
+    t.mock.method(opener, 'openExternal', async () => true);
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(writebackSource(config));
 
@@ -695,7 +718,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args.slice(0, 2)), [
       [STRIPE_WEBHOOK_URL, STRIPE_EVENTS],
     ]);
   });
@@ -736,7 +759,7 @@ describe('payment', () => {
   test('stripe-webhook: event drift → single enabled_events update', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
-      data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'enabled', enabled_events: STRIPE_EVENTS.slice(0, 5).concat(['obsolete.event']) }],
+      data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: STRIPE_EVENTS.slice(0, 5).concat(['obsolete.event']) }],
     };
     responses.updateWebhookEndpoint = { id: 'we_1' };
     const stripe = fakeStripe(responses);
@@ -752,7 +775,7 @@ describe('payment', () => {
   test('stripe-webhook: disabled endpoint → re-enabled (events already converged)', async () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
-      data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'disabled', enabled_events: [...STRIPE_EVENTS] }],
+      data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'disabled', enabled_events: [...STRIPE_EVENTS] }],
     };
     responses.updateWebhookEndpoint = { id: 'we_1' };
     const stripe = fakeStripe(responses);
@@ -769,7 +792,7 @@ describe('payment', () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [
-        { id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
+        { id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
         { id: 'we_legacy', url: STRIPE_LEGACY_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
         { id: 'we_foreign', url: FOREIGN_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
       ],
@@ -806,7 +829,7 @@ describe('payment', () => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [
-        { id: 'we_1', url: STRIPE_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
+        { id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
         { id: 'we_legacy', url: STRIPE_LEGACY_WEBHOOK_URL, status: 'enabled', enabled_events: [...STRIPE_EVENTS] },
       ],
     };
@@ -816,6 +839,66 @@ describe('payment', () => {
     await runService(config, { stripe, options: { dryRun: true }, confirmed: true });
 
     assert.deepStrictEqual(stripe.mutations(), []);
+  });
+
+  // ─── Stripe's API version on the endpoint ────────────────────────────────────
+  test('stripe-api: the client and every endpoint it creates ask for the stated API version', async () => {
+    // The SDK builds its client with no call to Stripe; the one create is recorded instead of sent
+    const api = new StripeAPI('sk_test_fixture_api_version');
+    const sent = [];
+
+    api.stripe.webhookEndpoints.create = async (params) => {
+      sent.push(params);
+      return { id: 'we_new', ...params };
+    };
+
+    await api.createWebhookEndpoint(STRIPE_WEBHOOK_URL, STRIPE_EVENTS);
+
+    assert.strictEqual(api.stripe.getApiField('version'), STRIPE_API_VERSION, 'every request the client makes names the stated version');
+    assert.deepStrictEqual(sent.map((params) => params.api_version), [STRIPE_API_VERSION], 'so Stripe builds the endpoint\'s events in it');
+  });
+
+  for (const [name, version] of [['no version', null], ['another major', '2025-03-31.basil'], ['a version with no major', '2024-06-20']]) {
+    test(`stripe-webhook: an endpoint at the brand's address with ${name} is replaced, the new one first, and a second run changes nothing`, async () => {
+      const endpoints = [{ id: 'we_old', url: STRIPE_WEBHOOK_URL, api_version: version, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }];
+      const stripe = stripeWithEndpoints(endpoints);
+      const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
+
+      await runService(config, { stripe, confirmed: true });
+
+      const order = stripe.mutations().map((call) => call.method);
+      const created = stripe.callsTo('createWebhookEndpoint');
+
+      assert.strictEqual(created.length, 1, 'a new endpoint is made, since Stripe cannot change the version of one');
+      assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint').map((call) => call.args[0]), ['we_old'], 'the old one is deleted');
+      assert.ok(order.indexOf('createWebhookEndpoint') < order.indexOf('deleteWebhookEndpoint'), 'after the new one exists, so no event goes undelivered between');
+
+      const before = stripe.mutations().length;
+
+      await runService(config, { stripe, confirmed: true });
+
+      assert.strictEqual(stripe.mutations().length, before, 'the endpoint the first run made is kept');
+    });
+  }
+
+  test('stripe-webhook: an endpoint in the same major as the stated version is kept', async () => {
+    const sameMajor = `2026-01-28.${STRIPE_API_VERSION.split('.')[1]}`;
+    const stripe = stripeWithEndpoints([{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: sameMajor, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }]);
+
+    await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
+
+    assert.deepStrictEqual(stripe.mutations(), [], 'Stripe\'s monthly versions inside a major break nothing');
+  });
+
+  test('stripe-webhook: a dry run on an endpoint in another version prints the plan and changes nothing', async (t) => {
+    const stripe = stripeWithEndpoints([{ id: 'we_old', url: STRIPE_WEBHOOK_URL, api_version: null, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }]);
+    const lines = captureConsole(t);
+
+    await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, options: { dryRun: true }, confirmed: true });
+
+    assert.deepStrictEqual(stripe.mutations(), [], 'nothing is created or deleted');
+    assert.ok(lines.some((line) => line.includes(STRIPE_API_VERSION.split('.')[1])), 'the plan names the version the endpoint would be made in');
+    assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)), 'and never the key in its address');
   });
 
   test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped', async () => {
@@ -832,7 +915,7 @@ describe('payment', () => {
     const minted = env.OMEGA_WEBHOOK_KEY;
     assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     // ...and the freshly minted key is what the webhook URL is built from
-    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args.slice(0, 2)), [
       [`https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${minted}`, STRIPE_EVENTS],
     ]);
   });
@@ -853,7 +936,7 @@ describe('payment', () => {
 
     assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     assert.strictEqual(parseEnv(readFileSync(joinPath(brandRoot, '.env'), 'utf8')).OMEGA_WEBHOOK_KEY, minted);
-    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args.slice(0, 2)), [
       [`https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${minted}`, STRIPE_EVENTS],
     ]);
     assert.deepStrictEqual(changedEnvNames(before), []);
@@ -1364,10 +1447,10 @@ describe('payment', () => {
   });
 
   test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + the run\'s env', async (t) => {
-    // The Enter-gated open runs through devkit/prompt's own launcher seam
-    const promptModule = require('@omega.js/devkit/prompt');
+    // The Enter-gated open runs through devkit's one opener
+    const opener = require('@omega.js/devkit/open');
     const opened = [];
-    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const brandRoot = makeBrandRoot(PROVIDER_FLOW_CONFIG);
     const context = providerFlowContext(brandRoot);
     const tty = openTtyPrompt();
@@ -1420,9 +1503,9 @@ describe('payment', () => {
     // Every sibling lands a public value in omega.json5 beside its secret
     // (publishableKey, clientId, site). Coinbase Commerce has none: the API key is
     // the entire credential, which is exactly why its config switch is `enabled`.
-    const promptModule = require('@omega.js/devkit/prompt');
+    const opener = require('@omega.js/devkit/open');
     const opened = [];
-    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const brandRoot = makeBrandRoot(COINBASE_FLOW_CONFIG);
     const context = coinbaseFlowContext(brandRoot);
     const tty = openTtyPrompt();

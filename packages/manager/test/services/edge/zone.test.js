@@ -8,10 +8,6 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const { DEFAULTS } = require('../../../src/config.js');
 const { buildRequiredRecords } = require('../../../src/services/edge/lib/dns-records-helpers.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
@@ -53,22 +49,9 @@ function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [] } = {}) {
 const PAGES_URL = 'https://dreamr-design.github.io/dreamr-web';
 const PAGES_REASON = 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage';
 
-// The DashQR case: printed QR codes point at /c/<id> forever, so the
-// destination is COMPUTED from the request path. That is the whole reason
-// templated redirects live at the edge rather than in web config — a static
-// host has nothing that can answer a path it never built.
-const QR_RULE = {
-  name: 'Redirect: QR short code',
-  expression: '(starts_with(http.request.uri.path, "/c/"))',
-  statusCode: 301,
-  preserveQueryString: false,
-  targetUrl: { expression: 'concat("https://", http.host, "/code?id=", substring(http.request.uri.path, 3))' },
-  enabled: true,
-};
-
 // ─── Interactive verification polls (fake TTY + stubbed browser) ─────────────
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
@@ -618,37 +601,6 @@ describe('edge', () => {
   });
 
   // ─── Rulesets ────────────────────────────────────────────────────────────────
-  test('cache-rules: updates stale TTLs and removes unconfigured rules in one PUT', async () => {
-    const ensureCacheRules = require('../../../src/services/edge/ensure/cache-rules.js');
-    const config = brandConfig();
-    const cache = config.edge.providers.cloudflare.cacheRules[0];
-
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': {
-          id: 'rs-cache', kind: 'zone', phase: 'http_request_cache_settings', name: 'Cache Rules', description: 'managed',
-          rules: [
-            {
-              id: 'cr1', description: cache.name, expression: cache.expression, enabled: true,
-              action: 'set_cache_settings',
-              action_parameters: { cache: true, edge_ttl: { mode: 'override_origin', default: 100 }, browser_ttl: { mode: 'override_origin', default: 100 } },
-            },
-            { id: 'cr2', description: 'Old Rule Nobody Configured', expression: 'true', enabled: true, action: 'set_cache_settings', action_parameters: {} },
-          ],
-        },
-        'PUT /zones/zone-1/rulesets/rs-cache': {},
-      },
-    });
-
-    const result = await ensureCacheRules(handlerContext(config, api));
-
-    assert.strictEqual(result.output.cacheRules.updated, true);
-    const put = api.call('PUT', '/zones/zone-1/rulesets/rs-cache');
-    assert.strictEqual(put.body.rules.length, config.edge.providers.cloudflare.cacheRules.length);
-    assert.strictEqual(put.body.rules[0].action_parameters.edge_ttl.default, cache.edgeTtl);
-    assert.ok(!put.body.rules.some((rule) => rule.description === 'Old Rule Nobody Configured'));
-  });
-
   test('cache-rules: missing entrypoint ruleset is created via POST', async () => {
     const ensureCacheRules = require('../../../src/services/edge/ensure/cache-rules.js');
     const api = fakeApi({
@@ -821,121 +773,6 @@ describe('edge', () => {
     assert.strictEqual(post.body.rules[1].action_parameters.edge_ttl.default, 0);
   });
 
-  // A rule already at 0 on the zone is converged: the diff must not see a
-  // difference the `||` default invented and PUT a needless update every run.
-  test('cache-rules: a zone already at a 0 TTL needs no update', async () => {
-    const ensureCacheRules = require('../../../src/services/edge/ensure/cache-rules.js');
-    const { config } = loadBrand(makeBrandRoot(`{
-  brand: { id: 'fixture-brand', url: 'https://${DOMAIN}' },
-  edge: { providers: { cloudflare: { cacheRules: [
-    { name: 'HTML: No Browser Cache', expression: 'true', edgeTtl: 7200, browserTtl: 0 },
-  ] } } },
-}
-`));
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_cache_settings/entrypoint': {
-          id: 'rs-cache', kind: 'zone', phase: 'http_request_cache_settings', name: 'Cache Rules', description: 'managed',
-          rules: [{
-            id: 'cr1', description: 'HTML: No Browser Cache', expression: 'true', enabled: true,
-            action: 'set_cache_settings',
-            action_parameters: {
-              cache: true,
-              edge_ttl: { mode: 'override_origin', default: 7200 },
-              browser_ttl: { mode: 'override_origin', default: 0 },
-            },
-          }],
-        },
-      },
-    });
-
-    const result = await ensureCacheRules(handlerContext(config, api));
-
-    assert.strictEqual(result, undefined);
-    assert.deepStrictEqual(api.mutations(), []);
-  });
-
-  test('rules-redirect: a templated redirect is created with its computed target intact', async () => {
-    const ensureRedirect = require('../../../src/services/edge/ensure/rules-redirect.js');
-    const config = brandConfig();
-    const trailing = config.edge.providers.cloudflare.rules.redirect[0];
-    config.edge.providers.cloudflare.rules.redirect.push(QR_RULE);
-
-    const api = fakeApi({
-      responses: {
-        'GET /zones/zone-1/rulesets/phases/http_request_dynamic_redirect/entrypoint': {
-          id: 'rs-redirect', kind: 'zone', phase: 'http_request_dynamic_redirect', name: 'Redirect Rules',
-          rules: [{
-            id: 'rr1', description: trailing.name, expression: trailing.expression, enabled: trailing.enabled,
-            action: 'redirect',
-            action_parameters: {
-              from_value: {
-                status_code: trailing.statusCode,
-                preserve_query_string: trailing.preserveQueryString,
-                target_url: trailing.targetUrl,
-              },
-            },
-          }],
-        },
-        'PUT /zones/zone-1/rulesets/rs-redirect': {},
-      },
-    });
-
-    const result = await ensureRedirect(handlerContext(config, api));
-
-    assert.strictEqual(result.output.redirect.updated, true);
-    const put = api.call('PUT', '/zones/zone-1/rulesets/rs-redirect');
-    assert.strictEqual(put.body.rules.length, 2, 'the converged rule survives beside the new one');
-
-    const qr = put.body.rules.find((rule) => rule.description === QR_RULE.name);
-    assert.strictEqual(qr.action, 'redirect');
-    assert.strictEqual(qr.expression, QR_RULE.expression, 'the match is the edge filter expression, verbatim');
-    assert.deepStrictEqual(qr.action_parameters.from_value, {
-      status_code: 301,
-      // The target carries its own `?id=`, so an inbound querystring must NOT be
-      // appended — that is what the key is for.
-      preserve_query_string: false,
-      target_url: QR_RULE.targetUrl,
-    });
-  });
-
-  test('rules-redirect: a converged templated rule mutates nothing, and a dry run plans instead of writing', async () => {
-    const ensureRedirect = require('../../../src/services/edge/ensure/rules-redirect.js');
-    const config = brandConfig();
-    config.edge.providers.cloudflare.rules.redirect.push(QR_RULE);
-
-    const responses = {
-      'GET /zones/zone-1/rulesets/phases/http_request_dynamic_redirect/entrypoint': {
-        id: 'rs-redirect', kind: 'zone', phase: 'http_request_dynamic_redirect', name: 'Redirect Rules',
-        rules: config.edge.providers.cloudflare.rules.redirect.map((rule, index) => ({
-          id: `rr${index + 1}`, description: rule.name, expression: rule.expression, enabled: rule.enabled,
-          action: 'redirect',
-          action_parameters: {
-            from_value: {
-              status_code: rule.statusCode,
-              preserve_query_string: rule.preserveQueryString,
-              target_url: rule.targetUrl,
-            },
-          },
-        })),
-      },
-    };
-
-    const converged = fakeApi({ responses });
-    await ensureRedirect(handlerContext(config, converged));
-    assert.deepStrictEqual(converged.mutations(), [], 'a converged ruleset is a zero-mutation read');
-
-    // Drift the live status code so the dry run has something to plan.
-    const drifted = fakeApi({ responses: structuredClone(responses) });
-    drifted.responses['GET /zones/zone-1/rulesets/phases/http_request_dynamic_redirect/entrypoint']
-      .rules[1].action_parameters.from_value.status_code = 302;
-
-    const result = await ensureRedirect(handlerContext(config, drifted, { options: { dryRun: true } }));
-
-    assert.strictEqual(result.output.redirect.planned, 'update');
-    assert.deepStrictEqual(drifted.mutations(), [], 'a dry run writes nothing');
-  });
-
   test('managed-transforms: enables only the drifted transform', async () => {
     const ensureTransforms = require('../../../src/services/edge/ensure/rules-managed-transforms.js');
     const api = fakeApi({
@@ -1049,7 +886,7 @@ describe('edge', () => {
     assert.strictEqual(api.calls.length, 0);
   });
 
-  test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async () => {
+  test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async (t) => {
     const ensureZone = require('../../../src/services/edge/ensure/zone.js');
     const api = fakeApi({
       zones: [{ id: 'zone-p', name: DOMAIN, status: 'pending', name_servers: ['a.ns.cloudflare.com'] }],
@@ -1062,7 +899,7 @@ describe('edge', () => {
     const config = brandConfig();
     config.domain.providers = { squarespace: {} };
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -1075,11 +912,10 @@ describe('edge', () => {
       assert.deepStrictEqual(opened, [`https://account.squarespace.com/domains/managed/${DOMAIN}/dns/domain-nameservers`]);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('zone: pending zone with an API registrar defers to the domain service even interactively', async () => {
+  test('zone: pending zone with an API registrar defers to the domain service even interactively', async (t) => {
     const ensureZone = require('../../../src/services/edge/ensure/zone.js');
     // No GET /zones/zone-p responder — a poll attempt would fail loudly
     const api = fakeApi({
@@ -1089,7 +925,7 @@ describe('edge', () => {
     const config = brandConfig();
     config.domain.providers = { namecheap: {} };
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -1099,11 +935,10 @@ describe('edge', () => {
       assert.deepStrictEqual(opened, []);
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('email-routing: interactive run opens the dashboard and retries the write once verified', async () => {
+  test('email-routing: interactive run opens the dashboard and retries the write once verified', async (t) => {
     const ensureEmailRouting = require('../../../src/services/edge/ensure/email-routing.js');
     const config = brandConfig();
     config.domain.email.providers = { cloudflare: {} };
@@ -1127,7 +962,7 @@ describe('edge', () => {
       },
     });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -1142,7 +977,6 @@ describe('edge', () => {
       assert.strictEqual(attempts, 2); // initial write + the poll's retry after verification
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 

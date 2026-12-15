@@ -22,7 +22,7 @@ const rootPathPackage = build.getRootPath('main');
 const cleanVersions = { versions: { ...package.engines, node: package.omega.nodeRuntime } };
 
 // File MAP — rule vocabulary is the devkit defaults engine's (minimatch patterns,
-// last-match-wins). Engine built-ins cover what used to be explicit rules here:
+// last-match-wins). Engine built-ins, never rules here, cover:
 // `_.` renames (`_.gitignore` → `.gitignore`), `.gitkeep` dir creation, `.DS_Store` skips,
 // and write-only-if-changed.
 const FILE_MAP = {
@@ -70,7 +70,7 @@ const FILE_MAP = {
   },
 
   // Consumer-owned after first seed — the framework-resolving shim
-  // (friction #14); consumers may customize their gulpfile.
+  // consumers may customize their gulpfile.
   'gulpfile.js': {
     overwrite: false,
   },
@@ -115,7 +115,7 @@ const STORE_DESCRIPTION_CAP = 200;
 
 // The store description config/messages.json seeds. `brand.description` is
 // already the one-sentence brand line, so it seeds appDescription whenever it
-// FITS the store cap — every consumer used to hand-edit this one field (#573).
+// FITS the store cap, so no consumer hand-edits this one field.
 // Anything longer (or absent) keeps the generic phrasing.
 function resolveAppDescription(config) {
   const description = (config.brand?.description || '').trim();
@@ -129,8 +129,8 @@ function resolveAppDescription(config) {
 
 // Every message the seed renders lands INSIDE a single-quoted JSON5 string, so a
 // value carrying an apostrophe would otherwise leave the scaffolded file
-// unparseable. All four seeded strings — the brand name three of them render, and
-// the description — go through this one escape (#592).
+// unparseable. All four seeded strings (the brand name three of them render, and
+// the description) go through this one escape.
 function escapeSingleQuoted(value) {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
 }
@@ -167,7 +167,7 @@ function siteTokenTransform(contents, item, { config, composed }) {
 }
 
 // Core scaffold — shared devkit engine. Exported for the build-layer scaffold
-// test and the setup command (friction #13: consumers scaffold at setup, and
+// test and the setup command (consumers scaffold at setup, and
 // the build's defaults task keeps them synced).
 function scaffoldDefaults(options) {
   options = options || {};
@@ -179,7 +179,7 @@ function scaffoldDefaults(options) {
   const fileMap = { ...FILE_MAP };
   const { composeTargetEnv, resolveSeedMode } = require('@omega.js/config');
   const seed = resolveSeedMode(outputDir);
-  // The composed half both lanes render with (#835): the brand's PRODUCTION
+  // The composed half both lanes render with: the brand's PRODUCTION
   // values, whose NAMES are the consumer's own keys the schema never declared.
   const { values: composed } = composeTargetEnv({ targetDir: outputDir, target: 'extension', environment: 'production', env: options.env });
   // What both lanes' site tokens render from, read per run in the caller's `env`
@@ -191,7 +191,7 @@ function scaffoldDefaults(options) {
     // content is kept). Last-match-wins over the `**/*.md` preserve rule.
     fileMap['CHANGELOG.md'] = { retire: true };
     fileMap['docs/**/*'] = { retire: true };
-    // CI (#265): GitHub runs workflows from the REPO ROOT only, so a per-target
+    // CI: GitHub runs workflows from the REPO ROOT only, so a per-target
     // .github/workflows/ in a brand monorepo can never fire. It is composed
     // into the brand root below instead — scoped to this app's path.
     fileMap['.github/**/*'] = { skip: true };

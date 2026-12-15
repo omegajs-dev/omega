@@ -18,10 +18,7 @@ const jetpack = require('fs-jetpack');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv, ownEnv } = require('@omega.js/backend/test');
-
-// The floor under every case: a setup that takes no scratch home still reaches no real one.
-applyEnv({ OMEGA_HOME: mkTmp('omega-fixture-floor-') });
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 
 // The package's gitignored scratch folder: a fixture made here sits inside the package.
 const PACKAGE_TEMP = path.resolve(__dirname, '..', '..', '.temp');

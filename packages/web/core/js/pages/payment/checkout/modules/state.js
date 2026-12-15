@@ -34,7 +34,7 @@ export const state = {
   discountPercent: 0,
   discountAmount: 0,
   // How far the code reaches: 'once' (the first payment only, what every
-  // configured code is) vs a duration that rides every renewal (#254)
+  // configured code is) vs a duration that rides every renewal
   discountDuration: null,
   // The server's answer: true, false, or TRIAL_ELIGIBILITY_UNKNOWN
   trialEligibility: TRIAL_ELIGIBILITY_UNKNOWN,
@@ -53,8 +53,8 @@ export function resolveProvider(paymentMethod) {
     {
       // The dev palette's card-provider override, a URL param like every
       // other checkout dev control. The read lives INSIDE the block, so
-      // production never looks and the literal never reaches a real bundle
-      // (#235) — a visitor can't point a real checkout at another provider.
+      // production never looks and the literal never reaches a real bundle:
+      // a visitor can't point a real checkout at another provider.
       if (omega.isDevelopment()) {
         const forced = new URLSearchParams(window.location.search).get('_dev_cardProvider');
         if (forced) return forced;
@@ -125,9 +125,8 @@ export function offeredPaymentMethods(product, fullyDiscounted) {
 }
 
 // Resolve price for a frequency. A catalog price is a bare number and nothing
-// else — the config validator refuses the object shape, so this page and the
-// backend can never read one entry differently
-// ([#674](https://github.com/Omega-JS-Stack/omega/issues/674)).
+// else: the config validator refuses the object shape, so this page and the
+// backend can never read one entry differently.
 function resolvePrice(product, frequency) {
   return Number(product?.prices?.[frequency]) || 0;
 }
@@ -279,7 +278,7 @@ export function buildBindingsState() {
       trial: {
         show: hasFreeTrial,
         hasFreeTrial: hasFreeTrial && prices.total === 0,
-        // The length is the CATALOG's, never a framework constant (#273): a
+        // The length is the CATALOG's, never a framework constant: a
         // trial the product doesn't sell fails `hasFreeTrial` and the sentence
         // never renders, so there is no number left to invent.
         message: hasFreeTrial ? `Start your ${product.trial.days}-day free trial today!` : '',
@@ -312,7 +311,7 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   const periodAdjectiveMap = { daily: 'daily', weekly: 'weekly', monthly: 'monthly', annually: 'annual' };
   const periodText = periodAdjectiveMap[cycle] || cycle;
   const renewalDate = new Date();
-  // Same catalog number the trial message states (#273) — the date the first
+  // Same catalog number the trial message states: the date the first
   // charge lands on is the trial's own length, not a default one.
   const daysToAdd = hasFreeTrial
     ? product.trial.days
@@ -325,9 +324,8 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
     year: 'numeric',
   });
 
-  // PayPal takes a code too since [#759](https://github.com/Omega-JS-Stack/omega/issues/759)
-  // (a discounted first period, charged as the plan's setup fee), so the note
-  // says the one thing that is still true of every code: it comes off once.
+  // PayPal takes a code too (a discounted first period, charged as the plan's
+  // setup fee), so the note says the one thing true of every code: it comes off once.
   const discountNote = hasDiscount ? ' Discount code applies to first payment only.' : '';
 
   if (hasFreeTrial) {

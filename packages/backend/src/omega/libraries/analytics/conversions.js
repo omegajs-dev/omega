@@ -182,7 +182,7 @@ function buildMetaBody({ descriptor, identity, eventId }) {
   const userData = { ...descriptor.userData };
 
   if (identity.externalId) {
-    // RAW on purpose, verified against the live spec (#410): Meta's
+    // RAW on purpose, verified against the live spec: Meta's
     // customer-information reference marks external_id "Hashing recommended",
     // not required, and its Pixel example passes a bare id — so both Meta
     // halves carry the same raw uid. TikTok's is the half that must be hashed.
@@ -192,7 +192,7 @@ function buildMetaBody({ descriptor, identity, eventId }) {
     userData.em = identity.emailHash;
   }
   if (identity.metaPhoneHash) {
-    // Meta's own spec: the phone hashed as BARE DIGITS (#392).
+    // Meta's own spec: the phone hashed as BARE DIGITS.
     userData.ph = identity.metaPhoneHash;
   }
   if (identity.ip) {
@@ -262,7 +262,7 @@ function buildTikTokBody({ descriptor, identity, eventId, pixelCode }) {
 
   if (identity.tiktokExternalIdHash) {
     // TikTok's Events API reference: "SHA-256 hashing is required" for
-    // external_id, where Meta's spec only recommends it (#410). The browser
+    // external_id, where Meta's spec only recommends it. The browser
     // half hashes the same uid the same way, so the two still link.
     user.external_id = identity.tiktokExternalIdHash;
   }
@@ -270,7 +270,7 @@ function buildTikTokBody({ descriptor, identity, eventId, pixelCode }) {
     user.email = identity.emailHash;
   }
   if (identity.tiktokPhoneHash) {
-    // TikTok's own spec: the phone hashed in E.164, WITH the plus (#392) — a
+    // TikTok's own spec: the phone hashed in E.164, WITH the plus: a
     // different digest from Meta's for the same person.
     user.phone = identity.tiktokPhoneHash;
   }
@@ -289,8 +289,8 @@ function buildTikTokBody({ descriptor, identity, eventId, pixelCode }) {
 
   const event = {
     event: descriptor.name,
-    // REQUIRED, and in Unix SECONDS — the ISO string this used to send is
-    // v1.2's `timestamp`, a field 2.0 does not read (#482).
+    // REQUIRED, and in Unix SECONDS: an ISO string belongs in v1.2's
+    // `timestamp`, a field 2.0 does not read.
     event_time: Math.floor(Date.now() / 1000),
     event_id: eventId,
     user: user,

@@ -1,7 +1,7 @@
 /**
  * The layered upstream registry, shared by the router and the CLI: the BUNDLED
  * defaults in this package's `servers/`, then the user's OVERLAY at
- * `~/.omega/mcp-router/servers/`. The merge is SHALLOW: an overlay entry's
+ * `<omega home>/mcp-router/servers/` (`OMEGA_HOME`, else `~/.omega`). The merge is SHALLOW: an overlay entry's
  * top-level keys win, so `{"enabled": false}` alone turns a default off.
  *
  * Every WRITE lands in the overlay, never in the bundled dir: for a consumer

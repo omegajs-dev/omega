@@ -18,20 +18,18 @@ module.exports = {
     const { ctx, uid, token, clientId, fetch } = context;
 
     // Provider, owner, outcome — never the token response, and never the identity
-    // the API answers with ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+    // the API answers with.
     logIdentityCheck(ctx, { provider: this.provider, uid: uid, token: token });
 
     // Get identity from the Twitch API. Helix wants the app's client id BESIDE
     // the bearer token on every call, and the context carries it — the same pair
     // the route exchanged the code with
-    // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
     const response = await fetch('https://api.twitch.tv/helix/users', {
       timeout: 60000,
       response: 'json',
       tries: 1,
       // NO `log: true`: wonderful-fetch prints its whole configuration, headers
-      // included, and this request's authorization header IS the access token
-      // ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+      // included, and this request's authorization header IS the access token.
       cacheBreaker: false,
       headers: {
         'Client-Id': clientId,

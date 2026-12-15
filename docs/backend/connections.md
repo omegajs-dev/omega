@@ -1,6 +1,6 @@
 # User connections (`/user/connections`)
 
-The lane a brand's users link third-party accounts through: Google, Discord, Spotify, Twitch and Kick ship with the framework, and **a brand adds any other provider — of any grant shape — with one file and one config entry** ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)). No framework edit, ever.
+The lane a brand's users link third-party accounts through: Google, Discord, Spotify, Twitch and Kick ship with the framework, and **a brand adds any other provider — of any grant shape — with one file and one config entry** ([#771](https://github.com/omegajs-dev/omega/issues/771)). No framework edit, ever.
 
 Route: `GET | POST | DELETE /omega/user/connections` ([src/omega/routes/user/connections/](../../packages/backend/src/omega/routes/user/connections)). The browser half is `@omega.js/web`'s `/connections/callback` page and the account page's Connections section.
 
@@ -18,27 +18,27 @@ users/{uid}.connections.{provider}.{identityId} = {
 }
 ```
 
-Every record the backend writes carries `type` ([#788](https://github.com/Omega-JS-Stack/omega/issues/788)): a connection will not always be an OAuth grant — an API key or a bot token is a connection too — so the shape says which one this is before another kind exists. `identity.id` is the provider's stable account id: it is the record's key, and it is what ONE account per identity is enforced on (below). An id may carry a `.` or start with a digit, so the route builds every path to a record with a `FieldPath` or a nested object, never a dotted string. Legacy brands' `users/*.oauth2` documents move to `connections` (and get their `type`, and their `identity.id`) in ONE step of the brand migration: the manager's `users` migration ([docs/manager/migrations.md](../manager/migrations.md)). The same migration moves a record stored in the older one-record-per-provider shape under its `identity.id`, and leaves a provider already keyed alone. An account is an entry under `connections.<provider>` holding a `token` object, the one reading every listing and every count toward `max` goes through (`connectionRecords()` in [_context.js](../../packages/backend/src/omega/routes/user/connections/_context.js), mirrored by the account page), so an unmigrated record reads as no account and a lease left with no token is never counted.
+Every record the backend writes carries `type` ([#788](https://github.com/omegajs-dev/omega/issues/788)): a connection will not always be an OAuth grant — an API key or a bot token is a connection too — so the shape says which one this is before another kind exists. `identity.id` is the provider's stable account id: it is the record's key, and it is what ONE account per identity is enforced on (below). An id may carry a `.` or start with a digit, so the route builds every path to a record with a `FieldPath` or a nested object, never a dotted string. Legacy brands' `users/*.oauth2` documents move to `connections` (and get their `type`, and their `identity.id`) in ONE step of the brand migration: the manager's `users` migration ([docs/manager/migrations.md](../manager/migrations.md)). The same migration moves a record stored in the older one-record-per-provider shape under its `identity.id`, and leaves a provider already keyed alone. An account is an entry under `connections.<provider>` holding a `token` object, the one reading every listing and every count toward `max` goes through (`connectionRecords()` in [_context.js](../../packages/backend/src/omega/routes/user/connections/_context.js), mirrored by the account page), so an unmigrated record reads as no account and a lease left with no token is never counted.
 
 The one-time authorize session lives at `usage/{uid}.connections.{provider}` — `{ csrf, verifier, createdAt }` — and is **single-use**: tokenize deletes it as soon as the CSRF token has been validated, BEFORE the exchange runs, so a failed exchange, a rejected identity check or a missing `refresh_token` all leave nothing behind to replay a code against. A retry starts a new authorize leg, which is what mints the next one. It is auto-cleaned daily either way, and the encrypted `state` (10-minute TTL) is what carries the provider, the uid, the CSRF token and — when the authorize leg was given one — the `returnUrl` path through the provider's redirect.
 
 | Call | What it does | `uid` |
 |---|---|---|
 | `GET ?provider=x&action=authorize` | Answers `{ url }` (or redirects with `redirect=true`) — the authorization URL, with a fresh CSRF token and, for a PKCE provider, a fresh challenge. Takes an optional `returnUrl` (see below) | Refused |
-| `GET ?provider=x&action=status` | `{ status }`: `connected` / `disconnected` / `error`, through the provider's `status()` step when it has one (`removeInvalidTokens=true` deletes a dead account). Takes `id`; with no `id` and several accounts linked it answers `{ connections: [{ id, identity, status }] }`, every account checked | Admin |
+| `GET ?provider=x&action=status` | `{ status }`: `connected` / `disconnected` / `error`, through the provider's `status()` step when it has one (`removeInvalidTokens` deletes only an account [answered `disconnected`](#only-disconnected-removes-anything)). Takes `id`; with no `id` and several accounts linked it answers `{ connections: [{ id, identity, status }] }`, every account checked | Admin |
 | `POST action=tokenize` | The `/connections/callback` page's call: exchanges `code` + `encryptedState` for tokens, checks the identity and the brand's `max`, and writes the record under the identity id. Answers `{ success: true }`, plus `returnUrl` when the authorize leg was given one | Refused |
 | `POST action=refresh&provider=x` | Refreshes the access token from the stored refresh token. Takes `id` | Admin |
 | `DELETE ?provider=x` | Revokes with the provider (best effort) and deletes that one account's record; the provider's other accounts stay. Takes `id` | Admin |
 
 **`id` names the account** (its identity id) on `status`, `refresh` and the delete. Left out, the ONE account the user holds of that provider serves the call; several answer **400** `Several <provider> connections exist: pass id.`; none answers as a missing record always has (`disconnected`, `No refresh token found`, a delete that succeeds). The rule has one home, `resolveConnection()` in [_context.js](../../packages/backend/src/omega/routes/user/connections/_context.js).
 
-**Admin** in that last column means an admin may pass `uid` to act on another user: `status`, `refresh` and the delete each act AT THE PROVIDER on that user's behalf — checking a connection (and dropping a dead one), refreshing, revoking — which a trusted server does with no browser in the loop. **Refused** means the action takes no `uid` at all: `authorize` and `tokenize` are the connecting user's own legs (the authorization URL their browser opens, the code it comes back with), so a passed `uid` answers 400 naming the argument and a stale caller fails loudly instead of acting on the wrong user ([#782](https://github.com/Omega-JS-Stack/omega/issues/782)). Anyone who is not an admin may only act on themselves.
+**Admin** in that last column means an admin may pass `uid` to act on another user: `status`, `refresh` and the delete each act AT THE PROVIDER on that user's behalf — checking a connection (and dropping a dead one), refreshing, revoking — which a trusted server does with no browser in the loop. **Refused** means the action takes no `uid` at all: `authorize` and `tokenize` are the connecting user's own legs (the authorization URL their browser opens, the code it comes back with), so a passed `uid` answers 400 naming the argument and a stale caller fails loudly instead of acting on the wrong user ([#782](https://github.com/omegajs-dev/omega/issues/782)). Anyone who is not an admin may only act on themselves.
 
 **`authorize`, `tokenize` and `refresh` refuse a provider only when its resolved `connections.<name>.enabled` is exactly `false`**, with ONE **400** that names the key to set. The five packaged providers resolve `false` until the brand sets it true, and a brand's own provider is on unless its entry sets `false`, so a brand provider with no entry at all runs. `tokenize` asks once the provider is read out of the state, before any exchange. `status` and `DELETE` never ask, so a user can still see and remove a connection to a provider the brand later turned off. The rule has one home, `disabledProviderError()` in [_providers.js](../../packages/backend/src/omega/routes/user/connections/_providers.js).
 
 ## Coming back where you started
 
-The callback page lands on `/dashboard/account#connections`. A brand page that starts a connect from its OWN surface — a `/dashboard/channels` listing the platform connections — passes `returnUrl`, and gets the visitor back to it ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)):
+The callback page lands on `/dashboard/account#connections`. A brand page that starts a connect from its OWN surface — a `/dashboard/channels` listing the platform connections — passes `returnUrl`, and gets the visitor back to it ([#784](https://github.com/omegajs-dev/omega/issues/784)):
 
 ```js
 url.searchParams.set('returnUrl', location.pathname + location.search + location.hash);
@@ -55,7 +55,7 @@ The path rides the **encrypted state**, beside the provider, the uid and the CSR
 - A brand's module is an ES module whose one default export is the object, read through the backend's one loader, `loadHandler`.
 - A `module.exports` file is refused by name: `<file> must be an ES module with one default export (export default { ... })`. The package's own providers stay CommonJS.
 
-The module is DATA plus, for anything the data cannot say, a step. Every step takes the SAME one context object and is called as a method on the module ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)):
+The module is DATA plus, for anything the data cannot say, a step. Every step takes the SAME one context object and is called as a method on the module ([#793](https://github.com/omegajs-dev/omega/issues/793)):
 
 ```js
 // src/connections/twitch.js
@@ -86,11 +86,11 @@ export default {
 
 A module that declares neither `urls.authorize` nor `authorize()` — or neither `urls.token` nor `exchange()`, or no `identity()` at all — throws at load naming the file and the missing field (the file NAME, never the deployed path: the request that trips it is a signed-in user's). That is a programmer error, not a caller's typo, so it is never the 400 an unknown provider name gets.
 
-**Never log the token response, the identity, or a code/verifier** ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)): `identity()` opens with the one allowed line (`logIdentityCheck` from [_providers.js](../../packages/backend/src/omega/routes/user/connections/_providers.js), or its equivalent: provider, uid, whether the exchange succeeded), and no identity fetch carries wonderful-fetch's `log: true`, which would print the authorization header.
+**Never log the token response, the identity, or a code/verifier** ([#641](https://github.com/omegajs-dev/omega/issues/641)): `identity()` opens with the one allowed line (`logIdentityCheck` from [_providers.js](../../packages/backend/src/omega/routes/user/connections/_providers.js), or its equivalent: provider, uid, whether the exchange succeeded), and no identity fetch carries wonderful-fetch's `log: true`, which would print the authorization header.
 
 **2. The two env keys**, in the brand `.env`: `CONNECTIONS_<PROVIDER>_CLIENT_ID` and `CONNECTIONS_<PROVIDER>_CLIENT_SECRET` (the provider name uppercased, dashes as underscores: `sandbox-pkce` → `CONNECTIONS_SANDBOX_PKCE_CLIENT_ID`). The redirect URI to register with the provider is `<websiteUrl>/connections/callback`, for every provider.
 
-A **public client** (Twitch registers one; the brand then holds an id and no secret) leaves the secret key out, or empty: the exchange and the refresh bodies omit `client_secret` entirely rather than sending it empty, which a token endpoint reads as a WRONG secret and refuses the grant with ([#785](https://github.com/Omega-JS-Stack/omega/issues/785)). Where the provider supports PKCE, declare `pkce: 'S256'` beside it — for a client with no secret the verifier is what proves the exchange, and the lane already mints one per authorize leg.
+A **public client** (Twitch registers one; the brand then holds an id and no secret) leaves the secret key out, or empty: the exchange and the refresh bodies omit `client_secret` entirely rather than sending it empty, which a token endpoint reads as a WRONG secret and refuses the grant with ([#785](https://github.com/omegajs-dev/omega/issues/785)). Where the provider supports PKCE, declare `pkce: 'S256'` beside it — for a client with no secret the verifier is what proves the exchange, and the lane already mints one per authorize leg.
 
 (The third thing used to be a config entry carrying the card's `name` and `logo`. It still exists — see the card rule below — but the framework's config defaults carry both for the five packaged providers, so enabling one is one line.)
 
@@ -120,7 +120,7 @@ A **public client** (Twitch registers one; the brand then holds an id and no sec
 | `identity` | **No default — required.** | `{ id, ...profile }`; `id` is the provider's stable account id, as a STRING |
 | `refresh` | Form-encoded `refresh_token` POST to `urls.token` | The token response object |
 | `revoke` | RFC 7009 form POST to `urls.revoke` carrying `token`, plus `client_id` / `client_secret` when set. **No `urls.revoke` = "unsupported"**, and the record is deleted regardless | Nothing; throw to report a failure |
-| `status` | **No default**: a stored refresh token means `connected` | `'connected'` or `'disconnected'` |
+| `status` | **No default**: a stored refresh token means `connected` | `'connected'` or `'disconnected'`. Answer `'disconnected'` only for the provider's clear refusal (a 401, a revoked grant), and THROW on every other failure (unreachable, a timeout, a 500): only `disconnected` removes the record |
 
 ```js
 // A provider whose token endpoint wants HTTP Basic and JSON
@@ -147,7 +147,7 @@ Device-code grants are out of scope: they have no browser redirect, and this lan
 
 ## One account per provider identity: the ROUTE's job
 
-After `identity()` answers, `tokenize` runs ONE query, `where(new FieldPath('connections', <provider>, identity.id, 'identity', 'id'), '==', identity.id)`, and refuses with **400** — `This <Name> account is already connected to a <brand> account` — only when a matching document is NOT the connecting user's ([#791](https://github.com/Omega-JS-Stack/omega/issues/791)). A user reconnecting their own account (to widen a scope, or after a failed refresh left the record behind) passes, which is the bug the per-provider copies of this check all had.
+After `identity()` answers, `tokenize` runs ONE query, `where(new FieldPath('connections', <provider>, identity.id, 'identity', 'id'), '==', identity.id)`, and refuses with **400** — `This <Name> account is already connected to a <brand> account` — only when a matching document is NOT the connecting user's ([#791](https://github.com/omegajs-dev/omega/issues/791)). A user reconnecting their own account (to widen a scope, or after a failed refresh left the record behind) passes, which is the bug the per-provider copies of this check all had.
 
 **A provider never writes this check.** Its one job is to answer who the token belongs to, and an `identity()` that answers no string `id` is a programmer error: the route throws naming the provider file, exactly as a missing url does at load.
 
@@ -163,7 +163,7 @@ The lane does the rest: authorize mints a 32-byte verifier, stores it beside the
 
 ## The account page's card
 
-The `connections` CONFIG is the only card list ([#792](https://github.com/Omega-JS-Stack/omega/issues/792)): every entry carrying a `name` and a `logo` draws a card, and there is no template row anywhere to shadow it.
+The `connections` CONFIG is the only card list ([#792](https://github.com/omegajs-dev/omega/issues/792)): every entry carrying a `name` and a `logo` draws a card, and there is no template row anywhere to shadow it.
 
 The framework's config DEFAULTS carry `name`, `logo` and `description` for the five packaged providers, so enabling one is one line, and a brand's own value wins per key through the ordinary merge chain:
 
@@ -188,28 +188,42 @@ Each linked account gets its OWN card: the provider's name and logo, the account
 
 ## Concurrent refreshes
 
-A backend never runs as ONE process, and a refresh token is single-use at any provider that rotates it (Twitch does). Two instances refreshing the same user's same provider at once spend it twice: the second exchange is refused, and the token it stores is dead. Nothing in a process can see the other one, so a refresh takes a LEASE on the record, in a Firestore transaction ([#783](https://github.com/Omega-JS-Stack/omega/issues/783)). The lease sits on ONE account's record (`connections.<provider>.<identityId>.refreshing`), so two accounts of one provider refresh independently.
+A backend never runs as ONE process, and a refresh token is single-use at any provider that rotates it (Twitch does). Two instances refreshing the same user's same provider at once spend it twice: the second exchange is refused, and the token it stores is dead. Nothing in a process can see the other one, so a refresh takes a LEASE on the record, in a Firestore transaction ([#783](https://github.com/omegajs-dev/omega/issues/783)). The lease sits on ONE account's record (`connections.<provider>.<identityId>.refreshing`), so two accounts of one provider refresh independently.
 
-- **The winner** is the caller that found no `refreshing` note, or one older than the **30-second** expiry. The transaction writes `refreshing: { instance, timestamp, timestampUNIX }` — `instance` being a random id minted once per process — and that caller runs the provider, with the token **the transaction saw** (the read before it can already be one rotation old). Its success write stores the new token and removes the note in the SAME `set(..., { merge: true })`; a provider failure removes the note too, so a crashed instance never wedges the record past the expiry.
+- **The winner** is the caller that found no `refreshing` note, or one older than the **30-second** expiry. The transaction writes `refreshing: { instance, timestamp, timestampUNIX }` (`instance` being a random id minted once per process), and that caller runs the provider, with the token **the transaction saw** (the read before it can already be one rotation old). Its success write stores the new token and removes the note in the SAME write; a provider failure removes the note too (each only while the note is its own, below).
 - **The loser** is the caller that found a fresh note, and it touches the provider not at all. It re-reads the record every 500 ms for up to 10 seconds, and answers one of three things: the STORED token once `updated.timestampUNIX` moves past what it saw at entry; **409** "did not complete" when the note clears without the stamp moving (the winner's own call failed, and the stored token is the pre-refresh one — never worth answering as a success); **409** naming the stalled refresh when neither happens inside the window. It writes nothing on any path.
 
 **The two numbers hold each other**: the refresh step's HTTP call times out at **20 s**, inside the **30 s** lease. A call allowed to outlive its lease would let a second caller reclaim the lease under a running refresh and spend the same one-time token — the race this whole section exists to stop — so `_lease.js` reads the timeout from `_grant.js` and throws at load if the lease is not the longer of the two. (The token EXCHANGE keeps its 60 s: it holds no lease.)
 
 Both success paths answer `{ success: true, token }`, the token object as stored, so a caller refreshes and reads in one call.
 
+### A record changes only while it is the one the call was made for
+
+- One helper, `writeHeldConnection()` in `_lease.js`, does the check and the write in one Firestore transaction: it reads the record, asks the caller's `holds(record)`, and writes only on yes. No user document, or no record at that id, writes nothing.
+- The refresh stores its token, and `clearRefreshLease()` drops its note, only while the record still carries that refresh's own note (the same `instance` and `timestamp`).
+- A record disconnected, reconnected or deleted meanwhile stays as it is. The refresh drops its new token and answers **409** `The <provider> connection changed while it was refreshing, so the new token was not stored. Try again.` After a disconnect, the retry answers the 400 `No refresh token found`.
+- The dropped token is not revoked at the provider: where the user has already connected again, revoking could end the new link. The delete never waits for a refresh; the refresh is the one that notices.
+- The status check removes a record only while the stored token is the one it checked and no unexpired note is on the record, so a refresh that stored a good token in between keeps the link.
+
+### Only `disconnected` removes anything
+
+- A provider's `status` step answering `disconnected` is its clear refusal, and `removeInvalidTokens` (default `true`) then deletes the account.
+- A step that throws (unreachable, a timeout, a 500) or answers `error` leaves the state unknown: the record stays whatever `removeInvalidTokens` says, the call answers `error`, and one log line names the provider and the message, never a token.
+- So a `status` step turns a refusal (a 401, a revoked grant) into `disconnected` itself, and lets every other failure throw.
+
 ## Reading the token from another target
 
 The stored record is part of the user document, so any target that can read a user reads the connection. **The token is stored in plain text in the user document** — a target that reads one is holding a live third-party credential, and treats it like one.
 
 - **As the user** — `GET /omega/user` returns the full user document, `connections.<provider>.<identityId>.token` included. It answers for whoever authenticated, and takes NO `uid`.
-- **As a trusted service** — `GET /omega/admin/firestore?path=users/<uid>` with the `omega-admin-key` header. A plain read of a document is the admin firestore route's job, not a per-route `uid` argument ([#782](https://github.com/Omega-JS-Stack/omega/issues/782)); the answer is the user document, `connections.<provider>.<identityId>.token` included.
+- **As a trusted service** — `GET /omega/admin/firestore?path=users/<uid>` with the `omega-admin-key` header. A plain read of a document is the admin firestore route's job, not a per-route `uid` argument ([#782](https://github.com/omegajs-dev/omega/issues/782)); the answer is the user document, `connections.<provider>.<identityId>.token` included.
 - **Refreshing** — `POST /omega/user/connections` `{ action: 'refresh', provider: 'twitch', id }` as the user, or with `uid` as an admin (`id` may be left out while the user holds one account of the provider). It writes the new token back to the record AND answers it (`{ success: true, token }`), so a refresh needs no second read. Concurrent refreshes are serialized by the lease above.
 
 An access token that has expired is not refreshed implicitly by any read: a consumer that holds one refreshes it explicitly (the call above) before it calls the third party.
 
 ## The route folder
 
-One concern per file ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)), and no file re-exports another's utilities:
+One concern per file ([#793](https://github.com/omegajs-dev/omega/issues/793)), and no file re-exports another's utilities:
 
 | File | What lives there |
 |---|---|
@@ -218,10 +232,10 @@ One concern per file ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)
 | `_state.js` | The CSRF token, the PKCE pair, the state cipher and its TTL |
 | `_grant.js` | The default steps, `runStep`, and the one context builder |
 | `_context.js` | Who a call acts on and which account it names: `buildContext`, `connectionRecords`, `resolveConnection`, `droppedUidError`, `returnUrlError` |
-| `_lease.js` | The refresh lease (above) |
+| `_lease.js` | The refresh lease and `writeHeldConnection()` (above) |
 
 ## Testing
 
 The framework's cases call the routes directly, over [a Firestore of the case's own](test-framework.md#a-firestore-of-the-cases-own) on the emulator and a provider whose grant steps never leave the machine (`test/lib/_connections-lane.js`).
 
-- They live in [test/routes/user/connections/enabled.test.js](../../packages/backend/test/routes/user/connections/enabled.test.js) (an off provider refused by `authorize`, `tokenize` and `refresh`, `status` and the delete still answering for it, and all three running when it is on), [test/routes/user/connections/max.test.js](../../packages/backend/test/routes/user/connections/max.test.js) (the `max` refusal, several accounts stored under their ids, a reconnect replacing its own record, `id` on `refresh`, `status` and the delete), [test/routes/user/connections/grant.test.js](../../packages/backend/test/routes/user/connections/grant.test.js) (the PKCE math, the default steps including `revoke`, the override call, the brand-directory precedence, the load-time shape failure), [test/routes/user/connections/identity.test.js](../../packages/backend/test/routes/user/connections/identity.test.js) (the route-owned uniqueness: own uid passes, another's refuses, an identity with no id throws, Google's `sub`, and every packaged provider through the shape assertion), [test/routes/user/connections/log-privacy.test.js](../../packages/backend/test/routes/user/connections/log-privacy.test.js) (what a provider's identity step may log), [test/routes/user/connections/uid.test.js](../../packages/backend/test/routes/user/connections/uid.test.js) (which actions honor an admin's `uid`, that the schemas give `uid` no default, and that this doc sends a trusted read to the admin firestore route), [test/routes/user/connections/refresh-lease.test.js](../../packages/backend/test/routes/user/connections/refresh-lease.test.js) (the lease transaction, the winner's one write, the loser's wait and its 409), and [test/routes/user/connections/return.test.js](../../packages/backend/test/routes/user/connections/return.test.js) (the `returnUrl` path: the round trip through the state, the 400 per off-site shape, and the answer that names nothing when nothing was asked for). The emulator round trip — a brand provider with `pkce: 'S256'`, authorize through tokenize, against a fake authorization server on this machine — is the sandbox brand's own project test, `brands/sandbox-brand/targets/backend/test/routes/connections-pkce.test.js`.
+- They live in [test/routes/user/connections/enabled.test.js](../../packages/backend/test/routes/user/connections/enabled.test.js) (an off provider refused by `authorize`, `tokenize` and `refresh`, `status` and the delete still answering for it, and all three running when it is on), [test/routes/user/connections/max.test.js](../../packages/backend/test/routes/user/connections/max.test.js) (the `max` refusal, several accounts stored under their ids, a reconnect replacing its own record, `id` on `refresh`, `status` and the delete), [test/routes/user/connections/grant.test.js](../../packages/backend/test/routes/user/connections/grant.test.js) (the PKCE math, the default steps including `revoke`, the override call, the brand-directory precedence, the load-time shape failure), [test/routes/user/connections/identity.test.js](../../packages/backend/test/routes/user/connections/identity.test.js) (the route-owned uniqueness: own uid passes, another's refuses, an identity with no id throws, Google's `sub`, and every packaged provider through the shape assertion), [test/routes/user/connections/log-privacy.test.js](../../packages/backend/test/routes/user/connections/log-privacy.test.js) (what a provider's identity step may log), [test/routes/user/connections/uid.test.js](../../packages/backend/test/routes/user/connections/uid.test.js) (which actions honor an admin's `uid`, that the schemas give `uid` no default, and that this doc sends a trusted read to the admin firestore route), [test/routes/user/connections/refresh-lease.test.js](../../packages/backend/test/routes/user/connections/refresh-lease.test.js) (the lease transaction, the winner's one write, the loser's wait and its 409), [test/routes/user/connections/refresh-dropped.test.js](../../packages/backend/test/routes/user/connections/refresh-dropped.test.js) (a refresh whose record was disconnected, reconnected or deleted meanwhile stores nothing and answers 409), [test/routes/user/connections/status-unknown.test.js](../../packages/backend/test/routes/user/connections/status-unknown.test.js) (a status check that throws or answers `error` keeps the record; a refused one is removed only while unchanged), and [test/routes/user/connections/return.test.js](../../packages/backend/test/routes/user/connections/return.test.js) (the `returnUrl` path: the round trip through the state, the 400 per off-site shape, and the answer that names nothing when nothing was asked for). The emulator round trip — a brand provider with `pkce: 'S256'`, authorize through tokenize, against a fake authorization server on this machine — is the sandbox brand's own project test, `brands/sandbox-brand/targets/backend/test/routes/connections-pkce.test.js`.

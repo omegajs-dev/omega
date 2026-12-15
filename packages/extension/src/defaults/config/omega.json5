@@ -1,12 +1,9 @@
 // config/omega.json5: the single OMEGA config file (JSON5: comments + trailing commas OK).
-//
 // Shape: SHARED sections at the top level (identical spelling in every OMEGA project
 // type: web, backend, extension, desktop), then a `targets` object whose every KEY
 // is a target NAME (the folder targets/<name> in a brand monorepo) and whose every
 // entry declares its framework `type` plus that target's own settings. Any shared key may also appear inside a target entry to override it for
-// that surface only (e.g. an extension-specific monitoring.providers.sentry.dsn
-// under targets.extension).
-//
+// that surface only (e.g. an extension-specific monitoring.providers.sentry.dsn).
 // Secrets NEVER live here: they live in .env. The validator hard-fails on
 // secret-shaped keys (…Secret, …privateKey).
 {
@@ -61,17 +58,10 @@
   targets: {
     extension: {
       type: 'extension',
-      // What this extension SHIPS, in the SAME shape the desktop target
-      // declares: presence = enabled, every browser and format below is ON by
-      // default, and the only way to drop one is `false` (e.g. `edge: false`,
-      // or `store: false` to build the zip without publishing).
-      //
-      // `zip` is attached to the brand's releases repo; `store` is published to
-      // that browser's store, which needs its API credentials (the manage walk
-      // asks for them) plus, for chrome and edge, the listing id in
-      // `listings.<browser>.id`, and for chrome your publisher ID in
-      // `listings.chrome.publisher`. `edge` ships the CHROME build: two stores,
-      // one chromium artifact.
+      // What this extension SHIPS, in the desktop target's shape: every browser
+      // and format below is ON unless set `false` (`store: false` builds the
+      // zip without publishing). `edge` ships the CHROME build. Credentials and
+      // listing ids: @omega.js/manager/docs/extension/publishing.md.
       platforms: {
         chrome:  { formats: { zip: {}, store: {} } },
         firefox: { formats: { zip: {}, store: {} } },

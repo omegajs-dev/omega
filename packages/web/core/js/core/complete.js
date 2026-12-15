@@ -35,7 +35,7 @@ export default function () {
 
     // The timer only rescues a renderer that produces no frames at all
     // (headless Chrome on a sleeping display), where the page is done and
-    // nothing else would ever clear the state (#803)
+    // nothing else would ever clear the state
     setTimeout(clear, FRAMELESS_CLEAR_DELAY);
   };
 

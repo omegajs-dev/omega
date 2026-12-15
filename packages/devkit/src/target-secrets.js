@@ -61,7 +61,7 @@ function collectTargetSecrets(options) {
   const { values } = composeValues({ targetDir, target, deriveValues, logger, env });
 
   const secrets = {};
-  // The key set and the values come from ONE composition (#835, #876): a
+  // The key set and the values come from ONE composition: a
   // family member or a consumer's own key exists only in the composed map, so
   // the set has to be read off the same map it is valued from.
   for (const key of publishSecretKeys(target, { values })) {

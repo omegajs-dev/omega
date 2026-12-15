@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const {
   describe, test, before, ownEnv, writeTree, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { bootFacts } = require('../../../../dist/test/runners/boot-app.js');
+const { bootFacts, OFFLINE_ARGS } = require('../../../../dist/test/runners/boot-app.js');
 const { extensionTarget, runVerb } = require('../../../lib/_extension-target.js');
 
 const JSON5_MANIFEST = `{
@@ -72,6 +72,16 @@ describe('the built extension a run finds', () => {
     const { boot } = bootFacts(dir, { env: { ...NO_BOOT, OMEGA_TEST_BOOT_DIR: path.join(dir, 'dist') } });
 
     assert.ok(boot.error.includes(path.join(dir, 'dist', 'manifest.json')), boot.error);
+  });
+
+  test('a normal run\'s Chrome gets the offline switch, and an extended run\'s gets none', () => {
+    const dir = writeTree({ 'packaged/chrome/raw/manifest.json': STRICT_MANIFEST }, 'extension-boot-discovery-');
+
+    const { args } = bootFacts(dir, { env: NO_BOOT }).boot;
+    assert.strictEqual(args.length, 1);
+    assert.ok(args[0].startsWith('--host-resolver-rules='), args[0]);
+    assert.deepStrictEqual(args, OFFLINE_ARGS);
+    assert.deepStrictEqual(bootFacts(dir, { env: { ...NO_BOOT, TEST_EXTENDED_MODE: 'true' } }).boot.args, []);
   });
 });
 

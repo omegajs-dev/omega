@@ -59,10 +59,8 @@ function attachPage(descriptor, attribution) {
  * @param {object} options
  * @param {string} options.provider - The provider key, matching the catalog's `providers` key.
  * @param {Function} [options.attach] - (descriptor, attribution) => void; places the
- *   captured attribution where THIS provider wants it. Stage C
- *   ([#384](https://github.com/Omega-JS-Stack/omega/issues/384)) owns the capture;
- *   stage D ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)) fills the
- *   rest of `userData` with server match data.
+ *   captured attribution where THIS provider wants it; the server-side delivery
+ *   fills the rest of `userData` with match data (docs/shared/analytics.md § Attribution).
  * @returns {{ provider: string, resolve: Function }}
  */
 function createAdapter({ provider, attach }) {

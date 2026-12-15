@@ -47,13 +47,12 @@ export default async ({ ctx, omega, user, context }) => {
   ctx.debug(`onCreate: Inferred name from provider for ${user.uid}:`, providerName);
 
   // Build the user doc — the same shape the sign-in heal recreates when this doc
-  // goes missing later ([#405](https://github.com/Omega-JS-Stack/omega/issues/405))
+  // goes missing later
   const userRecord = buildUserDoc({ ctx, user: user, tag: 'auth:on-create' });
 
   // The UID and nothing else. The doc carries the email, the name, the signup IP
   // and the geolocation, and a backend line lands in Cloud Logging for the whole
-  // retention window — so none of it rides this line
-  // ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+  // retention window, so none of it rides this line.
   ctx.log(`onCreate: Creating user doc for ${user.uid}`);
 
   // Write user doc with retry

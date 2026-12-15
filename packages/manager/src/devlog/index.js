@@ -23,7 +23,7 @@ const { publishToWebsite, renderPostFile } = require('./lib/publish-website.js')
 
 /**
  * Resolve the run context from any cwd: the publishing brand and the company
- * tree under it, when the brand names one (#677): the company `.env` is a
+ * tree under it, when the brand names one: the company `.env` is a
  * layer of this run's secrets like any other.
  *
  * @param {string} startDir - Any directory inside a brand
@@ -72,7 +72,7 @@ async function runDevlog(startDir, options = {}, deps = {}) {
     throw new Error(`Devlog is disabled for ${brand.id} — set devlog.enabled: true`);
   }
 
-  // The writer is a KEY under devlog.providers (#425) and its settings live
+  // The writer is a KEY under devlog.providers and its settings live
   // inside it — the role level carries only `enabled`.
   const writer = chosenProvider(brand.config.devlog.providers);
   if (!writer) {

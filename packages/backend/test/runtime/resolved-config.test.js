@@ -22,7 +22,7 @@ function composeBrandConfig(targetsBackend, repo) {
   }`,
   }, 'resolved-config-');
 
-  return loadConfig(root, 'backend', { record: false }).config;
+  return loadConfig(root, 'backend').config;
 }
 
 describe('config.resolved — derived values the framework hands consumer code', () => {

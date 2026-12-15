@@ -10,6 +10,7 @@
  */
 
 const { User } = require('../helpers/account.js');
+const printAs = require('../helpers/print-as.js');
 
 // @omega.js/account is a private workspace package, and the vendor hook rewrites this
 // specifier in dist/ only: where src/ runs without the workspace link, fall back to the
@@ -208,8 +209,7 @@ class Usage {
 
     // Log — the counters this counter arrived with, never the document holding
     // them: it carries api.privateKey, consent and attribution, and a backend
-    // line lands in Cloud Logging for the whole retention window
-    // ([#632](https://github.com/Omega-JS-Stack/omega/issues/632)).
+    // line lands in Cloud Logging for the whole retention window.
     self.log(`Usage.resolve(): Resolved ${self.key || self.user?.auth?.uid || 'unauthenticated'}`, self.user?.usage);
 
     return self;
@@ -406,7 +406,7 @@ class Usage {
       },
     };
 
-    // Log the counter this moved — not the whole user document (#632)
+    // Log the counter this moved, not the whole user document
     self.log(`Usage.count(): Counted ${amount} ${feature} for ${self.key || self.user?.auth?.uid || 'unauthenticated'}`, self.user.usage[feature]);
 
     return self;
@@ -558,5 +558,13 @@ class Usage {
     }
   }
 }
+
+// A print shows whom this counter counts, never its whitelist (the admin key
+// and every key a brand adds) or the account it read
+printAs(Usage, (usage) => ({
+  key: usage.key,
+  uid: usage.uid,
+  resolved: usage.resolved,
+}));
 
 module.exports = Usage;

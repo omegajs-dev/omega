@@ -47,10 +47,9 @@
     },
   },
   // FAKE ASM group ids, like every other value here. A transactional send resolves
-  // its unsubscribe group from config and fails loudly without one ([#649](https://github.com/Omega-JS-Stack/omega/issues/649)); the
-  // corpus now renders every one of those emails into the testing-mode capture
-  // ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)), so this offline fixture declares its own ids instead of waiting on a
-  // manage walk it will never run.
+  // its unsubscribe group from config and fails loudly without one; the corpus renders
+  // every one of those emails into the testing-mode capture, so this offline fixture
+  // declares its own ids instead of waiting on a manage walk it will never run.
   marketing: {
     campaigns: {
       providers: {
@@ -69,16 +68,16 @@
     },
   },
   connections: {
-    // A BRAND-defined provider (#771): its module is
+    // A BRAND-defined provider: its module is
     // targets/backend/src/connections/sandbox-pkce.js, and `name` + `logo` are
-    // what the account page draws its card from — no template row anywhere.
+    // what the account page draws its card from, with no template row anywhere.
     'sandbox-pkce': {
       enabled: true,
       name: 'Sandbox PKCE',
       logo: '/assets/images/brand/brandmark.svg',
     },
   },
-  // The feature catalog (#647): every feature defined ONCE, and the products
+  // The feature catalog: every feature defined ONCE, and the products
   // below name only their value.
   features: {
     requests: {

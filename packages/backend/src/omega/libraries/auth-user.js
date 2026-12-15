@@ -3,10 +3,8 @@
  *
  * A user doc is born at signup, behind a real Firebase auth user. Both payment
  * seams (the webhook pipeline and the checkout route) need to know a uid is one
- * of ours before anything is written under it
- * ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)), and the sign-in
- * heal needs the record itself before it recreates a doc under one
- * ([#405](https://github.com/Omega-JS-Stack/omega/issues/405)).
+ * of ours before anything is written under it, and the sign-in
+ * heal needs the record itself before it recreates a doc under one.
  */
 
 /**

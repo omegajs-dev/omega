@@ -91,7 +91,7 @@ async function sendClaude(model, message, { env }) {
 
       if (event.type === 'result') {
         // A failed call must throw NOW — a session-limited install can
-        // otherwise stall the whole build (the 28-minute cp119 hang)
+        // otherwise stall the whole build
         if (event.subtype && event.subtype !== 'success') {
           throw new Error(`Claude translate call failed (${event.subtype})${event.result ? `: ${String(event.result).slice(0, 200)}` : ''} — if this is the session limit, wait for the 5-hour window to reset or build with --cached-only.`);
         }

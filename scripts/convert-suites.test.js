@@ -15,8 +15,6 @@ const CONVERTER = path.join(__dirname, 'convert-suites.js');
 const DEVKIT = path.join(__dirname, '..', 'packages', 'devkit');
 const KIT = path.join(path.dirname(require.resolve('workkit-core/test')), '..');
 const ASSERT_LINE = "const assert = require('node:assert/strict');";
-// devkit's whole-process scratch home, by package name or by a framework's vendored path.
-const TEMP_HOME = /devkit\/test\/temp-home(\.js)?$/;
 
 const HEAD = "const defineCases = require('@omega.js/devkit/test/define-cases');\n";
 
@@ -876,7 +874,6 @@ async function runBackend(text) {
   };
   const modules = { '@omega.js/backend/test': door, 'node:assert/strict': assert };
   const load = (id) => {
-    if (TEMP_HOME.test(id)) return {};
     if (!(id in modules)) throw new Error(`the converted suite requires ${id}, outside its door`);
     return modules[id];
   };
@@ -1589,12 +1586,11 @@ describe('a backend suite converted onto emulator()', () => {
     assert.deepStrictEqual((await runBackend(text)).calls, ["reads as a user: as('user') GET omega/user"], text);
   });
 
-  test('a spec wrapped in withScratchHome is unwrapped onto devkit whole-process scratch home, and its cases still run', async () => {
+  // The door gives the file its home, so the converted file loads its door and nothing else.
+  test('a spec wrapped in withScratchHome is unwrapped onto its door alone, and its cases still run', async () => {
     const text = afterFirst['packages/backend/test/boot/home.test.js'];
     assert.notStrictEqual(text, SCRATCH, first);
     assert.doesNotMatch(text, /_scratch-home|withScratchHome/, text);
-    const required = [...text.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]);
-    assert.ok(required.some((id) => TEMP_HOME.test(id)), text);
     assert.deepStrictEqual((await runBackend(text)).calls, ['reads the home: unsigned GET omega/home'], text);
   });
 

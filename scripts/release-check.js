@@ -190,7 +190,7 @@ function releaseCheck(args) {
   console.log('\n━━━ release-check summary ━━━');
   let failed = false;
 
-  // Lockstep (#794): the family ships ONE version number, so a mixed set of
+  // Lockstep: the family ships ONE version number, so a mixed set of
   // manifest versions is a red check here — before a publish can put two
   // numbers on the registry for one release.
   const lockstep = checkLockstepVersions();

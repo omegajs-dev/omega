@@ -14,7 +14,7 @@ const chain = require('@omega.js/client/modules/dev-ports.js');
 const { FUNCTIONS_REGION, apiAddress } = require('@omega.js/config/api-address');
 
 // The step that writes the resolved dev map into this surface's artifact, named
-// in every missing-fact error below (#834).
+// in every missing-fact error below.
 const DEV_FACT_WRITER = "@omega.js/desktop's bundle task, from the live stack's ports file plus the OMEGA_*_PORT env channel";
 
 // The map this context's build baked; a production build bakes none.
@@ -49,7 +49,7 @@ function getFunctionsUrl(context, environment, options) {
   }
 
   // Local for development OR testing; production otherwise. The port rides the
-  // same chain getApiUrl() walks: the OMEGA_*_PORT env channel (N7), then the
+  // same chain getApiUrl() walks: the OMEGA_*_PORT env channel, then the
   // baked map, then a loud miss.
   if (running === 'development' || running === 'testing') {
     return chain.localFunctionsUrl(bakedPorts(context), projectId, DEV_FACT_WRITER, options);

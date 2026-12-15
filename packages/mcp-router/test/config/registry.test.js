@@ -5,15 +5,11 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const registry = require('../../src/lib/registry.js');
-
-// The process names an overlay of this file's own, so a call that misses the one it
-// was handed never reads or writes the machine's real one.
-applyEnv({ MCP_ROUTER_SERVERS_DIR: mkTmp('mcp-router-registry-process-') });
 
 /**
  * Build a pair of layer dirs from plain objects.

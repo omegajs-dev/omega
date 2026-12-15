@@ -57,7 +57,7 @@ export default async ({ ctx, omega }) => {
   // Claim the alert, then save — in ONE transaction, for the same reason the
   // webhook route does: a read followed by a separate write leaves a window
   // where two same-instant deliveries both see no doc and both write, and a
-  // dispute processed twice means two refunds ([#212]).
+  // dispute processed twice means two refunds.
   const docRef = admin.firestore().doc(`payments-disputes/${alertId}`);
   const claimed = await admin.firestore().runTransaction(async (transaction) => {
     const existingDoc = await transaction.get(docRef);

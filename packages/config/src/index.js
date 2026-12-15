@@ -35,7 +35,7 @@ const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
 const { resolveWinbackOffer, WINBACK_OFFER_DEFAULTS, WINBACK_DURATIONS } = require('./winback.js');
-const { PAYMENT_PROVIDERS, paymentProvider } = require('./payment-providers.js');
+const { PAYMENT_PROVIDERS, paymentProvider, STRIPE_API_VERSION } = require('./payment-providers.js');
 const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('./email-providers.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('./analytics-providers.js');
 const { SUBSCRIPTION_CADENCES } = require('./payment-cadences.js');
@@ -64,10 +64,10 @@ module.exports = {
   CONFIG_LOCATIONS,
 
   // .env cascade (shell > local .env > brand .env > company .env), each layer
-  // overlaid by its own `.env.<environment>` file (#586)
+  // overlaid by its own `.env.<environment>` file
   loadEnv,
   // The reload half: drops what a file layer owns, then loads again, so an
-  // EDITED value lands and the shell still wins (#724)
+  // EDITED value lands and the shell still wins
   reloadEnv,
   resolveEnvChain,
   envLayerFiles,
@@ -77,7 +77,7 @@ module.exports = {
   // The ONE environment vocabulary ('development' | 'testing' | 'production'):
   // the overlay's file suffix and every framework's own environment answer
   ENV_ENVIRONMENTS,
-  // The ONE environment module every target answers from (#817): one input
+  // The ONE environment module every target answers from: one input
   // (OMEGA_ENVIRONMENT on Node, the baked config.environment in a browser),
   // no per-surface default, a missing input is a loud error.
   ENVIRONMENT_VAR,
@@ -93,11 +93,11 @@ module.exports = {
   // producer of the input above
   envEnvironment,
 
-  // The schema's `deliverAs` rename (#678) — the ONE place a brand-level name
+  // The schema's `deliverAs` rename: the ONE place a brand-level name
   // becomes the name a target's runtime reads
   applyDeliverAs,
 
-  // The dist/.env composition (#678) — FILES only (company ← brand ← target),
+  // The dist/.env composition: FILES only (company ← brand ← target),
   // schema-filtered per target, written by every verb that stages an artifact
   composeTargetEnv,
 
@@ -106,7 +106,7 @@ module.exports = {
   envLine,
   serializeEnv,
 
-  // The env schema (#581) — the ONE inventory of the keys OMEGA needs: the
+  // The env schema: the ONE inventory of the keys OMEGA needs: the
   // manager's mint and order lanes, every verb's target delivery, and the
   // backend's env reader all derive from it, so a new key is one entry
   ENV_SCHEMA,
@@ -118,7 +118,7 @@ module.exports = {
   generatedEnvKeys,
   envKeysByGroup,
 
-  // The delivery renderer (#627) — the ONE derivation of how a declared key
+  // The delivery renderer: the ONE derivation of how a declared key
   // reaches each target: the generated workflow's secrets block, the build's
   // bake list, and the set a push-secrets publisher sends. No framework keeps
   // a hand-written list, and a secret can never bake into an artifact
@@ -141,7 +141,7 @@ module.exports = {
   missingConfigKeys,
   serviceAskedKeys,
 
-  // The ONE company resolver (#677): `company: { id }` in, the company's public
+  // The ONE company resolver: `company: { id }` in, the company's public
   // facts plus its tree on this machine out. The config chain, the .env chain,
   // owner hooks and the desktop signing tree all inherit through its `file()`,
   // so a new kind of inherited file needs no code anywhere
@@ -182,7 +182,7 @@ module.exports = {
   applyCanonicalOrder,
   CANONICAL_TOP_LEVEL_ORDER,
 
-  // Schema-derived defaults (#478) — the merge chain's lowest layer, and the
+  // Schema-derived defaults: the merge chain's lowest layer, and the
   // heal list the manage walk materializes into a brand's omega.json5
   schemaDefaults,
   missingDefaults,
@@ -200,13 +200,13 @@ module.exports = {
   // Template surface
   toSiteGlobal,
 
-  // The ONE browser-safe subset (#894): what web's page chrome, desktop's
+  // The ONE browser-safe subset: what web's page chrome, desktop's
   // renderer bundle and every extension bundle bake as OMEGA_BUILD_JSON.config
   clientConfig,
   CLIENT_FACT_KEYS,
 
-  // The ONE shipping vocabulary and format table (#867): what each target can
-  // ship, what each format needs, and the versionless asset names (#620)
+  // The ONE shipping vocabulary and format table: what each target can
+  // ship, what each format needs, and the versionless asset names
   // @omega.js/desktop packages under and the site links straight at
   PLATFORMS,
   FORMATS,
@@ -225,7 +225,7 @@ module.exports = {
   desktopArtifactName,
   desktopArtifactNames,
 
-  // The cancel-flow save offer (#268) — ONE home for the 50%-off default, read
+  // The cancel-flow save offer: ONE home for the 50%-off default, read
   // by the backend's apply route and baked into the web client blob at build
   resolveWinbackOffer,
   WINBACK_OFFER_DEFAULTS,
@@ -236,6 +236,9 @@ module.exports = {
   PAYMENT_PROVIDERS,
   paymentProvider,
   SUBSCRIPTION_CADENCES,
+  // The one Stripe API version: every Stripe client asks for it, and every
+  // webhook endpoint the manager creates names it
+  STRIPE_API_VERSION,
 
   // One row per email-marketing provider: callers reach a provider through
   // the role it serves (campaigns, newsletter)
@@ -252,8 +255,8 @@ module.exports = {
   // surfaces short-circuit on this instead of 403ing at Google
   isDemoProject,
 
-  // The repo derivations (#883): ONE `repo: { provider, owner }` block, and every
-  // repo a brand owns derives its name from `<brand.id>-<role>` (#809), so no
+  // The repo derivations: ONE `repo: { provider, owner }` block, and every
+  // repo a brand owns derives its name from `<brand.id>-<role>`, so no
   // repo name or visibility is ever configured
   REPO_PROVIDERS,
   HOSTING_PROVIDERS,
@@ -261,7 +264,7 @@ module.exports = {
   // The SOURCE monorepo `<brand.id>-omega`: the dispatch, the repo secrets, the
   // scaffolded workflows and the CMS commits all address this one
   sourceRepo,
-  // Whether the repo `origin` names IS that source repo (#934): the one
+  // Whether the repo `origin` names IS that source repo: the one
   // comparison and the one drift line, stated at boot and refused on by the
   // verbs that act on the derived repo
   repoDrift,
@@ -290,7 +293,7 @@ module.exports = {
   // Visibility has ONE statement, the brand root's package.json `private`
   brandVisibility,
 
-  // The bundle-identifier policy ([#909](https://github.com/Omega-JS-Stack/omega/issues/909)):
+  // The bundle-identifier policy:
   // ONE derivation for the id the certificates service registers and the id the
   // desktop build signs under
   deriveBundleIdPrefix,
@@ -311,23 +314,23 @@ module.exports = {
   spellSteps,
 
   // The brand's own HOST, resolved from a target `url` or `brand.url`, the
-  // ONE derivation of it ([#708](https://github.com/Omega-JS-Stack/omega/issues/708)):
+  // ONE derivation of it:
   // authDomain validation, and every lane that composes a test persona's email
   resolvedBrandHost,
 
   findSecretKeys,
   SECRET_KEY_PATTERN,
 
-  // The one provider shape (#425) — `role.providers.<provider>`, where key
+  // The one provider shape, `role.providers.<provider>`, where key
   // presence is the pick and `false` is the deliberate off switch
   chosenProvider,
 
   // Merge
   deepMerge,
 
-  // Port auto-allocation (N7 — dev/emulator only)
-  // The ONE missing-dev-fact error (#834): no surface carries a browser-side
-  // copy of the classic numbers any more, so a read that finds no baked map
+  // Port auto-allocation (dev/emulator only)
+  // The ONE missing-dev-fact error: no surface carries a browser-side
+  // copy of the classic numbers, so a read that finds no baked map
   // throws this instead of assuming one
   DEV_FACT_CHANNEL,
   devFactMissing,
@@ -347,7 +350,7 @@ module.exports = {
   envPort,
   envPorts,
 
-  // The targets map (#886): every key is a NAME, every entry declares its
+  // The targets map: every key is a NAME, every entry declares its
   // `type`, and the name IS the folder, so this is the ONE derivation of a
   // target's path, its dir walk, its public url, and its dev-port offset
   TARGET_NAME_PATTERN,

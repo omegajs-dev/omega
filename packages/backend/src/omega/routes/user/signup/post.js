@@ -57,7 +57,7 @@ export default async ({ ctx, omega, user, data }) => {
     return ctx.respond('Signup has already been processed', { code: 400 });
   }
 
-  // 3. Fetch the Auth user — needed for the canonical creationTime used to stamp
+  // 3. Fetch the Auth user: its canonical creationTime stamps
   //    metadata.created and consent timestamps. flags.signupProcessed (checked above) is
   //    the sole idempotency gate; there is intentionally no account-age window, so a
   //    legitimately-unprocessed account can complete signup whenever it retries.
@@ -406,7 +406,7 @@ async function syncMarketingContact(ctx, uid, email) {
  *
  * No testing-mode gate here: the mailer's own seam captures a testing send instead
  * of delivering it, so these run for real in every environment and a broken one
- * fails a test ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+ * fails a test.
  */
 async function sendWelcomeEmails(ctx, uid, firstName) {
   await Promise.all([

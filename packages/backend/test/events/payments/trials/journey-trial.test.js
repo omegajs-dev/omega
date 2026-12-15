@@ -6,6 +6,7 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
+const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 describe('Payment journey: basic → trial → active paid via test provider', () => {
@@ -122,12 +123,15 @@ describe('Payment journey: basic → trial → active paid via test provider', (
           metadata: { uid: state.uid, orderId: state.orderId },
           cancel_at_period_end: false,
           canceled_at: null,
-          current_period_end: Math.floor(futureDate.getTime() / 1000),
-          current_period_start: Math.floor(Date.now() / 1000),
           start_date: Math.floor(Date.now() / 1000) - 86400 * 14,
           trial_start: Math.floor(Date.now() / 1000) - 86400 * 14,
           trial_end: Math.floor(Date.now() / 1000),
-          plan: { product: payments.stripeProductIds[state.paidProductId], interval: state.product.interval },
+          items: subscriptionItems({
+            product: payments.stripeProductIds[state.paidProductId],
+            interval: state.product.interval,
+            periodStart:Math.floor(Date.now() / 1000),
+            periodEnd:Math.floor(futureDate.getTime() / 1000),
+          }),
         },
       },
     });

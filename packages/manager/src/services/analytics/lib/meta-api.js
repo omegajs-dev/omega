@@ -45,7 +45,7 @@ class MetaMarketingAPI {
 
     if (!response.ok) {
       // Graph errors are { error: { message, type, code } } and the message
-      // is the human half ("(#200) Requires ads_management permission")
+      // is the human half: a bracketed code, then "Requires ads_management permission"
       throw new Error(`Meta API error (${response.status}): ${data?.error?.message || response.statusText}`);
     }
 
@@ -53,7 +53,7 @@ class MetaMarketingAPI {
   }
 
   /**
-   * Ad accounts this token can act on — the auto-discovery source (#417).
+   * Ad accounts this token can act on: the auto-discovery source.
    * `id` comes back as `act_<number>` and `account_id` as the bare number
    * config carries, so the normalized id is the one a human reads in Ads
    * Manager.

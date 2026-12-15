@@ -18,10 +18,6 @@ const opentype = require('opentype.js');
 
 const { recordBrand } = require('@omega.js/config');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { convertSvgToBlack } = require('../../../src/services/assets/lib/svg-to-black.js');
 const service = require('../../../src/services/assets/index.js');
@@ -730,7 +726,7 @@ describe('assets', () => {
     assert.deepStrictEqual(mtimes(root, files), before);
   });
 
-  // ─── Reconcile: writes delete what the sources no longer derive ───────
+  // ─── Reconcile: writes delete what the sources do not derive ──────────
   test('reconcile: a stray inside an output dir goes, the derived set stays', async () => {
     const root = stageBrand();
     await runService(root, brandConfig());

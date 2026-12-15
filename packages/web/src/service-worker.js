@@ -122,10 +122,10 @@ async function buildServiceWorker(options) {
     ? consumerEntry
     : path.resolve(PACKAGE_ROOT, 'sw', 'entry.js');
 
-  // The ONE esbuild wrapper (#736/#737): @omega.js/devkit composes the minify
-  // rule and the production `@dev-only` strip this call used to spell out by
-  // hand. `outfile` (#737) is why it can — the worker must land at exactly
-  // `/service-worker.js`, the scope @omega.js/client registers.
+  // The ONE esbuild wrapper: @omega.js/devkit composes the minify rule and the
+  // production `@dev-only` strip. Its `outfile` is why this call can use it:
+  // the worker must land at exactly `/service-worker.js`, the scope
+  // @omega.js/client registers.
   await bundle({
     frameworkRoot: PACKAGE_ROOT,
     entries: [entry],
@@ -161,7 +161,7 @@ async function buildServiceWorker(options) {
 function writeBuildMeta(options) {
   const site = options.siteData || {};
   const now = new Date();
-  // The brand's SOURCE monorepo (#883): what the /status page links to is
+  // The brand's SOURCE monorepo: what the /status page links to is
   // where the site is AUTHORED, never the website repo the build is pushed to.
   const source = sourceRepo(site);
   const meta = {
@@ -173,7 +173,7 @@ function writeBuildMeta(options) {
     timestamp: now.toISOString(),
     buildTime: now.toISOString(),
     cacheBreaker: now.getTime(),
-    // The rest of the manifest the /status page shows (#13): what skin the
+    // The rest of the manifest the /status page shows: what skin the
     // site wears, what it is made of, where it lives, and which commit it came
     // from. All derived at build time — nothing here is authored twice.
     theme: site.theme?.id || null,

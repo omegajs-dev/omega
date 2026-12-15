@@ -8,7 +8,7 @@
 
 const { execFileSync } = require('child_process');
 
-const RELEASES_REPO = 'Omega-JS-Stack/playground-releases';
+const RELEASES_REPO = 'omegajs-dev/playground-releases';
 const BRAND_ID = 'playground';
 const LOG_TAG = '[playground:hooks]';
 

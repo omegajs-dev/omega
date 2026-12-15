@@ -1,20 +1,11 @@
-{% comment %}
-  The account page's connection cards, from ONE source: the brand's `connections`
-  config.
-
-  Every entry carrying a `name` and a `logo` draws a card. The framework's config
-  DEFAULTS carry both (plus a description) for the five providers @omega.js/backend
-  ships a module for, so a brand that writes `google: { enabled: true }` gets a
-  drawn card and can still overwrite any field. The layout's old `connections:`
-  frontmatter rows are gone: they shadowed the config, and their CDN logos 404.
-
-  A configured provider with no name+logo gets the connections section's
-  "unsupported connection" card at runtime, which says what is missing.
-  Visibility is the JS's alone: every card renders hidden and the section shows
-  the enabled ones. Each linked account is drawn at runtime as a copy of its
-  provider's card, ids suffixed with the account's identity id; the provider's
-  own card is then the Connect control, hidden once the user holds `max` accounts.
-{% endcomment %}
+{% comment %} The account page's connection cards, from ONE source: the brand's
+  `connections` config. An entry with a `name` and a `logo` draws a card; the
+  config DEFAULTS carry both for the five providers @omega.js/backend ships, so
+  `google: { enabled: true }` draws one and any field can still be overwritten.
+  A configured provider without them gets the runtime "unsupported connection"
+  card. Visibility is the JS's alone: every card renders hidden. Each linked
+  account is drawn as a copy of its provider's card (ids suffixed with its
+  identity id), whose own card is then Connect, hidden at `max` accounts. {% endcomment %}
 <div id="connections-list">
   <!-- Loading state -->
   <div id="connections-loading" class="text-center py-3">

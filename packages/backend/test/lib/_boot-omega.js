@@ -7,7 +7,6 @@
  * loads this file runs on a scratch home, so the boot adds no line to the
  * machine's brand list. `_`-prefixed: the runner skips it in discovery.
  */
-require('../../dist/vendor/devkit/test/temp-home.js');
 const path = require('node:path');
 const { baseMissingKeys } = require('./_shared-config.js');
 const { Omega } = require('../../dist/omega/index.js');

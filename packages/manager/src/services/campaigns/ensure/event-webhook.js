@@ -32,7 +32,7 @@ module.exports = async function ensureEventWebhook(context) {
   }
 
   if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design (#635): the key is OMEGA's own (`generated:` in
+    // Unreachable by design: the key is OMEGA's own (`generated:` in
     // the env schema) and the campaigns service's setup mints it through the
     // shared contract before any operation runs. Absent here = broken wiring.
     throw new Error('OMEGA_WEBHOOK_KEY absent after the campaigns setup ran — its REQUIRES entry or its requestServiceInput call is missing');

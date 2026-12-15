@@ -16,14 +16,10 @@
     <script src="../../build.js?cb={{ cacheBust }}"></script>
   </head>
   <body>
-    <!--
-      @omega.js/desktop titlebar — provides the draggable region for the inset native window controls.
-      - Mac: padded left ~70px to clear the inset traffic lights.
-      - Windows: padded right ~140px to clear the native overlay min/max/close buttons.
-      - Linux: hidden entirely (the native window frame supplies the title bar).
-      Platform detection comes from `html[data-platform]` set by @omega.js/client during init —
-      see themes/classy/css/components/_titlebar.scss for the styling.
-    -->
+    <!-- The draggable titlebar beside the inset native window controls: padded to clear the
+         mac traffic lights and the Windows overlay buttons, hidden on Linux (the native frame
+         draws one), keyed on the `html[data-platform]` @omega.js/client sets during init.
+         The per-platform spacing: docs/desktop/windows.md. -->
     <div class="omega-titlebar">
       <div class="omega-titlebar__drag" aria-hidden="true"></div>
       <div class="omega-titlebar__title">{{ page.title }}</div>

@@ -8,6 +8,7 @@
  * payments-intents/{orderId} stays 'pending' forever.
  */
 const powertools = require('node-powertools');
+const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 
@@ -55,9 +56,8 @@ describe('Webhook failure closes out its payments-intent', () => {
           status: 'active',
           metadata: { orderId: state.orderId },
           cancel_at_period_end: false,
-          current_period_end: Math.floor(Date.now() / 1000) + 86400,
-          current_period_start: Math.floor(Date.now() / 1000),
           start_date: Math.floor(Date.now() / 1000),
+          items: subscriptionItems({ product: 'prod_test_failure_intent', interval: 'month', periodStart: Math.floor(Date.now() / 1000), periodEnd: Math.floor(Date.now() / 1000) + 86400 }),
         },
       },
     });

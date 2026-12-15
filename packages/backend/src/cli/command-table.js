@@ -153,7 +153,7 @@ const COMMANDS = [
   {
     // The one-time move onto the compiled rules model — run ALONE and
     // deliberately, because it changes what the live project enforces. Setup
-    // defers to it instead of healing the tree on the way to a deploy (#522).
+    // defers to it instead of healing the tree on the way to a deploy.
     name: 'migrate:rules',
     aliases: ['migrate:firestore-rules'],
     description: 'migrate legacy firestore.rules onto the compiled model (changes live posture)',
@@ -162,17 +162,15 @@ const COMMANDS = [
   {
     // The one-time conversion of the PRE-FAMILY marker formats an older tree
     // still holds. Evergreen verbs speak only the family grammar,
-    // so they detect those shapes and point here instead of converting
-    // ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+    // so they detect those shapes and point here instead of converting.
     name: 'migrate:markers',
     description: 'convert pre-family marker formats ({{ backend-manager }}, # BEM>>>, ///---…---///) to the family grammar',
     run: (self) => new MigrateMarkersCommand(self).execute(),
   },
 ];
 
-// The command a bare `omega` runs — undefined when nothing claims the slot,
-// which is the state since `setup` was retired (#675). The dispatcher falls
-// back to the help listing.
+// The command a bare `omega` runs: undefined when nothing claims the slot, as
+// no command does. The dispatcher falls back to the help listing.
 function defaultCommand() {
   return COMMANDS.find((command) => command.default);
 }

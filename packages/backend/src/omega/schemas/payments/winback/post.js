@@ -2,8 +2,8 @@
  * Schema: POST /payments/winback
  * Validates the request to accept the cancel-flow save offer
  *
- * The offer's CONTENT is never a request field — it is the brand's config
- * (#268), resolved server-side — so confirmation is the whole payload.
+ * The offer's CONTENT is never a request field: it is the brand's config,
+ * resolved server-side, so confirmation is the whole payload.
  */
 export default() => ({
   confirmed: { type: 'boolean', required: true },

@@ -6,7 +6,7 @@
  * can't read associations either) — so the check follows the firebase
  * OAuth-redirect pattern: instructions + interactive confirm, warned until
  * the link is confirmed. A confirmation nothing can re-check is the one kind
- * of reconcile flag config keeps (#434): it lands at
+ * of reconcile flag config keeps: it lands at
  * `search.providers.searchConsole.gaLinked`, so the next run believes it.
  */
 const chalk = require('chalk').default;

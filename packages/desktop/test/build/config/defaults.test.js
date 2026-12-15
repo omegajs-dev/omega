@@ -3,7 +3,6 @@
 // the framework code reads. The cases are steps of one flow: the raw file and the
 // resolved config are each loaded once and reused through `state` by the rest.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const JSON5 = require('json5');

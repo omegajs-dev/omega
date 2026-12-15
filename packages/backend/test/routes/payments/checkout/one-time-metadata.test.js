@@ -7,7 +7,7 @@
  *
  * Only the SDK is stubbed: creating a session needs a live Stripe account.
  */
-const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { withStripe } = require('../../../lib/_webhook-harness.js');
 const stripeIntent = require('../../../../dist/omega/routes/payments/intent/providers/stripe.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
@@ -23,19 +23,6 @@ const ONE_TIME_PRODUCT = {
   prices: { once: 9.99 },
   stripe: { productId: 'prod_test_credits' },
 };
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = StripeLib.init;
-
-  StripeLib.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    StripeLib.init = realInit;
-  }
-}
 
 /** A stand-in SDK that answers the lookups and records the session it was asked to create */
 function sdkCapturing(captured) {
@@ -60,7 +47,7 @@ function sdkCapturing(captured) {
 async function createOneTimeIntent() {
   const captured = {};
 
-  await withStripeSdk(sdkCapturing(captured), () => stripeIntent.createIntent({
+  await withStripe(sdkCapturing(captured), () => stripeIntent.createIntent({
     uid: UID,
     orderId: ORDER_ID,
     product: ONE_TIME_PRODUCT,

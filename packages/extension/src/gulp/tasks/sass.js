@@ -21,7 +21,7 @@ const config = build.getConfig();
 const rootPathPackage = build.getRootPath('main');
 const rootPathProject = build.getRootPath('project');
 
-// Themes are per-framework (#261) — a shared theme.id naming a WEB theme falls
+// Themes are per-framework: a shared theme.id naming a WEB theme falls
 // back to the extension's default instead of dying on a raw sass import error.
 const themesDir = path.resolve(rootPathPackage, 'dist/assets/themes');
 const themeId = resolveThemeId(config.theme?.id, { themesDir, logger });

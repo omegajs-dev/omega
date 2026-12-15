@@ -38,7 +38,7 @@ module.exports = function serve(complete) {
   // Log
   logger.log('Starting...');
 
-  // The .env chain is a dev INPUT too (#681)
+  // The .env chain is a dev INPUT too
   watchEnvSources(rootPathProject);
 
   // A taken livereload port moves up by one, so two targets of one brand never

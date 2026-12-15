@@ -110,14 +110,14 @@ function brandConfig({
 }
 
 /**
- * Stub the real browser launch — pressEnterToOpen's seam (module.exports
- * .openInBrowser), the moment a human would see the page.
+ * Stub the real browser launch: devkit's one opener, the moment a human
+ * would see the page.
  */
 function stubBrowser(t, onOpen) {
-  const promptModule = require('@omega.js/devkit/prompt');
+  const opener = require('@omega.js/devkit/open');
   const opened = [];
 
-  t.mock.method(promptModule, 'openInBrowser', (url) => {
+  t.mock.method(opener, 'openExternal', async (url) => {
     opened.push(url);
     onOpen?.(url);
     return true;
@@ -525,7 +525,7 @@ describe('analytics', () => {
   });
 
   test('analytics: interactive acknowledgement: Enter-gated open, retry poll lands the secret in ONE run', async (t) => {
-    // openInBrowser is the moment the human sees the page — the stub "acks"
+    // the opener is the moment the human sees the page, so the stub "acks"
     let acked = false;
     const api = fakeAnalytics({
       ...convergedResponses(),

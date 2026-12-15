@@ -208,7 +208,7 @@ async function authenticate({ ctx, options }) {
   }
 }
 
-// The usage counter: LAZY ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+// The usage counter: LAZY.
 // Building it costs nothing, and it resolves the account on its first
 // consume()/read(), so a route that never counts never pays for one.
 function attachUsage({ ctx, options }) {

@@ -4,14 +4,14 @@
  * docs/backend/marketing-campaigns.md.
  *
  * A campaign is CLAIMED in a transaction ('pending' to 'processing') before any work,
- * so overlapping runs never double-send, and a run that dies before its send
- * answered leaves it to the stale-lease reclaim. A permanent fault (an unknown type or generator, a CODED 400
- * from the send, the pipeline or a provider result) is marked 'failed', never
- * retried; every other failure is transient.
+ * so overlapping runs never double-send, and stamps `sendStartedAt` right before its
+ * send. A run that dies before that stamp leaves it to the stale-lease reclaim, which
+ * sends it again; one that dies after it is never sent again by itself. A permanent
+ * fault (an unknown type or generator, a CODED 400 from the send, the pipeline or a
+ * provider result) is marked 'failed', never retried; every other failure is transient.
  */
 import moment from 'moment';
 import pushid from 'pushid';
-import notification from '../../../libraries/notification.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
 import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
@@ -19,7 +19,15 @@ import { marketingOn } from '@omega.js/config/env-when';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
-import { PROCESSING_LEASE_SECONDS, GENERATOR_MAX_ATTEMPTS, loadGenerators } from '../helpers/marketing-campaigns.js';
+import {
+  PROCESSING_LEASE_SECONDS,
+  GENERATOR_MAX_ATTEMPTS,
+  CAMPAIGN_TYPES,
+  loadGenerators,
+  unconfirmedSendError,
+  sendPushCampaign,
+  stamp,
+} from '../helpers/marketing-campaigns.js';
 
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
@@ -36,25 +44,18 @@ export default async ({ ctx, omega }) => {
   }
 
   // --- Reclaim stale processing leases (crashed or timed-out runs) ---
-  // Single-equality query + in-memory cutoff — no composite index required.
+  // Single-equality query + in-memory cutoff: no composite index required.
   const processingSnapshot = await collection
     .where('status', '==', 'processing')
     .limit(50)
     .get();
 
   for (const doc of processingSnapshot.docs) {
-    const startedAt = doc.data().processingStartedAt || 0;
-
-    if (startedAt > now - PROCESSING_LEASE_SECONDS) {
+    if ((doc.data().processingStartedAt || 0) > now - PROCESSING_LEASE_SECONDS) {
       continue;
     }
 
-    await doc.ref.set({
-      status: 'pending',
-      metadata: { updated: stamp() },
-    }, { merge: true });
-
-    ctx.log(`Reclaimed stale processing lease on ${doc.id} (started ${moment.unix(startedAt).toISOString()})`);
+    await reclaimCampaign(admin, doc, ctx, now);
   }
 
   // --- Query campaigns that are ready to send ---
@@ -77,10 +78,11 @@ export default async ({ ctx, omega }) => {
     const data = doc.data();
     const { settings, type, recurrence, generator } = data;
     const campaignId = doc.id;
+    const ref = doc.ref;
 
     // Claim the campaign before doing ANY work. If another (overlapping) run
-    // already claimed it, skip — this is what makes double-sends impossible.
-    const claimed = await claimCampaign(admin, doc, now);
+    // already claimed it, skip: this is what makes double-sends impossible.
+    const claimed = await claimCampaign(admin, ref, now);
 
     if (!claimed) {
       ctx.log(`Campaign ${campaignId} already claimed by another run, skipping`);
@@ -96,11 +98,11 @@ export default async ({ ctx, omega }) => {
       const newsletterOn = marketingOn('newsletter');
       if (generator === 'newsletter' && !newsletterOn(omega.config)) {
         if (!recurrence) {
-          await failCampaign(doc, ctx, campaignId, `The newsletter is off (${newsletterOn.path} is false)`);
+          await failCampaign(ref, ctx, `The newsletter is off (${newsletterOn.path} is false)`);
           return;
         }
 
-        const nextSendAt = await advanceOccurrence(doc, data, now);
+        const nextSendAt = await advanceOccurrence(ref, data, now);
 
         ctx.log(`Newsletter is off (${newsletterOn.path}: false) on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
         return;
@@ -109,7 +111,7 @@ export default async ({ ctx, omega }) => {
       const generators = loadGenerators();
 
       if (!generators[generator]) {
-        await failCampaign(doc, ctx, campaignId, `Unknown generator "${generator}"`);
+        await failCampaign(ref, ctx, `Unknown generator "${generator}"`);
         return;
       }
 
@@ -131,28 +133,28 @@ export default async ({ ctx, omega }) => {
           throw e;
         }
 
-        await failCampaign(doc, ctx, campaignId, e.message);
+        await failCampaign(ref, ctx, e.message);
         return;
       }
 
       // Nothing generated (no sources, filter dropped everything, disabled in
-      // test mode, ...). Retry next run — up to the attempts cap.
+      // test mode, ...). Retry next run, up to the attempts cap.
       if (!generated) {
         const attempts = (data.generatorAttempts || 0) + 1;
 
         if (attempts >= GENERATOR_MAX_ATTEMPTS) {
           if (recurrence) {
-            const nextSendAt = await advanceOccurrence(doc, data, now);
+            const nextSendAt = await advanceOccurrence(ref, data, now);
 
-            ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on ${campaignId} — skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
+            ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
           } else {
-            await failCampaign(doc, ctx, campaignId, `Generator "${generator}" yielded no content after ${attempts} attempts`);
+            await failCampaign(ref, ctx, `Generator "${generator}" yielded no content after ${attempts} attempts`);
           }
 
           return;
         }
 
-        await doc.ref.set({
+        await ref.set({
           status: 'pending',
           generatorAttempts: attempts,
           metadata: { updated: stamp() },
@@ -179,6 +181,8 @@ export default async ({ ctx, omega }) => {
 
       ctx.log(`Generated content for ${campaignId}: "${generated.subject}"`);
 
+      await markSendStarted(ref);
+
       // Send immediately. The same coded-400 config faults reach this send as
       // the plain email dispatch below (identical sendCampaign() call), so it
       // gets the identical permanent-fault finalization.
@@ -191,7 +195,7 @@ export default async ({ ctx, omega }) => {
           throw e;
         }
 
-        await failCampaign(doc, ctx, campaignId, e.message);
+        await failCampaign(ref, ctx, e.message);
 
         // The report still goes out, carrying the fault as the post's failure
         if (report) {
@@ -204,9 +208,9 @@ export default async ({ ctx, omega }) => {
       const generatorFault = findConfigFault(campaignResults);
 
       if (generatorFault) {
-        await failCampaign(doc, ctx, campaignId, generatorFault);
+        await failCampaign(ref, ctx, generatorFault);
       } else {
-        await endCampaign(doc, ctx, data, now, campaignResults);
+        await endCampaign(ref, ctx, data, now, campaignResults);
       }
 
       // The report names the post this send published, so it waits for the send
@@ -227,52 +231,45 @@ export default async ({ ctx, omega }) => {
     }
 
     // --- Dispatch by type ---
+    if (!CAMPAIGN_TYPES.includes(type)) {
+      await failCampaign(ref, ctx, `Unknown campaign type "${type}"`);
+      return;
+    }
+
+    await markSendStarted(ref);
+
     let campaignResults;
 
     try {
       if (type === 'email') {
         campaignResults = await email.sendCampaign({ ...settings, sendAt: 'now' });
-      } else if (type === 'push') {
-        const pushFilters = settings.test
-          ? { owner: settings._testUid || null, ...settings.filters }
-          : (settings.filters || {});
-
-        campaignResults = {
-          push: await notification.send(ctx, {
-            title: settings.name,
-            body: settings.subject || settings.body,
-            icon: settings.icon || omega.config.brand?.images?.brandmark,
-            clickAction: settings.clickAction || omega.config.brand?.url,
-            filters: pushFilters,
-          }),
-        };
       } else {
-        await failCampaign(doc, ctx, campaignId, `Unknown campaign type "${type}"`);
-        return;
+        campaignResults = await sendPushCampaign(ctx, omega, settings);
       }
     } catch (e) {
-      // Transient faults rethrow into the stale-lease reclaim; a config hole
-      // never heals, so it is finalized here instead of retried forever.
+      // `sendStartedAt` is already written, so a rethrown fault reaches the reclaim
+      // as a send that may have gone out: marked failed, never resent. A config
+      // hole is finalized here with its own message.
       if (!isConfigFault(e)) {
         throw e;
       }
 
-      await failCampaign(doc, ctx, campaignId, e.message);
+      await failCampaign(ref, ctx, e.message);
       return;
     }
 
-    // sendCampaign() never throws a provider's error — it converts each one to
+    // sendCampaign() never throws a provider's error: it converts each one to
     // { success: false, error, code }. A carried 400 is the same permanent config
     // hole as a thrown one (missing brand.contact.email) and must not ride the
     // success:false path, which would advance a recurring campaign into the same failure.
     const configFault = findConfigFault(campaignResults);
 
     if (configFault) {
-      await failCampaign(doc, ctx, campaignId, configFault);
+      await failCampaign(ref, ctx, configFault);
       return;
     }
 
-    await endCampaign(doc, ctx, data, now, campaignResults);
+    await endCampaign(ref, ctx, data, now, campaignResults);
 
     // A one-off's own doc is its history
     if (recurrence) {
@@ -285,8 +282,8 @@ export default async ({ ctx, omega }) => {
 
   for (const r of results) {
     if (r.status === 'rejected') {
-      // The campaign doc stays 'processing' — the stale-lease reclaim retries
-      // it after PROCESSING_LEASE_SECONDS instead of every 10 minutes.
+      // The campaign doc stays 'processing': the stale-lease reclaim takes it
+      // after PROCESSING_LEASE_SECONDS instead of every 10 minutes.
       ctx.error(`Failed to process campaign: ${r.reason?.message}`, r.reason);
     }
   }
@@ -295,20 +292,22 @@ export default async ({ ctx, omega }) => {
 };
 
 /**
- * Transactionally claim a pending campaign by flipping status to 'processing'.
+ * Transactionally claim a pending campaign by flipping status to 'processing', and
+ * clear the `sendStartedAt` of an earlier occurrence so this one starts clean.
  * Returns false when another run (or an earlier claim) got there first.
  */
-function claimCampaign(admin, doc, now) {
+function claimCampaign(admin, ref, now) {
   return admin.firestore().runTransaction(async (tx) => {
-    const fresh = await tx.get(doc.ref);
+    const fresh = await tx.get(ref);
 
     if (!fresh.exists || fresh.data().status !== 'pending') {
       return false;
     }
 
-    tx.set(doc.ref, {
+    tx.set(ref, {
       status: 'processing',
       processingStartedAt: now,
+      sendStartedAt: FieldValue.delete(),
       metadata: { updated: stamp() },
     }, { merge: true });
 
@@ -317,9 +316,85 @@ function claimCampaign(admin, doc, now) {
 }
 
 /**
+ * Write down that the send is starting, right before it starts. A write that fails
+ * throws before anything is sent, leaving the campaign to the stale-lease reclaim.
+ */
+async function markSendStarted(ref) {
+  await ref.set({
+    sendStartedAt: Math.round(Date.now() / 1000),
+    metadata: { updated: stamp() },
+  }, { merge: true });
+}
+
+/**
+ * Recover the campaign of a crashed or timed-out run, in one transaction that reads it
+ * again and acts only while its claim is still the stale one this run found. With no
+ * `sendStartedAt` it goes back to 'pending'. With one, it may have gone out, so it is
+ * never sent again by itself: a one-off fails, and a recurring one stores a failed
+ * history doc and moves on to its next occurrence.
+ */
+async function reclaimCampaign(admin, doc, ctx, now) {
+  const ref = doc.ref;
+  const staleClaim = doc.data().processingStartedAt || 0;
+
+  const outcome = await admin.firestore().runTransaction(async (tx) => {
+    const fresh = await tx.get(ref);
+
+    if (!fresh.exists) {
+      return null;
+    }
+
+    const data = fresh.data();
+
+    if (data.status !== 'processing' || (data.processingStartedAt || 0) !== staleClaim) {
+      return null;
+    }
+
+    if (!data.sendStartedAt) {
+      tx.set(ref, { status: 'pending', metadata: { updated: stamp() } }, { merge: true });
+      return {};
+    }
+
+    const error = unconfirmedSendError(data.sendStartedAt);
+
+    if (!data.recurrence) {
+      tx.set(ref, { status: 'failed', error, metadata: { updated: stamp() } }, { merge: true });
+      return { error };
+    }
+
+    const origin = data.generator ? { generatedFrom: doc.id } : { recurringId: doc.id };
+    const next = nextOccurrence(data, now);
+
+    tx.set(admin.firestore().doc(`marketing-campaigns/${pushid()}`), {
+      ...historyDoc(data, { settings: data.settings, ...origin }, 'failed'),
+      error,
+    });
+    tx.set(ref, next, { merge: true });
+
+    return { error, nextSendAt: next.sendAt };
+  });
+
+  if (!outcome) {
+    ctx.log(`Stale processing lease on ${doc.id} was already taken by another run, skipping`);
+    return;
+  }
+
+  if (!outcome.error) {
+    ctx.log(`Reclaimed stale processing lease on ${doc.id} (started ${moment.unix(staleClaim).toISOString()})`);
+    return;
+  }
+
+  const after = outcome.nextSendAt
+    ? `moved to its next occurrence: ${moment.unix(outcome.nextSendAt).toISOString()}`
+    : 'marked failed';
+
+  ctx.error(`Campaign ${doc.id} ${after}. ${outcome.error}`);
+}
+
+/**
  * A coded 400 is the framework's config-fault convention (the email library's
  * errorWithCode(..., 400), notification.js's missing-brand.url throw, the AI
- * library's invalid-request rejects). It marks a permanent fault — nothing
+ * library's invalid-request rejects). It marks a permanent fault: nothing
  * heals it but a human editing the config or the prompt.
  *
  * Takes a thrown error OR a provider result: sendCampaign() converts a
@@ -344,14 +419,14 @@ function findConfigFault(campaignResults) {
  * it is never picked up again. A recurring campaign at a config fault fails
  * outright too: its next occurrence would just meet the same hole.
  */
-async function failCampaign(doc, ctx, campaignId, message) {
-  await doc.ref.set({
+async function failCampaign(ref, ctx, message) {
+  await ref.set({
     status: 'failed',
     error: message,
     metadata: { updated: stamp() },
   }, { merge: true });
 
-  ctx.log(`Campaign ${campaignId} marked failed: ${message}`);
+  ctx.log(`Campaign ${ref.id} marked failed: ${message}`);
 }
 
 /** The status a send's results store: `sent` when it counts as a success, else `failed`. */
@@ -362,25 +437,24 @@ function sentStatus(results) {
 /**
  * Store the end state of a campaign whose send answered: a recurring one waits
  * for its next occurrence, a one-off is final. Always the FIRST write after the
- * send, so nothing that fails later leaves the campaign to the lease reclaim,
- * which would send it again.
+ * send, so nothing that fails later leaves the campaign to the lease reclaim.
  */
-async function endCampaign(doc, ctx, data, now, results) {
+async function endCampaign(ref, ctx, data, now, results) {
   if (data.recurrence) {
-    const nextSendAt = await advanceOccurrence(doc, data, now);
+    const nextSendAt = await advanceOccurrence(ref, data, now);
 
-    ctx.log(`Recurring campaign ${doc.id} ${sentStatus(results)}, next: ${moment.unix(nextSendAt).toISOString()}`);
+    ctx.log(`Recurring campaign ${ref.id} ${sentStatus(results)}, next: ${moment.unix(nextSendAt).toISOString()}`);
     return;
   }
 
-  await doc.ref.set({
+  await ref.set({
     status: sentStatus(results),
     results,
     generatorAttempts: FieldValue.delete(),
     metadata: { updated: stamp() },
   }, { merge: true });
 
-  ctx.log(`Campaign ${doc.id} ${sentStatus(results)}`);
+  ctx.log(`Campaign ${ref.id} ${sentStatus(results)}`);
 }
 
 /**
@@ -393,39 +467,47 @@ async function storeHistory(admin, ctx, data, results, record) {
 
   try {
     await admin.firestore().doc(`marketing-campaigns/${pushid()}`).set({
-      ...record,
-      type: data.type,
-      sendAt: data.sendAt,
-      status: sentStatus(results),
+      ...historyDoc(data, record, sentStatus(results)),
       results,
-      metadata: { created: stamp(), updated: stamp() },
     });
   } catch (e) {
     ctx.error(`Campaign ${campaignId} ${sentStatus(results)}, but its history was not stored: ${e.message}`, e);
   }
 }
 
-/**
- * Move a recurring campaign on to its next FUTURE occurrence, skipping every
- * missed one (no catch-up bursts): sendAt advances, the attempts counter
- * resets and status returns to 'pending'. Returns the new sendAt.
- */
-async function advanceOccurrence(doc, data, now) {
-  const nextSendAt = getNextFutureOccurrence(data.sendAt, data.recurrence, now);
-
-  await doc.ref.set({
-    status: 'pending',
-    sendAt: nextSendAt,
-    generatorAttempts: FieldValue.delete(),
-    metadata: { updated: stamp() },
-  }, { merge: true });
-
-  return nextSendAt;
+/** One occurrence's history doc: `record` and its `status`, beside the occurrence's own fields. */
+function historyDoc(data, record, status) {
+  return {
+    ...record,
+    type: data.type,
+    sendAt: data.sendAt,
+    status,
+    metadata: { created: stamp(), updated: stamp() },
+  };
 }
 
-function stamp() {
+/**
+ * Move a recurring campaign on to its next FUTURE occurrence and return the new
+ * sendAt.
+ */
+async function advanceOccurrence(ref, data, now) {
+  const next = nextOccurrence(data, now);
+
+  await ref.set(next, { merge: true });
+
+  return next.sendAt;
+}
+
+/**
+ * The fields of a recurring campaign's next FUTURE occurrence, every missed one
+ * skipped (no catch-up bursts): sendAt advances, the attempts counter resets and
+ * status returns to 'pending'.
+ */
+function nextOccurrence(data, now) {
   return {
-    timestamp: new Date().toISOString(),
-    timestampUNIX: Math.round(Date.now() / 1000),
+    status: 'pending',
+    sendAt: getNextFutureOccurrence(data.sendAt, data.recurrence, now),
+    generatorAttempts: FieldValue.delete(),
+    metadata: { updated: stamp() },
   };
 }

@@ -9,7 +9,7 @@ class EnvRuntimeConfigDeprecatedTest extends BaseTest {
   }
 
   async run() {
-    // The authored .env (target root) — OPTIONAL and human-written since #678:
+    // The authored .env (target root) is OPTIONAL and human-written:
     // it is the per-key override over the brand root's, and no machine writes it
     const envPath = path.join(this.self.firebaseProjectPath, ENV_FILE);
     const existingContent = jetpack.read(envPath);

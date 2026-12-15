@@ -56,7 +56,7 @@ async function walkWhitelist(error, retry, options = {}) {
   }
 
   // The recheck got PAST the whitelist and failed for its own reason — say so,
-  // and hand it back: it is the truer answer, not the stale rejection (#698).
+  // and hand it back: it is the truer answer, not the stale rejection.
   // The whitelist closer would be false here, so it only prints when the walk
   // really ended on the rejection.
   if (result.error) {

@@ -1,27 +1,10 @@
-// The generated-content TEST badge (#208)
-// ============================================
-// Sample content is injected in DEVELOPMENT only, and only while the brand
-// owns no content in that collection — but on screen it renders on the real
-// posts lane and looks exactly like real writing. This pill is the tell: any
-// document carrying `generated: true` in its frontmatter wears it.
-//
-// Framework machinery, not theme voice, so the STYLE lives in core
-// (theme-agnostic) rather than a theme's sheet: every theme's badge looks the
-// same and no skin has to restyle it. The MARKUP is still per-theme — base and
-// newsflash each render their own conditional — so what stops a forked blog
-// template from dropping the warning is the packaged-theme sweep in
-// test/pages/blog/sample-generated-badge.test.js, not this file.
-// Colors come off the --omega-warn status token family, so it reads correctly
-// in light and dark and against any brand ramp.
-//
-// It costs a production build nothing: samples never inject there, so no
-// markup carries the class and PurgeCSS's content scan trims the rule.
-//
-// SHAPE is the shared chip's (#322): every site writes `omega-chip
-// omega-generated-badge`, so the micro-pill's box has ONE home
-// (components/_index.scss) and this rule carries only what makes it a WARNING
-// — the same deal as `.omega-chip--accent`. It is emitted after the components
-// sheet AND after the theme, so the paint below always lands.
+// The generated-content TEST badge: in DEVELOPMENT, sample content fills a collection the
+// brand owns nothing in and looks like real writing, so any `generated: true` document
+// wears this pill. Core owns the style so every theme's badge matches; the markup is
+// per-theme, guarded by test/pages/blog/sample-generated-badge.test.js. SHAPE is the
+// shared chip's (`omega-chip omega-generated-badge`): this rule paints only the warning,
+// from --omega-warn, emitted after the components sheet and the theme. Production injects
+// no samples, so PurgeCSS trims it.
 
 .omega-generated-badge {
   // A card body is a flex COLUMN: a plain item stretches the cross axis and

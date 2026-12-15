@@ -12,7 +12,7 @@
 import { parseIconClasses, isValidIconName, isValidStyle, injectSvgAttributes } from './icon-core.js';
 import { pageDocument } from './dom.js';
 
-// Both namespaces the class parser understands (#619): Font Awesome's fa-*
+// Both namespaces the class parser understands: Font Awesome's fa-*
 // and the country flags' omega-flag-*.
 const ICON_SELECTOR = 'i[class*="fa-"], i[class*="omega-flag-"]';
 const RENDERED_SELECTOR = `${ICON_SELECTOR}, i[data-omega-fa]`;

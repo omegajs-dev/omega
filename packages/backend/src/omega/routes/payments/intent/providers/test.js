@@ -2,6 +2,7 @@ const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
 const discountCodes = require('../../../../libraries/payment/discount-codes.js');
 const env = require('../../../../libraries/env.js');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 // A declined subscription fires two events, and the second one reads what the
 // first one wrote — how long it waits for that, and how often it looks
@@ -76,28 +77,30 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
   // This lets the test provider work in brands that haven't wired up Stripe yet.
   const planProductId = product.stripe?.productId || `_test_${product.id}`;
 
+  // A trial's end, if one applies (a declined checkout claims no trial, so nothing is
+  // cleared): while it runs, the trial IS the current period
+  const trialEnd = !declined && trial && product.trial?.days
+    ? now + (product.trial.days * 86400)
+    : null;
+
   const subscription = {
     id: subscriptionId,
     object: 'subscription',
-    status: declined ? 'past_due' : (trial && product.trial?.days ? 'trialing' : 'active'),
+    status: declined ? 'past_due' : (trialEnd ? 'trialing' : 'active'),
     metadata: { uid, orderId },
-    plan: { product: planProductId, interval },
-    current_period_end: periodEnd,
-    current_period_start: now,
+    items: TestLib.subscriptionItems({
+      product: planProductId,
+      interval: interval,
+      periodStart: now,
+      periodEnd: trialEnd || periodEnd,
+    }),
     start_date: now,
     cancel_at_period_end: false,
     cancel_at: null,
     canceled_at: null,
-    trial_start: null,
-    trial_end: null,
+    trial_start: trialEnd ? now : null,
+    trial_end: trialEnd,
   };
-
-  // Add trial dates if applicable (a declined checkout claims no trial — nothing cleared)
-  if (!declined && trial && product.trial?.days) {
-    subscription.trial_start = now;
-    subscription.trial_end = now + (product.trial.days * 86400);
-    subscription.current_period_end = subscription.trial_end;
-  }
 
   // What the coupon leaves on the first invoice: Stripe reports that reduced amount on
   // its own events, so the fabricated ones carry it too. The confirmation URL's amount
@@ -169,7 +172,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
   const eventId = `_test-evt-${timestamp}`;
 
   // The single charge this purchase makes, after the coupon Stripe would have
-  // applied at its own checkout ([#239](https://github.com/Omega-JS-Stack/omega/issues/239))
+  // applied at its own checkout
   const firstCharge = discountCodes.applyToAmount(product.prices.once || 0, discount);
 
   // Build Stripe-shaped checkout session object

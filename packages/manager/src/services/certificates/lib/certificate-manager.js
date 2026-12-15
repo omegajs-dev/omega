@@ -76,7 +76,7 @@ function generateCSR(emailAddress, commonName, outputDir, { env = process.env } 
 
 /**
  * Get CSR content for a cert type, reusing an existing CSR when found: the
- * company tier first, then the brand's own (#892). A NEW one is generated in
+ * company tier first, then the brand's own. A NEW one is generated in
  * the tree's write dir.
  *
  * IMPORTANT: CSR private keys must be preserved across runs. They are
@@ -190,7 +190,7 @@ function findValidCertificate(existingCerts, type) {
 
 /**
  * Validate a manually-downloaded .cer (exists + not expired) through the ONE
- * expiry reader (`@omega.js/devkit/certs`, #892). Manual types (DEVELOPER_ID_*)
+ * expiry reader (`@omega.js/devkit/certs`). Manual types (DEVELOPER_ID_*)
  * can only be downloaded from the developer portal, the API cannot create them.
  *
  * @param {string} certPath - The .cer.

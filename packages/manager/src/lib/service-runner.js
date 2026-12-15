@@ -19,7 +19,7 @@ const { needsInteractiveSkip } = require('./run-gates.js');
 const { CONSENT_REQUIRED } = require('./google-auth.js');
 
 /**
- * Class a caught error (#228): a consent gate is a pending HUMAN step, not a
+ * Class a caught error: a consent gate is a pending HUMAN step, not a
  * failure — it becomes the warned step-aside the run summary's ⚑ section
  * names, so the walk (and an `omega dev` boot on top of it) continues.
  * Everything else stays loud.
@@ -52,7 +52,7 @@ function skipped(result) {
   return {
     status: 'skipped',
     reason: result.reason,
-    // Machine-readable missing-secret list (cp114): the run summary
+    // Machine-readable missing-secret list: the run summary
     // aggregates these into the 🔑 section
     ...(result.missingEnv ? { missingEnv: result.missingEnv } : {}),
   };
@@ -327,7 +327,7 @@ function createServiceRunner(options = {}) {
     let overallStatus = 'success';
     let firstError = null;
 
-    // What warned/failed, by NAME (#643): the run summary's breakdown reads
+    // What warned/failed, by NAME: the run summary's breakdown reads
     // these instead of collapsing every operation into "some operations had
     // issues". `reason` is the operation's own one-liner (never secret
     // values); null when it gave none, and the summary prints the name alone.
@@ -376,7 +376,7 @@ function createServiceRunner(options = {}) {
             if (stopOnError) break;
           }
 
-          // A pending gate (#228): carry its marker and move on — there is
+          // A pending gate: carry its marker and move on; there is
           // nothing to transform or write on top of an operation that never
           // read
           if (readResult.status === 'warned') {

@@ -17,7 +17,7 @@ import { pageDocument, whenSettled, replaceChildren } from './dom.js';
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 const COUNTUP_DURATION = 1200;
 const MARQUEE_SPEED = 80; // px/s — data-omega-marquee="120" overrides per marquee
-const DOTFIELD_FRAME = 1000 / 30; // ms: the field repaints at 30fps, not 60 (#752)
+const DOTFIELD_FRAME = 1000 / 30; // ms: the field repaints at 30fps, not 60
 const DOTFIELD_FRAME_SLOP = 4; // ms: rAF jitter must never drop a beat to 20fps
 const SETTLE_TIMEOUT = 2000; // ms: a permanently busy page still gets its field
 

@@ -40,6 +40,59 @@ function connectionRecord(snapshot, provider, id) {
 }
 
 /**
+ * Whether a lease note is still in force: present and younger than the expiry.
+ *
+ * @param {object|undefined} note - A record's `refreshing` note
+ * @returns {boolean}
+ */
+function leaseIsFresh(note) {
+  return !!note && Math.floor(Date.now() / 1000) - (note.timestampUNIX || 0) < LEASE_TTL_SECONDS;
+}
+
+/**
+ * The `holds` test of a lease's holder: the record still carries THIS note.
+ *
+ * @param {object} lease - The note acquireRefreshLease() answered the winner
+ * @returns {function(object): boolean}
+ */
+function holdsLease(lease) {
+  return (record) => record.refreshing?.instance === lease.instance
+    && record.refreshing?.timestamp === lease.timestamp;
+}
+
+/**
+ * Change one connection record after a provider call, only while it is still
+ * the record that call was made for: one transaction reads it, asks `holds`,
+ * and writes on yes. No user document, or no record at that id, writes nothing.
+ *
+ * @param {object} options - `admin`, the `uid`, the `provider` key and the account's `id`
+ * @param {function(object): boolean} options.holds - Asked with the stored record
+ * @param {object} options.record - The change merged at the record's path, or `FieldValue.delete()`
+ * @param {object} [options.metadata] - The document's `metadata`, merged beside it
+ * @returns {Promise<boolean>} True when it wrote
+ */
+async function writeHeldConnection({ admin, uid, provider, id, holds, record, metadata }) {
+  const firestore = admin.firestore();
+  const docRef = firestore.doc(`users/${uid}`);
+
+  return firestore.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(docRef);
+    const stored = connectionRecord(snapshot, provider, id);
+
+    if (!Object.keys(stored).length || !holds(stored)) {
+      return false;
+    }
+
+    transaction.set(docRef, {
+      connections: { [provider]: { [id]: record } },
+      ...(metadata ? { metadata } : {}),
+    }, { merge: true });
+
+    return true;
+  });
+}
+
+/**
  * Take the refresh lease on `users/<uid>.connections.<provider>.<id>` in a
  * transaction. The WINNER refreshes and clears the lease (its own write, or
  * clearRefreshLease() on failure); a LOSER waits in awaitRefreshedToken(); an
@@ -69,7 +122,7 @@ async function acquireRefreshLease({ admin, uid, provider, id }) {
       return { won: false, missing: true, lease: null, updatedUNIX, token: undefined };
     }
 
-    if (held && nowUNIX - (held.timestampUNIX || 0) < LEASE_TTL_SECONDS) {
+    if (leaseIsFresh(held)) {
       return { won: false, missing: false, lease: held, updatedUNIX, token: record.token };
     }
 
@@ -88,21 +141,24 @@ async function acquireRefreshLease({ admin, uid, provider, id }) {
 }
 
 /**
- * Drop the lease without touching anything else — the FAILURE path of a winner
+ * Drop the lease without touching anything else: the FAILURE path of a winner
  * (the success path removes it in the same write that stores the token, so the
- * record is never one write away from consistent).
+ * record is never one write away from consistent). Only THIS note is cleared: a
+ * record deleted or replaced meanwhile stays as it is.
  *
- * @param {object} options
- * @param {object} options.admin - The firebase-admin library
- * @param {string} options.uid - The user the connection belongs to
- * @param {string} options.provider - The provider key
- * @param {string} options.id - The linked account's identity id
- * @returns {Promise<void>}
+ * @param {object} options - `admin`, the `uid`, the `provider` key and the account's `id`
+ * @param {object} options.lease - The note to clear, as acquireRefreshLease() answered it
+ * @returns {Promise<boolean>} True when it cleared
  */
-async function clearRefreshLease({ admin, uid, provider, id }) {
-  await admin.firestore().doc(`users/${uid}`).set({
-    connections: { [provider]: { [id]: { refreshing: FieldValue.delete() } } },
-  }, { merge: true });
+async function clearRefreshLease({ admin, uid, provider, id, lease }) {
+  return writeHeldConnection({
+    admin,
+    uid,
+    provider,
+    id,
+    holds: holdsLease(lease),
+    record: { refreshing: FieldValue.delete() },
+  });
 }
 
 /**
@@ -145,6 +201,9 @@ module.exports = {
   LEASE_TTL_SECONDS,
   LEASE_POLL_MS,
   LEASE_WAIT_MS,
+  leaseIsFresh,
+  holdsLease,
+  writeHeldConnection,
   acquireRefreshLease,
   clearRefreshLease,
   awaitRefreshedToken,

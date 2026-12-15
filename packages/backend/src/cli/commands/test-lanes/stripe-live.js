@@ -11,6 +11,7 @@
 const path = require('path');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
 const { spawnOnPath } = require('../../utils/spawn-shell');
+const { stripeListenArgs } = require('../../utils/stripe-listen');
 const chalk = require('chalk').default;
 
 const { assertDeclaredLane } = require('../../../utils/test-lanes.js');
@@ -264,7 +265,7 @@ async function ensureFixtures({ stripe, fixtures, log }) {
  */
 function startForwarding({ apiKey, forwardUrl, log, timeoutMs = 30000, run, env = process.env }) {
   return new Promise((resolve, reject) => {
-    const { child, closed } = spawnOnPath('stripe', ['listen', '--forward-to', forwardUrl, '--api-key', apiKey], {
+    const { child, closed } = spawnOnPath('stripe', stripeListenArgs({ forwardUrl, apiKey }), {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       ownGroup: true,

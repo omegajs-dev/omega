@@ -279,7 +279,7 @@ function hashPhone(telephone) {
 /**
  * Hash a phone number in E.164 WITH the leading `+`, then SHA256 — what GA4's
  * Measurement Protocol and TikTok's Events API both ask for. A different digest
- * for the same person than `hashPhone()`, which is the entire point (#392).
+ * for the same person than `hashPhone()`, which is the entire point.
  *
  * @param {object|string} [telephone] - `{ countryCode, national }`, or an E.164 string.
  * @returns {string|null} The digest, or null when there is no number.
@@ -307,7 +307,7 @@ function hashExternalId(uid) {
 /**
  * The touch a conversion is credited to: last touch when there is one, else first.
  *
- * Last-touch is only ever written by a TAGGED visit (#384), so falling back to
+ * Last-touch is only ever written by a TAGGED visit, so falling back to
  * first is what gives an organic-then-direct user their campaign back.
  *
  * @param {object} [attribution] - The order/user `attribution` object.
@@ -428,7 +428,7 @@ function buildIdentity({ uid, user, email, telephone, request }) {
   return compact({
     externalId: uid || null,
     // TikTok's Events API requires the digest where Meta only recommends it, so
-    // the id ships in both shapes and each sender picks its own (#410).
+    // the id ships in both shapes and each sender picks its own.
     tiktokExternalIdHash: hashExternalId(uid),
     emailHash: hashEmail(email || fields.email),
     // One person, two digests — the normalization is the platform's, not ours.

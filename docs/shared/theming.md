@@ -27,10 +27,10 @@ its quality hook fires on every stylesheet edit (contrast, focus, and reduced-mo
 2. **Mechanics** — `core/css/shell/_index.scss` (the `.omega-shell` app
    chrome: 264px sidebar / 68px rail / 60px topbar, drawer under 1200px; the
    rail clips nothing — its nav scrolls inside the `__sidebar-scroll` region
-   so rail popovers can escape, [#319](https://github.com/Omega-JS-Stack/omega/issues/319);
+   so rail popovers can escape, [#319](https://github.com/omegajs-dev/omega/issues/319);
    main claims the `1fr` row explicitly, so a page that turns the topbar off
    still scrolls inside main instead of handing the scroll back to the
-   document, [#741](https://github.com/Omega-JS-Stack/omega/issues/741)),
+   document, [#741](https://github.com/omegajs-dev/omega/issues/741)),
    `core/css/motion/_index.scss` (below), and `core/css/components/_index.scss`
    (the shared component vocabulary: `omega-chip` and its `--accent`/`--ink`
    modifiers, plus the app-chrome pair the base topbar/sidebar renders —
@@ -38,7 +38,7 @@ its quality hook fires on every stylesheet edit (contrast, focus, and reduced-mo
    with its input and its `kbd` shortcut badge). All three paint exclusively through tokens so a skin restyles
    them without touching structure, and all three emit BEFORE the theme so a
    skin's own rules win. **Promotion rule
-   ([#242](https://github.com/Omega-JS-Stack/omega/issues/242))**: a component
+   ([#242](https://github.com/omegajs-dev/omega/issues/242))**: a component
    the BASE layer renders belongs in the component sheet, never in one theme's
    partials — the icon-CSS ruling (presentation SSOT in the shared sheet).
    Theme-only components (classy's marketing vocabulary) stay in their theme.
@@ -60,7 +60,7 @@ ground → `#ffffff` surface → `#ececeb` surface-2, the well).
 
 Light surface-2 shipped at `#f6f6f5`, one point off the ground, so every
 component that painted it directly on the page was invisible in light mode and
-correct in dark ([#152](https://github.com/Omega-JS-Stack/omega/issues/152)).
+correct in dark ([#152](https://github.com/omegajs-dev/omega/issues/152)).
 The value is now a real well: readable on the ground AND inside a white card,
 still lighter than `--omega-line`. Its Bootstrap twins move with it:
 `$classy-surface-2-light` (compile-time `$body-secondary-bg`) and
@@ -75,7 +75,7 @@ platform rail).
 ## brand.color → the accent ramps
 
 `omega.json5 → brand.color` is an optional hex string (`#RGB` / `#RRGGBB`,
-schema-validated since [#272](https://github.com/Omega-JS-Stack/omega/issues/272);
+schema-validated since [#272](https://github.com/omegajs-dev/omega/issues/272);
 unset leaves the token sheet's neutral placeholder standing) and it drives
 `composeBrandTokens()` (`packages/devkit/src/brand-tokens.js`): a light ramp plus a **dark-mode variant**
 (darker brands lift into a legible lightness band for the charcoal ground;
@@ -86,7 +86,7 @@ the token sheet — so the ramp wins the cascade everywhere, including
 `.progress-bar`, and `.text-primary`/`.bg-primary` (classy re-points those at
 the tokens).
 
-ONE hex, three surfaces ([#912](https://github.com/Omega-JS-Stack/omega/issues/912)).
+ONE hex, three surfaces ([#912](https://github.com/omegajs-dev/omega/issues/912)).
 Desktop and the extension have no `<head>` of their own to inline into, so their
 sass tasks write the SAME ramp to a generated partial before every compile:
 `<dist>/assets/scss/_brand.scss` on desktop, `<dist>/assets/css/_brand.scss` on
@@ -129,7 +129,7 @@ with `!default`) is what compiles.
   dir to `/assets/fonts` (first layer wins, and a consumer-local theme is
   followed by the packaged theme it SHADOWS — inheriting that skin's sheet
   through the hatch inherits the files its `@font-face` rules point at,
-  [#773](https://github.com/Omega-JS-Stack/omega/issues/773)), `css/base/_fonts.scss` carries
+  [#773](https://github.com/omegajs-dev/omega/issues/773)), `css/base/_fonts.scss` carries
   the `@font-face` blocks (`font-display: swap`), and `css/base/_root.scss`
   re-points `--omega-font-ui` / `--omega-font-serif` at them. The core token
   sheet keeps system stacks as the framework default AND the fallback tail —
@@ -138,14 +138,14 @@ with `!default`) is what compiles.
   theme `@forward` (Sass emits a module's CSS at its first load), or theme
   token overrides lose the cascade. The head PRELOADS the first-paint faces,
   and the list is read off those `@font-face` rules in the compiled sheet
-  ([#765](https://github.com/Omega-JS-Stack/omega/issues/765)) — a face with no
+  ([#765](https://github.com/omegajs-dev/omega/issues/765)) — a face with no
   `unicode-range`, or one whose range reaches basic latin (U+0000-00FF), is a
   first-paint face; the `-latin-ext` subsets stay out. So a theme naming its
   files its own way, or vendoring ONE variable face, preloads correctly with
   nothing to declare: the declaration IS the `@font-face`
   ([docs/web/index.md](../web/index.md)).
   And the face that paints BEFORE it lands is metric-matched
-  ([#768](https://github.com/Omega-JS-Stack/omega/issues/768)): the css lane
+  ([#768](https://github.com/omegajs-dev/omega/issues/768)): the css lane
   measures each vendored family's own font file, measures the system family the
   theme's stack already names next, and generates
   `@font-face { font-family: '<Family> Fallback'; src: local('<system family>'), ...;
@@ -166,7 +166,7 @@ Tier 2 stays: fork `themes/_template` for a full theme; `themes/base` remains
 the fall-through layer for anything the theme doesn't cover, and base's
 `_theme.scss` forwards classy's theme as the default skin css. The tier is
 PROVEN in a real build by the brand-shape corpus's `shape-theme-override` cell
-([#773](https://github.com/Omega-JS-Stack/omega/issues/773)): a consumer-local
+([#773](https://github.com/omegajs-dev/omega/issues/773)): a consumer-local
 theme shadows the packaged one of the same id, and every file kind the cascade
 resolves — layout, include, the scss entry, a section's html, its own section
 js, and a lane left to the chain with `inherit: ['js']` — is read back out of
@@ -203,13 +203,13 @@ proven:
   NOT in the floor and never needed there: `components/buttons` and
   `components/forms` are Sass-config coupled, so the two app-chrome pieces they
   used to hide — `.btn-icon` and `.omega-search` — moved to the core component
-  sheet in [#303](https://github.com/Omega-JS-Stack/omega/issues/303). A sibling
+  sheet in [#303](https://github.com/omegajs-dev/omega/issues/303). A sibling
   theme that skipped them rendered a native UA button box beside the breadcrumb
   and a native search field with reboot's inverted `kbd` (a solid cream slab on
   a dark skin). Anything else a base surface renders takes the same route: the
   core sheet, never a widened floor.
 
-**The guard ([#98](https://github.com/Omega-JS-Stack/omega/issues/98))**: the web
+**The guard ([#98](https://github.com/omegajs-dev/omega/issues/98))**: the web
 asset lane reads the COMPILED main bundle for three sentinels the two lanes both
 guarantee — `.omega-auth`, `.omega-statgrid`, `.omega-footer`, one per
 fall-through surface (the other floor partials ride along unsentineled) — and a
@@ -263,7 +263,7 @@ footer.
 
 **Per-page theme css slot**: `themes/<theme>/css/pages/<page>/index.scss`
 compiles to its own bundle and loads after main css AND core's page sheet — one
-rule, every layer's sheet in layer order ([#624](https://github.com/Omega-JS-Stack/omega/issues/624)). That's where a theme outranks core page
+rule, every layer's sheet in layer order ([#624](https://github.com/omegajs-dev/omega/issues/624)). That's where a theme outranks core page
 rules; classy's `status` and `feedback` entries repaint the JS-toggled `bg-*`
 state classes (a class contract — never rename them) into the hairline
 language there.
@@ -306,14 +306,14 @@ theme palette, so a chart follows the brand ramp and dark mode without knowing
 either exists. A surface that means a STATUS passes the
 status tokens explicitly instead (`colors: ['var(--omega-ok)', …]` — the
 helper's `resolveColor` reads them off the live sheet); the admin dashboard's
-plan doughnut is the reference case ([#74](https://github.com/Omega-JS-Stack/omega/issues/74)).
+plan doughnut is the reference case ([#74](https://github.com/omegajs-dev/omega/issues/74)).
 
 Graphs read the same ramp again: `core/js/libs/graph.js` (`graphTheme()`) maps
 `--omega-chart-1…6` onto mermaid's per-item slots (`cScale0…5` and `pie1…6`),
 and the rest of a diagram off `--omega-ink`, `--omega-surface`/`--omega-surface-2`,
 `--omega-line` and `--omega-accent` — the accent is the node outline, the one
 place the brand color lands in a diagram
-([#169](https://github.com/Omega-JS-Stack/omega/issues/169)). Mermaid paints
+([#169](https://github.com/omegajs-dev/omega/issues/169)). Mermaid paints
 with literal colors, so every token is resolved before it is handed over, and
 the read happens at draw time: like charts, a light/dark flip lands on the next
 redraw and nothing listens for it.
@@ -329,7 +329,7 @@ companions at the tokens, AFTER Bootstrap compiles, so `bg-success`,
 `.text-success` and a token-painted glyph are the same color in both modes —
 the /status page's "all systems operational" and the uptime bars beneath it
 were two different greens in dark mode until this landed
-([#13](https://github.com/Omega-JS-Stack/omega/issues/13)).
+([#13](https://github.com/omegajs-dev/omega/issues/13)).
 
 Affirmation ticks ride that same bridge: every "you get this" check (plan
 features, benefit lists, hero meta, comparison "yes" cells, signup benefits)
@@ -372,7 +372,7 @@ Resilience rules (load-bearing):
 - Reveal styles only hide content under the inline `html[data-omega-motion]`
   stamp (head.html) — **no JS means a fully visible page**.
 - **A reveal never waits for the big bundle**
-  ([#585](https://github.com/Omega-JS-Stack/omega/issues/585)). The stamp lands
+  ([#585](https://github.com/omegajs-dev/omega/issues/585)). The stamp lands
   before first paint, so a hidden reveal that waited on the engine's
   IntersectionObserver was blank text for the whole JS download on a cold cache
   — LCP measured on an empty band. The cause was never the animation but WHERE
@@ -383,12 +383,12 @@ Resilience rules (load-bearing):
   fonts and firebase. Same engine, same CSS transition, same feel; it just
   starts when the DOM is ready instead of when the app is.
 - **The band in the FIRST viewport starts its reveals at PARSE time**
-  ([#763](https://github.com/Omega-JS-Stack/omega/issues/763), Ian's ruling
+  ([#763](https://github.com/omegajs-dev/omega/issues/763), Ian's ruling
   2026-09-02). Booting the engine early made the gate cheap, not free: the
   reveal lane is a SCROLL lane, and the opening band is never scrolled to.
   Holding it at opacity 0 until the observer fires cost the playground homepage
   ~2.0s of a 2,588ms mobile LCP, measured on `p.omega-hero__sub`
-  ([#749](https://github.com/Omega-JS-Stack/omega/issues/749)). #749 answered
+  ([#749](https://github.com/omegajs-dev/omega/issues/749)). #749 answered
   that by taking the hero copy out of the lane entirely; the above-the-fold fade
   is part of the design, so the attributes came back and the ATTRIBUTE changed
   meaning instead. A band that declares `data-omega-first-paint` is run by an
@@ -445,7 +445,7 @@ Resilience rules (load-bearing):
   setting the token, exactly as it sets `--omega-speed-slow` for the rest.
 
   **Every first-viewport band declares the attribute, not just the hero**
-  ([#467](https://github.com/Omega-JS-Stack/omega/issues/467) Phase 2). The
+  ([#467](https://github.com/omegajs-dev/omega/issues/467) Phase 2). The
   five the #749 worker found still gated took the identical treatment:
   `about/hero` (both its layouts, photo-lead and split), the document masthead
   in `_layouts/frontend/core/minimal.html`, and the opening bands of
@@ -468,7 +468,7 @@ Resilience rules (load-bearing):
   `packages/web/test/performance/first-paint-bands.test.js`.
 - **The first-paint script is the one early seam, and it stays small.** Anything
   that must beat the big bundle belongs there (brand custom hero animations,
-  [#441](https://github.com/Omega-JS-Stack/omega/issues/441), ride the same
+  [#441](https://github.com/omegajs-dev/omega/issues/441), ride the same
   engine and get the same early start) — weighed against that budget. It must
   never import `@omega.js/client`: the runtime import drags the whole client into
   the bundle and rebuilds the very problem it exists to solve. The motion
@@ -485,7 +485,7 @@ Resilience rules (load-bearing):
   writes on the cluster (`data-omega-reveal-stagger="70"` → `--omega-reveal-delay`
   per child).
 - **Ambient motion waits for first paint; a mutation never reads geometry
-  behind itself** ([#752](https://github.com/Omega-JS-Stack/omega/issues/752)).
+  behind itself** ([#752](https://github.com/omegajs-dev/omega/issues/752)).
   The homepage hero carries `data-omega-dotfield`, and the engine used to start
   its loop the moment it scanned: a full canvas grid repainted on every one of
   the display's frames, on the page's own thread, through the whole LCP window.
@@ -533,7 +533,7 @@ Resilience rules (load-bearing):
   core and theme sheet that declares `infinite`, so a new unparked loop fails
   the suite.
 - **Autoplaying video parks in JS, because CSS cannot pause one**
-  ([#499](https://github.com/Omega-JS-Stack/omega/issues/499)). The motion
+  ([#499](https://github.com/omegajs-dev/omega/issues/499)). The motion
   engine's scan is the ONE lane: under `prefers-reduced-motion` it strips
   `autoplay` from every `video[autoplay]`, pauses it, and turns its controls
   on, so the poster holds and the visitor decides. It applies to every
@@ -548,7 +548,7 @@ Resilience rules (load-bearing):
   safelist explicitly).
 
 **Classy never raises on hover** (Ian 2026-08-29,
-[#686](https://github.com/Omega-JS-Stack/omega/issues/686)). Nothing travels
+[#686](https://github.com/omegajs-dev/omega/issues/686)). Nothing travels
 upward under the pointer in classy — not a button, not a card, not a tile.
 Everything else a hover does stays: the warm, the ring, the shadow, the line,
 the press, and the hero frame's tilt. The raise itself is SHARED css (core's
@@ -589,7 +589,7 @@ typography rather than a sentence.
 ## classy v2 (the flagship skin)
 
 Warm-paper light / de-blued charcoal dark; zero gradients (the only permitted
-fades are alpha masks and monotone chart fills); ink primary buttons
+fades are alpha masks and monotone chart fills; the one exception is the pastel `.omega-btn-ring`, see `docs/web/classy-v2/DIRECTION.md` § The gradient ring); ink primary buttons
 (`.btn-adaptive` — built from `$dark`/`$light` by the shared overrides layer);
 accent reserved for links, active states, focus, meters, chart series-1, and
 small signals. Marketing display voice is the serif `--omega-font-marketing`
@@ -614,21 +614,55 @@ the ⌘K search pill (`search:`), custom actions, and the account dropdown. Each
 region rides its own page switch: `theme.sidebar.enabled: false` drops the rail
 AND the two topbar toggles that drive it (dead buttons otherwise, naming an id
 the page no longer carries,
-[#740](https://github.com/Omega-JS-Stack/omega/issues/740)), and
+[#740](https://github.com/omegajs-dev/omega/issues/740)), and
 `theme.topbar.enabled: false` drops the topbar.
 
 A link's `icon` carries the FULL Font Awesome class string
-([#903](https://github.com/Omega-JS-Stack/omega/issues/903)): `icon: 'fa-brands
+([#903](https://github.com/omegajs-dev/omega/issues/903)): `icon: 'fa-brands
 fa-github'`, rendered exactly as authored, so the whole chrome spells one key one
 way, the nav, the sidebar, the topbar (its notifications bell included), the page
 header (its title's `theme.header.title.icon` included), the account dropdown,
 the account section header and the footer, and any family the set carries is
 reachable. The mechanism behind the markup: [icons.md](icons.md).
 
+## The app shell markup
+
+- Theme layouts emit this markup and `core/js/core/app-shell.js` drives it; `core/css/shell/_index.scss` gives it geometry only.
+
+```html
+<div class="omega-shell" data-omega-shell>
+  <aside class="omega-shell__sidebar" id="…">
+    …pinned head: brand, and any popover-owning module (the selector)…
+    <div class="omega-shell__sidebar-scroll">
+      …nav; text that hides in the rail wears .omega-shell__label…
+    </div>
+  </aside>
+  <header class="omega-shell__topbar">
+    <!-- both toggles render only while the page has a rail -->
+    <div class="omega-shell__topbar-start">
+      <button data-shell-toggle="drawer" aria-expanded="false" aria-controls="…">…</button>
+      <button data-shell-toggle="collapse" aria-expanded="true" aria-controls="…">…</button>
+    </div>
+    <div class="omega-shell__topbar-end">…</div>
+  </header>
+  <!-- only when the page has a rail and NO topbar -->
+  <button class="omega-shell__drawer-toggle">…</button>
+  <main class="omega-shell__main">…</main>
+  <div class="omega-shell__scrim" data-shell-dismiss></div>
+</div>
+```
+
+- `app-shell.js` is delegated and declarative: `[data-shell-toggle="collapse"]` toggles the rail, `[data-shell-toggle="drawer"]` the mobile drawer, and `[data-shell-dismiss]` (or Escape) closes it.
+- It stamps two states on `.omega-shell`, which the CSS keys off:
+  - `data-shell-collapsed="true"` turns the desktop sidebar into the icon rail (persisted under the `shell.collapsed` storage key);
+  - `data-shell-open="true"` slides the mobile drawer in with the scrim visible.
+- Its API: `isCollapsed`, `isOpen`, `setCollapsed`, `setOpen`, `toggleCollapsed`, `toggleOpen`.
+- The `.omega-shell--locked` variant never scrolls main, for the calendar and studio pages that manage their own interior scroll.
+
 ## Stable-API line (don't churn once consumers exist)
 
 Token NAMES · `_config.scss` variable names · `.omega-shell` markup contract
-(which since [#319](https://github.com/Omega-JS-Stack/omega/issues/319) includes
+(which since [#319](https://github.com/omegajs-dev/omega/issues/319) includes
 the `__sidebar-scroll` region — hand-rolled shell markup without it gets a rail
 that no longer scrolls its nav) · `_includes` section names + their JSON data
 shapes · the motion attribute contract. Everything behind that line — values, partial internals, page

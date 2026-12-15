@@ -20,7 +20,7 @@ const {
 
 /**
  * An account (org or user): the OWNER's type, which is what tells a
- * personal-account brand (no runner groups exist) from an org one (#872).
+ * personal-account brand (no runner groups exist) from an org one.
  * `users/{owner}` answers for both kinds.
  * @param {string} owner - Org or user login.
  * @param {object} options - `env`, the environment gh runs in.
@@ -36,7 +36,7 @@ function getUser(owner, { env }) {
 }
 
 /**
- * The org's Actions runner groups (#872), as `{ total_count, runner_groups }`.
+ * The org's Actions runner groups, as `{ total_count, runner_groups }`.
  * Throws on 403/404 (a token without the admin scope), which the runners
  * ensure step reads as "unreadable", never as a refusal.
  * @param {string} org - GitHub org login.
@@ -48,7 +48,7 @@ function getRunnerGroups(org, { env }) {
 }
 
 /**
- * The repositories a `visibility: selected` runner group serves (#879), as
+ * The repositories a `visibility: selected` runner group serves, as
  * `{ total_count, repositories }`. Reads the first 100, the page ceiling
  * GitHub allows (a signer group past that is not a shape we build for).
  * Throws on 403/404 like the groups read.

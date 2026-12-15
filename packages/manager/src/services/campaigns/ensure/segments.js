@@ -5,26 +5,31 @@
  * query_dsl is rebuilt from its conditions and compared against the live
  * segment (the list endpoint omits query_dsl, so present segments cost one
  * detail read each). Stale segments are PATCHed in place, falling back to
- * delete + recreate when SendGrid rejects the PATCH. Orphaned `__temp_`
- * segments (leaked by @omega.js/backend's brand-scoped campaign sends on crash) are swept.
+ * delete + recreate when SendGrid rejects the PATCH. This brand's orphaned
+ * `__temp_<brand.id>_<digits>` segments (leaked by @omega.js/backend's brand-scoped
+ * campaign sends on crash) are swept; another brand's, maybe mid-send, stay.
  * Segments @omega.js/backend doesn't own are never touched.
  */
 const chalk = require('chalk').default;
 const { emailProviderForRole } = require('@omega.js/config');
-const { segmentsFor } = require('../../../lib/backend-marketing.js');
+const { segmentsFor, TEMP_SEGMENT_START, isTempSegmentOf } = require('../../../lib/backend-marketing.js');
 const { buildQueryDsl } = require('../lib/segment-query.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { printLeftAlone } = require('../../../lib/left-alone.js');
 
 const SENDGRID_SEGMENTS = segmentsFor(emailProviderForRole('campaigns').id);
 
 module.exports = async function ensureSegments(context) {
-  const { sendgridApi: api, options = {} } = context;
+  const { sendgridApi: api, brandConfig, options = {} } = context;
 
   const existing = await api.getSegments();
 
-  const orphans = existing.filter((s) => s.name.startsWith('__temp_'));
+  const temps = existing.filter((s) => s.name.startsWith(TEMP_SEGMENT_START));
+  const orphans = temps.filter((s) => isTempSegmentOf(s.name, brandConfig.brand.id));
+  const othersTemps = temps.filter((s) => !orphans.includes(s));
+  printLeftAlone(othersTemps.map((s) => s.name));
   const existingByName = Object.fromEntries(
-    existing.filter((s) => !s.name.startsWith('__temp_')).map((s) => [s.name, s]),
+    existing.filter((s) => !temps.includes(s)).map((s) => [s.name, s]),
   );
 
   // Rebuild every segment's query and diff against the live detail
@@ -60,12 +65,12 @@ module.exports = async function ensureSegments(context) {
     return dryRunPlan(`create ${planned.create.length}, update ${planned.update.length}, sweep ${planned.sweepOrphans} orphan(s)`, { output: { segments: { planned } } });
   }
 
-  // Sweep leaked __temp_ segments
+  // Sweep this brand's leaked temporary segments
   for (const orphan of orphans) {
     await api.deleteSegment(orphan.id);
   }
   if (orphans.length > 0) {
-    console.log(`      ${chalk.yellow('↻')} Swept ${orphans.length} orphaned __temp_ segment(s)`);
+    console.log(`      ${chalk.yellow('↻')} Swept ${orphans.length} orphaned temp segment(s) of this brand`);
   }
 
   // Stale: PATCH in place, fall back to delete + recreate

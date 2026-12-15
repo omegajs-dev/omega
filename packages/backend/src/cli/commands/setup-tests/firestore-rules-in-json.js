@@ -8,15 +8,13 @@ const {
 } = require('../../utils/compile-rules');
 
 /**
- * firebase.json points at the COMPILED artifact, never the brand's source
- * ([#255](https://github.com/Omega-JS-Stack/omega/issues/255)) — one path for
- * both the emulator and `firebase deploy`.
+ * firebase.json points at the COMPILED artifact, never the brand's source:
+ * one path for both the emulator and `firebase deploy`.
  *
  * Retargeting a legacy `"firestore.rules"` entry is the migration's other half,
  * and it is NOT this check's to do: repointing the deploy at the compiled
  * artifact changes what the live project enforces, so a brand still naming its
- * own file has DEFERRED the migration and the check reports it instead
- * ([#522](https://github.com/Omega-JS-Stack/omega/issues/522)).
+ * own file has DEFERRED the migration and the check reports it instead.
  */
 class FirestoreRulesInJsonTest extends BaseTest {
   getName() {

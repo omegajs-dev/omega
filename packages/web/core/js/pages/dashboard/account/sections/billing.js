@@ -110,9 +110,8 @@ export function onShow() {
 
 // ─── UI Update ──────────────────────────────────────────────
 
-// Previewing a billing state is the dev palette's job and only its job (Ian's
-// ruling, [#329]): a seeded persona shows this card a real account, so there is
-// no synthetic preview path beside it to keep honest.
+// Previewing a billing state is the dev palette's job alone: a seeded persona
+// shows this card a real account, so no synthetic preview path sits beside it.
 
 function updateUI(account) {
   const state = buildBillingState(account);
@@ -179,12 +178,12 @@ function buildBillingState(account) {
     dateValue = formatDate(nextBillingUnix);
   }
 
-  // One home for "is cancelling on the table at all" — the button and the trial
-  // warning that gates it both read it (#267)
+  // One home for "is cancelling on the table at all": the button and the trial
+  // warning that gates it both read it
   const canCancel = isPaid && rawStatus !== 'cancelled' && !account.cancelling;
 
   // And one home for "this cancel would end a TRIAL", read by the warning dialog
-  // AND by the questionnaire copy behind it (#267). Two rules would eventually
+  // AND by the questionnaire copy behind it. Two rules would eventually
   // disagree, and a form contradicting the dialog that opened it is the bug the
   // dialog exists to fix.
   const trialCancel = canCancel && account.trialing;
@@ -202,9 +201,9 @@ function buildBillingState(account) {
     && offer?.enabled === true
     && winbackSupported
     && !winbackClaimed
-    // A claim persisted on the account ([#325]): the backend stamps the discount
+    // A claim persisted on the account: the backend stamps the discount
     // it applied with source 'winback', so a past claimant is not re-pitched in
-    // a fresh session. Only that source suppresses the pitch — a checkout code's
+    // a fresh session. Only that source suppresses the pitch: a checkout code's
     // discount rides the same node with its own source and keeps the offer open.
     && subscription.discount?.source !== 'winback';
 
@@ -263,7 +262,7 @@ function buildBillingState(account) {
         hasTrialEndDate: !!trialEndDate,
       },
       // What leaving MIGHT cost, for the cancel neither the offer nor the trial
-      // warning speaks to ([#341]). The dialog's copy is a retention-policy
+      // warning speaks to. The dialog's copy is a retention-policy
       // statement, not a threat, so all this carries is whether it is owed.
       cancelRetention: {
         show: retentionCancel,
@@ -274,15 +273,15 @@ function buildBillingState(account) {
       cancelForm: {
         trial: trialCancel,
       },
-      // The saving already on the subscription (#325): how much comes off, and
-      // which bills it comes off. Both are TEXT — a discount announced by a
+      // The saving already on the subscription: how much comes off, and
+      // which bills it comes off. Both are TEXT: a discount announced by a
       // colored pill alone is not announced at all.
       discount: {
         show: !!discount,
         label: discount ? `${discountOffText(discount)} off` : '',
         when: discount ? discountWhenText(discount, subscription.payment?.frequency) : '',
       },
-      // The save offer the customer reads before the questionnaire (#268). Its
+      // The save offer the customer reads before the questionnaire. Its
       // wording is built here, from the brand's own numbers and the cadence the
       // subscription is billed at, so the markup carries no discount at all.
       winbackOffer: {
@@ -738,9 +737,9 @@ function disposeTooltips($container) {
 }
 
 // Is this option the plan the account is on right now? When the subscription
-// carries no recorded frequency, the product id alone decides — deliberately
+// carries no recorded frequency, the product id alone decides: deliberately
 // conservative, so BOTH cadences disable instead of offering a switch the
-// backend's same-plan guard would refuse anyway ([#237]).
+// backend's same-plan guard would refuse anyway.
 function isCurrentPlan(productId, frequency, currentProductId, currentFrequency) {
   if (productId !== currentProductId) {
     return false;
@@ -792,10 +791,9 @@ function renderPlanFeatures(product, id) {
   return `<ul class="omega-plan-card__features list-unstyled mb-0" id="${id}">${items.join('')}</ul>`;
 }
 
-// The FEATURES CATALOG — the ONE home of what a feature is called, what icon it
+// The FEATURES CATALOG: the ONE home of what a feature is called, what icon it
 // wears and what its definition says. A product names only its value, so no copy
-// here can disagree with the pricing page's
-// ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+// here can disagree with the pricing page's.
 function featureCatalog() {
   return omega.config?.features || {};
 }
@@ -962,7 +960,7 @@ function syncCancelTriggerToggle(warningOwed) {
 }
 
 // What Bootstrap's own `_addAriaAndCollapsedClass` would do for this trigger,
-// for the states where it no longer tracks it.
+// for the states where it does not track it.
 function setCancelTriggerExpanded($trigger, isOpen) {
   $trigger.classList.toggle('collapsed', !isOpen);
   $trigger.setAttribute('aria-expanded', isOpen);
@@ -1006,14 +1004,14 @@ function setupWinbackOffer() {
       return;
     }
 
-    // Open FIRST, count second — a blocked analytics snippet must never be able
-    // to leave this button doing nothing ([#283], [#306]).
+    // Open FIRST, count second: a blocked analytics snippet must never be able
+    // to leave this button doing nothing.
     bootstrap.Modal.getOrCreateInstance($modal).show();
     trackBilling('winback_offer_shown');
   }, true);
 
   // Declining answers THIS attempt: the questionnaire opens behind the dialog
-  // and nothing is retired ([#324]). The trigger keeps its gate, so shutting the
+  // and nothing is retired. The trigger keeps its gate, so shutting the
   // questionnaire and coming back to cancel meets the offer again.
   document.getElementById('cancel-winback-decline-btn')?.addEventListener('click', () => {
     bootstrap.Modal.getInstance($modal)?.hide();
@@ -1155,7 +1153,7 @@ function setupRetentionWarning() {
     }
 
     // Open FIRST, count second: a blocked analytics snippet must never be able
-    // to leave this button doing nothing ([#283], [#306]).
+    // to leave this button doing nothing.
     bootstrap.Modal.getOrCreateInstance($modal).show();
     trackBilling('cancel_retention_warning_shown');
   }, true);
@@ -1183,7 +1181,7 @@ function needsRetentionWarning() {
 
 // What a discount is WORTH, in the brand's own numbers: a flat amount off in
 // the brand's currency, or a percentage. ONE home, read by the offer being
-// pitched (#268) and by the discount already applied (#325) — two spellings of
+// pitched and by the discount already applied: two spellings of
 // the same number read as two different discounts.
 function discountOffText(discount) {
   return discount.amount > 0
@@ -1202,7 +1200,7 @@ function discountWhenText(discount, frequency) {
 }
 
 // What the offer SAYS: the brand's own number and the cadence the subscription
-// is billed at, in the dialog's promotional voice (#323) — short, forward, and
+// is billed at, in the dialog's promotional voice: short, forward, and
 // the whole pitch in one line.
 function winbackHeadline(offer, frequency) {
   const off = discountOffText(offer);
@@ -1371,7 +1369,7 @@ function renderUsageCard(feature) {
   const isUnlimited = feature.limit < 0;
   const percent = isUnlimited ? 0 : Math.min(100, Math.round((feature.used / feature.limit) * 100));
 
-  // The catalog's `icon` IS the class string (#929), emitted verbatim.
+  // The catalog's `icon` IS the class string, emitted verbatim.
   const icon = feature.icon
     ? `<i class="${escape(feature.icon)} fa-sm omega-usage-card__icon"></i>`
     : '';
@@ -1475,7 +1473,7 @@ function formatCurrency(amount, currency) {
 }
 
 // A feature's value in the units it is counted in. The NAME is never derived
-// here any more — the catalog holds it (#647), so a brand that renames a
+// here: the catalog holds it, so a brand that renames a
 // feature renames it in one place.
 function formatMetricValue(metricId, value) {
   if (metricId === 'storage' || metricId === 'bandwidth') {

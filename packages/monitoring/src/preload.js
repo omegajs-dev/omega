@@ -1,5 +1,5 @@
 /**
- * preload — the Electron preload entry (#380). Lifted from
+ * preload: the Electron preload entry. Lifted from
  * @omega.js/desktop's lib/sentry/preload.js.
  *
  * Minimal on purpose: the renderer SDK takes over the moment the renderer

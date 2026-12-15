@@ -12,8 +12,8 @@ const {
 } = require('../utils/compile-rules');
 const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
-// The realtime rules file, at the target root — still marker-managed (only
-// firestore.rules moved to the compiled model).
+// The realtime rules file, at the target root, is marker-managed (only
+// firestore.rules is on the compiled model).
 const REALTIME_RULES_FILE = 'database.rules.json';
 
 // The framework's own realtime template, whose family zone a placeholder-only

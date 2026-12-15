@@ -88,7 +88,7 @@ function resolveProjectId(projectDir, { env = process.env } = {}) {
  */
 function scaffoldConfigs(projectDir, result, { env }) {
   // Custom mode has no Functions deploy and no emulator, so the Firebase-only
-  // artifacts below are scaffolded away entirely (#614). The list lives with
+  // artifacts below are scaffolded away entirely. The list lives with
   // the mode table, next to the verbs the same mode refuses.
   const custom = isCustomProject(projectDir, { env });
   const skipsFirebaseFile = (file) => custom && FIREBASE_ONLY_SCAFFOLD.includes(file);
@@ -145,7 +145,7 @@ function scaffoldConfigs(projectDir, result, { env }) {
     result.written.push('src/index.js');
   }
 
-  // firestore.rules — the brand's SOURCE half (#255). Seeded HERE, before the
+  // firestore.rules, the brand's SOURCE half. Seeded HERE, before the
   // stage compiles it, so a virgin target's first stage already has a real
   // source to splice the framework half into. Migration off a legacy marker
   // block + the hook lint belong to the firestore-rules-file check.
@@ -156,7 +156,7 @@ function scaffoldConfigs(projectDir, result, { env }) {
   }
 
   // database.rules.json — firebase.json references it and the emulator dies
-  // ENOENT without it (friction #9). The template ships the v0.0.0-stamped
+  // ENOENT without it. The template ships the v0.0.0-stamped
   // marker block; the rules checks stamp the live version.
   const databaseRulesPath = path.join(projectDir, 'database.rules.json');
   if (!skipsFirebaseFile('database.rules.json') && !jetpack.exists(databaseRulesPath)) {
@@ -284,7 +284,7 @@ async function ensureTarget(options) {
   }
 
   // A workspace ROOT is not a target either — and unlike the case above, landing
-  // there is an accident (a verb run from the wrong cwd), so it fails LOUD (#699).
+  // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
   scaffoldConfigs(projectDir, result, { env });

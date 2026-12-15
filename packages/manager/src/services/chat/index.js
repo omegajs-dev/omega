@@ -109,7 +109,7 @@ module.exports.run = createServiceRunner({
         };
       }
 
-      // The shared setup contract (#608): the operator SA is asked for right
+      // The shared setup contract: the operator SA is asked for right
       // here — most brands are not the Chatsy operator and answer Disable,
       // which retires the ask for good.
       const gate = await requestServiceInput(context, serviceInputSpec('chat'));

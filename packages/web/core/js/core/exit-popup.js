@@ -186,8 +186,8 @@ export function createExitPopup(omega) {
     }
   }
 
-  // Tracking functions — one canonical fire each; the catalog decides what
-  // Meta and TikTok are told and in which dialect (#328)
+  // Tracking functions: one canonical fire each; the catalog decides what
+  // Meta and TikTok are told and in which dialect
   function trackExitPopupShown() {
     event('exit_popup_show', {
       event_category: 'engagement',

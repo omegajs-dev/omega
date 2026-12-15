@@ -36,7 +36,7 @@ module.exports = {
     const { ctx, uid, token, fetch } = context;
 
     // Provider, owner, outcome — never the token response, and never the identity
-    // the API answers with ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+    // the API answers with.
     logIdentityCheck(ctx, { provider: this.provider, uid: uid, token: token });
 
     // Get identity from the Kick API
@@ -45,8 +45,7 @@ module.exports = {
       response: 'json',
       tries: 1,
       // NO `log: true`: wonderful-fetch prints its whole configuration, headers
-      // included, and this request's authorization header IS the access token
-      // ([#641](https://github.com/Omega-JS-Stack/omega/issues/641)).
+      // included, and this request's authorization header IS the access token.
       cacheBreaker: false,
       headers: {
         authorization: `Bearer ${token.access_token}`,
@@ -62,7 +61,7 @@ module.exports = {
 
     // Kick's stable account id is `user_id`, and it comes back as a NUMBER — the
     // route matches connections on a STRING `id`, so it is stringified here
-    // rather than at every reader ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
+    // rather than at every reader
     return { id: `${user.user_id}`, ...user };
   },
 };

@@ -1,25 +1,11 @@
-{% comment %}
-  Base app topbar, omega-* markup shared by backend + admin surfaces (the cap
-  of the big content card). The CALLER assigns `data` before including this.
-
-  Data shape:
-    search:  { enabled, action, name, placeholder }        (optional; form GET)
-    status:  { label, tone: ok|warn|danger }                (optional env pill)
-    actions: [{ type: 'account' } | { type: 'notifications', icon, badge, dropdown }
-              | { label, href, icon, class, size, dropdown }]
-
-    An `icon` carries its OWN Font Awesome classes:
-    `icon: 'fa-brands fa-github'`. Every icon site below emits that string
-    verbatim and adds only its size and spacing.
-
-    action.size is 'sm' | 'lg' (Bootstrap's button sizes) — anything else
-    renders no size class. NEVER test it for truthiness: Liquid answers `.size`
-    on a hash with its KEY COUNT, so every action would "have" a size.
-
-  Breadcrumbs come from the page's resolved.config.theme.header.breadcrumbs.items
-  (the same frontmatter API as ever — they render here now instead of the
-  in-card page header).
-{% endcomment %}
+{% comment %} Base app topbar, omega-* markup shared by backend + admin surfaces
+  (the cap of the big content card); the CALLER assigns `data`. Data: search
+  (optional, form GET) { enabled, action, name, placeholder }; status (optional
+  env pill) { label, tone: ok|warn|danger }; actions [{ type: 'account' }
+  | { type: 'notifications', icon, badge, dropdown } | { label, href, icon,
+  class, size: 'sm'|'lg', dropdown }]. An `icon` carries its OWN Font Awesome
+  classes, emitted verbatim plus its size and spacing. Breadcrumbs come from
+  the page's resolved.config.theme.header.breadcrumbs.items. {% endcomment %}
 
 <header class="omega-shell__topbar">
   <div class="omega-shell__topbar-start">

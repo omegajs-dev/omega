@@ -29,8 +29,9 @@ const COMPANY_DIRS = [
 /**
  * The company config LAYER: brand-agnostic placeholders only. Every key here
  * is a default the company's brands inherit and can override, and the file
- * itself is never a brand: it carries no `brand.id`, no targets, nothing
- * about the parent brand it sits inside.
+ * itself is never a brand: it carries no `brand.id`, declares no target, and
+ * says nothing about the parent brand it sits inside. A `targets.<name>` entry
+ * gives values only to the brands that declare that target themselves.
  *
  * @param {string} name - The company brand's display name.
  * @returns {string} The file contents.
@@ -71,6 +72,13 @@ function renderCompanyConfig(name) {
     '  // the reverse-DNS prefix (and the signing tree beside this file) belongs here.',
     '  // certificates: {',
     '  //   providers: { apple: { bundleIdPrefix: "com.mycompany" } },',
+    '  // },',
+    '',
+    '  // A value for one target sits under its name, as in a brand file. It reaches',
+    '  // only the brands that declare that target in their own config, and never',
+    '  // turns one on: the brand\'s own entry names its type.',
+    '  // targets: {',
+    '  //   extension: { listings: { chrome: { publisher: "<publisher id>" } } },',
     '  // },',
     '}',
     '',

@@ -55,7 +55,7 @@ function layoutKey(rel) {
 
 /**
  * The layered entry list for one asset lane: every layer that ships a file for
- * a key, in LOAD order — core first, the consumer last (#624). The list is the
+ * a key, in LOAD order: core first, the consumer last. The list is the
  * reverse of the layer chain, which is resolution order (first layer wins).
  * @param {Map<string, Array<{dir: string, file: string}>>} providers - collectProviders output
  * @param {function(string): (string|null)} keyOf - relative path → manifest key, or null for a non-entry
@@ -136,8 +136,8 @@ async function buildAssets(options) {
     if (themeRoots.includes(layerRoot)) return `.${path.basename(layerRoot)}`;
     return '.site';
   };
-  // The §7 asset lanes: every resolved section/component, plus the hero
-  // animations (#441), which ride the SAME lanes by design — one
+  // The section asset lanes: every resolved section/component, plus the hero
+  // animations, which ride the SAME lanes by design: one
   // `{ kind, id, scss, js }` list, so the sass importer and the bundle's
   // registry take a hero folder with no special case.
   const sectionAssets = [
@@ -148,12 +148,12 @@ async function buildAssets(options) {
   if (options.only !== 'css') {
     // ---- JS entries: layered union of page modules + the main bundle
     const jsDirs = options.layers.map((layer) => path.join(layer, 'js')).filter((dir) => fs.existsSync(dir));
-    // The framework's own layers — theme roots + core (the #469 orphan guard
+    // The framework's own layers: theme roots + core (the orphan guard
     // answers to consumer files only).
     const frameworkLayers = new Set([...themeRoots, options.coreDir]);
     const entryPoints = {};
     const keyBySpecifier = new Map();
-    // #469: the CONSUMER files isPageEntry passed over, minus the `_` partials
+    // The orphan guard: the CONSUMER files isPageEntry passed over, minus the `_` partials
     // it rejects by name. Judged against the bundle graph below.
     const consumerJsDirs = new Set(jsDirs.filter((dir) => !frameworkLayers.has(path.dirname(dir))));
     const notEntries = [];
@@ -166,7 +166,7 @@ async function buildAssets(options) {
       }
     }
 
-    // Page and layout modules ride ONE rule (#624): every layer's file is an
+    // Page and layout modules ride ONE rule: every layer's file is an
     // entry, and the manifest keeps them in load order.
     const jsLanes = [
       ['pages', laneEntries(jsPageProviders, (rel) => (isPageEntry(rel) ? pageKey(rel) : null), layerSuffix)],
@@ -224,8 +224,8 @@ async function buildAssets(options) {
               : `import mod from ${JSON.stringify(args.path)};`,
             `${boot}(mod);`,
           ];
-          // §7 section-JS lane: the main stub imports every section.js (and
-          // every hero animation's script.js, #441) and registers the id → init
+          // Section-JS lane: the main stub imports every section.js (and
+          // every hero animation's script.js) and registers the id → init
           // map; bootSections inits per [data-omega-<kind>="<id>"] element
           // after the main boot.
           const jsEntries = isMain ? sectionAssets.filter((entry) => entry.js) : [];
@@ -347,7 +347,7 @@ async function buildAssets(options) {
   const importers = [layeredFileImporter(options.layers), sectionsImporter(sectionAssets)];
   const pathPrefix = resolvePathPrefix(options.pathPrefix);
   const emitCss = (rawCss, rel) => {
-    // Base path (#355) before the hash: the digest names the bytes actually
+    // Base path before the hash: the digest names the bytes actually
     // served, and a theme sheet's `url(/assets/fonts/…)` is out of reach of
     // every HTML pass. No prefix → the sheet is untouched.
     const css = prefixCss(rawCss, pathPrefix);
@@ -370,10 +370,10 @@ async function buildAssets(options) {
     loadPaths: [ownerRoot, path.join(ownerRoot, 'css'), ...options.layers, ...cssDirs],
     style: options.dev ? 'expanded' : 'compressed',
     quietDeps: true,
-    // Classy-era legacy patterns only — new core css (tokens/) compiles with
+    // Classy-era legacy patterns only: new core css (tokens/) compiles with
     // ZERO deprecations (pinned in test/styles/tokens.test.js); this list shrinks as
-    // the C3 reskin rewrites the theme sheets. 'mixed-decls' graduated to
-    // standard Dart Sass behavior — silencing it now WARNS (friction #16).
+    // the theme sheets are rewritten. 'mixed-decls' is standard Dart Sass
+    // behavior, so silencing it WARNS.
     silenceDeprecations: ['import', 'global-builtin', 'color-functions', 'legacy-js-api'],
   }).css;
 
@@ -382,17 +382,17 @@ async function buildAssets(options) {
   let mainCss = null;
   if (mainScss) {
     const ownerRoot = path.dirname(path.dirname(mainScss));
-    // #768: the metric-matched fallback faces go in HERE, on the compiled
+    // The metric-matched fallback faces go in HERE, on the compiled
     // sheet, before the emit and before the critical extractor, so the
     // inlined block and the deferred sheet carry the same faces and the same
     // stacks, and a swap moves nothing.
     mainCss = injectFallbackFonts(compileScss(mainScss, ownerRoot), options);
     manifest.css.main = emitCss(mainCss, 'main');
-    // #98: the compiled bundle is the only honest place to ask whether the
+    // The compiled bundle is the only honest place to ask whether the
     // active theme reached the shared fall-through vocabulary at all.
     checkThemeVocabulary({ css: mainCss, themeRoots, warn: options.warn });
-    // #750: the first-paint subset the head inlines, so the sheet above can
-    // stop render-blocking. Dev is exempt — it never purges either, and a
+    // The first-paint subset the head inlines, so the sheet above can
+    // stop render-blocking. Dev is exempt: it never purges either, and a
     // stable blocking link is what keeps a watch rebuild flash-free.
     manifest.css.critical = options.dev ? '' : await extractCriticalCss({
       css: prefixCss(mainCss, pathPrefix),
@@ -403,10 +403,10 @@ async function buildAssets(options) {
     });
   }
 
-  // Page and layout css on the SAME rule as their js twins (#624): every
+  // Page and layout css on the SAME rule as their js twins: every
   // layer's sheet for a key compiles to its own bundle, and the manifest keeps
-  // them in load order, so the head links core's first and the consumer's last
-  // — the cascade decides, not a replacement.
+  // them in load order, so the head links core's first and the consumer's last:
+  // the cascade decides, not a replacement.
   const cssLanes = [
     ['pages', laneEntries(collectProviders(cssDirs, /^pages\/.*\.scss$/), (rel) => (isPageEntry(rel) ? pageKey(rel) : null), layerSuffix)],
     ['layouts', laneEntries(collectProviders(cssDirs, /^layouts\/.*\.scss$/), layoutKey, layerSuffix)],
@@ -585,7 +585,7 @@ function firstPaintFontFaces(css, warn) {
 }
 
 /**
- * Every sheet the manifest carries as css TEXT rather than as a file (#767):
+ * Every sheet the manifest carries as css TEXT rather than as a file:
  * the page and layout entries that inlined. The font prune reads these beside
  * the emitted css tree, since a face an inlined sheet declares is referenced
  * exactly as surely as one an emitted sheet does.
@@ -600,7 +600,7 @@ function inlinedSheetCss(css) {
     .join('');
 }
 
-// ─── Metric-matched fallback faces (#768) ────────────────────────────────────
+// ─── Metric-matched fallback faces ───────────────────────────────────────────
 
 // A face's style descriptor, and the `--omega-font-*` type stacks the theme
 // tokens carry. A custom property's value is verbatim text (sass never
@@ -853,7 +853,7 @@ function unquoteFamily(name) {
 
 // The framework's own safelist — what no content scan can see (see purgeCss).
 // It is the DEFAULT, not the whole truth: a brand's `targets.web.purgecss`
-// safelist merges over it (#250).
+// safelist merges over it.
 const PURGE_SAFELIST = { greedy: [/omega-/], standard: ['collapse', 'collapsing', 'show', 'showing', 'fade'] };
 
 /**
@@ -918,7 +918,7 @@ async function purgeCss(options) {
   const results = await new PurgeCSS().purge({
     // The built JS is content too: a client-rendered app's markup exists only
     // as strings in its bundle, so scanning HTML alone strips a consumer's own
-    // classes at build time (#66 — they survive `omega dev`, which never purges).
+    // classes at build time (they survive `omega dev`, which never purges).
     content: [path.join(options.outDir, '**/*.html'), path.join(options.outDir, '**/*.js')],
     css: [cssFile],
     // The content scan cannot see what JS stamps at runtime: the omega namespace
@@ -944,7 +944,7 @@ const CRITICAL_TEMPLATES = [
   path.join('_includes', 'global', 'sections', 'app-sidebar.html'),
   path.join('_sections', '**', 'hero', 'section.html'),
   // The shared masthead cluster: about, contact, pricing, download and every
-  // document page compose their opening band's copy through it (#467)
+  // document page compose their opening band's copy through it
   path.join('_components', 'heading', 'masthead', 'component.html'),
 ];
 
@@ -985,7 +985,7 @@ const INLINE_MAX_BYTES = 8 * 1024;
  * block early and dump the rest of the sheet into the document as markup.
  * The css escape for `/` is legal exactly there, and the sequence cannot
  * appear anywhere else in a stylesheet. One home for the rule: the critical
- * block (#750) and the inlined page and layout sheets (#767) both print raw.
+ * block and the inlined page and layout sheets both print raw.
  *
  * @param {string} css
  * @returns {string}
@@ -995,7 +995,7 @@ function escapeStyleText(css) {
 }
 
 /**
- * Extract the first-paint subset of the compiled main bundle (#750) — the
+ * Extract the first-paint subset of the compiled main bundle: the
  * block `head.html` inlines so the full sheet can load deferred. Same
  * extractor as the site-wide pass, pointed at the first-paint templates
  * instead of the rendered site.

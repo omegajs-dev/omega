@@ -1,4 +1,4 @@
-// The ONE build snapshot (#743): `/build.js` is written by the bundle task and
+// The ONE build snapshot: `/build.js` is written by the bundle task and
 // packaged with the artifact, and a classic MV3 service worker loads it the way
 // every OMEGA worker does. First line on purpose, so `self.OMEGA_BUILD_JSON` is
 // there before anything below reads it.
@@ -10,6 +10,7 @@ import LoggerLite from './lib/logger-lite.js';
 import { Omega as BaseOmega } from './omega.js';
 import { BackgroundAuth } from './lib/background-auth.js';
 import { createRequest } from '@omega.js/client/modules/request.js';
+import { isTesting } from './utils/mode-helpers.js';
 
 // Variables
 const serviceWorker = self;
@@ -261,6 +262,12 @@ function setupGlobalHandlers() {
     // Get website URL from config
     const config = serviceWorker.OMEGA_BUILD_JSON?.config || {};
     const website = config?.brand?.url;
+
+    // A test run loads the build afresh per file, and each load counts as an install
+    if (isTesting.call({ config })) {
+      installLogger.log('Testing build, skipping install page');
+      return;
+    }
 
     // Skip if no website configured
     if (!website) {

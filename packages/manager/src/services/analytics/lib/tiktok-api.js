@@ -11,11 +11,11 @@
  */
 const API_BASE = 'https://business-api.tiktok.com/open_api/v1.3';
 // Where a developer app (and so its app id) is created — the page the setup
-// walks to when a brand has no `analytics.providers.tiktok.appId` yet (#635).
+// walks to when a brand has no `analytics.providers.tiktok.appId` yet.
 const TIKTOK_APPS_URL = 'https://business-api.tiktok.com/portal/apps';
 
 // The portal's authorization endpoint — what the app page's "Advertiser
-// authorization URL" starts with. Only used to check a pasted URL is that link.
+// authorization URL" starts with. Used only to check a pasted URL is that link.
 const TIKTOK_AUTH_BASE = 'https://business-api.tiktok.com/portal/auth';
 
 /**
@@ -68,7 +68,7 @@ function TIKTOK_APP_URL(appId) {
 }
 
 /**
- * Exchange a portal `auth_code` for the long-lived access token (#448). The
+ * Exchange a portal `auth_code` for the long-lived access token. The
  * app secret is a MINT-TIME credential — it is passed here and never stored.
  *
  * @param {object} params - { appId, secret, authCode }.

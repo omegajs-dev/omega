@@ -19,11 +19,11 @@ const REQUIRED_ROLES = [
   'roles/firebaseauth.admin',
   'roles/datastore.owner',
   'roles/serviceusage.serviceUsageConsumer',
-  // A scheduled function's deploy upserts its Cloud Scheduler job, which firebase.admin does not cover (#878).
+  // A scheduled function's deploy upserts its Cloud Scheduler job, which firebase.admin does not cover.
   'roles/cloudscheduler.admin',
 ];
 
-// The deploy role (#878), granted ON the runtime accounts a functions deploy
+// The deploy role, granted ON the runtime accounts a functions deploy
 // acts as, never on the project policy, where it would count for nothing.
 const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
 

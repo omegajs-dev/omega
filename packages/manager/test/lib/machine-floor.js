@@ -1,8 +1,9 @@
 /**
  * The floor under a suite that drives code able to run `claude` or `gh`, or to
  * write `~/.claude` or `~/.omega`. A case hands the code an env of its own; a
- * call that misses it falls to `process.env`, which this points at a temp home
- * and at a `claude` and a `gh` that only fail. The suite fails if one is reached.
+ * call that misses it falls to `process.env`, whose temp home the test door
+ * took, and which this points at a `claude` and a `gh` that only fail. The
+ * suite fails if one is reached.
  *
  * Required first in a file: every env copied from `process.env` later has it.
  */
@@ -10,9 +11,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { after, applyEnv, mkTmp } = require('@omega.js/devkit/test');
-
-// `OMEGA_HOME` and `CLAUDE_CONFIG_DIR`
-require('@omega.js/devkit/test/temp-home');
 
 const log = path.join(mkTmp('omega-machine-floor-'), 'reached.log');
 

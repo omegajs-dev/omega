@@ -18,7 +18,6 @@ const powertools = require('node-powertools');
 
 const { verifyDeployRoles } = require('../../../dist/cli/utils/deploy-roles.js');
 const { deployPrecheck } = require('../../../dist/cli/utils/deploy-precheck.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
 

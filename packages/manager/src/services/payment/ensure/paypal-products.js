@@ -69,7 +69,7 @@ function getProductUpdates(paypalProduct, desired) {
  * `expectedTrialDays` carries the twin dimension: a positive value matches the
  * trial twin (a TRIAL cycle of exactly that many days ahead of the REGULAR
  * one), 0 matches the skip-trial twin (a REGULAR cycle and nothing else), so
- * neither twin ever matches the other's row ([#761]).
+ * neither twin ever matches the other's row.
  */
 function isPlanMatch(plan, intervalUnit, expectedAmount, expectedTrialDays) {
   if (plan.status !== 'ACTIVE') {
@@ -256,8 +256,8 @@ async function deactivateLegacyPlans(api, products, dryRun) {
 
 /**
  * Sandbox only: the fixtures just ensured can be bought only by a sandbox
- * BUYER account, and PayPal exposes no API to mint one (probed 2026-08-18,
- * #348 — the app-credential token carries no sandbox-account scope), so the
+ * BUYER account, and PayPal exposes no API to mint one (the
+ * app-credential token carries no sandbox-account scope), so the
  * walk reminds the operator instead of precreating it. Live runs say nothing.
  */
 function remindSandboxBuyer(api) {

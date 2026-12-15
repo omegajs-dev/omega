@@ -7,7 +7,6 @@
 // do. Its bundle is readable from DevTools, so the GCP account facts and the
 // brand's provisioning sections stay out of it.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const vm = require('vm');

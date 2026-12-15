@@ -21,7 +21,6 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 
 // The vendored devkit the command loads: the SAME instances, by the path the
 // prepare rewrite gave its requires.
@@ -87,10 +86,10 @@ async function runDeploy(t, dir, argv) {
 }
 
 /**
- * Run the verb with the dispatch, the token read and the follower mocked for
- * the case, so a REAL dispatch lane runs with nothing on the network. The
- * command DESTRUCTURES its devkit imports at load, so it is dropped from the
- * cache and re-required inside the mocks.
+ * Run the verb with the dispatch, the token read's `gh` shell-out and the
+ * follower mocked for the case, so a REAL dispatch lane runs with nothing on
+ * the network. The command DESTRUCTURES its devkit imports at load, so it is
+ * dropped from the cache and re-required inside the mocks.
  *
  * @param {object} t - The case's context.
  * @param {string} dir - The staged target dir.
@@ -103,6 +102,7 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
   const sent = [];
   const prechecked = [];
   const realPrecheck = backendPrecheck.deployPrecheck;
+  const realResolveToken = devkitDeploy.resolveToken;
   const mocks = [
     // Recorded, not stubbed: the precheck still runs exactly as it would, and a
     // run that never entered it is visible as an empty list.
@@ -122,7 +122,9 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
         lane: args.snapshot ? { mode: 'snapshot', ref: 'main' } : { mode: 'push', ref: 'main' },
       };
     }],
-    [devkitDeploy, 'resolveToken', () => 'tok'],
+    // The real read of the env it is handed; only its last resort, the
+    // `gh auth token` shell-out, answers 'tok' here instead of the machine's gh.
+    [devkitDeploy, 'resolveToken', (options) => realResolveToken({ ...options, execFn: () => 'tok' })],
     [devkitRecord, 'recordDeploy', () => {}],
     [devkitFollow, 'followRun', async (args) => {
       followed.push(args);
@@ -143,8 +145,9 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
   let error = null;
   try {
     const Command = require(DEPLOY);
-    // As on a laptop: the verb's log is declined under CI
-    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {}, env: ownEnv(CI_FLAGS) }).execute();
+    // As on a laptop: the verb's log is declined under CI. A shell with no
+    // GitHub token of its own, so the machine's never answers for a case.
+    await new Command({ firebaseProjectPath: dir, argv: { _: [], secrets: false, ...argv }, options: {}, env: ownEnv([...CI_FLAGS, 'GH_TOKEN', 'GITHUB_TOKEN']) }).execute();
   } catch (e) {
     error = e;
   } finally {
@@ -283,6 +286,21 @@ describe('deploy lane: the default is a CI dispatch, --direct is the firebase de
     assert.ok(run.lines.join('\n').includes('Dispatched backend-deploy.yml (snapshot lane, ref main @ abc1234)'), `the dispatch line names the snapshot sha (printed: ${run.lines.join('\n')})`);
     assert.strictEqual(run.followed.length, 1);
     assert.strictEqual(run.followed[0].headSha, 'abc1234567890');
+  });
+
+  // The web, desktop and extension deploys read their GitHub token from the
+  // project's .env; the workflow lane here loads the same cascade first.
+  test('a backend used alone hands the dispatch the GH_TOKEN its root .env holds', async (t) => {
+    const { dir } = targetDir();
+    fs.writeFileSync(path.join(dir, '.env'), 'GH_TOKEN="root-gh-token"\n');
+
+    const run = await runFollowedDeploy(t, dir, async () => ({ run: {}, conclusion: 'success' }));
+
+    assert.strictEqual(run.error, null, run.error && run.error.message);
+    assert.strictEqual(run.sent.length, 1, 'the workflow is dispatched');
+    // The verb hands the dispatch its env, which reads the token from it; compared as a
+    // yes or no, since a failure would print whatever token the env holds
+    assert.strictEqual(run.sent[0].env.GH_TOKEN === 'root-gh-token', true, 'the env the dispatch is handed holds the token the root .env holds');
   });
 
   test('a target whose version drifted from the brand root is refused, before either lane', { skip: NO_RECORDED_TOOLS }, async (t) => {

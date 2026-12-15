@@ -8,7 +8,7 @@ The `POST /admin/post` route creates blog posts via GitHub's API. It handles ima
 
 ## Which website: the `target` parameter
 
-A brand's website lives at `targets/<name>/` inside the source monorepo, and ONE backend serves every website the brand runs ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)). So every CMS route that touches repo content takes a `target` naming the web target (the `targets` key, [#886](https://github.com/Omega-JS-Stack/omega/issues/886)): `POST`/`PUT /admin/post`, `POST /admin/repo/content`, and `GET /content/post`.
+A brand's website lives at `targets/<name>/` inside the source monorepo, and ONE backend serves every website the brand runs ([#887](https://github.com/omegajs-dev/omega/issues/887)). So every CMS route that touches repo content takes a `target` naming the web target (the `targets` key, [#886](https://github.com/omegajs-dev/omega/issues/886)): `POST`/`PUT /admin/post`, `POST /admin/repo/content`, and `GET /content/post`.
 
 The one-or-many rule, in `src/omega/helpers/web-target.js` (`resolveWebTarget`), is the same on all four:
 
@@ -21,9 +21,9 @@ The path rule: the repo path is `targetPath(config, target)` (@omega.js/config's
 Two consequences worth knowing:
 
 - `GET /content/post` scopes its code search to `targets/<target>/src/_posts` AND refuses a hit outside that folder, so two websites with the same slug can never answer for each other (a `path:` qualifier narrows a GitHub code search, it does not bind it).
-- The D13 publish dispatch names the target's own workflow. A brand monorepo composes one workflow per target ([#265](https://github.com/Omega-JS-Stack/omega/issues/265)), so the post's target decides: `web-build.yml`, `community-build.yml`, and so on.
+- The D13 publish dispatch names the target's own workflow. A brand monorepo composes one workflow per target ([#265](https://github.com/omegajs-dev/omega/issues/265)), so the post's target decides: `web-build.yml`, `community-build.yml`, and so on.
 
-The repo is still never part of the request: it is the brand's SOURCE monorepo, derived from the one `repo` block ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)).
+The repo is still never part of the request: it is the brand's SOURCE monorepo, derived from the one `repo` block ([#883](https://github.com/omegajs-dev/omega/issues/883)).
 
 ## Image Processing Flow
 

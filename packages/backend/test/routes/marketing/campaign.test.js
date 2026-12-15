@@ -4,9 +4,48 @@
  * Normal mode: creates campaign doc in Firestore, verifies structure
  * Extended mode (TEST_EXTENDED_MODE=true): sends a real test campaign via SendGrid/Beehiiv
  *   targeting the test_admin segment (hello@itwcreativeworks.com only)
+ * In-process: the real handler on an instance of the case's own, its Firestore the case's
+ *   own on the emulator, for an immediate send the ten-minute job runs beside and one that fails
  */
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, assertError, applyEnv } = require('@omega.js/backend/test');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { validate } = require('../../../dist/omega/helpers/schema.js');
+const { fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
+const { recordingResponse } = require('../../lib/_route-harness.js');
+
+const route = loadHandler(require.resolve('../../../dist/omega/routes/marketing/campaign/post.js'));
+const schema = loadHandler(require.resolve('../../../dist/omega/schemas/marketing/campaign/post.js'));
+const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
+
+applyEnv(PROVIDER_KEYS);
+
+const ADMIN = { auth: { uid: '_test-campaign-route-admin', email: 'admin@acme.test' }, roles: { admin: true } };
+
+/**
+ * POST /marketing/campaign served in-process: the real schema resolves the input and the
+ * real handler answers it, a throw answered with its own code as the pipeline answers one.
+ * @param {object} omega - The instance
+ * @param {object} input - The request body
+ * @returns {Promise<{code: number, body: *}>} What the route answered
+ */
+async function postCampaign(omega, input) {
+  const res = recordingResponse();
+  const { ctx } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: input }, res }, { user: ADMIN });
+  const { data, error } = validate(schema(), input);
+
+  assert.strictEqual(error, undefined, 'the input is one the route takes');
+  await route({ ctx, omega, user: ctx.user, data, analytics: ctx.analytics }).catch((e) => ctx.respond(e, { code: e.code }));
+
+  return res.sent;
+}
+
+/** Every campaign in a project of the case's own. */
+async function campaignsOf(own) {
+  return [...(await own.all())].filter(([docPath]) => docPath.startsWith('marketing-campaigns/')).map(([, data]) => data);
+}
 
 describe('Marketing campaign (POST create + send)', () => {
   const state = {};
@@ -189,5 +228,75 @@ describe('Marketing campaign (POST create + send)', () => {
     });
 
     assertError(response, 401, 'Unauthenticated should get 401');
+  });
+});
+
+describe('Marketing campaign (an immediate send is the route\'s alone)', () => {
+  test('the ten-minute job sends nothing while an immediate campaign from the route is still sending', async () => {
+    const own = await ownFirestore();
+    const api = fakeProviderApi();
+    const answer = api.fetch;
+    const reached = Promise.withResolvers();
+    const held = Promise.withResolvers();
+    let holding = true;
+
+    // The route's own send holds at SendGrid until the job has run
+    api.fetch = async (address, init = {}) => {
+      if (holding && String(init.method).toUpperCase() === 'POST' && new URL(address).pathname.endsWith('/marketing/singlesends')) {
+        holding = false;
+        reached.resolve();
+        await held.promise;
+      }
+
+      return answer(address, init);
+    };
+
+    await withProviderApi(api, async () => {
+      const { ctx, logs } = campaignCtx({ admin: own.admin });
+      const sending = postCampaign(ctx.omega, {
+        name: '[TEST] Sent now',
+        subject: 'Sent now',
+        template: 'card',
+        data: { content: { title: 'Hi', message: 'Hello' } },
+        providers: ['campaigns'],
+        sendAt: 'now',
+      });
+
+      try {
+        const first = await Promise.race([reached.promise.then(() => 'reached'), sending.then(() => 'answered')]);
+
+        assert.strictEqual(first, 'reached', 'the route\'s send reached SendGrid before it answered');
+        await cron({ ctx, omega: ctx.omega });
+
+        assert.strictEqual(api.singleSends().length, 0, `the job sends nothing of it; the job logged: ${logs.join(' | ').slice(0, 3000)}`);
+      } finally {
+        held.resolve();
+      }
+
+      const answered = await sending;
+
+      assert.strictEqual(answered.code, 200, `the route answers its send; it answered ${JSON.stringify(answered)}`);
+      assert.strictEqual(api.singleSends().length, 1, 'the route\'s own send goes out');
+    });
+  });
+
+  test('an immediate push campaign on a brand with no url is stored failed and answered 400', async () => {
+    const own = await ownFirestore();
+    // A push is sent by FCM, which a testing run captures
+    const omega = ownOmega({ admin: own.admin, config: { brand: { id: 'acme', name: 'Acme' } }, env: { TEST_EXTENDED_MODE: undefined } });
+
+    const answered = await postCampaign(omega, {
+      name: '[TEST] Push with no url',
+      subject: 'Its brand has no url',
+      type: 'push',
+      sendAt: 'now',
+      filters: { owner: '_test-campaign-route-no-url-owner' },
+    });
+    const campaigns = await campaignsOf(own);
+
+    assert.strictEqual(answered.code, 400, `the route answers 400; it answered ${JSON.stringify(answered)}`);
+    assert.strictEqual(campaigns.length, 1, 'the campaign was stored');
+    assert.strictEqual(campaigns[0].status, 'failed', 'as failed');
+    assert.match(String(campaigns[0].error), /brand\.url/, 'with the message naming the missing key');
   });
 });

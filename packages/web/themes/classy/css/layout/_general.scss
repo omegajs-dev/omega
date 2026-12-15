@@ -3,9 +3,7 @@
 // ============================================
 // Section rhythm
 // ============================================
-// Every frontend page is a stack of <section>s (blog posts open with an
-// <article>); the first one absorbs the fixed-nav height so backgrounds run
-// flush behind the transparent nav.
+// Pages stack <section>s (a post, an <article>); the first clears the fixed nav, its bg flush behind.
 
 // The opener's clearance: 4rem of fixed nav plus hero breathing room. One
 // home, because a blog post hands the same value to its masthead band below
@@ -42,11 +40,10 @@ main {
     }
   }
 
-  // A blog post opens with its dotfield masthead INSIDE the <article>, so the
-  // clearance has to travel one level down: held by the <article>, the band
-  // starts below the nav and its dots read detached from it.
-  // On the band, the dots run up behind the transparent nav, giving a post
-  // the same opener every other page has.
+  // A blog post's dotfield masthead sits INSIDE the <article>, so the clearance
+  // moves one level down: held by the <article>, the band starts below the nav and
+  // its dots read detached; on the band, the dots run up behind the transparent
+  // nav, giving a post the same opener every other page has.
   > article:first-of-type:has(> .omega-dotgrid:first-child) {
     padding-top: 0;
 
@@ -56,15 +53,10 @@ main {
   }
 }
 
-// A page carrying the fixed promo banner (/pricing) holds the banner's own
-// room in its opener, from first paint. The banner is NAV chrome: showing it
-// pushes the nav down and moves NOTHING else, so the room has to be
-// there before it arrives, or the masthead opens under the pushed nav. The
-// opener already clears the 4rem nav by 6rem, which swallows the one-row
-// banner every width from 992px up; a phone wraps it onto three rows
-// (~7.4rem), which overruns the clearance by ~1.5rem, and the token adds a
-// little air on top so the eyebrow never sits flush under the pushed nav.
-// Static on purpose: a closed banner keeps the room rather than moving the page.
+// A page with the fixed promo banner (/pricing) holds its room in the opener from
+// first paint: the banner is NAV chrome that pushes only the nav, or the masthead opens under it.
+// The 6rem over the 4rem nav swallows the one-row banner from 992px up; a phone's three rows
+// (~7.4rem) overrun it by ~1.5rem, so the token adds air. Static: a closed banner keeps the room.
 main:has(#pricing-promo-banner) > section:first-of-type {
   --omega-promo-headroom: 3rem;
 

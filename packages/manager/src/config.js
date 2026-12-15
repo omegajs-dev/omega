@@ -40,7 +40,7 @@ const MANAGER_DEFAULTS = {
   // and lands it there, a headless one skips until it is set.
   cloud: {
     supportEmail: null,   // OAuth consent screen support email (defaults to the AUTHORIZING user's email — Google rejects any address the caller doesn't own; set only for an owned Google Group)
-    organizationId: null, // GCloud org ID — tri-state (#33): null = ask at project create, false = no org (standalone), value = create inside it (proper default permissions)
+    organizationId: null, // GCloud org ID, tri-state: null = ask at project create, false = no org (standalone), value = create inside it (proper default permissions)
     billingAccount: null, // 'billingAccounts/XXXXXX-XXXXXX-XXXXXX' — tri-state: null = ask, false = stay on Spark, value = auto-upgrade to Blaze
   },
 
@@ -187,7 +187,7 @@ const MANAGER_DEFAULTS = {
   },
 
   // Inbound conversations — one home per CHANNEL, provider-discriminated
-  // inside it (#23).
+  // inside it.
   inbound: {
     // Chatsy support chat, for a Chatsy operator only (CHATSY_SERVICE_ACCOUNT in
     // the brand .env). agentId is pasted from the dashboard; sponsorshipsUrl
@@ -281,9 +281,9 @@ const MANAGER_DEFAULTS = {
 };
 
 // The manager's defaults layer: the schema's own answers first, this file's
-// service-owned data on top (#478). Every existing read site — the walk's
-// loadConfig defaults, `DEFAULTS.account.admins`, the zone-settings diff —
-// sees one composed object, and no default has two homes.
+// service-owned data on top. Every read site (the walk's loadConfig
+// defaults, `DEFAULTS.account.admins`, the zone-settings diff) sees one
+// composed object, and no default has two homes.
 const DEFAULTS = deepMerge(schemaDefaults(), MANAGER_DEFAULTS);
 
 // =============================================================================
@@ -310,9 +310,9 @@ const SERVICE_ORDER = [
   'directory',       // brand's own entry pushed into the PARENT project's brands collection (opt-in; no cross-service deps)
   'assets',          // derived logo variants, app icons, social icons (local, mtime-diffed)
   'certificates',    // Apple certs, bundle IDs, provisioning profiles (desktop/mobile targets only)
-  'publishing',      // Every SHIP credential the brand's declared formats need: store keys + ids, Windows signing, the snap login (#867)
+  'publishing',      // Every SHIP credential the brand's declared formats need: store keys + ids, Windows signing, the snap login
   'ai',              // AI provider keys asked into the brand .env — the ONE file every target's runtime env composes from
-  'disperse',        // registered with no operations today (#891)
+  'disperse',        // registered with no operations today
   'seo',             // parasite SEO GitHub repos — low priority, no downstream deps
   'update',          // installs deps + builds every target
   'account',         // required Firebase Auth accounts + admin roles (after deploy — signup calls hit the live backend)
@@ -328,7 +328,7 @@ const SERVICE_ORDER = [
 const BOOT_SERVICES = [
   'workspace',       // brand structure + config health — a broken brand must not serve
   'assets',          // derived logo/icon variants the targets read from their own dirs
-  'disperse',        // registered with no operations today (#891)
+  'disperse',        // registered with no operations today
 ];
 
 // =============================================================================

@@ -1,59 +1,84 @@
 /**
- * The Firestore faults no emulator gives on demand, each laid alone over the
- * real client of a case's own project (_own-firestore.js): the admin SDK bypasses
+ * The Firestore faults no emulator gives on demand, asked per client of a case's
+ * own project (_own-firestore.js), on the reference prototype: the admin SDK bypasses
  * the rules, so no write or lookup there ever fails, and no real caller lands a
  * write at a chosen instant of another's work. Every other call still reaches
  * the emulator. `_`-prefixed: a helper, never a suite.
  */
 
+// Every write a document, a batch or a transaction makes
+const WRITES = ['set', 'update', 'create', 'delete'];
+
+// Each faulted client's askers, by client: the reference prototype is shared, a client is not
+const faultedClients = new WeakMap();
+const faultedPrototypes = new WeakSet();
+
 /**
- * A write that fails: a document's own `set`, or the whole batch or transaction
- * holding it, which writes nothing, as Firestore's does.
+ * Lay the document writes over the prototype every reference shares, once, so a ref a
+ * query answers fails like one `doc()` built. A client with no askers writes as ever.
+ * @param {object} db - A client whose references carry the prototype
+ */
+function faultReferenceWrites(db) {
+  const prototype = Object.getPrototypeOf(db.doc('faults/probe'));
+  if (faultedPrototypes.has(prototype)) return;
+  faultedPrototypes.add(prototype);
+
+  WRITES.forEach((method) => {
+    const write = prototype[method];
+    prototype[method] = async function (...args) {
+      const asked = faultedClients.get(this.firestore) || [];
+      if (asked.some((ask) => ask(method, this.path, args[0]))) throw new Error(`Firestore write to ${this.path} failed`);
+      return write.apply(this, args);
+    };
+  });
+}
+
+/**
+ * A write that fails: a document's own `set`, `update`, `create` or `delete`, whichever
+ * call built its ref, or the whole batch or transaction holding one, which writes
+ * nothing, as Firestore's does.
  * @param {object} admin - The case's own admin
- * @param {function(string, object): boolean} shouldFail - Asked with a write's path and data
+ * @param {function(string, object|undefined): boolean} shouldFail - Asked with a write's path and
+ *   data; a delete has no data
  */
 function failWrites(admin, shouldFail) {
   const db = admin.firestore();
-  const realDoc = db.doc.bind(db);
   const realBatch = db.batch.bind(db);
   const realTransaction = db.runTransaction.bind(db);
   const fault = (docPath) => new Error(`Firestore write to ${docPath} failed`);
+  const asked = (method, docPath, data) => shouldFail(docPath, method === 'delete' ? undefined : data);
 
-  db.doc = (docPath) => {
-    const ref = realDoc(docPath);
-    const set = ref.set.bind(ref);
-    ref.set = async (data, ...options) => {
-      if (shouldFail(docPath, data)) throw fault(docPath);
-      return set(data, ...options);
-    };
-    return ref;
+  // A batch's or a transaction's writes, the path of a failing one kept for when it lands
+  const recorded = (holder) => {
+    const state = { failed: null };
+    WRITES.forEach((method) => {
+      const write = holder[method].bind(holder);
+      holder[method] = (ref, ...args) => {
+        if (asked(method, ref.path, args[0])) state.failed = ref.path;
+        return write(ref, ...args);
+      };
+    });
+    return state;
   };
+
+  faultReferenceWrites(db);
+  faultedClients.set(db, [...(faultedClients.get(db) || []), asked]);
 
   db.batch = () => {
     const batch = realBatch();
-    const set = batch.set.bind(batch);
     const commit = batch.commit.bind(batch);
-    let failed = null;
-    batch.set = (ref, data, ...options) => {
-      if (shouldFail(ref.path, data)) failed = ref.path;
-      return set(ref, data, ...options);
-    };
+    const state = recorded(batch);
     batch.commit = async () => {
-      if (failed) throw fault(failed);
+      if (state.failed) throw fault(state.failed);
       return commit();
     };
     return batch;
   };
 
   db.runTransaction = (body, ...options) => realTransaction(async (transaction) => {
-    const set = transaction.set.bind(transaction);
-    let failed = null;
-    transaction.set = (ref, data, ...rest) => {
-      if (shouldFail(ref.path, data)) failed = ref.path;
-      return set(ref, data, ...rest);
-    };
+    const state = recorded(transaction);
     const result = await body(transaction);
-    if (failed) throw fault(failed);
+    if (state.failed) throw fault(state.failed);
     return result;
   }, ...options);
 }

@@ -18,7 +18,7 @@ const { slugify } = require('@omega.js/client/modules/slugify.js');
 const Logger = require('@omega.js/devkit/logger');
 
 // The warning sink's default: build-time output stamps the identity tag
-// itself, so no message hand-writes a module prefix of its own (#12).
+// itself, so no message hand-writes a module prefix of its own.
 // Callers that inject a sink (tests, the engine) still own their formatting.
 const logger = new Logger('sections');
 
@@ -186,7 +186,7 @@ function matchesType(value, type) {
   }
 }
 
-// The §7 lanes an override folder may declare `inherit` for. html can't be
+// The asset lanes an override folder may declare `inherit` for. html can't be
 // inherited (not overriding it IS inheritance) and json5 can't (the folder is
 // its own manifest — theme defaults are theme identity).
 const INHERITABLE_LANES = new Set(['js', 'scss']);
@@ -363,7 +363,7 @@ function buildSectionLibrary(options) {
     };
   };
 
-  // The walk reads through the captured-read helper (#200): this runs at
+  // The walk reads through the captured-read helper: this runs at
   // CONFIG time (the library is a global data value), so every dir it probes
   // becomes a dev config-reset target — including the entry folders a brand
   // has not authored yet.
@@ -389,7 +389,7 @@ function buildSectionLibrary(options) {
           warn(`showcase: unreadable ${metaPath} (${error.message}) — listing with empty meta`);
         }
       }
-      // The gallery urls are computed HERE, once (#602): the entry page's own
+      // The gallery urls are computed HERE, once: the entry page's own
       // permalink, and one per demo variant for its frame. Every showcase
       // template reads them off the entry, so a kind's url space has ONE home.
       const gallery = KINDS[kind].gallery;
@@ -420,7 +420,7 @@ function buildSectionLibrary(options) {
     a.kind === b.kind ? a.category.localeCompare(b.category) : (a.kind === 'section' ? -1 : 1)
   ));
 
-  // The frame pages' pagination data (#463): every entry's demo variants,
+  // The frame pages' pagination data: every entry's demo variants,
   // flattened, each carrying the entry coordinates its own page needs.
   const variants = sorted.flatMap((entry) => entry.demo.map((variant) => ({
     kind: entry.kind,
@@ -428,13 +428,13 @@ function buildSectionLibrary(options) {
     source: entry.source,
     label: variant.label,
     slug: variant.slug,
-    url: variant.url,          // the frame page's own permalink (#602)
+    url: variant.url,          // the frame page's own permalink
     gallery: entry.gallery,    // …and the library it belongs to, for its title
     args: variant.args,
     stage_class: variant.stage_class,
   })));
 
-  // The gallery url spaces themselves (#602) — the index pages select their
+  // The gallery url spaces themselves: the index pages select their
   // own out of this list, so a label or a url has ONE home for the whole
   // showcase (KINDS above).
   const galleries = Object.values(KINDS).map((kind) => kind.gallery);

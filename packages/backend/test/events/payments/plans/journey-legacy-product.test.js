@@ -10,6 +10,7 @@
  * 3. Verify: subscription.product.id resolves to the correct (current) product ID
  */
 
+const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 describe('Payment journey: webhook with legacy product ID → correct product resolution', () => {
@@ -65,13 +66,16 @@ describe('Payment journey: webhook with legacy product ID → correct product re
           metadata: { uid: state.uid, orderId: state.orderId },
           cancel_at_period_end: false,
           canceled_at: null,
-          current_period_end: Math.floor(futureDate.getTime() / 1000),
-          current_period_start: Math.floor(Date.now() / 1000),
           start_date: Math.floor(Date.now() / 1000),
           trial_start: null,
           trial_end: null,
           // KEY: use the LEGACY product ID, not the current one
-          plan: { product: state.legacyStripeProductId, interval: 'month' },
+          items: subscriptionItems({
+            product: state.legacyStripeProductId,
+            interval: 'month',
+            periodStart:Math.floor(Date.now() / 1000),
+            periodEnd:Math.floor(futureDate.getTime() / 1000),
+          }),
         },
       },
     });

@@ -37,7 +37,7 @@ class Omega {
   constructor(name) {
     Object.assign(this, contextMembers(name));
 
-    // The snapshot the one /build.js assigned onto the global (#743): `self` in
+    // The snapshot the one /build.js assigned onto the global: `self` in
     // the service worker, `window` in a document. A content script runs in the
     // HOST page, which loads no /build.js, so it has no snapshot to read.
     this.config = globalThis.OMEGA_BUILD_JSON?.config || {};

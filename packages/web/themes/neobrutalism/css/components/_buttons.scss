@@ -15,12 +15,10 @@
   padding: 0.6rem 1.25rem;
 }
 
-// Press EXACTLY like the stat cards. These use the DOUBLED `.btn.btn` selector
-// (specificity 0,2,0) on purpose: every theme page bundle re-emits Bootstrap's own
-// `.btn { transition: color … }` and `.btn:hover` (because page SCSS @forwards
-// Bootstrap), and those load AFTER the main bundle. The doubled class beats them so
-// the press is pure transform+shadow with the stat-card timing — no color flash, no
-// focus-ring fighting the offset shadow.
+// Press EXACTLY like the stat cards. The DOUBLED `.btn.btn` (0,2,0) is on purpose: theme page bundles
+// re-emit Bootstrap's `.btn { transition }` and `.btn:hover` AFTER the main bundle, and the doubled
+// class beats them, so the press is pure transform+shadow with the stat-card timing: no color flash,
+// no focus ring fighting the offset shadow.
 .btn.btn {
   // Same transition the stat cards use → identical feel.
   @include nb-press();
@@ -36,11 +34,9 @@
 
 .btn {
 
-  // Bootstrap adds a subtle border-color per-variant; force ink so the
-  // signature black/white frame is consistent across every color.
-  // (btn-adaptive / -inverse are the mode-flipping solids used by the nav CTA,
-  // auth buttons, etc. — they MUST be in this list or they'd keep Bootstrap's
-  // default "darken on hover" and feel different from every other button.)
+  // Bootstrap adds a subtle per-variant border-color; force ink so the black/white frame matches on
+  // every color. btn-adaptive / -inverse (the mode-flipping solids of the nav CTA, auth buttons) MUST
+  // be listed, or they keep Bootstrap's "darken on hover" and feel unlike every other button.
   &.btn-primary,
   &.btn-secondary,
   &.btn-success,
@@ -56,11 +52,9 @@
     --bs-btn-active-border-color: var(--nb-border-color);
   }
 
-  // 3. SOLID buttons: freeze hover/active fill to the resting color so the press is
-  //    pure transform+shadow (no color shift) — exactly the stat-card feel. Outline
-  //    buttons are intentionally EXCLUDED so they keep their fill-on-hover.
-  //    Freezing to `var(--bs-btn-bg)` works in BOTH modes automatically because the
-  //    adaptive classes already set --bs-btn-bg per light/dark.
+  // 3. SOLID buttons: freeze hover/active fill to the resting color so the press is pure
+  //    transform+shadow, the stat-card feel. Outline buttons are EXCLUDED on purpose and keep
+  //    their fill-on-hover. `var(--bs-btn-bg)` works in BOTH modes (adaptive classes set it per mode).
   &.btn-primary,   &.btn-secondary, &.btn-success,
   &.btn-info,      &.btn-warning,   &.btn-danger,
   &.btn-light,     &.btn-dark,
@@ -72,11 +66,9 @@
   }
 }
 
-// btn-adaptive / -inverse RESTING fill. The global _buttons-adaptive.scss sets these
-// via `.btn-adaptive` (0,1,0), but Bootstrap's own `.btn { --bs-btn-bg: transparent }`
-// re-emission can tie/beat it on order, leaving the button transparent. Restate the
-// resting fill here at `.btn.btn-adaptive` (0,2,0) so it always wins — same trick the
-// press uses. Mode-flip handled by pairing with [data-bs-theme="dark"].
+// btn-adaptive / -inverse RESTING fill: _buttons-adaptive.scss sets it at `.btn-adaptive` (0,1,0),
+// but Bootstrap's re-emitted `.btn { --bs-btn-bg: transparent }` can beat it on order. Restated at
+// `.btn.btn-adaptive` (0,2,0) it always wins (the press's trick); [data-bs-theme="dark"] pairs the flip.
 .btn.btn-adaptive {
   --bs-btn-color: #fff;
   --bs-btn-bg: var(--bs-dark);
@@ -140,9 +132,7 @@
   }
 }
 
-// NOTE: There are intentionally NO theme-specific accent button classes
-// (e.g. .btn-nb-yellow). Themes must restyle the STANDARD Bootstrap button
-// classes so the same markup works across themes (swap theme.id, done). Need a
-// yellow CTA? Use `.btn-warning` ($warning is the acid-yellow accent). Need other
-// accents? Use `.btn-primary` / `.btn-success` / etc. The base `.btn` rule above
-// already gives every variant the neobrutalist border + offset shadow + press.
+// NOTE: deliberately NO theme-specific accent button classes (e.g. .btn-nb-yellow): themes restyle the
+// STANDARD Bootstrap classes so one markup works across themes (swap theme.id, done). A yellow CTA is
+// `.btn-warning` ($warning is the acid yellow), other accents `.btn-primary` / `.btn-success` / etc.;
+// the base `.btn` rule above gives every variant the neobrutalist border + offset shadow + press.

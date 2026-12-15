@@ -8,7 +8,7 @@ const fetch = require('wonderful-fetch');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
-const { resolveFieldValues, fieldsForProvider } = require('../constants.js');
+const { resolveFieldValues, fieldsForProvider, tempSegmentPrefix } = require('../constants.js');
 const env = require('../../env.js');
 
 const BASE_URL = 'https://api.sendgrid.com/v3';
@@ -201,7 +201,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
   }
 
   const combinedQuery = `SELECT contact_id, updated_at FROM contact_data WHERE ${whereParts.join(' AND ')}`;
-  const name = `__temp_${brandId || 'global'}_${Date.now()}`;
+  const name = `${tempSegmentPrefix(brandId || 'global')}${Date.now()}`;
 
   console.log('SendGrid createBrandScopedSegment: creating temp segment', { name, combinedQuery });
 

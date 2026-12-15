@@ -1,35 +1,9 @@
-// OMEGA app shell — structural mechanics for backend/admin surfaces (C3).
-// Layout GEOMETRY only: regions (sidebar / topbar / main / scrim) and
-// STATES (desktop rail collapse, mobile drawer, viewport lock). All paint
-// comes from the token contract (tokens/_index.scss), so a skin restyles by
-// redefining tokens or layering rules — never by fighting these.
-//
-// Markup contract (theme layouts emit this; core/js/core/app-shell.js drives it):
-//
-//   <div class="omega-shell" data-omega-shell>
-//     <aside class="omega-shell__sidebar" id="…">
-//       …pinned head: brand, and any popover-owning module (the selector)…
-//       <div class="omega-shell__sidebar-scroll">
-//         …nav; text that hides in the rail wears .omega-shell__label…
-//       </div>
-//     </aside>
-//     <header class="omega-shell__topbar">
-//       <div class="omega-shell__topbar-start">   (both toggles render only while the page has a rail, #740)
-//         <button data-shell-toggle="drawer" aria-expanded="false" aria-controls="…">…</button>
-//         <button data-shell-toggle="collapse" aria-expanded="true" aria-controls="…">…</button>
-//       </div>
-//       <div class="omega-shell__topbar-end">…</div>
-//     </header>
-//     <button class="omega-shell__drawer-toggle">   (only when the page has a rail and NO topbar, #719)
-//     <main class="omega-shell__main">…</main>
-//     <div class="omega-shell__scrim" data-shell-dismiss></div>
-//   </div>
-//
-// States (stamped on .omega-shell by app-shell.js):
-//   data-shell-collapsed="true" — desktop sidebar → icon rail (persisted)
-//   data-shell-open="true"      — mobile drawer slid in (scrim visible)
-// Variant: .omega-shell--locked — main never scrolls (calendar/studio pages
-// manage their own interior scroll).
+// OMEGA app shell: structural mechanics for backend/admin surfaces. Layout GEOMETRY
+// only: regions (sidebar / topbar / main / scrim) and STATES (desktop rail collapse,
+// mobile drawer, viewport lock). All paint comes from the token contract
+// (tokens/_index.scss), so a skin restyles by redefining tokens or layering rules,
+// never by fighting these. Theme layouts emit the markup and core/js/core/app-shell.js
+// stamps the states; the contract: docs/shared/theming.md § The app shell markup.
 
 // Below this, the sidebar becomes the drawer (matches classy's xl cutover).
 $shell-breakpoint: 1200px;
@@ -50,12 +24,10 @@ $shell-breakpoint: 1200px;
   color: var(--omega-ink);
 }
 
-// The rail clips NOTHING (#319): a module that opens a popover — the project
-// selector — has to paint outside the 264px box, so the scroll lives one level
-// down on __sidebar-scroll and the rail is merely positioned. Its z-index is
-// the explicit stacking order for those popovers: above sticky page chrome
-// inside the content column (bootstrap's 1020 band), below the drawer/modal
-// layers.
+// The rail clips NOTHING: a module that opens a popover (the project selector) paints
+// outside the 264px box, so the scroll lives on __sidebar-scroll. The z-index stacks those
+// popovers above sticky page chrome in the content column (bootstrap's 1020 band) and
+// below the drawer/modal layers.
 .omega-shell__sidebar {
   display: flex;
   flex-direction: column;
@@ -78,10 +50,9 @@ $shell-breakpoint: 1200px;
   overflow-y: auto;
 }
 
-// A rail popover can now outgrow the viewport (nothing clips it), and the
-// shell page itself never scrolls (100dvh grid) — so a long selector menu
-// caps itself and scrolls internally, keeping the tail reachable on short
-// viewports (#319).
+// A rail popover can outgrow the viewport (nothing clips it), and the shell
+// page itself never scrolls (100dvh grid), so a long selector menu caps itself
+// and scrolls internally, keeping the tail reachable on short viewports.
 .omega-shell__sidebar .dropdown-menu {
   max-height: calc(100dvh - 8rem);
   overflow-y: auto;
@@ -109,11 +80,10 @@ $shell-breakpoint: 1200px;
   margin-inline-start: auto;
 }
 
-// The row is PINNED, not auto-placed (#741): a page that turns the topbar off
-// would otherwise land main in the `auto` row, size it to its content, and
-// hand the scroll back to the document. An empty `auto` row is zero height,
-// so row 2 is the whole `1fr` with or without a topbar — and the drawer block
-// below re-places only the column, so the pin holds at every width.
+// The row is PINNED, not auto-placed: with the topbar off, main would land in the
+// `auto` row, size to its content and hand the scroll back to the document. An empty
+// `auto` row is zero height, so row 2 is the whole `1fr` either way, and the drawer
+// block below re-places only the column, so the pin holds at every width.
 .omega-shell__main {
   grid-column: 2;
   grid-row: 2;
@@ -121,11 +91,10 @@ $shell-breakpoint: 1200px;
   padding: var(--omega-shell-pad);
 }
 
-// The floating drawer toggle: a page with a rail and no topbar renders it
-// instead of the topbar's copy ([#719]). It sits above main and below the
-// drawer + scrim, so opening the drawer covers it and the scrim takes the
-// next tap. The layout hides it above the cutover with `d-xl-none` (the rail
-// is on screen there), so this block is geometry only.
+// The floating drawer toggle: a page with a rail and no topbar renders it instead of
+// the topbar's copy. It sits above main and below the drawer + scrim, so opening the
+// drawer covers it and the scrim takes the next tap. The layout hides it above the
+// cutover (`d-xl-none`, the rail is on screen there), so this block is geometry only.
 .omega-shell__drawer-toggle {
   position: fixed;
   inset-block-start: 12px;

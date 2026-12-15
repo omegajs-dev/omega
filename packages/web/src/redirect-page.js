@@ -1,5 +1,5 @@
 /**
- * The ONE shape of a GENERATED redirect page (#429 socials, #561 download and
+ * The ONE shape of a GENERATED redirect page (socials, download and
  * extension shortlinks): source strings registered as
  * virtual templates on the same lane as the framework's default pages
  * (engine.js), so they ride `modules/utilities/redirect` (noindex +

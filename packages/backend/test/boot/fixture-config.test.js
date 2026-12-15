@@ -12,7 +12,7 @@ const FIXTURE = path.join(__dirname, '..', '..', 'dist', 'test', 'fixtures', 'fi
 
 describe('the bundled fixture config', () => {
   test('loads with no schema error and no warning', () => {
-    const { errors, warnings } = loadConfig(FIXTURE, 'backend', { record: false });
+    const { errors, warnings } = loadConfig(FIXTURE, 'backend');
 
     assert.deepStrictEqual(errors, [], 'the fixture config has no schema error');
     assert.deepStrictEqual(warnings, [], 'the fixture config has no schema warning');

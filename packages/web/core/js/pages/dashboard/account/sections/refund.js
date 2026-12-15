@@ -204,7 +204,7 @@ function setupRefundForm() {
 
     formManager.showSuccess(message);
 
-    // The purchase is refunded now, so it is no longer refundable: re-read the
+    // The purchase is refunded now, so it is not refundable: re-read the
     // history rather than leaving a button that the route would refuse.
     if (orderId) {
       refundable = refundableOrders(await fetchOrders({ refresh: true }).catch(() => []));

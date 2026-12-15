@@ -21,9 +21,6 @@ const { mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 
-// Ahead of the env below, which `useGh` and `withoutGh` copy: every copy names the temp home
-require('@omega.js/devkit/test/temp-home');
-
 const { installedMachine } = require('./fake-claude.js');
 const { ghOnPath } = require('./fake-gh.js');
 

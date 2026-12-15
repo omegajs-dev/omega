@@ -3,8 +3,7 @@
  * parent @omega.js/backend's forwarder.
  *
  * Publications can be shared across sibling brands, so the webhook always
- * points at the parent: the RESOLVED `company.url`
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)), which is this
+ * points at the parent: the RESOLVED `company.url`, which is this
  * brand's own url when it names no company. The parent reads the brands
  * collection and fans each event out. The webhook is matched by its managed
  * description first (stable across parent moves), then by URL; drift in
@@ -42,7 +41,7 @@ module.exports = async function ensureWebhook(context) {
   }
 
   if (!env.OMEGA_WEBHOOK_KEY) {
-    // Unreachable by design (#635): the key is OMEGA's own (`generated:` in
+    // Unreachable by design: the key is OMEGA's own (`generated:` in
     // the env schema) and the newsletter service's setup mints it through the
     // shared contract before any operation runs. Absent here = broken wiring.
     throw new Error('OMEGA_WEBHOOK_KEY absent after the newsletter setup ran — its REQUIRES entry or its requestServiceInput call is missing');

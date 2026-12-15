@@ -1,5 +1,5 @@
 /**
- * renderer — the Electron renderer entry (#380). Lifted from
+ * renderer: the Electron renderer entry. Lifted from
  * @omega.js/desktop's lib/sentry/renderer.js.
  *
  * Window `error` and `unhandledrejection` events are captured by the SDK

@@ -8,9 +8,9 @@
 - **Firefox Add-ons** (AMO)
 - **Microsoft Edge Add-ons** (separate from Chrome Web Store — Edge Insiders + corporate environments)
 
-Which stores a publish talks to is the brand's DECLARATION, `targets.<name>.platforms.<chrome|firefox|edge>.formats.store` ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)): presence is the switch and every store defaults on, so a brand drops one with `false`. A DECLARED store with a missing credential is not skipped: the publish refuses, naming the key, the declaration that requires it, and the walk that collects it (`omega manage --service publishing`). A declared store whose LISTING does not exist yet is neither: its zip is on the GitHub release and one manual step prints.
+Which stores a publish talks to is the brand's DECLARATION, `targets.<name>.platforms.<chrome|firefox|edge>.formats.store` ([#867](https://github.com/omegajs-dev/omega/issues/867)): presence is the switch and every store defaults on, so a brand drops one with `false`. A DECLARED store with a missing credential is not skipped: the publish refuses, naming the key, the declaration that requires it, and the walk that collects it (`omega manage --service publishing`). A declared store whose LISTING does not exist yet is neither: its zip is on the GitHub release and one manual step prints.
 
-## Setup: two files, one rule ([#893](https://github.com/Omega-JS-Stack/omega/issues/893))
+## Setup: two files, one rule ([#893](https://github.com/omegajs-dev/omega/issues/893))
 
 - Each store knows this extension by an ID, and that id is PUBLIC (it is the id in the listing URL every user sees).
 - Chrome also asks which account owns the listing: its publisher ID, an identifier and no secret.
@@ -61,7 +61,7 @@ still in a `.env` with its config home.
 3. Generate a refresh token via the OAuth flow (one-time)
 4. `listings.chrome.id` is the item's 32-letter id: in its listing URL, and on its Package tab in the [Developer Dashboard](https://chrome.google.com/webstore/devconsole)
 5. `listings.chrome.publisher` is the publisher ID of the account that owns the item, under Publisher > Settings in the same dashboard
-   - Brands that publish from one account share it, so their company config can set it once, at the same path (`targets.<name>.listings.chrome.publisher`), as long as every brand under that company declares that target
+   - Brands that publish from one account share it, so their company config can set it once, at the same path (`targets.<name>.listings.chrome.publisher`): it reaches each brand that declares that target, and a brand without it is untouched
 6. With credentials set and either value missing, nothing uploads to Chrome: the publish prints the manual step naming what to set, and goes on with the other stores
 
 ### Firefox Add-ons
@@ -70,13 +70,13 @@ still in a `.env` with its config home.
 2. Generate JWT credentials at "Manage API Keys"
 3. `listings.firefox.id` IS the manifest's `browser_specific_settings.gecko.id` (AMO uses it as the add-on guid): config is its one home, the package task writes it into the manifest, and a manifest declaring a different one fails the build naming both
 
-> **Settle `listings.firefox.id` before your FIRST publish.** It must stay the same across every release, and an id assigned at submission can never be changed ([#574](https://github.com/Omega-JS-Stack/omega/issues/574)).
+> **Settle `listings.firefox.id` before your FIRST publish.** It must stay the same across every release, and an id assigned at submission can never be changed ([#574](https://github.com/omegajs-dev/omega/issues/574)).
 >
 > - With none declared, it is DERIVED: `extension@<brand.url host>`, or `extension@<brand.id>.extension` when the brand has no url. Only a brand with neither fails.
-> - The local scaffold pins that derived id into `config/omega.json5` the first time a verb runs in the target, so a later `brand.url` change cannot move it ([#893](https://github.com/Omega-JS-Stack/omega/issues/893)). A publish writes nothing back.
+> - The local scaffold pins that derived id into `config/omega.json5` the first time a verb runs in the target, so a later `brand.url` change cannot move it ([#893](https://github.com/omegajs-dev/omega/issues/893)). A publish writes nothing back.
 > - To use an id of your own, declare it before you submit.
 
-#### The FIRST Firefox publish carries the listing metadata ([#884](https://github.com/Omega-JS-Stack/omega/issues/884))
+#### The FIRST Firefox publish carries the listing metadata ([#884](https://github.com/omegajs-dev/omega/issues/884))
 
 addons.mozilla.org builds the listing from the FIRST version it receives and reuses it on every update, so a publish with `listings.firefox.id` set needs credentials and nothing else. Creating the listing is the one moment AMO demands three more fields, and without them the submission comes back after a green build:
 
@@ -152,12 +152,12 @@ For automated releases, store credentials as encrypted GitHub Actions secrets. A
 No listing id or publisher ID appears there: they are config, and the config rides the checkout.
 The block is GENERATED from the env schema anyway, so a brand never types it.
 
-- **The zips also land on a GitHub release** ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)), BEFORE any store upload, so a store that refuses never leaves the release empty.
+- **The zips also land on a GitHub release** ([#883](https://github.com/omegajs-dev/omega/issues/883)), BEFORE any store upload, so a store that refuses never leaves the release empty.
   - The publish task attaches `extension-<browser>.zip` to the tag `<target name>-v<version>` (`extension-v<version>` for the default target).
   - The repo is the brand's ONE public releases repo, `<brand.id>-releases` under `repo.owner`: the same channel desktop distributes installers through, and where the site's download links point. Nothing names it: it derives from the config.
   - The transport is the `gh` CLI, so the credential is `GH_TOKEN`: the brand's cross-repo token, never the run-scoped `secrets.GITHUB_TOKEN`, which cannot reach another repo.
 
-**The store credentials are not the only secret CI needs.** A dispatched run has no `.env`, so `GOOGLE_ANALYTICS_SECRET` — the Measurement Protocol secret the build BAKES into `OMEGA_BUILD_JSON` — only reaches the build through the workflow env. Without it, a CI-published extension shipped an empty secret and sent no analytics events, silently ([#582](https://github.com/Omega-JS-Stack/omega/issues/582)). The scaffolded `publish.yml` injects it, and a build-mode build of a brand that HAS `analytics.providers.google.id` fails loudly when the secret is empty rather than publishing a dead sender.
+**The store credentials are not the only secret CI needs.** A dispatched run has no `.env`, so `GOOGLE_ANALYTICS_SECRET` — the Measurement Protocol secret the build BAKES into `OMEGA_BUILD_JSON` — only reaches the build through the workflow env. Without it, a CI-published extension shipped an empty secret and sent no analytics events, silently ([#582](https://github.com/omegajs-dev/omega/issues/582)). The scaffolded `publish.yml` injects it, and a build-mode build of a brand that HAS `analytics.providers.google.id` fails loudly when the secret is empty rather than publishing a dead sender.
 
 Same pattern EM uses for its desktop apps. Each store does its own review afterward (Chrome / Firefox: hours to a few days; Edge: typically same day).
 

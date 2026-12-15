@@ -19,7 +19,7 @@ packages/*/dist/
 .temp/
 .cache/
 .omega/
-# Per-run port-bumped emulator config (N7 auto-allocation)
+# Per-run port-bumped emulator config (port auto-allocation)
 firebase.resolved.json
 
 # npm pack tarballs and the Firebase CLI's deploy cache

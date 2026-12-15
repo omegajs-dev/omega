@@ -35,10 +35,10 @@ function dryRunPlan(message, result) {
 }
 
 /**
- * The standard warned return for a step that needs a TTY (#32): `action`
+ * The standard warned return for a step that needs a TTY: `action`
  * states what an interactive run would do — the run summary collects it
  * into the ⚑ "needs an interactive run" section, and the `reason` names the
- * step-aside in the summary's warned breakdown (#643).
+ * step-aside in the summary's warned breakdown.
  *
  * @param {string} key - The operation's output key (e.g. 'cloudMessaging').
  * @param {string} action - What an interactive run would do.

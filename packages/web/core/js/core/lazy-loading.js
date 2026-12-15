@@ -258,7 +258,7 @@ export default function ({ omega }) {
     const tagName = element.tagName.toLowerCase();
 
     // Add cache buster to each URL in srcset. The candidates are read with the
-    // srcset GRAMMAR, never `value.split(',')` (#367): a candidate URL may
+    // srcset GRAMMAR, never `value.split(',')`: a candidate URL may
     // legally contain a comma (a `data:` payload, a `?w=100,200` query), and
     // this is the lane the build passes defer `data-srcset` to.
     value = mapSrcset(value, addCacheBuster);

@@ -24,7 +24,7 @@ The cross-framework event contract — the catalog, the placement rule, consent 
   credentials available, an interactive run offers the account + property selection/creation
   flow and lands both ids; without a propertyId the two google operations are filtered out.
 - `targets.<name>.analytics.providers.google.id`, where each stream's measurement ID lands
-  ([#417](https://github.com/Omega-JS-Stack/omega/issues/417)): the per-surface override every
+  ([#417](https://github.com/omegajs-dev/omega/issues/417)): the per-surface override every
   framework reads through the merge chain, the same shape monitoring uses for DSNs.
 - `analytics.providers.meta.{id,accountId}` and `analytics.providers.tiktok.{id,accountId}` —
   the pixel and the ad account / advertiser it lives on. Public ids, so they live in config
@@ -37,7 +37,7 @@ tokens cache to `.omega/auth/google-tokens.json`, the store every Google service
 (`gates: false`): a pixel-only brand is never asked for a Google credential, and a Google-only
 brand is never gated on a pixel token. Each stream's Measurement Protocol secret goes to the
 brand `.env` as `GOOGLE_ANALYTICS_SECRET_{TARGET}`
-([#434](https://github.com/Omega-JS-Stack/omega/issues/434)); the delivery step composes it
+([#434](https://github.com/omegajs-dev/omega/issues/434)); the delivery step composes it
 into each target's runtime env as `GOOGLE_ANALYTICS_SECRET`, so the pair travels together.
 
 ## Near-zero input
@@ -51,7 +51,7 @@ pass: warned with where-to-get guidance, never a failure.
 
 ## TikTok: the one credential OMEGA MINTS rather than asks for
 
-TikTok is the instance where the credential is MINTED rather than pasted ([#448](https://github.com/Omega-JS-Stack/omega/issues/448)): the setup asks for the developer app's secret ONCE (masked, never persisted anywhere), opens the app's page in the developer portal (`analytics.providers.tiktok.appId`), takes the app's own "Advertiser authorization URL" pasted from there (never built, never stored: the redirect URI is the app's setting), opens it, takes the pasted redirect URL and reads its `auth_code`, exchanges it inline, and saves ONLY the long-lived `TIKTOK_ACCESS_TOKEN` — the name `@omega.js/backend` reads. A re-authorization asks for the secret again; a company-level home for it is [#446](https://github.com/Omega-JS-Stack/omega/issues/446). Nothing here can fail a walk: a headless run, a declined gate, an empty paste, or a rejected exchange all keep the warned where-to-get guidance.
+TikTok is the instance where the credential is MINTED rather than pasted ([#448](https://github.com/omegajs-dev/omega/issues/448)): the setup asks for the developer app's secret ONCE (masked, never persisted anywhere), opens the app's page in the developer portal (`analytics.providers.tiktok.appId`), takes the app's own "Advertiser authorization URL" pasted from there (never built, never stored: the redirect URI is the app's setting), opens it, takes the pasted redirect URL and reads its `auth_code`, exchanges it inline, and saves ONLY the long-lived `TIKTOK_ACCESS_TOKEN` — the name `@omega.js/backend` reads. A re-authorization asks for the secret again; a company-level home for it is [#446](https://github.com/omegajs-dev/omega/issues/446). Nothing here can fail a walk: a headless run, a declined gate, an empty paste, or a rejected exchange all keep the warned where-to-get guidance.
 
 ## Gotchas
 
@@ -61,7 +61,7 @@ TikTok is the instance where the credential is MINTED rather than pasted ([#448]
   every stream after it.
 - **GA holds a just-deleted link for a moment.** When the service unlinks a wrong property and
   immediately creates the right link, the create can fail as "still propagating"; since
-  [#662](https://github.com/Omega-JS-Stack/omega/issues/662) an interactive run polls the create
+  [#662](https://github.com/omegajs-dev/omega/issues/662) an interactive run polls the create
   until GA releases it, and only a skipped or headless run reports warned.
 - **A shared cloud project skips the link** — the owning brand manages it.
 - **The TikTok pixel path is a scaffold.** The wiring is complete and the token is the gate, but

@@ -2,13 +2,18 @@
 //
 // Interactive tests drive the REAL inquirer prompts through fake streams
 // (setPromptStreams + the src/test/prompt-streams harness): keystrokes go
-// in, rendered output comes out, no mocks. waitForOutput() guarantees a
-// prompt has rendered (and is listening) before keystrokes are written.
+// in, rendered output comes out. waitForOutput() guarantees a prompt has
+// rendered (and is listening) before keystrokes are written. The browser a
+// prompt opens is devkit's one opener, replaced or left with no program.
 
 const assert = require('node:assert/strict');
-const { describe, test, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, ownEnv, mkTmp } = require('@omega.js/devkit/test');
 const prompt = require('../../src/prompt');
+const opener = require('../../src/open');
 const { makeStreams, waitForOutput, DOWN_ARROW } = require('../../src/test/prompt-streams');
+
+// An address no browser could load, should one start after all.
+const NO_PAGE = 'https://console.example.invalid/?project=a&tab=b';
 
 const afterEachHook = () => {
   prompt.setPromptStreams(null);
@@ -218,7 +223,7 @@ describe('prompt', () => {
     prompt.setPromptStreams(streams);
 
     const opened = [];
-    t.mock.method(prompt, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
     const pending = prompt.pressEnterToOpen('https://example.com/console', 'the console');
     await waitForOutput(streams, 'Press Enter to open the console');
@@ -227,9 +232,26 @@ describe('prompt', () => {
     assert.deepStrictEqual(opened, ['https://example.com/console'], 'launch happens only after Enter');
   });
 
-  test('openCommand maps the current platform to its opener', (t) => {
+  test('pressEnterToOpen: with no opener on the PATH, Enter goes on and prints the address', async (t) => {
     t.after(afterEachHook);
-    const expected = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-    assert.strictEqual(prompt.openCommand(), expected);
+    const streams = makeStreams({ tty: true });
+    prompt.setPromptStreams(streams);
+
+    const pending = prompt.pressEnterToOpen(NO_PAGE, 'the console', { env: ownEnv({ PATH: mkTmp('devkit-no-opener-') }) });
+    await waitForOutput(streams, 'Press Enter to open the console');
+    const before = streams.getRendered().length;
+    streams.input.write('\r');
+
+    assert.strictEqual(await pending, false, 'no browser started, and the command goes on');
+    assert.ok(streams.getRendered().slice(before).includes(NO_PAGE), 'the address is printed for the user to open');
+  });
+
+  test('openOrPrint: with no opener on the PATH, writes one line after its indent and answers false', async () => {
+    const lines = [];
+
+    const opened = await prompt.openOrPrint(NO_PAGE, { env: ownEnv({ PATH: mkTmp('devkit-no-opener-') }), write: (line) => lines.push(line), indent: '  ' });
+
+    assert.strictEqual(opened, false);
+    assert.deepStrictEqual(lines, [`  (couldn't launch a browser) open it yourself: ${NO_PAGE}`]);
   });
 });

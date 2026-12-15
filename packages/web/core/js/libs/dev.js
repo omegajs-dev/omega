@@ -2,11 +2,10 @@
  * Development-only utilities and features
  * This file contains code that should only run in development mode
  *
- * The tracking interceptors that used to live here are GONE (#386): they
- * monkey-patched gtag/fbq/ttq to log what passed through them, which only ever
- * saw the calls that survived the page's own guards. `@omega.js/analytics` logs
- * the whole walk itself — one tagged line per fire, per provider, including the
- * ones that were skipped and why — so there is nothing left to intercept.
+ * No tracking interceptors live here: a patched gtag/fbq/ttq sees only the
+ * calls that survived the page's own guards. `@omega.js/analytics` logs the
+ * whole walk itself (one tagged line per fire, per provider, including the
+ * ones that were skipped and why), so there is nothing to intercept.
  */
 
 /* @dev-only:start */
@@ -38,8 +37,8 @@ function setupHandlers() {
 }
 
 function setupHelpers() {
-  // Hand the palette a button per helper — the panel is where you FIND them,
-  // instead of having to already know the name (#342).
+  // Hand the palette a button per helper: the panel is where you FIND them,
+  // instead of having to already know the name.
   /* @dev-only:start */
   registerDevSection('tools', {
     title: 'Tools',

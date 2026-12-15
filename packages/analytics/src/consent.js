@@ -3,8 +3,8 @@
  *
  * The gate answers ONE question — is this category granted right now — and the
  * facade asks it once per provider before resolving. No UI, no storage, no
- * region logic: stage B ([#383](https://github.com/Omega-JS-Stack/omega/issues/383))
- * owns the banner and the timezone heuristic, and injects its state through
+ * region logic: the consent banner owns the UI and the timezone heuristic,
+ * and injects its state through
  * `createConsentGate`.
  *
  * The provider function is read LIVE on every event, so a visitor who accepts

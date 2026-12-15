@@ -81,7 +81,7 @@ export default async ({ ctx, user, data }) => {
     refund = await providerModule.processRefund({ resourceId, uid, subscription, ctx });
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to process refund via ${provider}: uid=${uid}, sub=${resourceId}, error=${e.message}`);
     return ctx.respond('We could not process your refund right now. Please try again shortly.', { code: 500 });
   }
@@ -126,8 +126,7 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
 
   // Type, already-refunded, age and payment details, in the ONE place that
   // decides them: the account page's orders list offers its refund button off
-  // the same predicate, so a button it offers is a refund this route accepts
-  // ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+  // the same predicate, so a button it offers is a refund this route accepts.
   const refusal = oneTimeRefundRefusal(order);
 
   if (refusal) {
@@ -152,7 +151,7 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
     refund = await providerModule.processOneTimeRefund({ resourceId, uid, order, ctx });
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to process one-time refund via ${provider}: uid=${uid}, orderId=${orderId}, resource=${resourceId}, error=${e.message}`);
     return ctx.respond('We could not process your refund right now. Please try again shortly.', { code: 500 });
   }

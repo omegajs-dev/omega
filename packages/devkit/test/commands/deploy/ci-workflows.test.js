@@ -510,7 +510,7 @@ describe('ci-workflows', () => {
     }
 
     // `targets.extension` is deleted from omega.json5 — the dir may well still be
-    // on disk, but the brand no longer enables it
+    // on disk, but the brand's config does not enable it
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: ['web'], logger: quiet });
 
     assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);

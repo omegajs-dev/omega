@@ -1,14 +1,11 @@
 {% comment %} Interior-page masthead cluster: omega-micro eyebrow + the
 omega-display--page h1 (+ optional em accent) + sub line. The calling layout
 owns the band shell (dotgrid section, container, duo/split wrappers, reveal
-stagger) — this is the repeated head only. Breadcrumb-eyebrow pages pass no
-eyebrow and keep their link row in the layout.
-
-`first_paint` is the caller saying "this cluster IS the first viewport",
-and the reveal attributes come off — a band the visitor never scrolls to must
-not wait for the observer. The band itself declares data-omega-first-paint;
-this switch keeps the markup honest rather than shipping attributes the
-exemption has already neutralized. {% endcomment %}
+stagger); breadcrumb-eyebrow pages pass no eyebrow and keep their link row.
+`first_paint` says "this cluster IS the first viewport" and drops the reveal
+attributes: a band the visitor never scrolls to must not wait for the
+observer, and the band's data-omega-first-paint has neutralized them anyway.
+{% endcomment %}
 {% iffalsy args.first_paint %}{% assign masthead_reveal = " data-omega-reveal" %}{% endiffalsy %}
 {% iftruthy args.eyebrow %}
   <span class="omega-micro d-block mb-3"{{ masthead_reveal }}>{{ args.eyebrow }}</span>

@@ -286,7 +286,7 @@ async function buildUpdateReport(options) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   // `only` narrows the manifest to a named set — the brand-root shell rides
-  // the fan-out for its @omega.js/manager pin alone (#794), and a brand's own
+  // the fan-out for its @omega.js/manager pin alone, and a brand's own
   // root tooling is none of that leg's business.
   const only = Array.isArray(options.only) ? new Set(options.only) : null;
   const pick = (deps) => (only ? Object.fromEntries(Object.entries(deps).filter(([name]) => only.has(name))) : deps);

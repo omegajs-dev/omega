@@ -39,7 +39,7 @@ module.exports = {
       amount: parseFloat(body.amount),
       transactionDate: String(body.transactionDate).split(' ')[0], // date only, no time
       // `processor` and `subprovider` are CHARGEBLAST's own payload field names —
-      // read verbatim, normalized onto our `provider` word on the way out (#428)
+      // read verbatim, normalized onto our `provider` word on the way out
       provider: body.processor ? String(body.processor).toLowerCase() : 'stripe',
       alertType: body.alertType || null,
       customerEmail: body.customerEmail || null,

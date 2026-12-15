@@ -5,7 +5,6 @@
 // Offline by construction: temp dirs and path resolution only, and the watcher
 // is closed before the case returns.
 
-const { OMEGA_HOME } = require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');
@@ -29,7 +28,7 @@ function seedBrand() {
   jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), '{ brand: { id: "fixture-co" }, company: { id: "self" } }');
   jetpack.write(path.join(companyRoot, ENV_FILE), '');
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), '{ brand: { id: "fixture" }, company: { id: "fixture-co" }, targets: { extension: { type: "extension" } } }');
-  jetpack.write(path.join(OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
+  jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
   jetpack.dir(targetDir);
 
   return { companyRoot, brandRoot, targetDir };

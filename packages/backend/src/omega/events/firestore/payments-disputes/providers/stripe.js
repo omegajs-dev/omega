@@ -30,7 +30,7 @@ async function searchAndMatch(alert, ctx) {
 
     try {
       const charge = await stripe.charges.retrieve(alert.chargeId, {
-        expand: ['invoice', 'invoice.subscription', 'customer'],
+        expand: ['customer'],
       });
       return resolveMatchFromCharge({ charge, stripe, ctx });
     } catch (e) {
@@ -74,10 +74,10 @@ async function searchAndMatch(alert, ctx) {
       continue;
     }
 
-    // Fetch full charge with invoice + subscription expanded
+    // Fetch the full charge with its customer expanded
     try {
       const fullCharge = await stripe.charges.retrieve(charge.id, {
-        expand: ['invoice', 'invoice.subscription', 'customer'],
+        expand: ['customer'],
       });
       return resolveMatchFromCharge({ charge: fullCharge, stripe, ctx });
     } catch (e) {
@@ -159,9 +159,10 @@ module.exports = { searchAndMatch, processDispute };
 // ---
 
 /**
- * Build a match object from a Stripe charge (with invoice + subscription already expanded).
+ * Build a match object from a Stripe charge: its customer expanded, its invoice and
+ * that invoice's subscription asked of Stripe by the charge's payment intent.
  *
- * @param {object} options.charge - Stripe charge with invoice + customer expanded
+ * @param {object} options.charge - Stripe charge with its customer expanded
  * @param {object} options.stripe - Stripe SDK instance
  * @param {object} options.ctx - Assistant instance
  * @returns {object|null}
@@ -175,7 +176,7 @@ async function resolveMatchFromCharge({ charge, stripe, ctx }) {
   // Resolve UID + email from customer
   let uid = null;
   let email = null;
-  const customerId = typeof charge.customer === 'string' ? charge.customer : charge.customer?.id;
+  const customerId = StripeLib.idOf(charge.customer);
 
   if (charge.customer && typeof charge.customer === 'object') {
     uid = charge.customer.metadata?.uid || null;
@@ -190,12 +191,11 @@ async function resolveMatchFromCharge({ charge, stripe, ctx }) {
     }
   }
 
-  // Resolve invoice + subscription from expanded invoice
-  const invoice = typeof charge.invoice === 'object' ? charge.invoice : null;
-  const invoiceId = invoice?.id || (typeof charge.invoice === 'string' ? charge.invoice : null);
-  const subscriptionId = invoice?.subscription
-    ? (typeof invoice.subscription === 'object' ? invoice.subscription.id : invoice.subscription)
-    : null;
+  // The invoice this charge paid, and the subscription that invoice billed: none for a
+  // one-time purchase
+  const invoice = await StripeLib.invoiceOfCharge(charge, { ctx });
+  const invoiceId = invoice?.id || null;
+  const subscriptionId = StripeLib.subscriptionOfInvoice(invoice);
 
   ctx.log(`Matched charge=${charge.id}, customer=${customerId}, uid=${uid}, invoice=${invoiceId}, subscription=${subscriptionId}`);
 

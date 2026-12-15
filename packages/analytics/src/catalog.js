@@ -43,17 +43,17 @@ function metaCommerce(params) {
     })) : undefined,
     // "Name of the page/product", SINGULAR. This named items[0] for a whole
     // cart, which labels a two-product order with one of them; `content_ids` and
-    // `contents` are the members that carry every product [#498].
+    // `contents` are the members that carry every product.
     content_name: items.length === 1 ? items[0].item_name : undefined,
     content_type: items.length ? 'product' : undefined,
     currency: params.currency,
     value: params.value,
     // "The number of items that a user tries to buy", so two seats on one line
-    // are two items, and a line naming no quantity is one of that thing [#498].
+    // are two items, and a line naming no quantity is one of that thing.
     num_items: items.length ? items.reduce((total, item) => total + (item.quantity ?? 1), 0) : undefined,
     // The transaction's own id, in Meta's vocabulary. The dedupe `event_id` is
     // not this: Meta reads that as the pair-key for one browser/server fire and
-    // never as the order [#498].
+    // never as the order.
     order_id: params.transaction_id,
   });
 }
@@ -77,7 +77,7 @@ function tiktokCommerce(params) {
     content_type: items.length ? 'product' : undefined,
     currency: params.currency,
     value: params.value,
-    // 2.0's `properties.order_id`, Meta's `order_id` twin [#498].
+    // 2.0's `properties.order_id`, Meta's `order_id` twin.
     order_id: params.transaction_id,
   });
 }
@@ -133,9 +133,8 @@ function googleRecurring(params) {
 const COMMERCE_PARAMS = ['transaction_id', 'value', 'currency', 'items', 'is_trial', 'is_recurring', 'payment_provider', 'payment_frequency'];
 
 // A plan change is the one money event with a BEFORE: `items` is the plan the
-// subscriber moved to, and these carry the one they came from, so the direction
-// of the switch is readable without a second event
-// ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
+// subscriber switched to, and these carry the one they came from, so the direction
+// of the switch is readable without a second event.
 const PLAN_CHANGE_PARAMS = [...COMMERCE_PARAMS, 'previous_item_id', 'previous_item_name', 'previous_value'];
 
 // ─── The catalog ────────────────────────────────────────────────────────────
@@ -286,7 +285,7 @@ const CATALOG = {
       meta: { name: 'Purchase', kind: 'standard', map: metaCommerce },
       // TikTok RETIRED CompletePayment: `Purchase` — "when a visitor makes a
       // purchase" — is the standard event its live list names, and the only one
-      // it documents `value`/`currency` for ([#652]).
+      // it documents `value`/`currency` for.
       tiktok: { name: 'Purchase', kind: 'standard', map: tiktokCommerce },
     },
   },
@@ -304,7 +303,7 @@ const CATALOG = {
       meta: { name: 'StartTrial', kind: 'standard', map: metaCommerce },
       // TikTok's own StartTrial — "when a customer begins a free trial for your
       // product or service" — replaces the Subscribe this claimed, which TikTok
-      // defines as subscribing, paid subscriptions included ([#652]).
+      // defines as subscribing, paid subscriptions included.
       tiktok: { name: 'StartTrial', kind: 'standard', map: tiktokCommerce },
     },
   },
@@ -361,8 +360,8 @@ const CATALOG = {
   },
 
   // The uncancel — a scheduled cancellation withdrawn. The request had no event
-  // to be the pair of, which is the point: a retention win is an outcome, and it
-  // was completely dark before [#407].
+  // to be the pair of, which is the point: a retention win is an outcome, and
+  // this event is the only record of it.
   subscription_uncancel: {
     params: COMMERCE_PARAMS,
     placement: 'server',
@@ -468,8 +467,7 @@ const CATALOG = {
 
   // A click through to a review page is neither Meta's Lead (a submission of
   // information) nor TikTok's Contact (a visitor contacting you), so both hear
-  // the canonical event as a custom one
-  // ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // the canonical event as a custom one.
   review_click: {
     params: ['review_url'],
     placement: 'client',
@@ -512,8 +510,8 @@ const CATALOG = {
 
   // The share panel's copy-to-clipboard half. ClickButton is on NEITHER
   // platform's standard list — TikTok's own set runs AddPaymentInfo … ViewContent
-  // and never names it — so this is a custom event on both, under the canonical
-  // name ([#652](https://github.com/Omega-JS-Stack/omega/issues/652)).
+  // and never names it, so this is a custom event on both, under the canonical
+  // name.
   copy_link: {
     params: ['content_type', 'item_id'],
     placement: 'client',

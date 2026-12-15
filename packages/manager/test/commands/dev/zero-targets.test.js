@@ -38,8 +38,6 @@ stubModule(require.resolve('@omega.js/devkit/local'), {
   resolveLinkedMonorepo: () => null,
 });
 
-require('@omega.js/devkit/test/temp-home');
-
 const devCommand = require('../../../src/commands/dev.js');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { toolProbe } = require('../../lib/tool-probe.js');

@@ -1,15 +1,10 @@
-// OMEGA Playground (brand id playground) — brand-level omega.json5: the
+// OMEGA Playground (brand id playground), brand-level omega.json5: the
 // shared config layer every target under targets/ inherits. Local files override any
 // key per-surface; key presence under `targets` = this brand supports that
-// target. Secrets NEVER live here — they go in the gitignored .env (the
+// target. Secrets NEVER live here: they go in the gitignored .env (the
 // loader hard-fails on secret-shaped keys). This is the standing live TEST
-// brand and it says so OUT LOUD (Ian 2026-08-21, reversing the 2026-07-19
-// fiction ruling: an invented brand read as a real product in the ad and
-// analytics consoles). The doctrine now: this is the OMEGA test surface —
-// we mess around here, nothing live actually matters, and every account,
-// order, and page is throwaway. Infrastructure identity is UNCHANGED: id
-// playground, subdomain playground.omegajs.dev, Firebase project
-// omegajs-playground — only the NAME and the VOICE moved.
+// brand and it says so OUT LOUD: nothing live actually matters, and every
+// account, order, and page is throwaway. Its doctrine: docs/shared/brands.md.
 {
   // Whether the brand is active. `false` makes the manager skip it: a company
   // run stamps it but never spawns its walk.
@@ -20,7 +15,7 @@
     description: "The live demo surface for the OMEGA stack: every framework, every integration, running for real on data nobody has to keep.",
     tagline: "See what OMEGA can do.",
     color: "#166534", // playground green — deliberately distinct from the real brand's ocean blue so the two sites never twin; drives the --omega-accent-* ramps
-    // PLAYGROUND scope (Ian 2026-07-11): this rehearsal brand lives on a
+    // PLAYGROUND scope: this rehearsal brand lives on a
     // SUBDOMAIN of the real domain, so every derived surface (authDomain,
     // api.playground.omegajs.dev, canonicals) stays clear of the REAL
     // omegajs.dev site — which belongs to the future standalone OMEGA brand.
@@ -31,7 +26,7 @@
       // domain and auto-verify off the subdomain's own domain authentication.
       email: "support@playground.omegajs.dev",
     },
-    // PLACEHOLDER address (CAN-SPAM footer) — Ian's real business address at launch.
+    // PLACEHOLDER address (CAN-SPAM footer): the owner's real business address at launch.
     address: {
       line1: "123 Main St",
       line2: "Suite 100",
@@ -50,23 +45,17 @@
     },
   },
 
-  // The COMPANY this brand belongs to (#677): one key, outside `brand`, naming
-  // the parent's own brand.id. Everything else about the company is RESOLVED at
-  // load (its name, url and wordmark, its config layer, its .env, its hooks and
-  // its signing tree), so nothing here restates a parent fact. ITW is not on
-  // this machine as an OMEGA brand yet, so runs print one line saying
-  // inheritance is off until it converts.
-  // webhooks: false is CORRECT here (verified 2026-07-13): the SendGrid account
-  // is SHARED with the real ITW brands and its ONE per-account event webhook
-  // points at ITW's production forwarder, so the walk must leave it alone until
-  // ITW itself runs on OMEGA.
+  // The COMPANY this brand belongs to: the parent's brand.id; the rest RESOLVES at load
+  // (docs/shared/brands.md). webhooks: false is CORRECT: the SendGrid account is SHARED
+  // with the real ITW brands and its ONE per-account event webhook points at ITW's
+  // production forwarder, so the walk must leave it alone until ITW runs on OMEGA.
   company: { id: "itw-creative-works", webhooks: false },
 
-  // Socials (#462 footer test surface — Ian 2026-08-22: "main popular ones
-  // including gh"). github is the real org; the rest are ITW-named
+  // Socials (the footer's test surface: the main popular ones, github
+  // included). github is the real org; the rest are ITW-named
   // placeholders so the footer row and /<platform> shortlinks render.
   socials: {
-    github: "Omega-JS-Stack",
+    github: "omegajs-dev",
     twitter: "itwcreativeworks",
     youtube: "itwcreativeworks",
     instagram: "itwcreativeworks",
@@ -75,25 +64,22 @@
     discord: "itwcreativeworks",
   },
   // Managed Firebase Auth accounts (@omega.js/manager account service): enabled
-  // + admins ([{ email, account, marketing }]; '{domain}' templates to the
-  // brand domain). Owner-defined, typically set once in the COMPANY omega.json5
-  // (arrays replace, so the company list wins whole). Passwords NEVER live
-  // here: per-account OMEGA_ACCOUNT_PASSWORD__* env vars, the
-  // config/hooks/account/password.js hook, or the ACCOUNT_PASSWORD_SEED
-  // derivation.
+  // + admins ([{ email, account, marketing }]), set in the COMPANY config.
+  // Passwords NEVER live here: OMEGA_ACCOUNT_PASSWORD__* env vars, the
+  // config/hooks/account/password.js hook, or the ACCOUNT_PASSWORD_SEED.
   account: {
     // false (or `account: false`) skips the manager's account service: no
     // managed accounts are created or converged in the brand's Firebase Auth.
     enabled: true,
   },
 
-  // One repo block (#883): the owner that holds every derived repo. Source
+  // One repo block: the owner that holds every derived repo. Source
   // `playground-omega` (public, from package.json `private: false`, so Actions do not count against the org storage), `playground-releases`
   // (public, the artifact channel), `playground-web` (the built site, public on a
   // free org). Nothing else about repos is typed here.
   repo: {
     provider: "github",
-    owner: "Omega-JS-Stack",
+    owner: "omegajs-dev",
   },
 
   // Registrar of the PARENT omegajs.dev (subdomain project — the domain
@@ -112,26 +98,23 @@
     },
   },
 
-  // REAL playground project (created 2026-07-11; console:
+  // REAL playground project (console:
   // https://console.firebase.google.com/project/omegajs-playground). Values
   // are the web-app config verbatim — public by design. To run offline-only,
   // temporarily set projectId back to the demo-* convention (demo-playground).
   cloud: {
     provider: "firebase",
-    // Platform-level resources the manage cycle's project ensures consume
-    // (#23 folded them out of the old `gcp` key — one cloud home).
-    // billingAccount = ITW Main Billing Account (ID only — unusable without
-    // IAM; repo is private). The billing ensure-step links it → Blaze.
-    // organizationId = ITW Creative Works GCP org — projects the manager
-    // creates land inside it (org placement grants the default compute SA
-    // roles; legacy omega-manager hardcoded this id, now it's config).
+    // Platform-level resources the manage cycle's project ensures consume.
+    // billingAccount = ITW Main Billing Account (ID only, useless without
+    // IAM), linked → Blaze by the billing step. organizationId = ITW
+    // Creative Works GCP org: projects the manager creates land inside it.
     billingAccount: "billingAccounts/01A0C2-98EAA4-A772AE",
     organizationId: "1076309192968",
     config: {
       apiKey: "AIzaSyDyiP9jWao8bjZML4uQr2gk0MdOEL_Umc8",
-      // Brand host (cp268): first-party sign-in redirects under storage
-      // partitioning — `omega build` self-hosts /__/auth/* so the handler
-      // resolves here (the 2026-07-19 404 was the missing self-hosting).
+      // Brand host: first-party sign-in redirects under storage partitioning.
+      // `omega build` self-hosts /__/auth/* so the handler resolves here; without
+      // the self-hosting, sign-in 404s.
       authDomain: "playground.omegajs.dev",
       projectId: "omegajs-playground",
       storageBucket: "omegajs-playground.firebasestorage.app",
@@ -179,9 +162,8 @@
     enabled: true,
   },
 
-  // Shared ITW AdSense account (from legacy omega-manager — one pub id
-  // account-wide). The service reports Google's approval state read-only.
-  // Rekeyed cp268: provider-neutral advertising section (client = ca-pub-…).
+  // Shared ITW AdSense account (one pub id account-wide). The service reports
+  // Google's approval state read-only. client = the ca-pub-… id.
   advertising: {
     providers: {
       adsense: {
@@ -190,13 +172,10 @@
     },
   },
 
-  // The FEATURE CATALOG (#647) — every feature defined ONCE, in the order every
-  // surface renders it (pricing rows, comparison matrix, account usage cards).
-  // A `usage` block makes a feature COUNTED (metered per user; day pacing is
-  // the default, `pace: false` opts out, `mirror` names the document kinds its
-  // counters also land on). No `usage` block = a perk. The products below name
-  // only their VALUE: a number on a counted feature (the monthly limit, -1
-  // unlimited), true/false/a string on a perk.
+  // The FEATURE CATALOG: every feature defined ONCE, in the order every surface renders
+  // it. A `usage` block makes a feature COUNTED; no `usage` block = a perk. The products
+  // below name only their VALUE: a monthly limit (-1 unlimited) or true/false/a string.
+  // Every key: docs/shared/config.md § The features catalog.
   features: {
     requests: {
       name: "Saves",
@@ -260,7 +239,7 @@
     },
   },
 
-  // PLACEHOLDER catalog (dogfood) — real OMEGA pricing is Ian's call (L10).
+  // PLACEHOLDER catalog (dogfood): real OMEGA pricing is the owner's call.
   // Shapes mirror @omega.js/backend's product schema.
   payment: {
     providers: {
@@ -293,7 +272,7 @@
         type: "subscription",
         tagline: "best for daily writers",
         popular: true,
-        trial: { days: 1 }, // one-day trial so the playground converts fast (Ian 2026-08-28)
+        trial: { days: 1 }, // one-day trial so the playground converts fast
         prices: { monthly: 9.99, annually: 99.99 },
         features: { requests: 10000, exports: 500, uploads: 2000, templates: 40, seats: 3, targets: true, support: true },
         stripe: { productId: "prod_UscSf6XFplJRS1" },
@@ -328,16 +307,10 @@
         },
       },
       {
-        // QA tier (Ian 2026-08-17): NO trial by design, so a sandbox
-        // subscription charges the moment it activates — the payments QA
-        // drives need a real PAYMENT.SALE.* sequence, and every public tier
-        // carries a 14-day trial that defers the first sale two weeks. A
-        // proof press is the machine printers pull test prints on — the name
-        // is placeholder copy like the rest of the catalog. Recipe:
-        // docs/backend/paypal-sandbox-qa.md. Deliberately VISIBLE on
-        // the pricing page (Ian 2026-08-19, #348): real checkouts run against
-        // it by hand. The hidden: true mechanism still exists for products
-        // that should stay off /pricing.
+        // QA tier: NO trial by design, so a sandbox subscription charges the moment
+        // it activates; the payments QA drives need a real PAYMENT.SALE.* sequence, and a
+        // trial defers the first sale. Deliberately VISIBLE on /pricing: real checkouts run
+        // against it by hand. Recipe: docs/backend/paypal-sandbox-qa.md.
         id: "proof-press",
         name: "Proof Press",
         type: "subscription",
@@ -365,7 +338,7 @@
       },
     ],
     winback: {
-      // The cancel-flow save offer (#268), shown before the cancellation
+      // The cancel-flow save offer, shown before the cancellation
       // questionnaire. Defaults ON — false is the whole off switch, and the
       // cancel flow goes straight to the questionnaire.
       enabled: true,
@@ -376,12 +349,10 @@
       // default) or 'forever' (a permanent price cut).
       duration: "once",
     },
-    // The ISO 4217 code every price in payment.products is quoted in (#850).
-    // One currency per brand, named wherever a price is shown or recorded: the
-    // pricing page's JSON-LD, the checkout, and the backend's order history
-    // (GET /user/orders). Defaults to 'USD', the fallback its readers carried
-    // before the fact had a home. The successor to the retired
-    // targets.web.currency.
+    // The ISO 4217 code every price in payment.products is quoted in, one per
+    // brand, named wherever a price is shown or recorded: the pricing page's
+    // JSON-LD, the checkout, and the backend's order history (GET /user/orders).
+    // Defaults to 'USD'.
     currency: "USD",
     // false skips the manager's payment service: no provider account, product,
     // webhook or Radar reconciliation for this brand.
@@ -411,15 +382,14 @@
       // campaigns service and the backend contact sync.
       enabled: true,
     },
-    // No newsletter for the rehearsal brand (Ian 2026-07-12) — the beehiiv
+    // No newsletter for the rehearsal brand: the beehiiv
     // service skips deliberately instead of asking for a publication.
     newsletter: {
       enabled: false,
     },
     prune: {
-      // Monthly cold-contact prune across both providers. ON by default (Ian
-      // 2026-08-22) and materialized into every brand config — false is the
-      // per-brand off switch.
+      // Monthly cold-contact prune across both providers. ON by default and
+      // materialized into every brand config; false is the per-brand off switch.
       enabled: true,
     },
   },
@@ -448,11 +418,10 @@
     },
   },
 
-  // 2b create-on-missing (Ian 2026-07-13/14): the playground mints its OWN
-  // form/agents via the operator SAs — template*Id names ITW's real doc as
-  // the SHAPE DONOR only (read once at mint, never written). The minted ids
-  // land here via comment-preserving writeback; ITW's originals return to
-  // ITW's own convergence entirely (no more cross-brand re-branding).
+  // Create-on-missing: the playground mints its OWN form/agents via the operator SAs;
+  // template*Id names ITW's real doc as the SHAPE DONOR only (read once at mint, never
+  // written). The minted ids land here via comment-preserving writeback, and ITW's
+  // originals belong to ITW's own convergence alone.
   forms: {
     providers: {
       slapform: {
@@ -477,7 +446,7 @@
     chat: {
       providers: {
         chatsy: {
-          // Deliberately ON in the playground (Ian 2026-08-19): the widget must
+          // Deliberately ON in the playground: the widget must
           // be seeable in local QA. The client boots it only when enabled AND
           // an agentId are both set.
           enabled: true,
@@ -535,11 +504,10 @@
     enabled: false,
   },
 
-  // Apple signing (certificates service): reverse-DNS prefix (ITW is the
-  // real-world parent — Ian 2026-07-14); bundle IDs mint as
-  // <prefix>.<brand id with dashes as dots> →
-  // com.itwcreativeworks.omega.playground. Still playground-scoped by name
-  // (the real brand claims its own at launch).
+  // Apple signing (certificates service): reverse-DNS prefix (ITW is the real-world
+  // parent); bundle IDs mint as <prefix>.<brand id with dashes as dots> →
+  // com.itwcreativeworks.playground. Still playground-scoped by name (the real brand
+  // claims its own at launch).
   certificates: {
     providers: {
       apple: {
@@ -563,12 +531,9 @@
   // "claude" (default) rides the local Claude Code install; "chatgpt" needs
   // OPENAI_API_KEY in .env. Per-string cache commits to each target's translations/.
   translation: {
-    languages: ["es", "fa"], // es + Farsi (RTL coverage — Ian 2026-08-22)
-    // No `include` list (#858): the framework default (['**', '!blog/**'])
-    // translates the whole site except the blog, and on top of that it skips
-    // its OWN default pages (#605: the app shell, auth, account, payment and
-    // portal flows, derived from the defaults tree). The list is for
-    // brand-authored pages, and the playground has nothing to narrow.
+    languages: ["es", "fa"], // es + Farsi (RTL coverage)
+    // No `include` list: the framework default (['**', '!blog/**']) and its skip of its OWN
+    // default pages leave the playground nothing to narrow (docs/shared/translation.md).
     // Master switch (default true). Translation only runs when languages is
     // non-empty.
     enabled: true,
@@ -596,11 +561,10 @@
     },
   },
 
-  // Key presence = target enabled; the value is that target's type-wide
-  // config (any shared key inside overrides it for that surface). This IS
-  // the per-target override home (Ian 2026-07-13) — local-level omega.json5
-  // files are OPTIONAL (standalone/split-repo escape hatch) and the
-  // playground doesn't carry any (backend's rides the src/dist pillar).
+  // Key presence = target enabled; the value is that target's type-wide config (any
+  // shared key inside overrides it for that surface). This IS the per-target override
+  // home: local-level omega.json5 files are OPTIONAL (standalone/split-repo escape hatch)
+  // and the playground doesn't carry any (backend's rides the src/dist pillar).
   targets: {
     web: {
       type: "web",
@@ -624,10 +588,9 @@
       // because everything else already falls back to the brand block.
       meta: {
         // false takes the WHOLE site out of search: every page emits noindex,
-        // sitemap.xml and pages.json list nothing, and llms.txt keeps its brand
-        // summary but links nothing. It is the site-wide DEFAULT of the one flag
-        // every signal reads, so a page's own `meta.index: true` still exempts
-        // it. Case 2 (docs/shared/config.md): default ON, the literal false OFF.
+        // and sitemap.xml, pages.json and llms.txt list nothing. A page's own
+        // `meta.index: true` still exempts it. Case 2 (docs/shared/config.md):
+        // default ON, the literal false OFF.
         index: true,
       },
     },
@@ -653,7 +616,7 @@
       app: {
         category: "developer-tools",
       },
-      // #124: download links are opt-in now — the playground keeps them to exercise the derivation.
+      // Download links are opt-in; the playground keeps them to exercise the derivation.
       releases: {},
       monitoring: {
         providers: {
@@ -691,12 +654,10 @@
           id: "extension@playground.omegajs.dev",
         },
       },
-      // The AMO categories a FIRST Firefox publish lists the add-on under:
-      // addons.mozilla.org requires them on a new listing, and the Firefox lane
-      // writes them into the `--amo-metadata` file it hands `web-ext sign`.
-      // Slugs come from AMO's own set; the default is `alerts-updates`, the
-      // most generic one that is not `other`. Chrome and Edge pick their
-      // category in their own dashboards.
+      // The AMO categories a FIRST Firefox publish lists the add-on under: AMO requires them
+      // on a new listing, and the Firefox lane writes them into the `--amo-metadata` file for
+      // `web-ext sign`. Slugs are AMO's own; the default, `alerts-updates`, is the most generic
+      // one that is not `other`. Chrome and Edge pick their category in their own dashboards.
       categories: ["alerts-updates"],
     },
   },

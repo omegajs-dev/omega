@@ -1,7 +1,7 @@
 # Naked Brand
 
 The monorepo's **bare fixture** — the LEAST a brand monorepo can declare and
-still be walked ([#687](https://github.com/Omega-JS-Stack/omega/issues/687)).
+still be walked ([#687](https://github.com/omegajs-dev/omega/issues/687)).
 Its `config/omega.json5` carries `brand.id`, `brand.name`, one enabled web
 target, and a `demo-*` project id; every other section is deliberately absent
 so a walkthrough sees the full ask/skip/disable ladder fire **from zero**

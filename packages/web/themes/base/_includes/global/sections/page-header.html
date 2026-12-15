@@ -1,15 +1,10 @@
 {% comment %}
-  Shared base in-card page header: title + actions. Breadcrumbs moved to the
-  app topbar (global/sections/app-topbar.html) but keep their frontmatter API:
-  resolved.config.theme.header.{title, actions} render here.
-
-  An `icon` (the title's, an action's, a dropdown item's) carries its OWN Font
-  Awesome classes: `icon: 'fa-brands fa-github'`. Every icon
-  site below emits that string verbatim and adds only its size and spacing.
-
-  action.size is 'sm' | 'lg' (Bootstrap's button sizes) — anything else renders
-  no size class. NEVER test it for truthiness: Liquid answers `.size` on a hash
-  with its KEY COUNT, so every action would "have" a size.
+  Shared base in-card page header: resolved.config.theme.header.{title, actions}
+  render here; its breadcrumbs render in the app topbar
+  (global/sections/app-topbar.html). An `icon` (the title's, an action's, a
+  dropdown item's) carries its OWN Font Awesome classes: `icon: 'fa-brands
+  fa-github'`, emitted verbatim plus its size and spacing. action.size is 'sm'
+  | 'lg' (Bootstrap's button sizes); anything else renders no size class.
 {% endcomment %}
 {% unless resolved.config.theme.header.enabled == false %}
   <div class="page-header pb-3 mb-4 hairline-bottom">

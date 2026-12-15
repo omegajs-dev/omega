@@ -54,7 +54,7 @@ function decideEmulatorAdoption({ portInUse, ownsPortsFile, runningProjectId, ex
   }
 
   // This project's .temp/ports.json, written by OUR emulator and read only
-  // while its writer is alive. The hub is NOT allocated by N7, so a bumped run
+  // while its writer is alive. The hub is NOT allocated per run, so a bumped run
   // shares it with whoever booted first: this is the proof that still holds.
   if (ownsPortsFile) {
     return { ...decision, adopt: true, reason: 'ports-file' };

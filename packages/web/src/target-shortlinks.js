@@ -18,7 +18,7 @@ const KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
 /** How a bad key prints in an error — readable when it is legal, quoted when not. */
 const at = (key) => (KEY_PATTERN.test(key) ? key : JSON.stringify(key));
 
-// The URL segments the format vocabulary replaced (#867), each pointing at the
+// The URL segments the format vocabulary replaced, each pointing at the
 // same file its successor does. Not a dual read of anything: these are two
 // PAGES, the live one and the one an old link still asks for.
 const LEGACY_SEGMENTS = {
@@ -33,7 +33,7 @@ const LEGACY_SEGMENTS = {
  * at its store page for a format a store publishes (the snap). The platform and
  * format keys (and their order) are the curatedview's own, which is
  * @omega.js/config's format table. A desktop target that did not opt into
- * releases (#124) carries no `downloads` and declares nothing.
+ * releases carries no `downloads` and declares nothing.
  * @param {object} [desktop] - the curated site.targets.desktop view
  * @returns {Array<{ label: string, url: string, redirect: string }>}
  */
@@ -47,7 +47,7 @@ function readDownloads(desktop) {
     const urls = Object.entries(formats || {});
     if (!urls.length) continue;
 
-    // The bare platform URL leads with the first format (legacy parity).
+    // The bare platform URL leads with the first format, as the legacy links do.
     entries.push({ label: `download.${platform}`, url: `/download/${platform}`, redirect: urls[0][1] });
     for (const [format, url] of urls) {
       entries.push({ label: `download.${platform}.${format}`, url: `/download/${platform}/${format}`, redirect: url });

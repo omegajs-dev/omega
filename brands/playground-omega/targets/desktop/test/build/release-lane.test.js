@@ -86,7 +86,7 @@ describe('release-lane: the playground prunes to one release per family', () => 
     assert.strictEqual(deleted.filter((tag) => tag.startsWith('extension-')).length, 0);
     // Every delete cleans the tag up too, on the hard-coded releases repo.
     for (const args of brand.calls.filter((call) => call[1] === 'delete')) {
-      assert.ok(args.includes('Omega-JS-Stack/playground-releases'), `expected ${JSON.stringify(args)} to include ${JSON.stringify('Omega-JS-Stack/playground-releases')}`);
+      assert.ok(args.includes('omegajs-dev/playground-releases'), `expected ${JSON.stringify(args)} to include ${JSON.stringify('omegajs-dev/playground-releases')}`);
       assert.ok(args.includes('--cleanup-tag'), `expected ${JSON.stringify(args)} to include ${JSON.stringify('--cleanup-tag')}`);
       assert.ok(args.includes('--yes'), `expected ${JSON.stringify(args)} to include ${JSON.stringify('--yes')}`);
     }

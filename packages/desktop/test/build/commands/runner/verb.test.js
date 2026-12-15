@@ -17,6 +17,17 @@ const { boxEnv, defaultHomeOn } = require('../../../lib/_box-env.js');
 const UNREACHED = Object.fromEntries(['_download', '_discoverOrgs', '_registerOrg']
   .map((name) => [name, async () => { throw new Error(`${name} was reached`); }]));
 
+// A Windows box's runner homes, as the service and process rows Windows answers name them.
+const OMEGA_HOME = 'C:\\Users\\me\\AppData\\Local\\omega-runner';
+const EM_HOME    = 'C:\\Users\\me\\AppData\\Local\\em-runner';
+const HOMES      = [OMEGA_HOME, EM_HOME];
+
+// The `.runner` file GitHub's runner writes into its folder at registration.
+const dotRunner = (agentName) => JSON.stringify({
+  agentId: 7, agentName, poolId: 1, poolName: 'Default',
+  serverUrl: 'https://pipelines.actions.githubusercontent.com/abc', gitHubUrl: 'https://github.com/acme', workFolder: '_work',
+}, null, 2);
+
 describe('runner command: Windows EV-token signing runner', () => {
   const step = steps();
 
@@ -469,18 +480,18 @@ describe('runner command: Windows EV-token signing runner', () => {
     const home       = mkTmp('omega-runner-home-');
     const startupDir = mkTmp('omega-runner-startup-');
 
-    const before = runner.orgRunnerState('Omega-JS-Stack', { home, startupDir });
-    assert.strictEqual(before.dir, path.join(home, 'actions-runner-omega-js-stack'));
+    const before = runner.orgRunnerState('omegajs-dev', { home, startupDir });
+    assert.strictEqual(before.dir, path.join(home, 'actions-runner-omegajs-dev'));
     assert.strictEqual(before.installed, false);
     assert.strictEqual(before.autoStart, false);
     assert.strictEqual(before.state, 'NOT_INSTALLED');
 
     // Register: the per-org runner dir lands, then its Startup shortcut.
     jetpack.dir(before.dir);
-    assert.strictEqual(runner.orgRunnerState('Omega-JS-Stack', { home, startupDir }).state, 'STOPPED');
+    assert.strictEqual(runner.orgRunnerState('omegajs-dev', { home, startupDir }).state, 'STOPPED');
 
     jetpack.write(path.join(startupDir, `${before.name}.cmd`), '@echo off\r\n');
-    const after = runner.orgRunnerState('Omega-JS-Stack', { home, startupDir });
+    const after = runner.orgRunnerState('omegajs-dev', { home, startupDir });
     assert.strictEqual(after.installed, true);
     assert.strictEqual(after.autoStart, true);
     // No Runner.Listener.exe under a temp dir on any platform.
@@ -497,27 +508,60 @@ describe('runner command: Windows EV-token signing runner', () => {
     const home       = mkTmp('omega-runner-home-');
     const startupDir = mkTmp('omega-runner-startup-');
 
-    jetpack.write(path.join(home, 'config.json'), { registeredOrgs: ['Omega-JS-Stack', 'ITW-Creative-Works'] });
-    jetpack.dir(path.join(home, 'actions-runner-omega-js-stack'));
+    jetpack.write(path.join(home, 'config.json'), { registeredOrgs: ['omegajs-dev', 'ITW-Creative-Works'] });
+    jetpack.dir(path.join(home, 'actions-runner-omegajs-dev'));
 
     const states = runner.monitorOrgStates({ home, startupDir, env: {} });
     assert.strictEqual(states.length, 2);
-    assert.deepStrictEqual(states.map((s) => s.org), ['Omega-JS-Stack', 'ITW-Creative-Works']);
+    assert.deepStrictEqual(states.map((s) => s.org), ['omegajs-dev', 'ITW-Creative-Works']);
     assert.strictEqual(states[0].state, 'STOPPED');
     assert.strictEqual(states[1].state, 'NOT_INSTALLED');
 
     // OMEGA_RUNNER_ORGS narrows the roster the same way install does.
-    const filtered = runner.monitorOrgStates({ home, startupDir, env: { OMEGA_RUNNER_ORGS: 'omega-js-stack' } });
-    assert.deepStrictEqual(filtered.map((s) => s.org), ['Omega-JS-Stack']);
+    const filtered = runner.monitorOrgStates({ home, startupDir, env: { OMEGA_RUNNER_ORGS: 'OMEGAJS-DEV' } });
+    assert.deepStrictEqual(filtered.map((s) => s.org), ['omegajs-dev']);
   }));
 
-  test('uninstall sweeps up leftover actions.runner.* services + retries removal', step(() => {
-    const fs = require('fs');
-    const src = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'), 'utf8');
-    assert.ok(src.includes('uninstallActionsRunnerServices'), `expected ${JSON.stringify(src)} to include ${JSON.stringify('uninstallActionsRunnerServices')}`);
-    assert.ok(src.includes('removeRunnerHomeWithRetry'), `expected ${JSON.stringify(src)} to include ${JSON.stringify('removeRunnerHomeWithRetry')}`);
-    assert.ok(src.includes('SERVICE_NAME:\\s*(actions\\.runner'), `expected ${JSON.stringify(src)} to include ${JSON.stringify('SERVICE_NAME:\\s*(actions\\.runner')}`);   // pattern for service discovery
-  }));
+  test('only the actions.runner services whose program sits in a runner home are omega\'s, quoted and in any letter case', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const rows = [
+      { name: 'actions.runner.acme.omega-runner-box-acme', path: `"${OMEGA_HOME}\\actions-runner-acme\\bin\\RunnerService.exe"` },
+      { name: 'actions.runner.zed.em-runner-box-zed',      path: 'c:\\users\\ME\\appdata\\local\\EM-RUNNER\\actions-runner-zed\\bin\\RunnerService.exe' },
+      { name: 'actions.runner.other.build-box-1',          path: '"D:\\ci\\runner\\bin\\RunnerService.exe"' },
+    ];
+
+    assert.deepStrictEqual(runner.runnerServicesUnder(rows, HOMES).sort(), [
+      'actions.runner.acme.omega-runner-box-acme',
+      'actions.runner.zed.em-runner-box-zed',
+    ]);
+  });
+
+  test('a service whose path Windows leaves empty is never omega\'s', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const rows = [
+      { name: 'actions.runner.other.blank', path: '' },
+      { name: 'actions.runner.other.none',  path: null },
+      { name: 'actions.runner.acme.omega-runner-box-acme', path: `${OMEGA_HOME}\\actions-runner-acme\\bin\\RunnerService.exe` },
+    ];
+
+    assert.deepStrictEqual(runner.runnerServicesUnder(rows, HOMES), ['actions.runner.acme.omega-runner-box-acme']);
+  });
+
+  test('a home claims no service or process in a sibling folder that only starts with its name', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const home = 'C:\\x\\omega-runner';
+    const services = [
+      { name: 'actions.runner.acme.ours',   path: '"C:\\x\\omega-runner\\actions-runner-acme\\bin\\RunnerService.exe"' },
+      { name: 'actions.runner.acme.theirs', path: '"C:\\x\\omega-runner-2\\actions-runner-acme\\bin\\RunnerService.exe"' },
+    ];
+    const processes = [
+      { pid: 21, name: 'Runner.Listener.exe', path: 'C:\\x\\omega-runner\\actions-runner-acme\\bin\\Runner.Listener.exe',   commandLine: '"C:\\x\\omega-runner\\actions-runner-acme\\bin\\Runner.Listener.exe" run' },
+      { pid: 22, name: 'Runner.Listener.exe', path: 'C:\\x\\omega-runner-2\\actions-runner-acme\\bin\\Runner.Listener.exe', commandLine: '"C:\\x\\omega-runner-2\\actions-runner-acme\\bin\\Runner.Listener.exe" run' },
+    ];
+
+    assert.deepStrictEqual(runner.runnerServicesUnder(services, [home]), ['actions.runner.acme.ours']);
+    assert.deepStrictEqual(runner.runnerProcessesUnder(processes, [home]).map((row) => row.pid), [21]);
+  });
 
   test('uninstall builds its deregistration roster from the runner dirs on disk', step(() => {
     // Off config.json deliberately: a half-finished install leaves per-org
@@ -613,29 +657,75 @@ describe('runner command: Windows EV-token signing runner', () => {
     assert.deepStrictEqual(result.failed.map((f) => f.org), ['foo']);
   }));
 
-  test('a test run never kills a process whose path it cannot read', step(() => {
-    // A Runner.Listener/Worker whose ExecutablePath the query cannot read belongs
-    // to ANOTHER account, and `$ep -eq ''` matches it against any home: a test
-    // `uninstall` would `taskkill /F` the box's real runners. PowerShell cannot
-    // run here, so the filter text is the assertion.
+  test('a runner process whose path cannot be read is never in the list to kill', () => {
+    // Windows hides the path of another account's process, so nothing ties it to a home.
     const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const listener = `${OMEGA_HOME}\\actions-runner-acme\\bin\\Runner.Listener.exe`;
+    const rows = [
+      { pid: 11, name: 'Runner.Listener.exe', path: null, commandLine: null },
+      { pid: 12, name: 'Runner.Worker.exe',   path: '',   commandLine: '' },
+      { pid: 13, name: 'Runner.Listener.exe', path: listener, commandLine: `"${listener}" run` },
+    ];
 
-    const real = runner.listenerFilterScript('c:\\users\\me\\appdata\\local\\omega-runner', { includeUnreadable: true });
-    const test = runner.listenerFilterScript('c:\\users\\me\\appdata\\local\\omega-runner', { includeUnreadable: false });
+    assert.deepStrictEqual(runner.runnerProcessesUnder(rows, HOMES).map((row) => row.pid), [13]);
+  });
 
-    assert.ok(real.includes("$ep -eq ''"), `expected ${JSON.stringify(real)} to include ${JSON.stringify("$ep -eq ''")}`);                   // a real box clears every handle in the home
-    assert.ok(!test.includes("$ep -eq ''"), `expected ${JSON.stringify(test)} not to include ${JSON.stringify("$ep -eq ''")}`);        // a test owns no stranger's process
-    // Both still scope to the home, and both still catch the cmd.exe wrappers.
-    assert.ok(test.includes('$ep.StartsWith($home_lc)'), `expected ${JSON.stringify(test)} to include ${JSON.stringify('$ep.StartsWith($home_lc)')}`);
-    assert.ok(test.includes('run.cmd'), `expected ${JSON.stringify(test)} to include ${JSON.stringify('run.cmd')}`);
-    assert.ok(real.includes('$ep.StartsWith($home_lc)'), `expected ${JSON.stringify(real)} to include ${JSON.stringify('$ep.StartsWith($home_lc)')}`);
+  test('each runner left alone for its unreadable path is named by its PID, whatever the letter case of its image', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const listener = `${OMEGA_HOME}\\actions-runner-acme\\bin\\Runner.Listener.exe`;
+    const rows = [
+      { pid: 51, name: 'runner.listener.EXE', path: null, commandLine: null },
+      { pid: 52, name: 'Runner.Listener.exe', path: listener, commandLine: `"${listener}" run` },
+    ];
+    const lines = [];
 
-    // …and the two paths that kill are wired to it. Source-level, because
-    // neither can be observed off Windows: both return before spawning.
-    const source = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'), 'utf8');
-    assert.ok(source.includes('listenerFilterScript(homeLower, { includeUnreadable: !isTestRun() })'), `expected ${JSON.stringify(source)} to include ${JSON.stringify('listenerFilterScript(homeLower, { includeUnreadable: !isTestRun() })')}`);
-    assert.ok(source.includes('if (isTestRun()) continue;'), `expected ${JSON.stringify(source)} to include ${JSON.stringify('if (isTestRun()) continue;')}`);   // the same rule, enumerating for `stop`
-  }));
+    runner.reportUnreadableRunners(rows, { log: (line) => lines.push(line) });
+
+    assert.deepStrictEqual(lines, ['Left alone: PID 51, a runner of another account (its path cannot be read)']);
+  });
+
+  test('a node.exe running watcher.js is killed only when that watcher.js sits in a runner home', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const node = 'C:\\Program Files\\nodejs\\node.exe';
+    const rows = [
+      { pid: 31, name: 'node.exe', path: node, commandLine: `"${node}" D:\\app\\watcher.js` },
+      { pid: 32, name: 'node.exe', path: node, commandLine: `"${node}" "${EM_HOME}\\watcher\\watcher.js"` },
+    ];
+
+    assert.deepStrictEqual(runner.runnerProcessesUnder(rows, HOMES).map((row) => row.pid), [32]);
+  });
+
+  test('a cmd.exe is killed only when the run.cmd it wraps sits in a runner home', () => {
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const cmd = 'C:\\WINDOWS\\system32\\cmd.exe';
+    const rows = [
+      { pid: 41, name: 'cmd.exe', path: cmd, commandLine: `${cmd} /c ""${OMEGA_HOME}\\actions-runner-acme\\run.cmd""` },
+      { pid: 42, name: 'cmd.exe', path: cmd, commandLine: `${cmd} /c ""D:\\ci\\runner\\run.cmd""` },
+    ];
+
+    assert.deepStrictEqual(runner.runnerProcessesUnder(rows, HOMES).map((row) => row.pid), [41]);
+  });
+
+  test('C:\\actions-runners whose runner is registered under another agent name is no em runner home', () => {
+    const jetpack = require('fs-jetpack');
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const dir = mkTmp('actions-runners-');
+    jetpack.write(path.join(dir, 'actions-runner-acme', '.runner'), dotRunner('build-box-1'));
+
+    assert.strictEqual(runner.isEmRunnerHome(dir), false);
+  });
+
+  test('C:\\actions-runners whose runner is registered as em-runner-* is an em runner home, byte order mark or not', () => {
+    const jetpack = require('fs-jetpack');
+    const runner = require(path.join(__dirname, '..', '..', '..', '..', 'dist', 'commands', 'runner.js'));
+    const plain = mkTmp('actions-runners-');
+    const marked = mkTmp('actions-runners-');
+    jetpack.write(path.join(plain, 'actions-runner-acme', '.runner'), dotRunner('em-runner-host-acme'));
+    jetpack.write(path.join(marked, 'actions-runner-acme', '.runner'), `\uFEFF${dotRunner('em-runner-host-acme')}`);
+
+    assert.strictEqual(runner.isEmRunnerHome(plain), true);
+    assert.strictEqual(runner.isEmRunnerHome(marked), true);
+  });
 
   // the box's shape: a token IS set
   test('a test run refuses to deregister without an injected seam', step(async () => {
@@ -697,7 +787,7 @@ describe('runner command: Windows EV-token signing runner', () => {
 
     const blind = runner.orgRunnerState('foo', {
       home, startupDir,
-      listListeners: () => [{ pid: 12, sessionId: 0, execPath: null }],
+      listListeners: () => [{ pid: 12, sessionId: 0, execPath: 'C:\\x\\Runner.Listener.exe' }],
     });
     assert.strictEqual(blind.state, 'SESSION_0');
     assert.strictEqual(blind.sessionZero, true);
@@ -784,19 +874,25 @@ describe('runner command: Windows EV-token signing runner', () => {
 
     assert.strictEqual(runner.LEGACY_RUNNER_PREFIX, 'em-runner-');
 
-    // Both on disk: both are named, in that order.
-    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: () => true }), [emHome, cHome]);
+    // Every call answers the `.runner` proof itself, so the real C:\actions-runners is never read.
+    const proven  = { isEmHome: () => true };
+    const unknown = { isEmHome: () => false };
+
+    // Both on disk: the em-runner home is ours by its name, C:\actions-runners only with
+    // the proof. Without it, uninstall leaves that folder whole.
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: () => true, ...proven }), [emHome, cHome]);
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: () => true, ...unknown }), [emHome]);
 
     // Only what is actually on disk.
     const onDisk = new Set([cHome.toLowerCase()]);
-    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: (p) => onDisk.has(p.toLowerCase()) }), [cHome]);
-    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: () => false }), []);
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: (p) => onDisk.has(p.toLowerCase()), ...proven }), [cHome]);
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home, exists: () => false, ...proven }), []);
 
     // OMEGA_RUNNER_HOME pointed AT the legacy path: that is the install, not a leftover.
-    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home: emHome.toUpperCase(), exists: () => true }), [cHome]);
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'win32', env, home: emHome.toUpperCase(), exists: () => true, ...proven }), [cHome]);
 
     // Nothing to find off Windows.
-    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'darwin', env, home, exists: () => true }), []);
+    assert.deepStrictEqual(runner.listLegacyRunnerHomes({ platform: 'darwin', env, home, exists: () => true, ...proven }), []);
   }));
 
   test('em-runner-* Startup shortcuts are listed apart from omega-runner-* ones', step(() => {
@@ -839,7 +935,7 @@ describe('runner command: Windows EV-token signing runner', () => {
     // The job guard's allow lists are configuration too: a list
     // narrowed by hand outlives an uninstall exactly as the `.env` does.
     // The hook SCRIPT is install state, and the next install writes it back.
-    jetpack.write(path.join(home, 'allowed-repos.txt'), 'Omega-JS-Stack/omega-omega\n');
+    jetpack.write(path.join(home, 'allowed-repos.txt'), 'omegajs-dev/omega-omega\n');
     jetpack.write(path.join(home, 'allowed-actors.txt'), 'ianwieds\n');
     jetpack.write(path.join(home, 'job-started.js'), '// stale copy');
 
@@ -848,7 +944,7 @@ describe('runner command: Windows EV-token signing runner', () => {
     assert.deepStrictEqual(jetpack.list(home).sort(), [ENV_FILE, 'allowed-actors.txt', 'allowed-repos.txt', 'logs']);
     assert.strictEqual(jetpack.read(path.join(home, ENV_FILE)), 'WIN_CSC_KEY_PASSWORD=keep-me');
     assert.strictEqual(jetpack.read(runnerEnv.runnerLogFile(home)), '# omega log\n');
-    assert.strictEqual(jetpack.read(path.join(home, 'allowed-repos.txt')), 'Omega-JS-Stack/omega-omega\n');
+    assert.strictEqual(jetpack.read(path.join(home, 'allowed-repos.txt')), 'omegajs-dev/omega-omega\n');
 
     jetpack.remove(path.join(home, 'allowed-repos.txt'));
     jetpack.remove(path.join(home, 'allowed-actors.txt'));

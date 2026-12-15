@@ -10,7 +10,7 @@ import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 /* @dev-only:start */
-// The page's dev control lives in the dev palette, not on window (#234, #342).
+// The page's dev control lives in the dev palette, not on window.
 // The import is inside the block, so production strips it with the section.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 /* @dev-only:end */
@@ -299,8 +299,8 @@ function resetAutoAdvance($slideshow) {
 function trackDownloadClick(platform, downloadName, downloadUrl) {
   console.log('Download clicked:', platform, downloadName, downloadUrl);
 
-  // `file_download` is GA4's standard name — the literal `download` this page
-  // used to send was a name nothing but us understood (#328 inventory gap 10).
+  // `file_download` is GA4's standard name: a literal `download` would be a
+  // name nothing but us understands.
   event('file_download', {
     platform: platform,
     download_name: downloadName,
@@ -397,8 +397,7 @@ function setupMobileEmailForms() {
 
   // Warm the backend where the form actually renders: this submit is a POST to
   // `/omega/general/email`, and a visitor looking at the form is one click from
-  // it. A page showing no form pings nothing
-  // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+  // it. A page showing no form pings nothing.
   if ($forms.length) {
     omega.request(WAKEUP_ROUTE, { wakeup: true });
   }

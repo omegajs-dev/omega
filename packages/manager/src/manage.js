@@ -36,8 +36,7 @@ const RUN_TIMESTAMP = new Date().toISOString().replace(/[:.]/g, '-');
 async function runService(serviceName, brand, options = {}) {
   const operations = OPERATIONS[serviceName] || [];
 
-  // A service REGISTERED with nothing to do says so
-  // ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): disperse is
+  // A service REGISTERED with nothing to do says so: disperse is
   // held open for the next thing that cannot ride the config hierarchy, and a
   // silent pass reads like a service that ran and found nothing.
   if (operations.length === 0) {
@@ -55,7 +54,7 @@ async function runService(serviceName, brand, options = {}) {
 
     // No cross-run seed: a service reads what it needs from brandConfig (the
     // one home for provisioned facts) or re-derives it from the platform, and
-    // a setup() may still seed serviceData for its own operations (#434)
+    // a setup() may still seed serviceData for its own operations
     return await serviceModule.run({
       brandId: brand.id,
       brandRoot: brand.root,
@@ -76,7 +75,7 @@ async function runService(serviceName, brand, options = {}) {
     if (error?.stopped) throw error;
 
     // A consent gate thrown at setup time is a pending HUMAN step, not a
-    // failure (#228) — warned keeps the walk going and lands the item in the
+    // failure: warned keeps the walk going and lands the item in the
     // summary's ⚑ list instead of stopping the cycle (and any dev boot on it)
     if (error?.code === CONSENT_REQUIRED) {
       console.log(`  ${chalk.yellow('⚑')} ${serviceName}: ${error.message}`);
@@ -144,7 +143,7 @@ async function runManage(startDir, options = {}) {
   ], { environment: 'production', env });
 
   // The company layer itself is folded by @omega.js/config off the same
-  // `company: { id }` (#83/#677): loadBrand takes no company argument, and what
+  // `company: { id }`: loadBrand takes no company argument, and what
   // we resolved here is provenance and the .env chain.
   const brand = loadBrand(brandRoot, { env });
 
@@ -172,7 +171,7 @@ async function runManage(startDir, options = {}) {
   }
 
   // Determine which services to run. --service is the most specific ask and
-  // wins outright; a lane narrows the walk to its slice (#228) — 'boot' is the
+  // wins outright; a lane narrows the walk to its slice, and 'boot' is the
   // local one `omega dev` runs before its legs, in SERVICE_ORDER order.
   if (options.lane && options.lane !== 'boot') {
     throw new Error(unknownLane(options.lane, ['boot']));
@@ -251,7 +250,7 @@ async function runManage(startDir, options = {}) {
         reason: gate.reason,
         ...(gate.missingEnv.length > 0 ? { missingEnv: gate.missingEnv } : {}),
         // A consent/scope gap is a pending HUMAN step: it rides the ⚑
-        // aggregate with its rerun hint (#228), not just the walkthrough
+        // aggregate with its rerun hint, not just the walkthrough
         // scroll-back a dev boot's leg output buries
         ...(gate.needsInteractive ? { output: { preflight: { needsInteractive: gate.needsInteractive } } } : {}),
       };

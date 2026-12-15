@@ -20,8 +20,7 @@ const { httpStatus } = require('@omega.js/devkit/github-repo');
 const UNREADABLE = [403, 404];
 
 /**
- * The triggers that must never reach a self-hosted runner
- * ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)): a workflow with
+ * The triggers that must never reach a self-hosted runner: a workflow with
  * a job on the box that holds the EV token fires on a DISPATCH and nothing
  * else. A push trigger queues jobs on a box that may be off, and on a public
  * repo it hands anyone who can open a PR a shell on hardware in the house.
@@ -107,8 +106,8 @@ function workflowTriggers(content) {
 }
 
 /**
- * The brand's composed workflows that would put a stray trigger on the box
- * ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)). GitHub runs
+ * The brand's composed workflows that would put a stray trigger on the box.
+ * GitHub runs
  * workflows from the repo root only, so the brand ROOT's `.github/workflows/`
  * is the whole surface.
  *
@@ -147,7 +146,7 @@ module.exports = async function ensureRunners(context) {
     return { status: 'success', output: { runners: { skipped: 'repo is private' } } };
   }
 
-  // The desktop target's OWN entry, whatever it is named (#886): its
+  // The desktop target's OWN entry, whatever it is named: its
   // settings never live under a key spelled for the type.
   // Absent = the framework default every desktop brand signs with
   const desktop = targetsOfType(brandConfig, 'desktop')[0];
@@ -179,7 +178,7 @@ module.exports = async function ensureRunners(context) {
 };
 
 /**
- * The org runner-group half (#872, #879), from the owner read down.
+ * The org runner-group half, from the owner read down.
  *
  * @param {object} context - The ensure context.
  * @returns {Promise<object>} The operation result.
@@ -202,7 +201,7 @@ async function checkRunnerGroups(context) {
   } catch (error) {
     // 403/404 = a token without the org-admin scope: not a verdict, so the
     // check is handed back by hand. Anything else broke the read itself, and a
-    // read that broke is not "probably fine" (Ian's ruling on this step: loud).
+    // read that broke is not "probably fine", so this step fails loudly.
     if (!UNREADABLE.includes(httpStatus(error))) {
       const message = `Could not read ${owner}'s Actions runner groups: ${error.message}`;
       console.log(`      ${chalk.red('✗')} ${message}`);

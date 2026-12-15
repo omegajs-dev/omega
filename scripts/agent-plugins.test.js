@@ -1,19 +1,29 @@
 /**
- * agent-plugins tests: the two marketplace manifests at the repo root (the
- * published `omega` and the local `omega-local`, one plugin folder), the plugin
- * manifest they point at, the shape of every skill the plugin ships, and its MCP declaration.
+ * agent-plugins tests: the one marketplace manifest at the repo root (`omega`),
+ * the plugin manifest it points at, the shape of every skill the plugin ships,
+ * its MCP declaration, and the plugin's one name across the tree.
  * Each hook has its own agent-plugins-<hook>.test.js beside this one.
  * Run: npm test -- scripts/agent-plugins.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
 const { ROOT, readJson } = require('./agent-plugins-fixtures');
 
 const MARKETPLACE = path.join(ROOT, '.claude-plugin', 'marketplace.json');
-const LOCAL_MARKETPLACE = path.join(ROOT, '.claude-plugin', 'marketplace.local.json');
+const SELF = path.relative(ROOT, __filename);
+
+// The retired names no tracked file holds. The changelog and the register of
+// retired shapes name the plugin's old second copy for good, and each suite
+// proving an old record or key is left alone or taken out sets one on purpose.
+const HISTORY = ['CHANGELOG.md', 'docs/shared/breaking-changes.md'];
+const RETIRED_NAMES = {
+  'omega-local': [...HISTORY, 'packages/manager/test/services/workspace/claude-settings.test.js'],
+  'marketplace.local.json': HISTORY,
+  'Omega-JS-Stack': ['packages/manager/test/services/workspace/claude-machine.test.js'],
+};
 
 // The skill's own frontmatter block, read without a YAML parser: the contract
 // is two flat scalar keys, so a line scan is the whole job.
@@ -36,16 +46,8 @@ describe('agent-plugins', () => {
     assert.ok(Array.isArray(marketplace.plugins) && marketplace.plugins.length > 0);
   });
 
-  test('marketplace: the local manifest names omega-local and lists the same plugin folder', () => {
-    const local = readJson(LOCAL_MARKETPLACE);
-    assert.strictEqual(local.name, 'omega-local');
-    assert.ok(local.owner && local.owner.name, 'owner.name is required');
-    assert.deepStrictEqual(local.plugins.map((entry) => [entry.name, entry.source]), [['omega', './agent-plugins/claude']]);
-    assert.deepStrictEqual(readJson(MARKETPLACE).plugins.map((entry) => [entry.name, entry.source]), [['omega', './agent-plugins/claude']]);
-  });
-
   test('marketplace: every source resolves to a directory holding a manifest', () => {
-    for (const entry of [...readJson(MARKETPLACE).plugins, ...readJson(LOCAL_MARKETPLACE).plugins]) {
+    for (const entry of readJson(MARKETPLACE).plugins) {
       assert.ok(entry.name, 'a plugin entry needs a name');
       assert.ok(entry.source.startsWith('./'), `${entry.name}: source must be repo-relative`);
 
@@ -62,25 +64,31 @@ describe('agent-plugins', () => {
     }
   });
 
-  test('settings: the monorepo turns on the local copy by its own name and turns the published one off', () => {
+  test('settings: the monorepo turns on omega@omega like a brand, and declares no omega marketplace', () => {
     const settings = readJson(path.join(ROOT, '.claude', 'settings.json'));
 
-    assert.deepStrictEqual(settings.extraKnownMarketplaces['omega-local'].source, { source: 'file', path: './.claude-plugin/marketplace.local.json' }, 'the repo IS the local copy: its own manifest, by a relative path');
-    assert.strictEqual(settings.enabledPlugins['omega@omega-local'], true);
-    assert.strictEqual(settings.enabledPlugins['omega@omega'], false, 'both on at once loads either copy');
-    assert.strictEqual(settings.extraKnownMarketplaces.omega, undefined, 'the monorepo never declares the published name, or it would fight every live brand for its record');
+    assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
+    assert.strictEqual('omega' in (settings.extraKnownMarketplaces || {}), false, 'a declaration here would move the machine\'s own omega record');
   });
 
-  test('settings: the brand writer speaks the same names the manifests declare', () => {
+  test('settings: the brand writer speaks the name the manifest declares', () => {
     const names = require(path.join(ROOT, 'packages', 'manager', 'src', 'lib', 'claude-settings.js'));
     const published = readJson(MARKETPLACE);
-    const local = readJson(LOCAL_MARKETPLACE);
 
     assert.strictEqual(names.MARKETPLACE_NAME, published.name);
-    assert.strictEqual(names.LOCAL_MARKETPLACE_NAME, local.name);
     assert.strictEqual(names.PLUGIN_ID, `${published.plugins[0].name}@${published.name}`);
-    assert.strictEqual(names.LOCAL_PLUGIN_ID, `${local.plugins[0].name}@${local.name}`);
-    assert.ok(fs.existsSync(path.join(ROOT, names.LOCAL_MANIFEST)), `${names.LOCAL_MANIFEST} is a file in this repo`);
+  });
+
+  test('names: no tracked file holds the plugin\'s retired second copy or the repo\'s old GitHub name', () => {
+    const hits = Object.entries(RETIRED_NAMES).flatMap(([name, standing]) => {
+      const excluded = [SELF, ...standing].map((file) => `:(exclude)${file}`);
+      const grep = run('git', ['grep', '-n', '-I', '-F', '-e', name, '--', '.', ...excluded], { cwd: ROOT });
+      // git grep exits 1 when nothing matches, which is the passing case.
+      assert.ok(grep.status === 0 || grep.status === 1, describeRun(grep));
+      return grep.stdout.split('\n').filter(Boolean);
+    });
+
+    assert.deepStrictEqual(hits, [], 'one plugin name, omega, at the GitHub home omegajs-dev/omega');
   });
 
   test('skills: each one is bare-named, matches its directory, and describes itself', () => {

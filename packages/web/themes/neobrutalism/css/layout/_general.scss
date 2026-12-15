@@ -17,11 +17,9 @@ section {
 // needed; content starts right under the bar.
 
 // ============================================
-// Hero — flat color block, not a gradient
+// Hero: flat color block, not a gradient
 // ============================================
-// The hero <section> ships with .bg-gradient-rainbow .gradient-animated etc.
-// We neutralize the gradient and replace it with a solid accent block framed
-// by a thick ink rule at the bottom. Decorative grain/animation are dropped.
+// The hero's .bg-gradient-rainbow etc. become a solid accent block over a thick ink rule, unanimated.
 .bg-gradient-rainbow,
 .gradient-animated,
 .gradient-grain {
@@ -82,8 +80,7 @@ section.bg-gradient-rainbow {
 // ============================================
 // Shadow utility overrides → hard offset shadows
 // ============================================
-// Bootstrap's .shadow / .shadow-lg are soft blurs. Map them to the neobrutalist
-// hard offset so inherited markup (auth cards, modals) gets the right look.
+// Bootstrap's soft .shadow / .shadow-lg map to the hard offset, so auth cards and modals match.
 .shadow-sm { box-shadow: var(--nb-shadow-sm) !important; }
 .shadow    { box-shadow: var(--nb-shadow) !important; }
 .shadow-lg { box-shadow: var(--nb-shadow-lg) !important; }
@@ -115,9 +112,7 @@ section.bg-gradient-rainbow {
 // ============================================
 // Shared section header (base markup: micro eyebrow + display headline + sub)
 // ============================================
-// Authored here because classy's layout/general (its usual home) is not
-// imported: its fixed-nav clearance rhythm has no place under the sticky
-// ink bar.
+// Authored here as classy's layout/general is not imported: its nav clearance has no place here.
 .omega-section-head {
   max-width: 46rem;
 
@@ -140,9 +135,7 @@ section.bg-gradient-rainbow {
 // ============================================
 // Footer: the surface slab closed by a thick ink rule
 // ============================================
-// Structure comes from the classy footer floor (grid, columns, base row;
-// see _theme.scss); this overlay hardens it: solid surface, lg ink rule on
-// top, block-fill link hovers.
+// The classy footer floor (see _theme.scss) gives structure; this hardens it (surface, ink rule, fills).
 footer,
 .omega-footer {
   background: var(--nb-surface);

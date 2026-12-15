@@ -1,14 +1,14 @@
 /**
  * Ensure Cloudflare Email Routing is enabled and forwarding rules are synced.
- *
  * Only runs when the mailbox provider's registry entry says `routing`
  * (cloudflare); rules come from domain.email.forwarding
- * [{ from: 'support' | '*', to: 'inbox@…' }].
+ * [{ from: 'support' | '*', to: 'inbox@…' }]. A rule for an address config
+ * sends elsewhere is replaced; past that, only rules carrying omega's names
+ * (`Forward <address>`, `Catch-all`) are removed or turned off.
  *
  * Unverified destination addresses: a verification email is sent; interactive
- * runs open the dashboard and retry the rule write until the address verifies,
- * non-interactive/dry runs return warned with the dashboard URL — rerun after
- * verifying.
+ * runs open the dashboard and retry the rule write until the address verifies;
+ * non-interactive/dry runs return warned with the dashboard URL, rerun after.
  */
 const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
@@ -16,8 +16,13 @@ const { resolveConfigValue } = require('../../../lib/config-flow.js');
 const { cacheRead } = require('../lib/read-cache.js');
 const { accountId: resolveAccountId } = require('../lib/account-id.js');
 const { getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { printLeftAlone } = require('../../../lib/left-alone.js');
 const { DOMAIN_PROVIDERS, resolveEmailProvider } = require('../../domain/lib/providers.js');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
+
+// The names omega gives the rules it writes, by which it knows its own
+const CATCH_ALL_NAME = 'Catch-all';
+const forwardName = (address) => `Forward ${address}`;
 
 function isUnverifiedError(error) {
   return error.message.includes('2054') || error.message.toLowerCase().includes('not verified');
@@ -185,7 +190,7 @@ module.exports = async function ensureEmailRouting(context) {
           matchers: [{ type: 'all' }],
           actions: [{ type: 'forward', value: [desiredCatchAll.to] }],
           enabled: true,
-          name: 'Catch-all',
+          name: CATCH_ALL_NAME,
         }),
       });
       try {
@@ -237,7 +242,7 @@ module.exports = async function ensureEmailRouting(context) {
         matchers: [{ type: 'literal', field: 'to', value: matcherValue }],
         actions: [{ type: 'forward', value: [desired.to] }],
         enabled: true,
-        name: `Forward ${matcherValue}`,
+        name: forwardName(matcherValue),
       }),
     });
 
@@ -256,7 +261,9 @@ module.exports = async function ensureEmailRouting(context) {
     }
   }
 
-  // Delete regular rules in Cloudflare that aren't in config (skip catch-all — managed separately)
+  // Delete a regular rule that config sends elsewhere, or that carries omega's
+  // name for an address config dropped (the catch-all is managed separately)
+  const leftAlone = [];
   for (const existing of existingRules) {
     if (!existing.matchers || !existing.actions || !existing.enabled) continue;
 
@@ -265,13 +272,17 @@ module.exports = async function ensureEmailRouting(context) {
     if (action?.type !== 'forward') continue;
     if (matcher.type === 'all') continue;
 
-    const isDesired = desiredRegular.some((desired) =>
-      matcher.type === 'literal'
-      && matcher.value === `${desired.from}@${domain}`
-      && action.value?.[0] === desired.to,
-    );
+    const desired = matcher.type === 'literal'
+      && desiredRegular.find((d) => matcher.value === `${d.from}@${domain}`);
+    const isStale = desired
+      ? action.value?.[0] !== desired.to
+      : existing.name === forwardName(matcher.value);
 
-    if (!isDesired) {
+    if (!desired && !isStale) {
+      leftAlone.push(matcher.value);
+    }
+
+    if (isStale) {
       if (options.dryRun) {
         dryRunPlan(`remove ${matcher.value} → ${action.value?.[0]}`);
         planned++;
@@ -284,11 +295,14 @@ module.exports = async function ensureEmailRouting(context) {
     }
   }
 
-  // Disable catch-all if not in config but currently active
+  // Disable omega's catch-all if not in config but currently active; one with another name stays on
   if (!desiredCatchAll) {
     const catchAllResp = await api.makeRequest(`/zones/${zoneId}/email/routing/rules/catch_all`);
     const currentCatchAll = catchAllResp.result;
-    if (currentCatchAll?.enabled && currentCatchAll?.actions?.[0]?.type === 'forward') {
+    const forwarding = currentCatchAll?.enabled && currentCatchAll?.actions?.[0]?.type === 'forward';
+    if (forwarding && currentCatchAll.name !== CATCH_ALL_NAME) {
+      leftAlone.push(`catch-all "${currentCatchAll.name}"`);
+    } else if (forwarding) {
       if (options.dryRun) {
         dryRunPlan('disable catch-all (not in config)');
         planned++;
@@ -307,6 +321,7 @@ module.exports = async function ensureEmailRouting(context) {
       }
     }
   }
+  printLeftAlone(leftAlone);
 
   return {
     status: unverified > 0 ? 'warned' : 'success',

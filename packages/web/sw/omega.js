@@ -12,7 +12,7 @@
  */
 const sw = self;
 
-// The base path this site is mounted under (#355/#360). A worker has no
+// The base path this site is mounted under. A worker has no
 // document to read the `data-omega-path-prefix` stamp from, so @omega.js/client
 // hands the value over on this script's query string at registration time —
 // which also scopes the worker to `<prefix>/`. Empty means the domain root.
@@ -27,8 +27,8 @@ function sitePath(url) {
   return `${PATH_PREFIX}${url}`;
 }
 
-// Cache warming is DISABLED (Ian 2026-07-18: page speed wins — nothing reads
-// the cache today, and no fetch handler exists to serve from it). The
+// Cache warming is DISABLED (page speed wins: nothing reads the cache, and
+// no fetch handler exists to serve from it). The
 // machinery stays wired (updateCache + the update-cache message command) so
 // this single flag re-enables it if an offline/caching lane ever lands.
 const CACHE_WARMING_ENABLED = false;
@@ -70,14 +70,14 @@ class Omega {
     this.serviceWorker = null;
 
     // The one snapshot /build.js assigned, the same `config` blob the pages
-    // hand @omega.js/client (#743).
+    // hand @omega.js/client.
     this.config = sw.OMEGA_BUILD_JSON?.config || {};
 
     // Defaults
     this.brand = this.config.brand?.id || 'default';
     this.environment = this.config.environment || 'production';
     this.cache = {
-      // The build stamp every surface spells `buildTime` (#896)
+      // The build stamp every surface spells `buildTime`
       breaker: this.config.buildTime || new Date().getTime(),
     };
     this.cache.name = `${this.brand}-${this.cache.breaker}`;
@@ -149,7 +149,7 @@ class Omega {
   // Setup Firebase init
   initializeFirebase() {
     // The Firebase WEB config, at the canonical home @omega.js/client boots
-    // from too (#894): one home, never a second `firebase` blob beside it.
+    // from too: one home, never a second `firebase` blob beside it.
     const firebaseConfig = this.config.cloud?.config;
 
     // Check if Firebase config is available

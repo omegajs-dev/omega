@@ -5,42 +5,35 @@ Tracks app-launch + hours-of-use stats. Sister of legacy @omega.js/desktop's Usa
 ## What's tracked
 
 ```js
-omega.usage.opens()              // total app launches
+omega.usage.opens()              // total app launches: omega.appState.getLaunchCount()
 omega.usage.hoursTotal()         // cumulative hours-of-use across clean exits
 omega.usage.hoursThisSession()   // live, computed from session start
-omega.usage.installedAt()        // ISO timestamp of first launch
+omega.usage.installedAt()        // ISO text of omega.appState.getInstalledAt()
 omega.usage.toJSON()             // all of the above as a structured-cloneable object
 ```
 
 ## How it accumulates
 
-Persisted shape (`storage.usage`):
+[App state](app-state.md) is the one home of the launch count, the install date and the last launch and quit times. Usage stores only the one number app state has no home for, the total hours of use (`storage.usage`):
 
 ```js
 {
-  opens: 12,
   hoursTotal: 4.75,
-  installedAt: '2025-12-01T...',
-  lastLaunchAt: '...',
-  lastQuitAt: '...' | null,
 }
 ```
 
-On boot:
+On boot, after `omega.appState` has started:
 
-1. Read previous snapshot.
-2. If `lastQuitAt` is set, accumulate `(lastQuitAt - lastLaunchAt)` into `hoursTotal`. This is the "previous session ended cleanly" case.
-3. If `lastQuitAt` is null, the previous session crashed — we don't credit any hours. We don't know how long it ran.
-4. `opens += 1`, `lastLaunchAt = now`, `lastQuitAt = null`.
+1. Read the stored `hoursTotal`.
+2. If app state's previous launch has a quit time (`getLastQuitAt()`), add `(getLastQuitAt() - getLastLaunchAt())` to `hoursTotal`. This is the "previous session ended cleanly" case.
+3. If it has none, the previous session crashed, and no hours are credited: how long it ran is unknown.
+4. Write `{ hoursTotal }` back. App state writes the quit time on a graceful quit; usage has no quit listener of its own.
 
-On quit (via `app.on('before-quit')`):
+So `hoursTotal` is intentionally a lower bound: it never over-counts crashed sessions.
 
-5. `lastQuitAt = now` written to storage.
-6. Next launch's step 2 picks up the duration.
+An install that predates this shape had `opens`, `installedAt`, `lastLaunchAt` and `lastQuitAt` under `storage.usage` too. Its first launch on this version writes `usage` as `{ hoursTotal }`, so they leave the store, and app state's count stands. The two counts differed only where the app called `appState.reset()`, and the count since that reset is the right one.
 
-So `hoursTotal` is intentionally a lower bound — it never over-counts crashed sessions.
-
-`hoursThisSession()` is computed live from `(Date.now() - sessionStart) / 3600000`. Never stale.
+`hoursThisSession()` is computed live from `(Date.now() - sessionStart) / 3600000`, so it is never stale.
 
 ## Renderer
 
@@ -49,10 +42,6 @@ const snap = await window.desktop.usage.get();
 // { opens: 12, hoursTotal: 4.75, hoursThisSession: 0.05, installedAt: '...' }
 ```
 
-## Why not just use app-state?
-
-`app-state.js` already tracks `launchCount` (= opens). We could fold these in. But `app-state` is concerned with first-launch / crash-sentinel / version-change semantics: `usage` is concerned with telemetry. Keeping them separate keeps each module focused. Both write to disjoint keys in `omega.storage`.
-
 ## Tests
 
-- `test/main/runtime/usage.test.js`: opens-bumps-on-reinit, hoursTotal accumulation from clean prior session, no-credit for crashed sessions, installedAt persistence, IPC handler.
+- `test/main/runtime/usage.test.js`: opens answers app state's count, an old `usage` record is cut to `{ hoursTotal }`, hoursTotal accumulation from a clean prior session, no credit for a crashed one, installedAt as app state's date, IPC handler.

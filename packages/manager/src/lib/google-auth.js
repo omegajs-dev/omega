@@ -15,13 +15,14 @@ const { dirname, join } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { isInteractive, getPromptStreams, openOrPrint } = require('@omega.js/devkit/prompt');
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 
 // The manager's full Google surface. Firebase Management + Cloud Platform
 // (IAM, Billing, Service Usage), userinfo.email (consent-screen supportEmail
-// defaults to the AUTHORIZING user — #29), Search Console + site
+// defaults to the AUTHORIZING user), Search Console + site
 // verification, GA4 admin, AdSense (read-only).
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/firebase',
@@ -34,7 +35,7 @@ const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/adsense.readonly',
 ];
 
-// A headless consent gate is a PENDING HUMAN STEP, not a failure (#228): the
+// A headless consent gate is a PENDING HUMAN STEP, not a failure: the
 // throw carries this code so the walk classes it by code — never by sniffing
 // the message — and steps the operation aside into the run summary's ⚑ list
 // instead of failing a service (and, downstream, a whole `omega dev` boot).
@@ -59,7 +60,7 @@ function googleTokenStorePath(brandRoot) {
 
 /**
  * Keep the LIVE consent url in view: reprint it on a stable line every
- * intervalMs until the flow settles (#56). A run's other output scrolls the
+ * intervalMs until the flow settles. A run's other output scrolls the
  * url away, and a human reading the log clicks the first link they see, which
  * by then belongs to a dead listener.
  *
@@ -193,7 +194,7 @@ class GoogleOAuth2Client {
   }
 
   /**
-   * Join this run's consent session for these credentials, or open it (#56).
+   * Join this run's consent session for these credentials, or open it.
    * One session per run: see the authSessions comment above.
    */
   authorizeOnce() {
@@ -255,8 +256,7 @@ class GoogleOAuth2Client {
     // Headless runs (pipeline, cron, background shells) must never open a
     // consent flow or camp on the 5-minute callback wait — fail fast with
     // the seeding instruction instead. stdout-TTY still counts as "a human
-    // is watching" (#25), but OMEGA_NON_INTERACTIVE=1 beats everything.
-    const { isInteractive } = require('@omega.js/devkit/prompt');
+    // is watching", but OMEGA_NON_INTERACTIVE=1 beats everything.
     if (this.env.OMEGA_NON_INTERACTIVE === '1' || (!isInteractive({ env: this.env }) && !process.stdout.isTTY)) {
       const error = new Error(`Google consent required (scopes: ${this.scopes.join(', ')}) — run the service once interactively to grant it; headless runs work from the cached token after that`);
       error.code = CONSENT_REQUIRED;
@@ -367,24 +367,23 @@ class GoogleOAuth2Client {
         console.log(`  ${chalk.dim('→')} Google authentication required:`);
         console.log(`  ${chalk.cyan(authUrl.toString())}`);
 
-        const { isInteractive: interactiveNow, openInBrowser } = require('@omega.js/devkit/prompt');
-        if (interactiveNow({ env: this.env })) {
-          // House rule (cp101d): browser opens are gated behind Enter. Raw
-          // keypress instead of a prompt — the consent can also complete via
+        if (isInteractive({ env: this.env })) {
+          // House rule: browser opens are gated behind Enter. Raw
+          // keypress instead of a prompt: the consent can also complete via
           // a clicked URL, and the listener tears down on settle.
           disarm = this._armEnterToOpen(authUrl.toString());
-        } else if (process.stdout.isTTY && openInBrowser(authUrl.toString(), { env: this.env })) {
-          // stdout-TTY with piped stdin (npu wrapper, tee — #25): a human is
+        } else if (process.stdout.isTTY) {
+          // stdout-TTY with piped stdin (an npu wrapper, a tee): a human is
           // watching but nobody can press Enter, so auto-open remains.
-          console.log(`  ${chalk.dim('→')} Opening your browser... (use the URL above if nothing appears)`);
+          this._openConsentPage(authUrl.toString(), (line) => console.log(line));
         }
         console.log('');
 
         stopReprint = startAuthUrlReprint(authUrl.toString(), { expiresAt: Date.now() + AUTH_WINDOW_MS });
       });
 
-      // Timeout after 5 minutes (was 2 — humans relaying URLs need slack,
-      // #25). unref + clear on settle: a finished flow must never hold the
+      // Timeout after 5 minutes, since humans relaying URLs need slack.
+      // unref + clear on settle: a finished flow must never hold the
       // event loop (a live run idled minutes after its summary — the zombie
       // timer from a SUCCESSFUL auth).
       const timeout = setTimeout(() => {
@@ -413,7 +412,6 @@ class GoogleOAuth2Client {
    * @returns {Function} disarm - Restores the input stream; call on settle.
    */
   _armEnterToOpen(url) {
-    const { getPromptStreams, openInBrowser } = require('@omega.js/devkit/prompt');
     const { input, output } = getPromptStreams();
     output.write(`  ${chalk.dim('→')} Press ${chalk.bold('Enter')} to open the Google consent page in your browser...\n`);
 
@@ -428,8 +426,7 @@ class GoogleOAuth2Client {
       }
       if (key?.name === 'return' && !opened) {
         opened = true;
-        openInBrowser(url, { env: this.env });
-        output.write(`  ${chalk.dim('→')} Opening your browser... (use the URL above if nothing appears)\n`);
+        this._openConsentPage(url, (line) => output.write(`${line}\n`));
       }
     };
     input.on('keypress', handler);
@@ -439,6 +436,20 @@ class GoogleOAuth2Client {
       input.setRawMode?.(false);
       input.pause();
     };
+  }
+
+  /**
+   * Open the consent page and print whether a browser started. The wait for the
+   * consent goes on either way: the printed URL completes it too.
+   * @param {string} url - The consent page.
+   * @param {Function} print - Writes one line.
+   */
+  _openConsentPage(url, print) {
+    openOrPrint(url, { env: this.env, write: print, indent: '  ' }).then((started) => {
+      if (started) {
+        print(`  ${chalk.dim('→')} Opening your browser... (use the URL above if nothing appears)`);
+      }
+    });
   }
 
   /**
@@ -466,10 +477,10 @@ class GoogleOAuth2Client {
     if (!response.ok) {
       const errorMessage = data.error?.message || JSON.stringify(data);
       let message = `Google API Error: ${errorMessage}`;
-      // Permission failures are an IDENTITY seam, not a transient fault
-      // (found live 2026-07-19: the manage identity had no role on a
-      // hand-minted project and the raw 403 diagnosed nothing) — name the
-      // acting account and both remedies right in the error.
+      // Permission failures are an IDENTITY seam, not a transient fault (a
+      // manage identity with no role on a hand-minted project gets a raw 403
+      // that diagnoses nothing), so name the acting account and both remedies
+      // right in the error.
       if (response.status === 403 || data.error?.status === 'PERMISSION_DENIED') {
         const email = await this.getAccountEmail();
         const project = url.match(/\/projects\/([a-zA-Z0-9-]+)/)?.[1];

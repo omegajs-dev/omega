@@ -2,7 +2,7 @@
  * Coinbase Commerce intent provider
  * Creates a hosted CHARGE and hands back the page the buyer pays it on
  *
- * ONE-TIME ONLY ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)):
+ * ONE-TIME ONLY:
  * a Coinbase Commerce charge is a single payment at a single price. There is no
  * subscription, plan or billing agreement in this API, so a subscription product
  * is refused here rather than half-sold — the checkout hides the crypto button

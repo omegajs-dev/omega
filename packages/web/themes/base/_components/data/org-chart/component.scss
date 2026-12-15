@@ -1,14 +1,10 @@
-// data/org-chart — the tree's connector geometry (the omega:sections lane).
-//
-// Every line is a repeating gradient rather than a border, for one reason:
-// a gradient's position is animatable and a border's dash pattern is not, and
-// the lines on this chart MOVE — a chart of what is happening RIGHT NOW reads
-// as live only if something on it is.
-//
-// Wide: the root centred over a row of nodes, a trunk down to a horizontal
-// bus, a stub down into each card. Under 768px the same tree turns on its
-// side — one spine down the left with an elbow into each card — because six
-// 16rem columns on a phone is not a chart, it is a scrollbar.
+// data/org-chart: the tree's connector geometry (the omega:sections lane).
+// Every line is a repeating gradient rather than a border: a gradient's
+// position animates and a border's dash pattern does not, and a chart of what
+// is happening RIGHT NOW reads as live only if something on it moves.
+// Wide: the root over a row of nodes, a trunk down to a horizontal bus, a stub
+// into each card. Under 768px the tree turns on its side (one spine down the
+// left, an elbow into each card): six 16rem columns on a phone is a scrollbar.
 
 .omega-org-chart {
   --omega-org-line: var(--omega-line);
@@ -145,12 +141,10 @@
     animation: omega-org-flow-right 1.2s linear infinite;
   }
 
-  // The spine, in segments: each node carries the piece above it, and the
-  // last one stops at its own elbow instead of running past the bottom card.
-  //
-  // The first and last node are named here too. Their wide-layout rules trim
-  // the bus to a half segment, a media query adds no specificity of its own,
-  // and without the same two selectors on this side they would keep winning.
+  // The spine, in segments: each node carries the piece above it, the last
+  // stopping at its own elbow. The first and last are named too: their wide
+  // rules trim the bus to a half segment, a media query adds no specificity,
+  // and without the same two selectors here they would keep winning.
   .omega-org-chart__node::after,
   .omega-org-chart__node:first-child::after,
   .omega-org-chart__node:last-child::after {

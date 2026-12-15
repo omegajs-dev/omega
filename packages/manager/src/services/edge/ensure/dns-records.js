@@ -46,8 +46,7 @@ module.exports = async function ensureDnsRecords(context) {
 
   if (options.dryRun) {
     // The SendGrid host is READ, never written, so a dry run reads it too and
-    // names what it found — the plan covers the same records a real run does
-    // ([#692](https://github.com/Omega-JS-Stack/omega/issues/692)).
+    // names what it found: the plan covers the same records a real run does.
     const sendgridPlan = sendgrid ? ` (SendGrid domain auth read live: u${sendgrid.id}.${sendgrid.whitelabel}.sendgrid.net)` : '';
     dryRunPlan(`create ${diff.toCreate.length}, update ${diff.toUpdate.length}, delete ${diff.toDelete.length}${sendgridPlan}`);
     return {
@@ -217,7 +216,7 @@ async function resolveLinkBranding(context, api, sendgrid) {
   let valid = branding?.valid === true;
 
   // Wait it out: SendGrid validates minutes after the CNAME lands, and the
-  // proxy flip belongs to THIS walk (#662). Ticks stay quiet — the first read
+  // proxy flip belongs to THIS walk. Ticks stay quiet: the first read
   // already reported an unreachable API.
   if (!valid && canPrompt(options)) {
     const result = await pollWithSpinner({

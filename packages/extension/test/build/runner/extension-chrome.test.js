@@ -3,15 +3,17 @@
  * end, pass or fail, and keeps a page it handed out in front. Node-side boot
  * files on a scratch built target, one passing, one failing and one opening a
  * tab from the worker, run once by the real `omega test`; the first two record
- * the pid of the Chrome each page lives in.
+ * the pid of the Chrome each page lives in. The launch itself is devkit's
+ * `launchBrowser`, checked on a real Chrome with a probe extension.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, mkTmp, alive, marked, fileBlock, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
+  describe, test, before, mkTmp, writeTree, alive, marked, fileBlock, SPAWN_TIMEOUT, VERB_TIMEOUT, VERB_CASE_TIMEOUT,
 } = require('@omega.js/extension/test');
-const { launchChrome } = require('../../../dist/test/runners/helpers.js');
+const { launchChrome, loadPuppeteer } = require('../../../dist/test/runners/helpers.js');
+const { closeChrome, chromeMissing, LAUNCH_ARGS } = require('../../../dist/vendor/devkit/test/browser.js');
 const { extensionTarget, runVerb } = require('../../lib/_extension-target.js');
 
 // The env var naming the record each fixture case appends to.
@@ -52,12 +54,21 @@ test(${JSON.stringify(FRONT_CASE)}, async (t) => {
 });
 `;
 
-describe('the Chrome every layer launches', () => {
-  test('has no command limit of puppeteer\'s own, so a case ends at its own limit', async () => {
-    const launches = [];
-    await launchChrome({ launch: async (options) => { launches.push(options); } }, 'no-folder-is-read');
+describe('the Chrome every layer launches', { skip: chromeMissing(__dirname) }, () => {
+  test('is launchBrowser\'s: its lane args, the unpacked extension loaded, and no command limit of puppeteer\'s own', async (t) => {
+    const dir = writeTree({
+      'manifest.json': JSON.stringify({ manifest_version: 3, name: 'Launch probe', version: '1.0.0', background: { service_worker: 'worker.js' } }),
+      'worker.js': '',
+    }, 'extension-chrome-launch-');
+    const browser = await launchChrome(loadPuppeteer(), dir);
+    t.after(() => closeChrome(browser));
 
-    assert.deepStrictEqual(launches.map((options) => options.protocolTimeout), [0]);
+    const args = browser.process().spawnargs;
+    assert.deepStrictEqual(LAUNCH_ARGS.filter((arg) => !args.includes(arg)), [], args.join(' '));
+    const worker = await browser.waitForTarget((target) => target.type() === 'service_worker' && target.url().endsWith('/worker.js'), { timeout: SPAWN_TIMEOUT });
+    assert.match(worker.url(), /^chrome-extension:\/\//, 'the worker is the unpacked extension\'s');
+    const session = await (await browser.newPage()).createCDPSession();
+    assert.strictEqual(session.connection().timeout, 0, 'puppeteer ends no command of its own, so a case ends at its own limit');
   });
 });
 

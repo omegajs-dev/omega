@@ -31,7 +31,7 @@ module.exports = async function (options) {
 
   const issues = [];
 
-  // The mac rungs, on the mac leg only (#891): checkMac itself says so and
+  // The mac rungs, on the mac leg only: checkMac itself says so and
   // prints the skip line off darwin.
   await checkMac(issues, config, { env });
 
@@ -63,7 +63,7 @@ module.exports = async function (options) {
 /**
  * The mac rungs, in order: the certificate, the notarization key, the team id,
  * and the Keychain identity the build falls back to when the env names no
- * certificate at all. DARWIN ONLY (#891): no other leg ships mac, and the
+ * certificate at all. DARWIN ONLY: no other leg ships mac, and the
  * credentials are blanked on the ones that do not.
  *
  * @param {object[]} issues - The run's issue list, appended to.
@@ -244,7 +244,7 @@ function checkSigningCert(issues, value, projectRoot, { env = process.env } = {}
   const rel = pathLabel(projectRoot, cert.path, { env });
 
   // The same three rungs the manager's certificates walk reports, over the same
-  // reader (#892): fine, under 30 days warns, expired errors.
+  // reader: fine, under 30 days warns, expired errors.
   let expiry;
   try {
     expiry = certificateExpiry(cert.path, { password: env.CSC_KEY_PASSWORD, env });
@@ -311,7 +311,7 @@ function checkWindows(issues, strategy, config, { env = process.env } = {}) {
 
   if (strategy === 'cloud') {
     // The same key sign-windows and the build read: a platform setting, so it
-    // sits under `platforms`, never under `targets` (#872).
+    // sits under `platforms`, never under `targets`.
     const provider = config.platforms?.windows?.signing?.cloud?.provider;
     if (!provider) {
       issues.push({ severity: 'error', message: 'Cloud signing strategy selected but no provider set (platforms.windows.signing.cloud.provider in omega.json5).' });
@@ -351,7 +351,7 @@ function pathLabel(projectRoot, filePath, { env }) {
 /**
  * The ONE verdict on a date: expired errors, under the shared renewal window
  * warns, anything else is fine. The same three rungs the manager's certificates
- * walk prints, from the same constant (#892).
+ * walk prints, from the same constant.
  *
  * @param {string} label - What the message names (a target-relative path).
  * @param {{ expiresAt: Date, daysLeft: number }|null} expiry

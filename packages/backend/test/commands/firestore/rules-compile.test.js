@@ -150,6 +150,14 @@ describe('Compiled Firestore rules: two sources, one artifact, merged by match',
     assert.match(header, /MERGED/, 'the header must say that a matching block of yours merges in');
   });
 
+  test('compiled-header-fits-in-eight-lines', async () => {
+    const lines = compileSeed().split('\n');
+    const header = lines.findIndex((line) => !line.startsWith('//'));
+
+    assert.ok(header > 0, 'the artifact opens with a header');
+    assert.ok(header <= 8, `the header runs ${header} lines`);
+  });
+
   // One scope, or the halves cannot call each other's functions: Firestore
   // resolves functions within a match block, and ORs `allow` across sibling blocks.
   test('both-halves-share-one-documents-scope', async () => {

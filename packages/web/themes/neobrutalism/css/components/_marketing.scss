@@ -60,8 +60,7 @@
 // ============================================
 // Stats (marketing/stats): oversized color-block cells
 // ============================================
-// Base cells carry no per-item color, so the accent palette rotates by
-// position: blue, pink, yellow, green, then around again.
+// Base cells carry no per-item color, so accents rotate by position: blue, pink, yellow, green, repeat.
 .omega-stats {
   gap: 1.5rem;
 }
@@ -170,11 +169,9 @@
 }
 
 // ============================================
-// Plan cards (marketing/pricing-cards + /pricing): ink frames on hard
-// shadows, the popular plan goes yellow
+// Plan cards (marketing/pricing-cards + /pricing): ink frames on hard shadows, the popular one yellow
 // ============================================
-// In the MAIN bundle, not the pricing page sheet: the homepage plan
-// band composes the same cards, and a page-scoped skin left them bare there.
+// In the MAIN bundle, not the pricing sheet: the homepage plan band composes the same cards.
 .omega-price-card {
   // The frame + offset shadow come from the theme's .card treatment; prices
   // and names go chunky display.

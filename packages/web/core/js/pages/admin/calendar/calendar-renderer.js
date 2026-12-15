@@ -80,7 +80,7 @@ export default class CalendarRenderer {
     });
   }
 
-  // The map carries the FULL class string (#929) and the emit adds only the size.
+  // The map carries the FULL class string and the emit adds only the size.
   _getViewIcon(mode) {
     const icons = {
       day: 'fa-solid fa-calendar-day',

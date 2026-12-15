@@ -5,7 +5,6 @@
 // kept in English), the saved store description read back by its source, the
 // cache-only task on a runner, and the publish workflow's secrets block.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const { stripVTControlCharacters } = require('util');

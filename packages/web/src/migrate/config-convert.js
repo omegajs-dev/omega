@@ -34,16 +34,16 @@ const RETIRED_WEB_SECTIONS = {
 };
 
 
-// The UJM page maps #610 retired: the /download page, the /extension page and
-// their shortlinks derive from `targets.desktop.releases` and
+// The UJM page maps OMEGA has no key for: the /download page, the /extension page
+// and their shortlinks derive from `targets.desktop.releases` and
 // `targets.extension.listings`, so carrying these would be a second home for
-// the same links — and the validator refuses them.
+// the same links, and the validator refuses them.
 const RETIRED_PAGE_MAPS = {
   download: 'targets.desktop.releases (curated onto site.targets.desktop.releasesUrl)',
   extension: 'targets.extension.listings',
 };
 
-// Legacy kebab-case sub-keys → the camelCase names every OMEGA config key uses (#23)
+// Legacy kebab-case sub-keys → the camelCase names every OMEGA config key uses
 const ADSENSE_SLOT_KEYS = {
   'display-slot': 'displaySlot',
   'in-article-slot': 'inArticleSlot',
@@ -88,8 +88,8 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   const config = { ...(jekyll || {}) };
   const notes = [];
   const omega = {};
-  // The target's key is its NAME and its `type` says which framework runs it
-  // ([#886](https://github.com/Omega-JS-Stack/omega/issues/886)); a standalone
+  // The target's key is its NAME and its `type` says which framework runs it;
+  // a standalone
   // legacy site is the `web` target, a brand's is keyed by its folder
   const web = { type: 'web' };
 
@@ -108,7 +108,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   const baseurl = take('baseurl');
   if (!isEmpty(baseurl) && baseurl !== '') omega.baseurl = baseurl;
 
-  // ---- socials: a SHARED_SCHEMA key, so the TOP LEVEL is its home (#483).
+  // ---- socials: a SHARED_SCHEMA key, so the TOP LEVEL is its home.
   // A web load resolves `targets.web.socials` identically, but the handles are
   // brand identity — the scaffold emits them at the root and every surface
   // beyond the website reads them there.
@@ -167,8 +167,8 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
   }
 
   // ---- advertising: legacy flat providers → role-keyed providers shape.
-  // The provider id drops its vendor prefix and every slot key goes camelCase
-  // (#23) — the legacy world spelled both the other way.
+  // The provider id drops its vendor prefix and every slot key goes camelCase:
+  // the legacy world spelled both the other way.
   const advertising = take('advertising');
   if (!isEmpty(advertising)) {
     const providers = advertising.providers ? { ...advertising.providers } : { ...advertising };
@@ -205,20 +205,20 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     if (!isEmpty(section)) omega.advertising = section;
   }
 
-  // ---- recaptcha → captcha.providers.recaptcha (camelCase sub-keys, #23)
+  // ---- recaptcha → captcha.providers.recaptcha (camelCase sub-keys)
   const recaptcha = take('recaptcha');
   if (!isEmpty(recaptcha)) {
     omega.captcha = { providers: { recaptcha: renameKeys(recaptcha, RECAPTCHA_KEYS) } };
   }
 
-  // ---- cloudflare → edge.providers.cloudflare (#23)
+  // ---- cloudflare → edge.providers.cloudflare
   const cloudflare = take('cloudflare');
   if (!isEmpty(cloudflare)) {
     omega.edge = { providers: { cloudflare } };
   }
 
-  // ---- web_manager.payment → payment, with `processors` → `providers` (#425:
-  // every role names its vendors under `providers`, payment included)
+  // ---- web_manager.payment → payment, with `processors` → `providers` (every
+  // role names its vendors under `providers`, payment included)
   if (!isEmpty(legacyWebManager.payment)) {
     omega.payment = legacyWebManager.payment;
     delete legacyWebManager.payment;
@@ -289,7 +289,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     notes.push('`oauth2` → `connections`: the per-provider block is unchanged; rename the `OAUTH2_<PROVIDER>_CLIENT_ID`/`_SECRET` pair in the .env to `CONNECTIONS_<PROVIDER>_*`, move `targets/backend/src/oauth2/` to `src/connections/`, and register `<site>/connections/callback` as the redirect URI at each provider');
   }
 
-  // ---- the UJM page maps #610 retired — dropped with the block that replaced them
+  // ---- the UJM page maps OMEGA has no key for, each dropped with the block that replaces it
   for (const [key, replacement] of Object.entries(RETIRED_PAGE_MAPS)) {
     const value = take(key);
     if (isEmpty(value)) continue;
@@ -328,7 +328,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     );
   }
 
-  // ---- the four schema-less web sections #850 retired
+  // ---- the four schema-less web sections OMEGA has no key for
   for (const [key, replacement] of Object.entries(RETIRED_WEB_SECTIONS)) {
     const value = take(key);
     if (isEmpty(value)) continue;
@@ -354,7 +354,7 @@ function convertConfig({ jekyll, ujm, name: targetName = 'web' }) {
     if (!isEmpty(value)) web[key] = value;
   }
 
-  // The sitemap delta (#564). Unconditional: every UJM site shipped the blog
+  // The sitemap delta. Unconditional: every UJM site shipped the blog
   // taxonomy and its pagination in sitemap.xml, and OMEGA's index posture
   // leaves them out, so the `<loc>` count drops on the first build. Named here
   // so a brand's changelog can record it instead of filing it as a regression.

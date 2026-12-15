@@ -73,32 +73,7 @@ Theme SCSS is vendored from @omega.js/web's `themes/` tree into `dist/assets/the
 
 Dashboard-style views (options, side panel, extension pages) use the `.omega-shell` layout — a sidebar + topbar + main grid with a collapsible desktop rail and a mobile drawer. Two layers ship, both vendored from @omega.js/web at prepare: the MECHANICS (`dist/assets/css/shell/_index.scss` — the grid, region geometry, states, and the `--omega-shell-*` tokens, loaded by the `omega-extension` entry before the theme) and the theme's SKIN (`dist/assets/themes/<theme-id>/css/layout/_shell.scss`, layered over it). Nothing to import — `@use 'omega-extension'` gets both.
 
-Emit this markup in the view's HTML:
-
-```html
-<div class="omega-shell" data-omega-shell>
-  <aside class="omega-shell__sidebar" id="app-sidebar">
-    <!-- pinned head (brand, selector) sits here, outside the scroll region -->
-    <div class="omega-shell__sidebar-scroll">
-      <!-- nav scrolls HERE (the rail itself clips nothing, so popovers can
-           escape); text that should hide in the collapsed rail wears
-           .omega-shell__label -->
-    </div>
-  </aside>
-
-  <header class="omega-shell__topbar">
-    <div class="omega-shell__topbar-start">
-      <button data-shell-toggle="drawer" aria-expanded="false" aria-controls="app-sidebar">☰</button>
-      <button data-shell-toggle="collapse" aria-expanded="true" aria-controls="app-sidebar">⇤</button>
-    </div>
-    <div class="omega-shell__topbar-end"><!-- account menu, actions --></div>
-  </header>
-
-  <main class="omega-shell__main"><!-- page content --></main>
-
-  <div class="omega-shell__scrim" data-shell-dismiss></div>
-</div>
-```
+Emit the shell markup in the view's HTML; its one home, with the toggles, states and API, is [shared/theming.md § The app shell markup](../shared/theming.md#the-app-shell-markup).
 
 Wire the behavior from the view's script (`src/assets/js/components/<component>/index.js`) — `__main_assets__` is the build alias for @omega.js/extension's vendored core assets:
 
@@ -110,7 +85,7 @@ await omega.initialize();
 const shell = createShell(omega);
 ```
 
-The module is delegated and declarative: `[data-shell-toggle="collapse"]` toggles the rail, `[data-shell-toggle="drawer"]` toggles the mobile drawer, `[data-shell-dismiss]` (and Escape) closes it. It stamps the state on the container: `data-shell-collapsed="true"` (persisted under the `shell.collapsed` storage key) and `data-shell-open="true"`, which is what the CSS keys off; `createShell(omega)` returns the API (`isCollapsed`, `isOpen`, `setCollapsed`, `setOpen`, `toggleCollapsed`, `toggleOpen`). Add `.omega-shell--locked` when `main` should never scroll (the view manages its own interior scroll).
+`createShell(omega)` returns the shell API.
 
 ## Adding a utility class
 

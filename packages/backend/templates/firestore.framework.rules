@@ -1,30 +1,11 @@
-// ============================================================================
-// @omega.js/backend: the FRAMEWORK half of the Firestore rules.
-//
-// This file ships INSIDE @omega.js/backend and never exists in a brand repo.
-// `omega build` compiles it together with the brand's own firestore.rules into
-// dist/firestore.rules: the artifact firebase.json points the emulator AND
-// `firebase deploy` at (src/cli/utils/compile-rules.js).
-//
-// MERGE-BY-MATCH:
-// Firestore ORs `allow` across sibling match blocks, so a brand's own
-// `match /users/{uid}` could only ever WIDEN what this file allows. So the
-// compiler MERGES it instead: a brand block whose path matches one below
-// (wildcard names normalized) folds in, and for an op both blocks declare the
-// brand's condition is ANDed onto the framework's. A brand writes ordinary
-// rules; there are no hook functions any more (they retired in rules v3).
-//
-// Both halves land in the SAME `match /databases/{database}/documents` scope,
-// so every helper below is callable from a brand's rules, in either direction.
-//
-// NAMING: `is*` is a PREDICATE about the caller or about this write, and reads
-// as a sentence in a rule (`isUser(uid)`, `isWritingField('xp')`); `get*` hands
-// back a VALUE to compare against (`getAuthUid()`, `getIncomingData()`).
-//
-// COST: every helper here is free except getRoles(), which bills ONE document
-// read per call, and `isAdmin()` is built on it, so the lock-by-default block
-// below means even a denied request pays for one read.
-// ============================================================================
+// @omega.js/backend: the FRAMEWORK half of the Firestore rules, shipped INSIDE
+// the package. `omega build` compiles it with the brand's firestore.rules into
+// dist/firestore.rules, the file the emulator and `firebase deploy` read.
+// MERGE-BY-MATCH: a brand block whose path matches one below folds in, its
+// condition ANDed onto each op both declare. A brand rule may call any helper
+// here: `is*` is a PREDICATE, `get*` hands back a VALUE. Every helper is free
+// but getRoles() and the isAdmin() built on it: ONE document read per call.
+// More: @omega.js/manager/docs/backend/index.md § Firestore rules.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -33,13 +14,10 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
-    // Protect user account data. A brand TIGHTENS this by writing its own
-    // `match /users/{uid}` block: the compiler ANDs its condition onto the
-    // ops below. DELETE is deliberately not declared: a user document is
-    // removed by the auth trigger, never by its owner, and naming the two ops
-    // this rule MEANS keeps a client delete denied by the admin catch-all
-    // above instead of by an evaluation error (a delete carries no incoming
-    // data for the field guard to read).
+    // Protect user account data. A brand TIGHTENS it with its own block on
+    // this path. DELETE is not declared: the auth trigger removes the doc, and
+    // the admin catch-all above denies a client delete, where `allow write`
+    // would deny it by an evaluation error (a delete carries no data).
     match /users/{uid} {
       allow read: if isUser(uid);
       allow create, update: if isUser(uid) && !isWritingFrameworkField();
@@ -63,11 +41,10 @@ service cloud.firestore {
         && (getIncomingData().owner == null || (isAuthenticated() && getIncomingData().owner == getAuthUid()));
     }
 
-    // Protect abandoned cart data. NOT `isOwner()`: this rule pins the owner
-    // the write CARRIES to the doc id, on the update as well as the create, so
-    // an owner cannot hand their own cart to somebody else. `isOwner()` asks
-    // the other question (does the STORED owner name the caller), which an
-    // owner rewriting the field would still satisfy.
+    // Protect abandoned cart data. NOT `isOwner()`: this pins the owner the
+    // write CARRIES to the doc id, on update as on create, so an owner cannot
+    // hand their cart away. `isOwner()` reads the STORED owner, which an owner
+    // rewriting the field would still satisfy.
     match /payments-carts/{uid} {
       allow create, update: if isUser(uid)
         && getIncomingData().owner == uid
@@ -85,20 +62,15 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
-    // The caller IS `identity`: a uid or an email, since a doc id is one or
-    // the other across the framework's collections. The EMAIL arm requires a
-    // VERIFIED token: Firebase Auth lets anyone sign up claiming any address,
-    // so an unproven claim must never match an email-keyed document. The uid
-    // arm needs no such gate: a uid is Firebase Auth's own value.
+    // The caller IS `identity`, a uid or an email. The EMAIL arm requires a
+    // VERIFIED token, since anyone can sign up claiming any address; the uid
+    // arm needs no gate, a uid being Firebase Auth's own value.
     function isUser(identity) {
       return isAuthenticated() && (getAuthUid() == identity || (isEmailVerified() && getAuthEmail() == identity));
     }
-    // The caller owns THIS doc: its `owner` field names them. The STORED owner
-    // once the document exists (so an update can never hand ownership to
-    // whoever is writing) and the INCOMING one on a create, where there is no
-    // stored document to own yet. That is what makes the answer mean the same
-    // thing on every op. `.get()` (not `.owner`) because reading a key a map
-    // does not carry is an error, and an error denies the whole rule.
+    // The caller owns THIS doc: the STORED `owner` once it exists (so an
+    // update never hands ownership to the writer), the INCOMING one on a
+    // create. `.get()`, not `.owner`: reading a missing key denies the rule.
     function isOwner() {
       return isUser(resource == null
         ? getIncomingData().get('owner', null)
@@ -113,22 +85,18 @@ service cloud.firestore {
     function isAdmin() {
       return getRoles().admin == true;
     }
-    // The AUTH TOKEN, never a stored field: `users/{uid}.verifications` is
-    // written by nothing server-side, so reading it would only ever trust a
-    // value the client planted. The token claim is Firebase Auth's, it cannot
-    // be forged, it costs no read, and it is right on the first request. Read
-    // through `.get()` because a token without an email (phone or anonymous
-    // sign-in) carries no such claim at all, and reading a key a map does not
-    // carry is an error that would deny the whole rule.
+    // The AUTH TOKEN, never a stored field: nothing server-side writes
+    // `users/{uid}.verifications`. The claim cannot be forged, costs no read
+    // and is right on the first request. `.get()`: a phone or anonymous
+    // token has no such claim, and reading a missing key denies the rule.
     function isEmailVerified() {
       return isAuthenticated() && request.auth.token.get('email_verified', false) == true;
     }
 
     // ========== Document data ==========
     // [READ] Data that exists on the Firestore document. `resource` is null on
-    // a CREATE, and reading through a null errors (which denies the rule), so
-    // an absent document reads as the empty map: that is what makes every
-    // field helper below correct on create as well as update.
+    // a CREATE and reading through null denies the rule, so an absent document
+    // reads as the empty map: every field helper works on create and update.
     function getExistingData() {
       return resource == null ? {} : resource.data;
     }
@@ -156,36 +124,15 @@ service cloud.firestore {
     }
 
     // The user-doc keys the FRAMEWORK owns: server-written, never a client's.
-    // A brand protects keys of its own by tightening `match /users/{uid}` in
-    // its own firestore.rules, e.g. `allow create, update: if !isWritingAny(['xp']);`.
-    // `verifications` is on the list as a RESERVED name: nothing writes it
-    // today, and a client planting one must never look like server truth.
-    // `trackingConsent` and `attribution` sit beside `consent` for the same
-    // reason it does: both reach the user doc through the signup route ONLY
-    // (the client SENDS them in the payload; the server is what writes them),
-    // so a direct client write could only ever be a forged consent answer or a
-    // rewritten campaign credit: the two records nobody may edit after the fact.
-    // `usage` covers `usage.overrides` too (the admin-granted extra credits a
-    // counted feature's limit resolves against), and `owns` names the documents
-    // a feature's counters mirror onto, so a client that could write either
-    // would be granting itself quota or aiming another account's counters.
-    // `connections` is a CREDENTIAL STORE, not a record: the account page renders
-    // whatever sits there as a live connection, and the status route hands
-    // `connections.<provider>.<id>.token.refresh_token` straight to the provider, so a
-    // client write forges a connection AND plants a token the server then
-    // spends.
-    // `activity` is the sign-in/security trail (IP, user agent, locale) the
-    // before-signin auth event writes; a client that could write it would be
-    // editing its own audit record.
-    // The names User derives or defines on itself (`authenticated` through `profile`):
-    // a stored key named like one makes User throw on every request for that account.
+    // A brand protects its own by tightening `match /users/{uid}`, e.g.
+    // `allow create, update: if !isWritingAny(['xp']);`. Why each key is here:
+    // @omega.js/manager/docs/backend/firestore.md § User-doc keys the framework owns.
     function isWritingFrameworkField() {
       return isWritingAny(['auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'toJSON', 'profile']);
     }
 
     // ========== Resources ==========
     // https://fireship.io/snippets/firestore-rules-recipes/
-    // https://github.com/jaysquared/atom-firestore-grammar
     // https://fireship.io/courses/firestore-data-modeling/models-roles/
     // https://firebase.google.com/docs/firestore/security/test-rules-emulator
   }

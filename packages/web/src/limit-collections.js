@@ -25,13 +25,13 @@ const COLLECTIONS = {
   updates: { dir: '_updates', newestFirst: true },
 };
 
-// The sampling flag rides in the same map as the limits (legacy parity) — no
-// collection is ever named `randomize`.
+// The sampling flag rides in the same map as the limits, the shape legacy
+// brands carry: no collection is ever named `randomize`.
 const RANDOMIZE_KEY = 'randomize';
 
 /**
- * The samplable collections: the engine's own, plus the brand's declared ones
- * (#207), whose documents live in `_<name>/` and list URL-ascending.
+ * The samplable collections: the engine's own, plus the brand's declared ones,
+ * whose documents live in `_<name>/` and list URL-ascending.
  * @param {Array<object>} [collections] - the brand's collections (readCollections' output)
  * @returns {object} collection name → { dir, newestFirst }
  */

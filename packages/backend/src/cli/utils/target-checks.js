@@ -70,7 +70,7 @@ function loadFiles(main) {
 
 /**
  * Generate the realtime-database rules the rules checks compare against, onto
- * `main.default`. firestore.rules is COMPILED (#255), not marker-managed: the
+ * `main.default`. firestore.rules is COMPILED, not marker-managed: the
  * brand's file is pure source and the framework half ships in templates/, so
  * nothing here generates it. database.rules.json keeps the marker model.
  *

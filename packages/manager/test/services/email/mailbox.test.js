@@ -12,7 +12,7 @@ const { describe, test, before, after, mkTmp, ownEnv } = require('@omega.js/devk
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { getBaselineKnowledge, getBaselineFilter } = require('../../../src/services/email/lib/baseline.js');
@@ -374,12 +374,12 @@ describe('email', () => {
       assert.strictEqual(result.state, null);
     });
 
-    test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
+    test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async (t) => {
       const config = brandConfig({ replyify: { agentId: null } });
       const project = await projectFor(config);
       const brandRoot = rootWith('{ enabled: true }');
       const opened = [];
-      setBrowserOpener(async (url) => { opened.push(url); return true; });
+      t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
       const tty = openTtyPrompt();
 
       try {
@@ -395,7 +395,6 @@ describe('email', () => {
         assert.ok(written.includes('// agentId lands here'));
       } finally {
         tty.close();
-        setBrowserOpener(null);
       }
     });
 

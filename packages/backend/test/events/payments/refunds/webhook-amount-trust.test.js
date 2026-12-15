@@ -6,17 +6,19 @@
  * the charge back by the id the payload names. A lookup that misses is refused,
  * never filled in from the envelope.
  *
- * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
- * thing stubbed.
+ * The real trigger runs on the emulator (_webhook-harness.js): Stripe's answers are
+ * the ONE stand-in, in the shape of the stated API version, so a charge lists its
+ * refunds only when asked to.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-refund-amount-uid';
 const ORDER_ID = '5100-5100-5100';
 const CHARGE_ID = 'ch_test_refund_amount';
+const INTENT_ID = 'pi_test_refund_amount';
+const INVOICE_ID = 'in_test_refund_amount';
 const CHECKOUT_ID = 'cs_test_refund_amount';
 const SUBSCRIPTION_ID = 'sub_test_refund_amount';
 const EVENT_ID = '_test-refund-amount-evt';
@@ -25,7 +27,7 @@ const EVENT_ID = '_test-refund-amount-evt';
 const CLAIMED_CENTS = 99999;
 const ACTUAL_CENTS = 999;
 
-/** A Stripe charge, refunded for `amountCents` */
+/** A Stripe charge, refunded for `amountCents`, its refunds the list Stripe keeps */
 function charge({ amountCents, reason }) {
   return {
     id: CHARGE_ID,
@@ -33,46 +35,20 @@ function charge({ amountCents, reason }) {
     status: 'succeeded',
     amount_refunded: amountCents,
     currency: 'usd',
+    payment_intent: INTENT_ID,
     metadata: { uid: UID, orderId: ORDER_ID, productId: 'premium' },
-    refunds: { data: [{ id: 're_test_refund_amount', amount: amountCents, currency: 'usd', reason: reason }] },
+    refunds: [{ id: 're_test_refund_amount', amount: amountCents, currency: 'usd', reason: reason }],
   };
 }
 
-/**
- * Run fn with the SDK replaced by a stand-in that answers `charge` for the charge
- * retrieve and `subscription` for the subscription one, recording every id asked for
- */
-async function withStripeAnswering({ chargeAnswer, subscriptionAnswer, calls = [] }, fn) {
-  const realInit = Stripe.init;
+/** The same charge as an event payload carries it, claiming `amountCents` */
+function payload({ amountCents, reason }) {
+  const { refunds, ...rest } = charge({ amountCents, reason });
 
-  Stripe.init = () => ({
-    charges: {
-      retrieve: async (id) => {
-        calls.push(`charge:${id}`);
-
-        if (typeof chargeAnswer === 'function') {
-          return chargeAnswer();
-        }
-
-        return chargeAnswer;
-      },
-    },
-    subscriptions: {
-      retrieve: async (id) => {
-        calls.push(`subscription:${id}`);
-        return subscriptionAnswer;
-      },
-    },
-  });
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
+  return { ...rest, refunds: { object: 'list', data: refunds } };
 }
 
-/** The order the completed purchase already wrote — a refund updates it, never defines it */
+/** The order the completed purchase already wrote: a refund updates it, never defines it */
 function existingOrder() {
   return {
     id: ORDER_ID,
@@ -93,9 +69,9 @@ function existingOrder() {
   };
 }
 
-/** The one-time refund: the charge itself is the resource the event resolves to */
-function runOneTimeRefund({ chargeAnswer, calls }) {
-  return withStripeAnswering({ chargeAnswer, calls }, () => runTrigger({
+/** The event as the webhook route stores a refund: the charge is its resource */
+function runRefund({ stripe, seed = {} }) {
+  return withStripe(stripe, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: CHARGE_ID,
@@ -104,54 +80,46 @@ function runOneTimeRefund({ chargeAnswer, calls }) {
     resourceType: 'charge',
     category: 'one-time',
     provider: 'stripe',
-    payload: charge({ amountCents: CLAIMED_CENTS, reason: 'fraudulent' }),
+    payload: payload({ amountCents: CLAIMED_CENTS, reason: 'fraudulent' }),
+    seed: seed,
+  }));
+}
+
+/** The one-time refund: Stripe holds the charge, and no invoice it paid */
+function runOneTimeRefund() {
+  return runRefund({
+    stripe: stripeAccount({ charges: [charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' })] }),
     seed: { [`payments-orders/${ORDER_ID}`]: existingOrder() },
-  }));
+  });
 }
 
-/** The subscription refund: the resource is the SUBSCRIPTION, so the charge is a second lookup */
-function runSubscriptionRefund({ chargeAnswer, calls }) {
-  return withStripeAnswering({
-    chargeAnswer,
-    subscriptionAnswer: subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }),
-    calls,
-  }, () => runTrigger({
-    uid: UID,
-    orderId: ORDER_ID,
-    resourceId: SUBSCRIPTION_ID,
-    eventId: EVENT_ID,
-    eventType: 'charge.refunded',
-    resourceType: 'subscription',
-    category: 'subscription',
-    provider: 'stripe',
-    payload: charge({ amountCents: CLAIMED_CENTS, reason: 'fraudulent' }),
-  }));
-}
-
-/** Stripe's own "that object does not exist" shape, as the SDK throws it */
-function resourceMissing() {
-  const error = new Error(`No such charge: '${CHARGE_ID}'`);
-
-  error.type = 'StripeInvalidRequestError';
-  error.code = 'resource_missing';
-  error.statusCode = 404;
-
-  return error;
+/** A subscriber's account, whose invoice the refunded charge paid; `charges` is what Stripe holds of the charge */
+function subscriptionAccount(charges) {
+  return stripeAccount({
+    subscriptions: [subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID })],
+    invoices: [{
+      id: INVOICE_ID,
+      billing_reason: 'subscription_cycle',
+      parent: { type: 'subscription_details', subscription_details: { subscription: SUBSCRIPTION_ID, metadata: { uid: UID, orderId: ORDER_ID } } },
+      payments: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: INTENT_ID } }],
+    }],
+    charges: charges,
+  });
 }
 
 describe('A refund is recorded with the amount the provider says came back, never the one its payload claimed', () => {
-  test('an inflated payload amount never reaches the order — the provider\'s does', async () => {
-    const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
+  test('an inflated payload amount never reaches the order, the provider\'s does', async () => {
+    const { store } = await runOneTimeRefund();
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
     assert.strictEqual(refund.amount, '9.99', 'the amount is the one Stripe\'s record of the charge carries');
     assert.notStrictEqual(refund.amount, '999.99', 'the number the caller posted is never the one booked');
     assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
-    assert.strictEqual(refund.reason, 'requested_by_customer', 'and so does the reason');
+    assert.strictEqual(refund.reason, 'requested_by_customer', 'and so does the reason, off the refunds Stripe was asked to list');
   });
 
   test('the refund marks the purchase refunded, its product and resource kept', async () => {
-    const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
+    const { store } = await runOneTimeRefund();
     const order = store.get(`payments-orders/${ORDER_ID}`);
 
     assert.strictEqual(order.unified.status, 'refunded', 'the purchase reads as refunded');
@@ -163,21 +131,16 @@ describe('A refund is recorded with the amount the provider says came back, neve
   test('a subscription refund reads the charge back from Stripe instead of the envelope', async () => {
     // The event resolves to the SUBSCRIPTION, which carries no refund fields at
     // all: the envelope's charge was the only thing ever read for them.
-    const calls = [];
+    const stripe = subscriptionAccount([charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' })]);
 
-    await runSubscriptionRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }), calls });
+    await runRefund({ stripe });
 
-    assert.ok(calls.includes(`subscription:${SUBSCRIPTION_ID}`), 'the event\'s own resource is fetched as before');
-    assert.ok(calls.includes(`charge:${CHARGE_ID}`), 'and the charge the refund moved is read back by its id');
+    assert.ok(stripe.called('subscriptions.retrieve').some((call) => call.args[0] === SUBSCRIPTION_ID), 'the subscription the charge belongs to is fetched');
+    assert.ok(stripe.called('charges.retrieve').some((call) => call.args[0] === CHARGE_ID), 'and the charge the refund moved is read back by its id');
   });
 
   test('a refund whose charge Stripe does not have is refused, not filled in from the payload', async () => {
-    const { store } = await runSubscriptionRefund({
-      chargeAnswer: () => {
-        throw resourceMissing();
-      },
-    });
-
+    const { store } = await runRefund({ stripe: subscriptionAccount([]) });
     const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
     assert.strictEqual(event.refusal?.reason, 'resource-not-found', 'a missed refund lookup is refused like any other missed lookup');

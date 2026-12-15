@@ -28,7 +28,7 @@ is continuously dogfooded.
 | App | Framework | Notes |
 |-----|-----------|-------|
 | `targets/backend` | `packages/backend` (@omega.js/backend) | Real @omega.js/backend consumer: the framework's own suites (routes/events/rules/…) run against its emulator from `packages/backend`'s `npm test`, beside the target's own suites |
-| `targets/web` | `packages/web` (@omega.js/web) | Real @omega.js/web consumer since [#775](https://github.com/Omega-JS-Stack/omega/issues/775) (it was a hand-rolled esbuild page until then, which meant the lane could only ever drive a fixture). Two pages on the bare `core/root` layout: `/` says what this brand is, and `/e2e` is what the lane opens. The `window.__omega` hooks live in that page's own module, `src/assets/js/pages/e2e/index.js`, bound to the URL by the page-asset key with nothing declared, and they hang off the client the FRAMEWORK boots (`omega dev` in development connects it to the emulator suite with zero flags, N5) |
+| `targets/web` | `packages/web` (@omega.js/web) | Real @omega.js/web consumer since [#775](https://github.com/omegajs-dev/omega/issues/775) (it was a hand-rolled esbuild page until then, which meant the lane could only ever drive a fixture). Two pages on the bare `core/root` layout: `/` says what this brand is, and `/e2e` is what the lane opens. The `window.__omega` hooks live in that page's own module, `src/assets/js/pages/e2e/index.js`, bound to the URL by the page-asset key with nothing declared, and they hang off the client the FRAMEWORK boots (`omega dev` in development connects it to the emulator suite with zero flags, N5) |
 
 ## Cross-stack e2e (`npx omega test` at the brand root)
 
@@ -41,7 +41,7 @@ seeding** (the harness waits for the post-seed ready marker so browser steps
 never race the seed wipe), the website's REAL `omega dev`, the browser, and the
 teardown and log plumbing (`boot()` in the suite's `before`, `teardown()` in its `after`).
 A CI run or `OMEGA_SKIP_E2E=1` skips it (`e2eSkipReason`). Nothing static is built or served
-([#775](https://github.com/Omega-JS-Stack/omega/issues/775)), and nothing here
+([#775](https://github.com/omegajs-dev/omega/issues/775)), and nothing here
 installs puppeteer: the harness resolves it from this brand root, where
 `@omega.js/manager` carries it. This file authors only the brand-specific
 browser cases against `/e2e`, driven through the frontend↔backend contract: seeded

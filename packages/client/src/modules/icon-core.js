@@ -128,7 +128,7 @@ const FAMILY_CLASSES = { 'fa-sharp': 'sharp', 'fa-duotone': 'duotone', fad: 'duo
 // misses reads as an icon NAME and the renderer hunts for a glyph called '4xl'.
 const MODIFIER_REGEX = /^fa-(?:solid|brands|regular|light|thin|duotone|sharp-duotone|sharp|fw|2xs|xs|sm|base|md|lg|xl|2xl|3xl|4xl|5xl|6xl|[0-9]+x|spin|spin-pulse|spin-reverse|pulse|beat|fade|beat-fade|bounce|shake|flip(?:-horizontal|-vertical|-both)?|rotate-(?:90|180|270|by)|inverse|border|pull-left|pull-right|stack(?:-1x|-2x)?|li|ul|sr-only)$/;
 
-// Country flags are the SECOND namespace on this pipeline (#619) — not Font
+// Country flags are the SECOND namespace on this pipeline: not Font
 // Awesome, but the same markup shape, the same lookup, the same emitted tree:
 // `<i class="omega-flag omega-flag-us">` is `flags/us.svg`.
 const FLAG_CLASS_REGEX = /^omega-flag-([a-z0-9-]+)$/;

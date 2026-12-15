@@ -85,12 +85,12 @@ const omegaSocial = {
     // Two shapes of the same scope: a migrated page may carry `resolved` INSIDE
     // it; @omega.js/web's data cascade puts it beside `page` (its migrate
     // rule 1: `page.resolved.` → `resolved.`). Config keys live under
-    // `resolved.config` since #607 — `socials` is one of them.
+    // `resolved.config`, and `socials` is one of them.
     const resolved = ctx.page.resolved || ctx.lookup('resolved');
     const socials = resolved && resolved.config && resolved.config.socials;
     const entry = socials && socials[platform];
     // An entry is a handle, or { handle, redirect } when the shortlink goes
-    // somewhere other than the profile (#429) — sameAs reads the PROFILE.
+    // somewhere other than the profile; sameAs reads the PROFILE.
     const handle = entry && typeof entry === 'object' ? entry.handle : entry;
     if (!handle) return '';
 

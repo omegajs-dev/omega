@@ -11,6 +11,7 @@
  * through the given streams; an input with isTTY = true counts as interactive.
  */
 const { input: _input, select: _select, checkbox: _checkbox, confirm: _confirm, password: _password } = require('@inquirer/prompts');
+const opener = require('./open.js');
 
 let _streams = null;
 
@@ -110,33 +111,7 @@ function confirm({ env, ...opts } = {}) {
 }
 
 /**
- * Launch the OS browser for a URL. Dependency-free `open`: darwin `open`,
- * win32 `start`, else `xdg-open`. Fire-and-forget; failures are the
- * caller's printed-URL fallback. Exposed for tests (openCommand).
- */
-function openCommand() {
-  if (process.platform === 'darwin') {
-    return 'open';
-  }
-  if (process.platform === 'win32') {
-    return 'start';
-  }
-  return 'xdg-open';
-}
-
-function openInBrowser(url, { env = process.env } = {}) {
-  const { spawn } = require('node:child_process');
-  try {
-    const child = spawn(openCommand(), [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32', env });
-    child.unref();
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-/**
- * The ONE wording for the Enter gate in front of every browser open —
+ * The ONE wording for the Enter gate in front of every browser open:
  * pressEnterToOpen and flows.openBrowserAndPoll both speak it, so every
  * URL ask in the walkthrough is synonymous.
  */
@@ -145,11 +120,37 @@ function enterToOpenMessage(label = 'this page') {
 }
 
 /**
+ * The ONE line printed when no browser could be started, by every step that opens one:
+ * plain, after the step's own indent, the address on it so the user can open it.
+ * @param {string} url - The address no browser could open.
+ */
+function noBrowserMessage(url) {
+  return `(couldn't launch a browser) open it yourself: ${url}`;
+}
+
+/**
+ * Open a page in the browser, or write the noBrowserMessage line when none could start.
+ * @param {string} url - The page to open.
+ * @param {object} options
+ * @param {object} [options.env] - The opener's environment (default: process.env).
+ * @param {function(string): void} options.write - Writes one line.
+ * @param {string} options.indent - Leads the line.
+ * @returns {Promise<boolean>} Whether a browser started.
+ */
+async function openOrPrint(url, { env, write, indent }) {
+  const opened = await opener.openExternal(url, { env });
+  if (!opened) {
+    write(`${indent}${noBrowserMessage(url)}`);
+  }
+  return opened;
+}
+
+/**
  * The onboarding walkthrough pattern (omega-manager convention): "Press
- * Enter to open <label> in your browser". Interactive: waits for Enter,
- * opens the URL, returns true. Non-interactive: prints the URL and returns
- * false so callers know the human never saw a browser. The URL is always
- * printed either way — terminals with link support stay clickable.
+ * Enter to open <label> in your browser". Interactive: waits for Enter and
+ * opens the URL, answering whether a browser started (when none could, it
+ * says so and the command goes on). Non-interactive: prints the URL and
+ * returns false. The URL is always printed: terminals with link support stay clickable.
  */
 async function pressEnterToOpen(url, label = 'this page', { env } = {}) {
   const output = _streams?.output || process.stdout;
@@ -160,9 +161,7 @@ async function pressEnterToOpen(url, label = 'this page', { env } = {}) {
   }
 
   await _input({ message: enterToOpenMessage(label) }, _streams || undefined);
-  // Via module.exports so tests can stub the actual browser launch
-  module.exports.openInBrowser(url, { env });
-  return true;
+  return openOrPrint(url, { env, write: (line) => output.write(`${line}\n`), indent: '      ' });
 }
 
 module.exports = {
@@ -175,7 +174,6 @@ module.exports = {
   confirm,
   setPromptStreams,
   enterToOpenMessage,
+  openOrPrint,
   pressEnterToOpen,
-  openInBrowser,
-  openCommand,
 };

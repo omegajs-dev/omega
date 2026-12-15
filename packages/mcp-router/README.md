@@ -35,7 +35,7 @@ An `on-demand` upstream stays invisible until a session asks for it — that is 
 Two layers, and only one of them is ever written:
 
 1. **Bundled defaults** — `servers/<name>/config.json` inside this package. Read-only: for a consumer they live in `node_modules`.
-2. **Your overlay** — `~/.omega/mcp-router/servers/<name>/config.json`, plus `~/.omega/mcp-router/.env` for secrets.
+2. **Your overlay**: `<omega home>/mcp-router/servers/<name>/config.json`, plus `<omega home>/mcp-router/.env` for secrets. The omega home is `OMEGA_HOME`, else `~/.omega`.
 
 The merge is **shallow and field-level**: an overlay entry's top-level keys win over the bundled entry's, and everything else survives.
 
@@ -85,7 +85,7 @@ Registering the router with a client is not this CLI's job: the omega Claude plu
 
 ### Placeholders
 
-An upstream's `command`, `args`, and `env` may carry `${NAME}` placeholders, resolved from `~/.omega/mcp-router/.env` first and then the environment — so a token lives in the `.env`, never in a config file. **`${NAME:-default}` takes the same lookups** and falls back to the literal default when they all miss, so an optional value needs no `sh -c` wrapper around the command; other shell forms (`${VAR:+…}`) pass through untouched.
+An upstream's `command`, `args`, and `env` may carry `${NAME}` placeholders, resolved from `<omega home>/mcp-router/.env` (`OMEGA_HOME`, else `~/.omega`) first and then the environment, so a token lives in the `.env`, never in a config file. **`${NAME:-default}` takes the same lookups** and falls back to the literal default when they all miss, so an optional value needs no `sh -c` wrapper around the command; other shell forms (`${VAR:+…}`) pass through untouched.
 
 One name is reserved: **`${MCP_ROUTER_ROOT}`** always resolves to this package's root directory, before any `.env` or environment lookup. It is how a bundled upstream points at a launcher script the package ships with, wherever the package is installed.
 

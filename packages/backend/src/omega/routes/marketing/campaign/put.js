@@ -7,6 +7,7 @@
  */
 import { buildCampaignDoc } from './utils.js';
 import prepare from '../../../libraries/email/prepare.js';
+import { stamp } from '../../../events/cron/helpers/marketing-campaigns.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -57,12 +58,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   const update = {
     ...docFields,
-    metadata: {
-      updated: {
-        timestamp: new Date().toISOString(),
-        timestampUNIX: Math.round(Date.now() / 1000),
-      },
-    },
+    metadata: { updated: stamp() },
   };
 
   // Merge provided settings into existing

@@ -8,7 +8,7 @@ class NpmProjectScriptsTest extends BaseTest {
 
   async run() {
     // frameworkOwnedScripts is the ONE home of which keys this framework owns
-    // and at what value (#689) — the same call ensure-target's scaffold makes,
+    // and at what value, the same call ensure-target's scaffold makes,
     // so a check and a verb can never disagree about a target's scripts.
     const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath, { env: this.env });
     const consumerScripts = this.context.package.scripts || {};
@@ -26,8 +26,8 @@ class NpmProjectScriptsTest extends BaseTest {
     const projectScripts = frameworkOwnedScripts(this.self.firebaseProjectPath, { env: this.env });
 
     // Fresh-read first: npm-driven fixes rewrote the manifest earlier in
-    // this run — writing the boot-time snapshot would clobber their installs
-    // (cp195 journey catch: this exact fix erased firebase-admin/functions)
+    // this run, and writing the boot-time snapshot would clobber their installs
+    // (firebase-admin and firebase-functions among them)
     const manifest = this.readTargetManifest();
     manifest.scripts = manifest.scripts || {};
 

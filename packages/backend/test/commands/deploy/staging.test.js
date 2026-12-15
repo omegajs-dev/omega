@@ -16,7 +16,6 @@ const jetpack = require('fs-jetpack');
 
 const { stageFunctions } = require('../../../dist/cli/utils/stage-functions.js');
 const { loadConfig } = require('../../lib/_shared-config.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
@@ -128,7 +127,6 @@ describe('Deploy staging: the functions upload is self-contained', () => {
     jetpack.copy(distDir, uploadDir);
     const uploaded = loadConfig(uploadDir, 'backend', {
       defaults: { brand: { id: 'my-app', name: 'My Brand' } },
-      record: false,
     });
     assert.strictEqual(uploaded.config.brand.name, 'Acme Corp', 'brand layer crossed the boundary');
     assert.strictEqual(uploaded.config.flavor, 'api', 'brand target section survived the flatten');
@@ -141,7 +139,7 @@ describe('Deploy staging: the functions upload is self-contained', () => {
           targets: { backend: { type: 'backend', flavor: 'api' }, web: { type: 'web' } },
         }`);
     stageFunctions({ projectDir: targetRoot });
-    const restaged = loadConfig(distDir, 'backend', { record: false });
+    const restaged = loadConfig(distDir, 'backend');
     assert.strictEqual(restaged.config.brand.name, 'Acme Corp RENAMED', 'brand edit reflected on re-stage');
 
     jetpack.remove(tmp);

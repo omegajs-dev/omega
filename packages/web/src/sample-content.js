@@ -1,6 +1,6 @@
 /**
- * Sample content (spec §8): the shared filler that keeps a content-less brand
- * alive in development — posts, teammates, updates. One corpus for every
+ * Sample content (omega-sections-spec.md §8): the shared filler that keeps a
+ * content-less brand alive in development: posts, teammates, updates. One corpus for every
  * theme, auto-generated with ROLLING dates: each file's authored date is a
  * rhythm relative to SAMPLE_EPOCH_UTC, and generation re-anchors that rhythm
  * to "now" (or an explicit anchor), so a virgin blog always looks alive —
@@ -12,9 +12,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const reads = require('@omega.js/devkit/reads');
 
-// The day the sample corpus dates were authored against (spec §8 ruling,
-// Ian 2026-07-18). Anchor === epoch reproduces the authored dates exactly —
-// the determinism pin the test harness uses.
+// The day the sample corpus dates were authored against. Anchor === epoch
+// reproduces the authored dates exactly: the determinism pin the test harness uses.
 const SAMPLE_EPOCH_UTC = Date.UTC(2026, 6, 18);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -114,7 +113,7 @@ function rollFile(name, content, anchorMs, collectionDir) {
  */
 function generateSampleSet(defaultsDir, set, anchorMs) {
   const dir = path.join(defaultsDir, set.samplesDir);
-  // Through the captured-read helper (#200): configureOmega generates the sets
+  // Through the captured-read helper: configureOmega generates the sets
   // at config time, so the corpus dir becomes a dev config-reset target. The
   // boot-phase caller (reconcileSampleContent) runs outside a capture scope,
   // where the same reads record nothing.

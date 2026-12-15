@@ -34,8 +34,8 @@ social_proof:
       label: "G2"
       show_stars: true
 
-# CTA Section — the page's copy (shared marketing/cta band; the old inline
-# | default: fallbacks in markup live here now)
+# CTA Section: the page's copy for the shared marketing/cta band (its fallback
+# copy lives here, never as `| default:` in markup)
 cta:
   headline: "Need help finding the right plan?"
   subheadline: "Talk to our support team. We'll point you to exactly what you need."
@@ -71,11 +71,10 @@ faqs:
     text: "FAQs"
   headline: "Frequently asked <em>questions</em>"
   subheadline: "Everything you need to know about {{ resolved.config.brand.name }} billing & subscriptions."
-  # Trial copy DERIVES from the catalog: the answer renders empty when
-  # no product carries `trial.days`, and the renderers drop answerless items —
-  # so a brand with no trial ships no trial claim. A refund policy is brand
-  # copy, never a framework default: the defaults state only what the catalog
-  # knows.
+  # Trial copy DERIVES from the catalog: the answer renders empty when no product
+  # carries `trial.days`, and the renderers drop answerless items, so a brand with no
+  # trial ships no trial claim. A refund policy is brand copy, never a framework
+  # default: the defaults state only what the catalog knows.
   items:
     - question: "Can I cancel at any time?"
       answer: "Yes, you can cancel anytime, no questions asked. However, we would highly appreciate it if you could give us some feedback so we can improve."
@@ -83,15 +82,10 @@ faqs:
       answer: "{% if resolved.pricing.trialDays > 0 %}Yes, every paid plan starts with a {{ resolved.pricing.trialDays }}-day free trial, and you can cancel any time before it ends.{% endif %}"
 ---
 
-{% comment %}
-  Pricing renders from config alone: resolved.pricing is composed from
-  payment.products by the engine — plans, one-time products, billing toggle
-  availability, savings %, comparison matrix. The marketing chrome above
-  (banner, social proof, testimonials, FAQs) ships ON by default; consumer
-  page frontmatter overrides any of it (pricing.promo: false kills the
-  banner). The enterprise row is DATA, not chrome: it renders only for the
-  catalog product marked `enterprise: true`.
-{% endcomment %}
+{% comment %} Pricing renders from config alone: the engine composes resolved.pricing from
+  payment.products (plans, one-time products, billing toggle, savings %, comparison matrix).
+  The marketing chrome (banner, social proof, testimonials, FAQs) ships ON; page frontmatter
+  overrides it. The enterprise row is DATA: only the product marked `enterprise: true`. {% endcomment %}
 
 {% assign _plans = resolved.pricing.plans %}
 {% assign _plan_count = _plans | size %}
@@ -130,10 +124,9 @@ faqs:
 {% endunless %}
 
 <!-- Hero Section -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
     <div class="row justify-content-center text-center">
@@ -471,11 +464,9 @@ bands below keep the reveal lane. {% endcomment %}
               {% for plan in _plans %}
                 {% assign _cell = feature.values[plan.id] %}
                 <td>
-                  {%- comment %} One catalog value, both surfaces: a
-                  truthy cell is a YES, and a cell that is not a bare `true`
-                  carries its own value as the label — exactly what the plan
-                  cards render beside their check. A row of "Included" beside
-                  circle-xmark icons was the same data telling two stories.
+                  {%- comment %} One catalog value, both surfaces: a truthy cell is
+                  a YES, and a cell that is not a bare `true` carries its own value
+                  as the label, exactly what the plan cards render beside their check.
                   {% endcomment -%}
                   {% if _cell %}
                     <span class="omega-compare__yes text-success"><i class="fa-solid fa-circle-check fa-md"></i></span>
@@ -530,11 +521,9 @@ bands below keep the reveal lane. {% endcomment %}
 {% endiftruthy %}
 
 <!-- FAQ Section (consumer-provided: faqs.items) -->
-{% comment %} An answerless item is a DERIVED one whose condition didn't hold
-(the trial FAQ on a catalog with no trial): it drops out of the
-accordion here and out of the FAQPage schema in core/foot.html. The test is
-`!= ''` on purpose — `!= blank` does not filter inside omega_where here.
-{% endcomment %}
+{% comment %} An answerless item is a DERIVED one whose condition didn't hold (the trial FAQ
+on a catalog with no trial): it drops out of the accordion here and out of the FAQPage schema
+in core/foot.html. `!= ''` on purpose: `!= blank` does not filter inside omega_where. {% endcomment %}
 {% assign _faqs = resolved.faqs.items | omega_where: "faq", "faq.answer != ''" %}
 {% assign _faq_count = _faqs | size %}
 {% if _faq_count > 0 %}
@@ -544,11 +533,10 @@ accordion here and out of the FAQPage schema in core/foot.html. The test is
       <div class="omega-duo__aside omega-section-head" data-omega-reveal>
         {% component "heading/section-head", superheadline: resolved.faqs.superheadline.text, headline: resolved.faqs.headline | default: "Frequently asked <em>questions</em>", headline_accent: resolved.faqs.headline_accent, sub: resolved.faqs.subheadline %}
 
-        {% comment %} The billing object states what the framework KNOWS: the
-        plan-switch route really does prorate. Its refund half — the fragment
-        and the floating chip — is the same brand copy as the guarantee line
-        above, so it rides the same `pricing.guarantee` gate and the
-        object drops its chip clearance with it. {% endcomment %}
+        {% comment %} The billing object states what the framework KNOWS: the plan-switch
+        route really does prorate. Its refund half (the fragment and the floating chip) is
+        the guarantee line's brand copy, so it rides the same `pricing.guarantee` gate and
+        the object drops its chip clearance with it. {% endcomment %}
         <div class="omega-object position-relative pe-4 mt-4 d-none d-lg-block">
           <div class="omega-fragment{% iftruthy resolved.pricing.guarantee %} pb-5{% endiftruthy %}">
             <span class="omega-micro omega-fragment__label">How billing behaves</span>

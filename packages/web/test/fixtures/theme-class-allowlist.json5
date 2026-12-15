@@ -1,14 +1,11 @@
-// The bare-class allowlist for test/themes/convention.test.js.
-//
-// The rule (docs/web/sections.md, "Markup convention: base, skin, fork"):
-// markup classes are omega-* BEM in base, <theme>-* BEM in a theme's forks,
-// or known shared vocabulary. Any OTHER bare class in theme markup fails the
-// suite. A NEW bare class is a deliberate act: either prefix it per the
-// convention, or add it here in review as sanctioned shared vocabulary.
-//
-// Shape: `patterns` are prefix entries ("btn-*" legalizes btn-lg, btn-adaptive,
-// any btn-<suffix>); `literals` are exact tokens. Every entry is shared vocabulary
-// (Bootstrap, Font Awesome, core JS hooks, shared base utilities).
+// The bare-class allowlist for test/themes/convention.test.js. The rule
+// (docs/web/sections.md, "Markup convention: base, skin, fork"): markup classes
+// are omega-* BEM in base, <theme>-* BEM in a theme's forks, or known shared
+// vocabulary; any OTHER bare class in theme markup fails the suite. A NEW bare
+// class is a deliberate act: prefix it per the convention, or add it here in review.
+// Shape: `patterns` are prefix entries ("btn-*" legalizes any btn-<suffix>);
+// `literals` are exact tokens. Every entry is shared vocabulary (Bootstrap,
+// Font Awesome, core JS hooks, shared base utilities).
 {
   patterns: [
     // Bootstrap component and utility families

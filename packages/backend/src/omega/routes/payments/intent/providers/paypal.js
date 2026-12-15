@@ -51,7 +51,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
   // Resolve the PayPal plan ID at runtime (fetches this product's plans and
   // matches by interval + amount + trial-cycle presence). A trial is a property
   // of the PLAN on PayPal, so which TWIN this resolves to is what grants or
-  // withholds the free cycle ([#761](https://github.com/Omega-JS-Stack/omega/issues/761)).
+  // withholds the free cycle.
   const planId = await PayPalLib.resolvePlanId(product, frequency, takingTrial, { env });
 
   ctx.log(`PayPal subscription: planId=${planId}, uid=${uid}, trial=${takingTrial}, trialDays=${product.trial?.days || 'none'}`);

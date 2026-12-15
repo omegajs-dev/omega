@@ -4,15 +4,15 @@
  * `workers/`, then the company tree's, then the framework's, a script in none
  * rejects before any request, and `secrets` ride the upload as `secret_text`
  * bindings read from the brand environment beside the `plain_text` ones.
+ * On an account other projects share, a worker or route goes only when it is
+ * this brand's: its one `omega:` tag is `omega:<brand.id>`.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, applyEnv, escapeRegex, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
-
-// The machine registry is per-machine state: fixtures write into a temp home
-require('@omega.js/devkit/test/temp-home');
 
 const { ZONE, brandConfig, fakeApi, handlerContext } = require('../../lib/edge-fixture.js');
 const ensureWorkers = require('../../../src/services/edge/ensure/workers.js');
@@ -49,7 +49,7 @@ function configWith(worker) {
 
 /** A handler context whose brand root holds `workers/<file>` for each entry. */
 function contextWith(config, api, brandWorkers = {}, options = {}) {
-  const context = handlerContext(config, api, { options });
+  const context = handlerContext(config, api, { options, brandId: 'fixture-brand' });
   for (const [file, content] of Object.entries(brandWorkers)) {
     jetpack.write(join(context.brandRoot, 'workers', file), content);
   }
@@ -75,6 +75,67 @@ function stageCompany(brandRoot, companyWorkers) {
 }
 
 const upload = (api, name) => api.call('PUT', `/accounts/acct-1/workers/scripts/${name}`);
+
+const BRAND_TAG = 'omega:fixture-brand';
+const SCRIPTS = '/accounts/acct-1/workers/scripts';
+const ROUTES = '/zones/zone-1/workers/routes';
+
+/**
+ * An account this brand shares with other projects, as Cloudflare lists it:
+ * the worker config names, one with no tag, one only this brand's, one of
+ * another brand, one two brands share, and a route to each kind.
+ */
+function sharedAccount() {
+  return {
+    workers: [
+      { id: 'api-proxy', tags: ['team-a'] },
+      { id: 'legacy-worker' },
+      { id: 'retired', tags: [BRAND_TAG] },
+      { id: 'other-brand-worker', tags: ['omega:other-brand'] },
+      { id: 'shared-worker', tags: [BRAND_TAG, 'omega:other-brand'] },
+    ],
+    routes: [
+      { id: 'r-configured', pattern: 'api.fixture-brand.test/x*', script: 'api-proxy' },
+      { id: 'r-stale', pattern: 'api.fixture-brand.test/old*', script: 'api-proxy' },
+      { id: 'r-retired', pattern: 'old.fixture-brand.test/*', script: 'retired' },
+      { id: 'r-legacy', pattern: 'legacy.fixture-brand.test/*', script: 'legacy-worker' },
+      { id: 'r-bare', pattern: 'static.fixture-brand.test/*' },
+    ],
+  };
+}
+
+/** The recording fake over `account`, answering every write the step could send. */
+function accountApi(account) {
+  const responses = {
+    'GET /accounts': [{ id: 'acct-1' }],
+    'GET /zones/zone-1': { ...ZONE, account: { id: 'acct-1', name: 'Fixture Account' } },
+    [`GET ${SCRIPTS}`]: account.workers,
+    [`GET ${ROUTES}`]: account.routes,
+    [`POST ${ROUTES}`]: { id: 'r-new' },
+  };
+  for (const worker of account.workers) {
+    responses[`PUT ${SCRIPTS}/${worker.id}`] = { id: worker.id };
+    responses[`DELETE ${SCRIPTS}/${worker.id}`] = null;
+  }
+  for (const route of account.routes) {
+    responses[`PUT ${ROUTES}/${route.id}`] = route;
+    responses[`DELETE ${ROUTES}/${route.id}`] = null;
+  }
+  return fakeApi({ zones: [ZONE], responses });
+}
+
+/** One run of the step over the shared account, config naming `api-proxy` alone. */
+async function runShared(t, options = {}) {
+  const api = accountApi(sharedAccount());
+  const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
+  const lines = captureConsole(t);
+
+  const result = await ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY }, options));
+
+  return { api, result, printed: lines.map(stripVTControlCharacters).join('\n') };
+}
+
+const deleted = (api) => api.calls.filter((call) => call.method === 'DELETE').map((call) => call.endpoint);
 
 describe('edge-workers', () => {
   test('workers: brand-workers-folder-wins-over-the-framework-file', async () => {
@@ -156,5 +217,54 @@ describe('edge-workers', () => {
 
     await assert.rejects(ensureWorkers(context), { message: /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/ });
     assert.deepStrictEqual(api.calls, [], 'no request was sent');
+  });
+
+  // ─── What the step may delete ────────────────────────────────────────────────
+  test('workers: an untagged worker config does not name gets no delete, and the run names it', async (t) => {
+    const { api, printed } = await runShared(t);
+
+    assert.ok(!deleted(api).includes(`${SCRIPTS}/legacy-worker`), 'a worker with no mark may be another project\'s');
+    assert.match(printed, /legacy-worker/);
+  });
+
+  test('workers: a worker whose only omega tag is this brand\'s, dropped from config, goes with its route', async (t) => {
+    const { api } = await runShared(t);
+
+    assert.ok(deleted(api).includes(`${SCRIPTS}/retired`));
+    assert.ok(deleted(api).includes(`${ROUTES}/r-retired`));
+  });
+
+  test('workers: a worker tagged for another brand, or for two brands, stays', async (t) => {
+    const { api } = await runShared(t);
+
+    assert.ok(!deleted(api).includes(`${SCRIPTS}/other-brand-worker`));
+    assert.ok(!deleted(api).includes(`${SCRIPTS}/shared-worker`));
+  });
+
+  test('workers: the upload keeps the worker\'s own tags and adds the brand\'s', async (t) => {
+    const { api } = await runShared(t);
+
+    const call = upload(api, 'api-proxy');
+    assert.ok(call, 'the step uploaded the configured worker');
+    assert.deepStrictEqual(JSON.parse(call.form.get('metadata')).tags.toSorted(), [BRAND_TAG, 'team-a']);
+  });
+
+  test('workers: a route to a worker omega does not own stays, an old route to a configured worker goes', async (t) => {
+    const { api } = await runShared(t);
+
+    assert.ok(!deleted(api).includes(`${ROUTES}/r-legacy`), 'its worker carries no mark');
+    assert.ok(!deleted(api).includes(`${ROUTES}/r-bare`), 'it runs no worker at all');
+    assert.ok(deleted(api).includes(`${ROUTES}/r-stale`));
+  });
+
+  test('workers: a dry run plans only the owned removals and writes nothing', async (t) => {
+    const { api, result, printed } = await runShared(t, { dryRun: true });
+
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.workers.planned.deleteWorkers, 1, 'retired alone');
+    assert.strictEqual(result.output.workers.planned.deleteRoutes, 2, 'the retired worker\'s route and the old api-proxy route');
+    // The plan's `remove worker` and `remove route` lines are what a dry run documents
+    const planned = [...printed.matchAll(/remove (?:worker|route) (\S+)/g)].map((match) => match[1]).toSorted();
+    assert.deepStrictEqual(planned, ['api.fixture-brand.test/old*', 'old.fixture-brand.test/*', 'retired']);
   });
 });

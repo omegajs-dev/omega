@@ -14,10 +14,6 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const { loadBrand } = require('../../src/lib/brand.js');
 const { OPERATIONS } = require('../../src/config.js');
 const structure = require('../../src/services/workspace/ensure/structure.js');

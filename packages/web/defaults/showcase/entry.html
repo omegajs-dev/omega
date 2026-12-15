@@ -20,33 +20,10 @@ meta:
   index: false
 ---
 
-{% comment %}
-  The per-entry gallery page, SIDEBAR + CONTENT: the rail on
-  the left is this entry's OWN library (its kind) with its demo variants
-  nested under it, and the pane on the right STACKS every variant — one
-  embedded frame each, with its options — followed by the entry's args
-  reference. The rail's variant links are anchor jumps into that stack
-  (stacked scans faster than a tab, and there is nothing to reload).
-  The schema IS the docs: the args table and defaults render from the entry's
-  own json5.
-
-  The stack itself — the frames, their options and the args table — is the
-  `core/showcase/entry-body.html` include. THIS one page serves both galleries,
-  so a section entry and a component entry can never read differently
-  about themselves. Docs display stays RAW (escaped, never liquified — a default like
-  "Introducing {{ resolved.config.brand.name }}" shows its tokens); the live demos
-  liquify at the frame's call site like every real composition.
-
-  The page module (js/pages/test/{sections,components}/…) does ONE job:
-  autosize the frames. No JS at all still gives the whole gallery — every frame renders,
-  every rail link is a real anchor.
-
-  The shell is a top-level <section> on purpose: that is the element every
-  theme's nav clearance targets, so the gallery head clears the site masthead
-  instead of sliding under it. Neutral Bootstrap
-  vocabulary otherwise — this page renders under whichever theme is active,
-  and an overridden id demos the override (what a page composing it gets).
-{% endcomment %}
+{% comment %} The per-entry page for both galleries: the rail is this entry's own library, and
+  the pane stacks every variant's frame over the args table (core/showcase/entry-body.html).
+  The shell is a top-level <section> so every theme's nav clearance reaches it. The whole
+  model: @omega.js/manager/docs/web/sections.md, Showcase & docs. {% endcomment %}
 
 <section class="container-fluid px-lg-4 pb-4" data-omega-showcase-shell>
   <div class="row g-4">

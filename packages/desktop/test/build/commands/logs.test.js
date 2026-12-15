@@ -3,9 +3,11 @@
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
-const { describe, test, steps, mkTmp, captureConsole, captureWrites } = require('@omega.js/desktop/test');
+const { describe, test, steps, mkTmp, ownEnv, captureConsole, captureWrites } = require('@omega.js/desktop/test');
 
 const MOD_PATH = path.join(__dirname, '..', '..', '..', 'dist', 'commands', 'logs.js');
+// devkit's one opener as the built command loads it
+const opener = require('../../../dist/vendor/devkit/open.js');
 
 function freshTmp() {
   return mkTmp('desktop-logs-cmd-');
@@ -119,6 +121,38 @@ describe('logs command: `npx omega logs`', () => {
     assert.ok(captured().includes('dev line 99'), `expected ${JSON.stringify(captured())} to include ${JSON.stringify('dev line 99')}`);
     // The runtime log must stay out of a `logs dev` read entirely.
     assert.ok(!captured().includes('runtime line'), `expected ${JSON.stringify(captured())} not to include ${JSON.stringify('runtime line')}`);
+  }));
+
+  test('--open: hands the log file to devkit\'s one opener', step(async (t) => {
+    const cmd = require(MOD_PATH);
+    const tmp = freshTmp();
+    const logFile = path.join(tmp, 'logs', 'runtime.log');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.writeFileSync(logFile, 'runtime line\n');
+    // The real opener would put the file in front of whoever runs the suite
+    const open = t.mock.method(opener, 'openExternal', async () => true);
+    printed(t);
+
+    await withCwd(tmp, async () => {
+      await cmd({ open: true });
+    });
+    // macOS's realpath may differ from the temp path, so both sides are resolved.
+    assert.deepStrictEqual(open.mock.calls.map((call) => fs.realpathSync(call.arguments[0])), [fs.realpathSync(logFile)]);
+  }));
+
+  test('--open with no opener on the PATH: answers 1 and names the file it could not open', step(async (t) => {
+    const cmd = require(MOD_PATH);
+    const tmp = freshTmp();
+    const logFile = path.join(tmp, 'logs', 'runtime.log');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.writeFileSync(logFile, 'runtime line\n');
+    const errors = captureConsole(t, ['error']);
+    printed(t);
+
+    const code = await withCwd(tmp, () => cmd({ open: true, env: ownEnv({ PATH: mkTmp('desktop-no-opener-') }) }));
+
+    assert.strictEqual(code, 1, 'the command fails');
+    assert.match(errors.join('\n'), /Could not open .*logs[\\/]runtime\.log/);
   }));
 
   test('unknown surface: fails with a message naming the four surfaces', step(async () => {

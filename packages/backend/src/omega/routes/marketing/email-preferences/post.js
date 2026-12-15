@@ -38,8 +38,7 @@ async function handleAuthenticated({ ctx, omega, user, data, analytics }) {
   }
 
   // Rate-limit per-user (defense against accidental toggling spam). consume()
-  // is check, count and write in ONE call and throws the 429 itself
-  // ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)); the limit is
+  // is check, count and write in ONE call and throws the 429 itself; the limit is
   // EXPLICIT because this is a framework anti-abuse gate, not a plan feature.
   try {
     await ctx.usage.consume('email-preferences', 1, { limit: MARKETING_RATE_LIMIT });
@@ -138,9 +137,8 @@ async function handleAnonymous({ ctx, omega, data, analytics }) {
     return ctx.respond('Invalid signature', { code: 403 });
   }
 
-  // IP rate limiting (anonymous flow) — an EXPLICIT keyed counter, which is
-  // the only way an anonymous caller is counted now
-  // ([#647](https://github.com/Omega-JS-Stack/omega/issues/647))
+  // IP rate limiting (anonymous flow): an EXPLICIT keyed counter, which is
+  // the only way an anonymous caller is counted
   try {
     await ctx.usage.forKey(ctx.request.geolocation.ip).consume('email-preferences', 1, { limit: MARKETING_RATE_LIMIT });
   } catch (e) {

@@ -9,7 +9,7 @@ house/company verts lane ([docs/extension/verts.md](verts.md)).
 source — it is not brand config, and every consumer brand ships the identical
 list of referral links, which are the FRAMEWORK AUTHOR's. A brand cannot
 currently substitute its own codes; per-brand configurability is tracked as
-[#147](https://github.com/Omega-JS-Stack/omega/issues/147). The store-listing
+[#147](https://github.com/omegajs-dev/omega/issues/147). The store-listing
 disclosure (below) is written in the brand's voice, while the commission it
 discloses is the framework author's.
 
@@ -75,7 +75,7 @@ The scaffolded store description carries the affiliate disclosure — the closin
 lines of [src/defaults/config/description.md](../../packages/extension/src/defaults/config/description.md)
 name the partners and say "we may earn an affiliate commission" in the brand's
 voice — while the links are the framework's and the commission is the framework
-author's ([#147](https://github.com/Omega-JS-Stack/omega/issues/147)). A consumer
+author's ([#147](https://github.com/omegajs-dev/omega/issues/147)). A consumer
 editing its `config/description.md` keeps that disclosure: Chrome Web Store and
 Firefox AMO both require monetization to be disclosed in the listing. Publishing
 details: [docs/extension/publishing.md](publishing.md).

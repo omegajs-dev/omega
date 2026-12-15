@@ -11,7 +11,7 @@ const { runManage } = require('../manage.js');
 const { resolveBrandRoot } = require('../lib/brand.js');
 
 module.exports = async (options) => {
-  // Tee the whole walk to <brandRoot>/logs/manage.log (#197): one greppable
+  // Tee the whole walk to <brandRoot>/logs/manage.log: one greppable
   // record of the service walk. Outside a brand the verb errors out anyway, so
   // cwd is the honest fallback.
   attachLogFile(path.join(resolveBrandRoot(process.cwd()) || process.cwd(), 'logs', 'manage.log'), { env: options.env });

@@ -1,11 +1,10 @@
-// The password eye — web's own click trigger, registered on @omega.js/client's
-// shared trigger registry (#16) as `omega-password-toggle`.
+// The password eye: web's own click trigger, registered on @omega.js/client's
+// shared trigger registry as `omega-password-toggle`.
 //
 // Registered ONCE, from the global module (core/js/main.js), so it is armed on
-// every page before any page module runs. The auth pages and the
-// /test/styleguide page each used to wire this themselves with their own
-// querySelectorAll loop, which meant two copies of the behavior and neither one
-// seeing input groups rendered after boot. Delegation covers both.
+// every page before any page module runs. Delegation keeps one copy of the
+// behavior for the auth pages and /test/styleguide alike, and it reaches input
+// groups rendered after boot.
 
 /**
  * Register the password eye on the instance's trigger registry.

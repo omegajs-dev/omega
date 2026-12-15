@@ -11,7 +11,7 @@ const API_BASE = 'https://api.namecheap.com/xml.response';
 /**
  * The Namecheap API access page — enabling the API, resetting the key and the
  * IP whitelist all live on this ONE page, which is why every rejection in that
- * family opens the root and never a deep link (#698, Ian 2026-08-30).
+ * family opens the root and never a deep link.
  */
 const API_ACCESS_URL = 'https://ap.www.namecheap.com/settings/tools/apiaccess/';
 
@@ -78,7 +78,7 @@ class NamecheapAPI {
       // wrapper matches first and the message carries the inner tag with it.
       const failure = xml.match(/<Error(\s[^>]*)?>(.*?)<\/Error>/);
       const error = new Error(`Namecheap API error: ${failure?.[2] || 'Unknown error'}`);
-      // The whitelist walkthrough (#698) needs both: WHICH rejection this is,
+      // The whitelist walkthrough needs both: WHICH rejection this is,
       // and the IP to add — the XML never echoes it, so the client that sent
       // it is the only source.
       error.namecheapCode = failure?.[1]?.match(/Number="(\d+)"/)?.[1] || null;

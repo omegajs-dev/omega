@@ -7,6 +7,6 @@ export default() => ({
   feedback: { type: 'string', default: null },
   confirmed: { type: 'boolean', required: true },
   // The payments-orders id of a ONE-TIME purchase. Present = refund that
-  // purchase; absent = refund the caller's subscription ([#212]).
+  // purchase; absent = refund the caller's subscription.
   orderId: { type: 'string', default: null },
 });

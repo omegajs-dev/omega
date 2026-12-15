@@ -52,7 +52,7 @@ describe('extension boots end to end', () => {
 | `callPage(tab, fn, ...args)` | function, from the door | Runs `fn` in `tab` with its arguments and answers its value, the page holding its promise until the value has arrived ([test-framework.md](test-framework.md#boot-cases-in-node-extension)) |
 
 - One Chrome serves every case of a file; each page and worker session is the running case's own.
-- **Timeouts.** A Node case gets the kit's `CASE_TIMEOUT` unless its `timeout` option says otherwise. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/Omega-JS-Stack/omega/issues/262)), so a wait on it sizes its own `timeout`.
+- **Timeouts.** A Node case gets the kit's `CASE_TIMEOUT` unless its `timeout` option says otherwise. The FIRST run after a fresh build initializes the extension's Firebase service worker cold (observed 20-30s, [#262](https://github.com/omegajs-dev/omega/issues/262)), so a wait on it sizes its own `timeout`.
 
 ## Cases that run inside a built view
 
@@ -62,18 +62,21 @@ describe('extension boots end to end', () => {
 
 ## Extension-directory discovery
 
-- `omega test` finds the consumer's Chrome-loadable build once per run and writes it to the run's facts as their `boot` entry (`const { boot } = bootFacts(root)`: `{ projectRoot, dir, manifestPath }`, or `{ skip }`, or `{ error }`). It looks in this order:
+- `omega test` finds the consumer's Chrome-loadable build once per run and writes it to the run's facts as their `boot` entry (`const { boot } = bootFacts(root, { env })`: `{ projectRoot, dir, manifestPath }`, or `{ skip }`, or `{ error }`, each with `args`). It looks in this order:
   1. `OMEGA_TEST_BOOT_DIR` (absolute path): a full override;
   2. `<consumer>/packaged/chrome/raw/`: the default, what @omega.js/extension's gulp pipeline produces and what "Load unpacked" takes;
   3. `<consumer>/dist/`: for non-standard pipelines (and the framework's own fixture extension, authored as strict JSON).
-- **A directory qualifies only when its `manifest.json` is STRICT JSON**, what Chrome can parse. The intermediate `<consumer>/dist/` (JSON5) exists after any dev run or `omega clean`, so it is passed over and named in the skip ([#575](https://github.com/Omega-JS-Stack/omega/issues/575)).
+- **A directory qualifies only when its `manifest.json` is STRICT JSON**, what Chrome can parse. The intermediate `<consumer>/dist/` (JSON5) exists after any dev run or `omega clean`, so it is passed over and named in the skip ([#575](https://github.com/omegajs-dev/omega/issues/575)).
 - An explicitly named `OMEGA_TEST_BOOT_DIR` is a decision, not a fallback, so a manifest Chrome can't parse THERE fails every boot case with the reason:
 
 ```
 <dir>/manifest.json is not strict JSON (Chrome refuses comments, trailing commas and single quotes: <parser error>). OMEGA_TEST_BOOT_DIR names this directory: point it at a packaged/<browser>/raw/ output, or unset it and run `npm run build`.
 ```
 
-- The facts' `boot` entry can also carry `args`, Chrome switches the launch adds after the load's own (`--host-resolver-rules=...`): a caller that writes its own facts, such as an end-to-end lane, uses it.
+- The facts' `boot` entry carries `args`, Chrome switches the launch adds after the load's own.
+  - On a normal run they are `OFFLINE_ARGS` (exported by `src/test/runners/boot-app.js`): one `--host-resolver-rules` switch that refuses every host but `127.0.0.1` and `localhost`. So the Chrome reaches no live site whatever the build points at, a production build's install page included, and a local server the case starts still answers.
+  - Under `--extended` (`TEST_EXTENDED_MODE`) they are empty: that mode is for real services.
+  - A caller that writes its own facts, such as an end-to-end lane, sets its own.
 - Most consumers don't need to think about this: `npm run build && npx omega test` works.
 
 ## OMEGA_TEST_BOOT_PROJECT vs OMEGA_TEST_BOOT_DIR

@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
  * Test plan-switch provider
@@ -51,15 +52,18 @@ module.exports = {
       cancel_at_period_end: false,
       cancel_at: null,
       canceled_at: null,
-      // While a subscription is trialing, Stripe's current period IS the trial period,
-      // and the cancel providers read that equality (`trial.expires` === `expires`) to
-      // cancel a trial immediately: a 30-day period here would break that after a switch
-      current_period_end: trialing ? trialEnd : periodEnd,
-      current_period_start: trialing ? trialStart : now,
       start_date: startDate,
       trial_start: trialStart,
       trial_end: trialEnd,
-      plan: { product: stripeProductId, interval: interval },
+      // While a subscription is trialing, Stripe's current period IS the trial period,
+      // and the cancel providers read that equality (`trial.expires` === `expires`) to
+      // cancel a trial immediately: a 30-day period here would break that after a switch
+      items: TestLib.subscriptionItems({
+        product: stripeProductId,
+        interval: interval,
+        periodStart: trialing ? trialStart : now,
+        periodEnd: trialing ? trialEnd : periodEnd,
+      }),
     };
 
     const nowTs = powertools.timestamp(new Date(), { output: 'string' });

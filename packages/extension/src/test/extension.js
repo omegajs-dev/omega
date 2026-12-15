@@ -71,9 +71,9 @@ function openPage(browser) {
   return page;
 }
 
-// A tab the extension opens itself, like the install page a fresh install opens,
-// takes the front, and a hidden tab runs no `waitForSelector`: the newest page
-// handed out goes back in front.
+// A tab the extension opens itself, like the install page a build not made for
+// testing opens, takes the front, and a hidden tab runs no `waitForSelector`: the
+// newest page handed out goes back in front.
 function keepInFront(browser) {
   browser.on('targetcreated', async (target) => {
     if (target.type() !== 'page') return;

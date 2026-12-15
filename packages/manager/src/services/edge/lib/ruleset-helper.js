@@ -1,17 +1,75 @@
 /**
  * Shared helpers for Cloudflare ruleset operations (cache, redirect,
- * configuration, response-headers, security).
- *
- * Cloudflare's "rulesets" feature backs many of its policies, all reachable via:
+ * configuration, response-headers, security). Each phase is reachable via:
  *   GET    /zones/{id}/rulesets/phases/{phase}/entrypoint   (fetch)
  *   POST   /zones/{id}/rulesets                              (create when missing)
  *   PUT    /zones/{id}/rulesets/{rulesetId}                  (update existing)
+ * A never-used phase answers "could not find entrypoint ruleset", detected
+ * here so the first write POSTs a new ruleset.
  *
- * If the phase has never been used, Cloudflare returns "could not find
- * entrypoint ruleset" — detected here so the first write POSTs a new ruleset.
+ * Each rule omega writes carries `ref: 'omega: <name>'`; a rule without it is
+ * never removed, so a hand-made rule beside omega's stays.
  */
 const chalk = require('chalk').default;
 const { dryRunPlan } = require('../../../lib/run-gates.js');
+const { printLeftAlone } = require('../../../lib/left-alone.js');
+
+const REF_PREFIX = 'omega: ';
+
+/**
+ * The `ref` omega writes on a rule it owns: Cloudflare's own field for an
+ * outside identifier, so the mark lives on the rule itself.
+ */
+function ruleRef(name) {
+  return `${REF_PREFIX}${name}`;
+}
+
+/**
+ * Split a ruleset's rules against config's rule names. A rule config names is
+ * kept; one config does not name is removed only when it carries omega's `ref`,
+ * else it is foreign and kept too.
+ *
+ * @returns {{ kept: object[], removed: object[], foreign: object[] }}
+ */
+function withoutStaleRules(rules, configNames) {
+  const names = new Set(configNames);
+  const removed = rules.filter((rule) => !names.has(rule.description) && rule.ref?.startsWith(REF_PREFIX));
+  const foreign = rules.filter((rule) => !names.has(rule.description) && !rule.ref?.startsWith(REF_PREFIX));
+  return { kept: rules.filter((rule) => !removed.includes(rule)), removed, foreign };
+}
+
+/**
+ * The rule a step builds on: the current one, or for a rule found by name
+ * without omega's `ref`, the current one without its `id`, `version` and
+ * `last_updated`, since Cloudflare treats a changed `ref` as a new rule.
+ */
+function ruleBase(currentRule, name) {
+  if (!currentRule) return {};
+  if (currentRule.ref === ruleRef(name)) return currentRule;
+  const { id, version, last_updated, ...rest } = currentRule;
+  return rest;
+}
+
+/**
+ * Print what a ruleset step drops and what it leaves alone: the split
+ * `withoutStaleRules` answers.
+ */
+function printPruned({ removed, foreign }) {
+  for (const rule of removed) {
+    console.log(`      ${chalk.dim('·')} remove ${chalk.cyan(`"${rule.description}"`)}`);
+  }
+  printLeftAlone(foreign.map((rule) => `"${rule.description || rule.id}"`));
+}
+
+/**
+ * Drop the stale rules of a ruleset step and print what goes and what stays.
+ * Answers the rules to write back and whether any went.
+ */
+function pruneRules(rules, configNames) {
+  const split = withoutStaleRules(rules, configNames);
+  printPruned(split);
+  return { rules: split.kept, removedAny: split.removed.length > 0 };
+}
 
 /**
  * Fetch the entrypoint ruleset for a phase. Returns { ruleset, needsCreate }.
@@ -86,8 +144,8 @@ function getZoneId(context) {
 /**
  * Gate for zone-scoped operations: no zoneId means the zone doesn't exist
  * yet — reachable only in a dry-run (live runs create the zone first, its
- * id flowing through serviceData; cp113 made that true for subdomain
- * parents too), where the op plans instead of calling the API with
+ * id flowing through serviceData, subdomain parents included), where the
+ * op plans instead of calling the API with
  * zones/null. Returns the handler's early return, or null to proceed.
  */
 function zoneGate(context, key) {
@@ -103,4 +161,7 @@ function zoneGate(context, key) {
   return { status: 'warned', reason: 'no Cloudflare zone available', output: { [key]: { note: 'no zone available' } } };
 }
 
-module.exports = { fetchRuleset, applyRuleset, getZoneId, zoneGate };
+module.exports = {
+  fetchRuleset, applyRuleset, getZoneId, zoneGate,
+  ruleRef, withoutStaleRules, ruleBase, printPruned, pruneRules,
+};

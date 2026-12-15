@@ -66,7 +66,7 @@ function createFrontmatterResolver(options) {
 
   /**
    * The cascade bindings a value's roots need, by NAME (`{{ brands.size }}`
-   * reads a bare `brands`, not `site.brands`) — #542. Only the roots the value
+   * reads a bare `brands`, not `site.brands`). Only the roots the value
    * actually reads are touched: the cascade holds foreign objects whose
    * getters throw before render.
    * @param {object} [globals] - the template's data cascade
@@ -125,7 +125,7 @@ function createFrontmatterResolver(options) {
   }
 
   /**
-   * The loud half of #544: a meta value whose root nothing in the cascade
+   * The loud half: a meta value whose root nothing in the cascade
    * defines is a spelling mistake, and a meta value renders ONCE and CACHES —
    * so rendering it would ship an empty string on every page sharing the
    * value (280 trusteroo brand pages under one nameless title). Only the ROOT
@@ -196,7 +196,7 @@ function createFrontmatterResolver(options) {
    * templateContent getter that throws before render) stay opaque.
    * @param {object} data
    * @param {object} [extraScope] - per-page scope ({ page }) for page refs
-   * @param {object} [context] - { globals, file } — the cascade a `_data` ref resolves against (#542)
+   * @param {object} [context] - { globals, file }: the cascade a `_data` ref resolves against
    * @returns {object} rendered tree (original object when nothing changed)
    */
   function renderData(data, extraScope, context) {

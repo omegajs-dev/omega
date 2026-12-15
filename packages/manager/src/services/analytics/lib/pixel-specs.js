@@ -27,10 +27,10 @@ const META_PIXEL = {
   ],
 };
 
-// SCAFFOLD (#417): no discoverAccounts until TikTok's app is provisioned and
-// the shapes are proven — the advertiser id stays required config, and the
-// create path waits for a configured accountId. The token, though, is no
-// longer a standing key: `acquire` mints it through the portal exchange (#448).
+// SCAFFOLD: no discoverAccounts until TikTok's app is provisioned and
+// the shapes are proven, so the advertiser id stays required config, and the
+// create path waits for a configured accountId. The token, though, is not
+// a standing key: `acquire` mints it through the portal exchange.
 const TIKTOK_PIXEL = {
   key: 'tiktok',
   label: 'TikTok Pixel',

@@ -14,9 +14,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
 
-// Machine state (the brand registry, Claude Code's config) lives in a temp
-// home for this run, before onboard is loaded.
-require('@omega.js/devkit/test/temp-home');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 
 const MONOREPO_ROOT = path.join(__dirname, '..');

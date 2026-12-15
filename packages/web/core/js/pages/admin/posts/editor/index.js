@@ -193,7 +193,7 @@ function initForm() {
   });
 }
 
-// WHICH website this page belongs to (#887): the build's own target name, from
+// WHICH website this page belongs to: the build's own target name, from
 // the client config the page was baked with. Absent (a build that resolved no
 // name) means "do not say", which is what the backend's single-web-target
 // default expects.

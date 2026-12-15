@@ -1,15 +1,11 @@
 {% comment %}
-  One connection card on the account page — the row the connections section's
+  One connection card on the account page: the row the connections section's
   JS drives (`connection-<id>` is the element it looks for, and its absence is
   what makes a configured provider render the unsupported warning instead).
-  Params: id, name, logo, first (the top card wears no hairline).
-
-  `logo` takes one of two shapes:
-  the NAME of a mark this package ships (`core/logos/brandmarks/original/<name>.svg`),
-  drawn inline by omega_logo — what the packaged defaults use — or a full URL,
-  drawn as an img. A value carrying a `/` or a `:` is a URL; anything else is a
-  mark name.
-{% endcomment %}
+  Params: id, name, logo, first (the top card wears no hairline). `logo` is the
+  NAME of a mark this package ships (`core/logos/brandmarks/original/<name>.svg`,
+  drawn inline by omega_logo) or a full URL drawn as an img: a value carrying a
+  `/` or a `:` is a URL, anything else a mark name. {% endcomment %}
 <div id="connection-{{ include.id }}" class="{% unless include.first %}border-top{% endunless %} px-0 py-3 d-none">
   <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-3">
     <div class="d-flex align-items-center">

@@ -55,7 +55,7 @@ class Analytics {
   }
 
   // A popup / options page / sidepanel — a fresh top-level context every open,
-  // which is why the session cache cannot live in sessionStorage here (#412)
+  // which is why the session cache cannot live in sessionStorage here
   _isExtension() {
     return this.runtime === 'browser-extension';
   }
@@ -99,12 +99,12 @@ class Analytics {
     }
 
     // Check for development mode — dev NEVER posts to a real property
-    // (consumers' dev traffic must not land in anyone's GA4; the baked-in
-    // fallback credentials are gone by design — C4 cp106a de-ITW).
+    // (consumers' dev traffic must not land in anyone's GA4; no fallback
+    // credentials are baked in, by design).
     this.devMode = this.omega.isDevelopment();
 
     // The host's seam for a runtime whose events belong to another process
-    // (#411) — the desktop renderer's IPC bridge, null everywhere else.
+    // (the desktop renderer's IPC bridge), null everywhere else.
     this.bridge = config.bridge || null;
 
     // Canonical handoff: analytics.providers.google.{id,secret} + the
@@ -414,7 +414,7 @@ class Analytics {
 
   // Set user properties — GA4 wraps each value as { value } — merged into
   // every subsequent event's user_properties block, and SENT on web through
-  // the page's own gtag (#159: they used to be stored and never sent)
+  // the page's own gtag
   setUserProperties(properties = {}) {
     if (!this._isSupported()) {
       return;
@@ -466,7 +466,7 @@ class Analytics {
 
     this.userId = core.deriveUserId(userId, this.namespace);
 
-    // Web sends it (#159). A null userId is sent as null, which is how GA4 is
+    // Web sends it. A null userId is sent as null, which is how GA4 is
     // told to stop attributing to the person who just signed out.
     if (this._isWeb()) {
       this._setOnGtag({ user_id: this.userId });
@@ -476,7 +476,7 @@ class Analytics {
   /**
    * GA4's `set` command through the page's own gtag, guarded: an ad blocker
    * does not stub the global, it keeps it from existing, and a bare call would
-   * throw a ReferenceError (#306).
+   * throw a ReferenceError.
    * @param {object} properties - The `set` payload.
    */
   _setOnGtag(properties) {
@@ -506,7 +506,7 @@ class Analytics {
 
     // Bridged: NEITHER half is this renderer's — main's auth bridge sets the
     // identity and fires the events off the same user, so the setUserId below
-    // would hit the throw that guards main's ownership (#480).
+    // would hit the throw that guards main's ownership.
     if (this._isBridged()) {
       return;
     }

@@ -1,7 +1,6 @@
 // Runtime logger — the extension's own lineage (service worker, popup, options,
 // content scripts). Prints the ONE identity tag, `[@omega.js/extension:<name>]`,
-// with NO timestamp: devtools stamps runtime lines already
-// ([#12](https://github.com/Omega-JS-Stack/omega/issues/12)). The build-time twin
+// with NO timestamp: devtools stamps runtime lines already. The build-time twin
 // (lib/logger.js → @omega.js/devkit/logger) is the one that prefixes [HH:MM:SS].
 
 // Libraries

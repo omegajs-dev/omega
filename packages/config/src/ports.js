@@ -42,8 +42,8 @@ const CLASSIC_PORTS = {
 const PORTS_FILE = 'ports.json';
 
 // The dev website origin every surface assumes when no live website published
-// one — the classic port, over the protocol `omega dev` speaks by default (the
-// mkcert proxy). An assumption, and every fallback says so out loud (#262).
+// one: the classic port, over the protocol `omega dev` speaks by default (the
+// mkcert proxy). An assumption, and every fallback says so out loud.
 const CLASSIC_DEV_ORIGIN = `https://localhost:${CLASSIC_PORTS.website}`;
 
 // The bind errors that mean "this host has no such address family" (no IPv6),
@@ -178,7 +178,7 @@ function writePortsFile(projectDir, ports, facts = {}) {
 /**
  * Read a live ports file's WHOLE payload (the map plus the facts published
  * beside it). Returns null when absent, unparseable, or stale (the writing
- * process is no longer running).
+ * process has exited).
  * @param {string} projectDir - The project directory.
  * @returns {object|null} The parsed payload, or null.
  */
@@ -211,7 +211,7 @@ function readPortsData(projectDir) {
 
 /**
  * Read a live ports file. Returns null when absent, unparseable, or stale
- * (the writing process is no longer running).
+ * (the writing process has exited).
  * @param {string} projectDir - The project directory.
  * @returns {object|null} The resolved name → port map, or null.
  */
@@ -255,8 +255,7 @@ function readSiblingPorts(targetDir) {
  * The resolved dev WEBSITE ORIGIN a sibling target of the same brand published —
  * protocol and port together, because a port alone cannot say whether the dev
  * server speaks TLS (mkcert is the default) and every client that links to the
- * website in dev needs the whole origin
- * ([#262](https://github.com/Omega-JS-Stack/omega/issues/262)).
+ * website in dev needs the whole origin.
  *
  * Read at USE time like readSiblingPorts, and null when no sibling is live —
  * the caller falls back to the classic assumption and says so.

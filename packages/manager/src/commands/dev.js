@@ -79,12 +79,12 @@ function selectDevTargets({ available, custom = [], target, all }) {
     ? tokens
     : (all ? legs : defaults);
 
-  // A token naming no leg STOPS the boot (#780) — booting the rest of the set
+  // A token naming no leg STOPS the boot: booting the rest of the set
   // would serve a stack the human did not ask for.
   assertKnownTargets(requested.filter((name) => !legs.includes(name)), legs);
 
   // Backend first: it publishes the emulator port map the web leg reads. The
-  // order is by TYPE (#886), never by the word: a backend NAMED `api` still
+  // order is by TYPE, never by the word: a backend NAMED `api` still
   // boots ahead of the legs that read its ports.
   const backendFirst = (name) => (typeOf.get(name) === 'backend' ? -1 : 0);
   const selected = [...requested].sort((a, b) => backendFirst(a) - backendFirst(b));
@@ -146,10 +146,10 @@ module.exports = async (options = {}) => {
     return;
   }
 
-  // Tee the brand-level fan-out — the boot manage cycle AND every leg's
-  // prefixed output — to <brandRoot>/logs/dev.log (#197), its OWN file: a boot
-  // used to truncate logs/manage.log and take the last service walk's record
-  // with it, and the two are read for different questions (#231).
+  // Tee the brand-level fan-out (the boot manage cycle AND every leg's
+  // prefixed output) to <brandRoot>/logs/dev.log, its OWN file: sharing
+  // logs/manage.log would truncate the last service walk's record, and the
+  // two are read for different questions.
   attachLogFile(path.join(brandRoot, 'logs', 'dev.log'), { env });
 
   // A custom target joins the fan-out under its own NAME; like every
@@ -171,7 +171,7 @@ module.exports = async (options = {}) => {
   const targets = discovered.filter((entry) => entry.target || entry.custom);
   const custom = targets.filter((entry) => entry.custom).map((entry) => entry.name);
 
-  // A --target= token is the target NAME (#886), the one word every
+  // A --target= token is the target NAME, the one word every
   // brand-root verb takes, so the picker passes straight through: a token
   // that names nothing reaches the selector, which refuses it.
   const { selected: picked } = selectDevTargets({
@@ -202,12 +202,12 @@ module.exports = async (options = {}) => {
     console.log(chalk.dim(`   ✔ rebuilt ${sweep.healed.join(', ')} before booting — the legs start on a complete dist`));
   }
   if (sweep.staleLinked.length > 0) {
-    // The monorepo watch owns those dists (#281) — the sweep printed what is
+    // The monorepo watch owns those dists: the sweep printed what is
     // unbuilt and what to start; nothing boots on top of it.
     throw new Error(`omega dev: ${sweep.staleLinked.map((entry) => entry.packageName).join(', ')} — see above; nothing booted`);
   }
   if (sweep.healFailed.length > 0) {
-    // The watch is down and the sweep's own rebuild broke (#398) — the sweep
+    // The watch is down and the sweep's own rebuild broke: the sweep
     // printed the prepare to run by hand; no leg boots on a dist nobody built.
     throw new Error(`omega dev: ${sweep.healFailed.map((entry) => entry.packageName).join(', ')} — see above; nothing booted`);
   }
@@ -261,7 +261,7 @@ module.exports = async (options = {}) => {
     console.log(chalk.dim('   ⚑ frameworks come from the registry — no monorepo watch to run (a linked brand starts one here)'));
   }
 
-  // The local certificate's root, resolved ONCE for every leg (#795): a leg
+  // The local certificate's root, resolved ONCE for every leg: a leg
   // that never speaks TLS ignores it, and this is verification rather than a
   // bypass, so Node prints no warning. A shell-set value wins verbatim.
   const caPem = env.NODE_EXTRA_CA_CERTS || mkcertCaRootPem({ env });
@@ -293,7 +293,7 @@ module.exports = async (options = {}) => {
 
   // One deduper per stream, so the legs never collapse against each other.
   // Terminal and file see the SAME collapsed stream: the tee patches this
-  // process' writers (#197), so there is one stream to dedup, not two.
+  // process' writers, so there is one stream to dedup, not two.
   const forward = (stream, log, name) => {
     let buffer = '';
     const deduper = createLineDeduper();

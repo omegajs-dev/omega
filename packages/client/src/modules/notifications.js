@@ -198,9 +198,8 @@ class Notifications {
   }
 
   /**
-   * Ask the browser, and COUNT the asking ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)
-   * inventory gap 9: nothing fired the permission trio, so the drop-off between
-   * being asked and saying yes was invisible).
+   * Ask the browser, and COUNT the asking: the permission trio makes the
+   * drop-off between being asked and saying yes visible.
    *
    * Only a real prompt is counted — a permission the browser has already been
    * answered for shows the visitor no UI at all. A DISMISSED prompt leaves the

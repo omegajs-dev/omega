@@ -140,7 +140,7 @@ function createCliRouter(config) {
       // The command's own error is the only surface — no wrapper prefix, no
       // rethrow (which double-printed via the unhandled-rejection handler).
       // A crafted refusal (devkit scaffold-guard.js) prints its message alone:
-      // the stack belongs to a bug, and a refusal is not one (#706).
+      // the stack belongs to a bug, and a refusal is not one.
       console.error(e && e.refusal ? e.message : (e.stack || String(e)));
       return 1;
     }

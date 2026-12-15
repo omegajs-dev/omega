@@ -23,7 +23,7 @@ const { ENV_ENVIRONMENTS, envLayerFiles, targetType } = require('@omega.js/confi
 const { renderEnvTemplate } = require('./env-order.js');
 const { generatedEnvKeys } = require('@omega.js/config');
 // The heal's value is the SSOT for the manage script — a scaffolded brand
-// must never be born needing the migration the heal just learned (#229)
+// must never be born needing the migration the heal just learned
 const { MANAGE_SCRIPT } = require('./package-scripts.js');
 // The marked .gitignore the workspace service heals every manage
 const { renderBrandGitignore } = require('./gitignore.js');
@@ -37,7 +37,7 @@ const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const RUNTIME_DEP_TARGETS = ['backend'];
 
 // The pin every scaffolded @omega.js/* spec carries — the manager's OWN
-// version, read at run time (#794). The family releases lockstep, so the
+// version, read at run time. The family releases lockstep, so the
 // manager's number IS the family's number; nothing here keeps a copy of it.
 const FAMILY_VERSION = require('../../package.json').version;
 
@@ -96,7 +96,7 @@ function renderOmegaConfig(answers) {
   }
   lines.push('  },', '');
 
-  // The ONE key that joins this brand to its company (#677): the parent's own
+  // The ONE key that joins this brand to its company: the parent's own
   // brand.id, or "self" when this brand IS the company. Unanswered writes
   // nothing: a standalone brand carries no `company` key at all.
   if (answers.company) {
@@ -158,7 +158,7 @@ function renderOmegaConfig(answers) {
 
   // Backend brands get a bootable cloud project out of the box: demo-* ids
   // are the emulator-only convention (never touch live Firebase), so the
-  // emulator boots before any real project exists (dogfood friction #3).
+  // emulator boots before any real project exists.
   const seeds = targetSeeds(answers);
   if (seeds['cloud.config.projectId']) {
     lines.push(
@@ -224,7 +224,7 @@ function renderOmegaConfig(answers) {
     '  targets: {',
   );
 
-  // The key is the target NAME and the folder (#886); its `type` says which
+  // The key is the target NAME and the folder; its `type` says which
   // framework runs there, so `admin: { type: 'web' }` is targets/admin.
   for (const entry of answers.targets) {
     lines.push(`    ${entry.name}: { type: '${entry.type}' },`);
@@ -235,14 +235,14 @@ function renderOmegaConfig(answers) {
   return `${lines.join('\n')}\n`;
 }
 
-// The license every scaffolded manifest starts with (#884): npm's own value
+// The license every scaffolded manifest starts with: npm's own value
 // for closed-source commercial code, and the one the extension's Firefox lane
 // maps to AMO's `all-rights-reserved`. One name, root and targets alike.
 const BRAND_LICENSE = 'UNLICENSED';
 
 /**
  * Render the brand root's package.json. Its `private` field is also the ONE
- * statement of the brand's visibility (#883): the manage walk reconciles the
+ * statement of the brand's visibility: the manage walk reconciles the
  * source repo to it, and a fresh brand starts private.
  *
  * @param {object} answers - The onboard answers.
@@ -282,8 +282,8 @@ function renderEnvStub() {
 }
 
 /**
- * An environment overlay stub — a header comment and NOTHING else
- * ([#586](https://github.com/Omega-JS-Stack/omega/issues/586)). The base `.env`
+ * An environment overlay stub: a header comment and NOTHING else.
+ * The base `.env`
  * stays the one file that documents every key (it carries the canonical
  * placeholder list); an overlay only ever holds the handful a brand wants
  * different for one environment, so pre-listing anything here would be a second
@@ -338,14 +338,14 @@ ${targetList}
 
 function renderTargetPackageJson(answers, entry) {
   const framework = targetType(entry.type)?.framework;
-  // The exact family pin (#794): satisfied by a workspace link in-monorepo,
+  // The exact family pin: satisfied by a workspace link in-monorepo,
   // `mgr i local` pre-publish (which flips the spec to `file:`), and the npm
   // registry once @omega.js/* publish — where the pin is what keeps every
   // target on ONE framework version.
   const depKey = RUNTIME_DEP_TARGETS.includes(entry.type) ? 'dependencies' : 'devDependencies';
 
   // version + author: electron-builder hard-requires version and warns on
-  // author (the cp142 rehearsal catch) — every target gets both, they're healthy
+  // author, so every target gets both
   return formatJson({
     name: `${answers.id}-${entry.name}`,
     version: '0.0.1',
@@ -374,7 +374,7 @@ function buildScaffoldPlan(answers) {
     { path: 'README.md', contents: renderReadme(answers) },
   ];
 
-  // The target NAME is its folder (#886); its `type` names the framework
+  // The target NAME is its folder; its `type` names the framework
   for (const entry of answers.targets) {
     plan.push({ path: `targets/${entry.name}/package.json`, contents: renderTargetPackageJson(answers, entry) });
   }

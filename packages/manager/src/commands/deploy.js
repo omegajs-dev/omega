@@ -71,7 +71,7 @@ module.exports = async (options = {}) => {
   }
 
   // Tee the whole fan-out — delivery lane included — to
-  // <brandRoot>/logs/deploy.log (#623): the publish verdict on disk. Only the
+  // <brandRoot>/logs/deploy.log: the publish verdict on disk. Only the
   // backend keeps its own dist/deploy.log; this file is the one full record.
   attachLogFile(path.join(brandRoot, 'logs', 'deploy.log'), { env });
 
@@ -80,7 +80,7 @@ module.exports = async (options = {}) => {
 
   if (selected.length === 0) {
     // Only an empty brand reaches here: a picker token that named nothing
-    // already stopped the run in the selector (#780).
+    // already stopped the run in the selector.
     console.error(chalk.red('✗ This brand has no targets under targets/ — nothing deployed.'));
     return 1;
   }
@@ -141,7 +141,7 @@ module.exports = async (options = {}) => {
     }
   }
 
-  // ─── The run's ONE delivery, before any target (#901) ──────────────────
+  // ─── The run's ONE delivery, before any target ─────────────────────────
   // A dry run and a --direct run both deliver nothing: the first promises to
   // send nothing at all, and the second publishes from this machine without
   // ever dispatching, so neither has code to carry to GitHub for the targets.
@@ -178,7 +178,7 @@ module.exports = async (options = {}) => {
     const run = resolveTargetRun(entry, 'deploy', targetFlags, { dryRun });
 
     // A custom target that declares no deploy script steps aside loudly —
-    // there is nothing to publish and nothing broken (#603)
+    // there is nothing to publish and nothing broken
     if (run.kind === 'skip') {
       console.log(chalk.dim(`\n⊘ ${label}: ${run.detail} — skipped`));
       return { name: entry.name, ok: true, skipped: true, detail: run.detail };

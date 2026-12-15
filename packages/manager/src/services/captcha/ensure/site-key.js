@@ -42,7 +42,7 @@ module.exports = async function ensureSiteKey(context) {
   console.log(`      ${chalk.green('✓')} reCAPTCHA secret key is valid`);
 
   // The domain list has no read API — a one-time interactive confirm stamps
-  // config (#434); a changed brand domain naturally re-prompts. A pre-existing
+  // config; a changed brand domain naturally re-prompts. A pre-existing
   // stamp that also carries the www twin still covers the bare domain, so it
   // confirms without churn and the stamp narrows to what's recommended now
   const confirmed = brandConfig.captcha?.providers?.recaptcha?.domainsConfirmed || [];

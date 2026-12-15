@@ -139,9 +139,8 @@ class LogsCommand extends BaseCommand {
     this.log(chalk.gray('  Tailing logs (Ctrl+C to stop)...\n'));
 
     // Every way this tail is asked to stop ends it gracefully, off the ONE
-    // devkit list ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)):
-    // a closed terminal (SIGHUP) used to kill the run mid-poll, leaving the log
-    // file open on a half-written line.
+    // devkit list: a closed terminal (SIGHUP) would otherwise kill the run
+    // mid-poll, leaving the log file open on a half-written line.
     STOP_SIGNALS.forEach((signal) => process.on(signal, () => {
       stopped = true;
     }));

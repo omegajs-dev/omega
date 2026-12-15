@@ -5,7 +5,6 @@
 // the id is pinned on the laptop, by the local scaffold. The task reads its project
 // from cwd at REQUIRE time, so each test stages a temp project and requires it fresh.
 
-require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const assert = require('node:assert/strict');

@@ -220,7 +220,7 @@ describe('watch-ready', () => {
 
   test('a relaunched log whose header names another pid settles the gate — its ready lines are not this watch\'s', async () => {
     // watch-all truncates its log per launch, so a mid-wait SHRINK is a relaunch.
-    // Whoever wrote the new file, the pid this boot waits on no longer owns the
+    // Whoever wrote the new file, the pid this boot waits on does not own the
     // log: those ready lines belong to a different watch and must not be
     // conflated with the pass this gate is holding for.
     const chatter = `${Array.from({ length: 40 }, () => "[backend  ] [17:47:26] 'prepare-package': Starting (copy mode)...").join('\n')}\n`;

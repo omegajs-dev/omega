@@ -6,7 +6,7 @@
 {
   targets: {
     backend: {
-      // The brand declares no `repo` block at all (#883), so the content
+      // The brand declares no `repo` block at all, so the content
       // routes' "not configured" guard is the correct behavior here: an
       // offline fixture commits to nothing.
       marketing: {

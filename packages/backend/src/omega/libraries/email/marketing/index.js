@@ -173,8 +173,7 @@ Marketing.prototype.add = async function (options) {
   }
 
   // Same trim remove() got: the address is this line's PAYLOAD, not its subject,
-  // and it sits in Cloud Logging for the whole retention window
-  // ([#710](https://github.com/Omega-JS-Stack/omega/issues/710)). The line names
+  // and it sits in Cloud Logging for the whole retention window. The line names
   // which providers are about to be asked; the address is at debug.
   ctx.log(`Marketing.add(): ${enabledProviders(self).join(', ') || 'no providers enabled'}`);
   ctx.debug('Marketing.add():', { email });
@@ -265,7 +264,7 @@ Marketing.prototype.sync = async function (userDocOrUid) {
     return {};
   }
 
-  // The address is the payload here too (#710) — the line names the providers.
+  // The address is the payload here too: the line names the providers.
   ctx.log(`Marketing.sync(): ${enabledProviders(self).join(', ') || 'no providers enabled'}`);
   ctx.debug('Marketing.sync():', { email });
 
@@ -303,7 +302,7 @@ Marketing.prototype.sync = async function (userDocOrUid) {
   await Promise.all(promises);
 
   // The provider payloads carry the address back — verdict at log, payloads at
-  // debug (#710). A sync's payloads also echo the custom fields built from the
+  // debug. A sync's payloads also echo the custom fields built from the
   // user doc (name, plan, attribution), which is more of the same class.
   ctx.log('Marketing.sync() result:', summarizeResults(results));
   ctx.debug('Marketing.sync() result:', results);

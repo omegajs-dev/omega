@@ -5,8 +5,8 @@
  * consumer's pages/ (~100 files), not a full parse.
  *
  * The scan reads through the captured-read helper (@omega.js/devkit/reads) and is a
- * RESCAN capture (#200 Lane B): its dirs must never become config-reset
- * targets — every page edit lives under them, and the incremental rebuild lane
+ * RESCAN capture: its dirs must never become config-reset
+ * targets, since every page edit lives under them, and the incremental rebuild lane
  * is the contract. Config-time callers wrap it in `reads.rescan(...)`
  * (src/decisions.js); outside a capture scope the reads record nothing.
  */

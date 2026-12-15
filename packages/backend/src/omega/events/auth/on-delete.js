@@ -93,7 +93,7 @@ function trackDelete({ omega, ctx, user, userDoc }) {
       attribution: buildAttributionContext(userDoc?.attribution),
       // The doc as it stood, through the ONE match reader: a deletion is an
       // exclusion audience, and an exclusion nobody can be matched to excludes
-      // nobody ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
+      // nobody.
       identity: buildIdentity({ uid: user.uid, user: userDoc, email: user.email, telephone: user.phoneNumber }),
       trackingConsent: userDoc?.trackingConsent,
       eventId: `user_delete.${user.uid}`,

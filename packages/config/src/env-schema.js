@@ -502,7 +502,7 @@ const ENV_SCHEMA = [
   },
   // The cloud signing providers (platforms.windows.signing.strategy = cloud): the
   // windows-sign job injects all three sets and the configured provider is the
-  // one that consumes its own ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)).
+  // one that consumes its own.
   {
     name:        'AZURE_TENANT_ID',
     owner:       'certificates',
@@ -754,7 +754,7 @@ const ENV_SCHEMA = [
   },
 
   // ── backend service keys ─────────────────────────────────────────────────
-  // ONE key per AI provider ([#639](https://github.com/Omega-JS-Stack/omega/issues/639)):
+  // ONE key per AI provider:
   // the OMEGA_-prefixed twins are gone. A company-wide key is the COMPANY
   // layer of the .env cascade under the SAME name — never a second key name.
   {
@@ -964,7 +964,7 @@ function envSchemaEntry(name, schema = ENV_SCHEMA) {
 
 /**
  * Whether a key is a developer-machine value (`machineLocal: true`) that no
- * CI-secrets publisher may send ([#454](https://github.com/Omega-JS-Stack/omega/issues/454)).
+ * CI-secrets publisher may send.
  *
  * @param {string} name - The env var name.
  * @returns {boolean}
@@ -980,8 +980,7 @@ function isMachineLocal(name) {
  * families are excluded because they have no fixed name to render.
  *
  * NOT the delivery filter: composeTargetEnv (env.js) is, and it honors the
- * pattern families and `deliverAs` this list cannot express
- * ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)).
+ * pattern families and `deliverAs` this list cannot express.
  *
  * @param {string} target - Target name ('backend', 'web', …).
  * @returns {string[]} Env var names.

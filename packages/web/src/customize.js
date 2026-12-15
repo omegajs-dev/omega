@@ -117,7 +117,7 @@ function normalizeUrl(url) {
  * The URL a page's SOURCE PATH names (page-url.js): `blog.md` → `/blog`,
  * `blog/tags/tag.html` → `/blog/tags/tag`. This is how a GENERATOR page — one
  * whose permalink is a pagination/term template, so no URL can ever equal it —
- * is addressed by the customize index (#458). Suppression still keys on the
+ * is addressed by the customize index. Suppression still keys on the
  * permalink verbatim (consumer-scan.js), which is exactly why materialize
  * copies that permalink byte-identical.
  * @param {string} rel - the page's path under pages/ (platform-native)
@@ -272,9 +272,9 @@ function materialize({ url, consumerDir, siteData }) {
 
   if (plan.lane === 'composition') {
     const body = plan.inner.replace(/^\n+/, '').replace(/\n+$/, '');
-    // Body content REPLACES the {% composition %} wrap (Ian 2026-07-19) — no
-    // flag, and none to add: the materialized body IS the default bands, so
-    // editing it is the whole customization lane (#607 retired `append`).
+    // Body content REPLACES the {% composition %} wrap: no flag, and none to
+    // add. The materialized body IS the default bands, so editing it is the
+    // whole customization lane (there is no `append`).
     content = `---\n${header}\n${page.frontmatterRaw}\n---\n\n${body}\n`;
   } else {
     content = `---\n${header}\n${page.frontmatterRaw}\n---\n${page.body}`;

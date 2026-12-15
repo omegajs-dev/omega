@@ -81,7 +81,7 @@ function redactWebhookUrl(url) {
  * legacy twins (omega-manager's `?processor=` form, an old key) that keep
  * receiving every event and answering 400. Exactly one endpoint per host
  * survives a manage run; endpoints on other hosts belong to whatever else the
- * account runs and are never touched (#570).
+ * account runs and are never touched.
  *
  * @param {Array} endpoints - Provider webhook objects carrying a `url`
  * @param {string} desiredUrl - A buildWebhookUrl() result

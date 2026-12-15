@@ -1,16 +1,11 @@
 // Newsflash Theme Configuration
-// ALL customizable variables are defined here with !default.
-// Consuming projects override any of these BEFORE the theme is imported.
-//
-// Design language: warm paper surfaces; ink text + hairline ink frames;
-// vermilion accents with volt highlights; serif display type over a clean
-// grotesk; pill controls sitting on small hard offset shadows that "lift"
-// on hover. An editorial newsroom — modern front page, not a brochure.
-//
-// Compile-time knobs live here; RUNTIME paint reads the shared --omega-*
-// tokens, which css/base/_root.scss re-values editorially (consumers can
-// also override them per-mode in plain CSS). brand.color in omega.json5
-// recolors the accent family without touching either.
+// ALL customizable variables are defined here with !default; projects override them BEFORE import.
+// Design language: warm paper surfaces; ink text + hairline ink frames; vermilion accents with volt
+// highlights; serif display type over a clean grotesk; pill controls on small hard offset shadows that
+// "lift" on hover. An editorial newsroom: modern front page, not a brochure.
+// Compile-time knobs live here; RUNTIME paint reads the shared --omega-* tokens, which
+// css/base/_root.scss re-values editorially (consumers can also override them per-mode in plain CSS).
+// brand.color in omega.json5 recolors the accent family without touching either.
 
 // ============================================
 // Bootstrap Color Overrides
@@ -66,8 +61,7 @@ $nf-radius-sm:    12px !default;   // small frames, inputs
 // ============================================
 // Shadows — small hard offsets (controls) + soft pop (frames)
 // ============================================
-// Controls rest on a 3px hard ink shadow and LIFT on hover (shadow grows to
-// 6px while the element translates up-left). Frames use a soft "pop" blur.
+// Controls rest on a 3px hard ink shadow and LIFT to 6px on hover; frames use a soft "pop" blur.
 $nf-shadow-offset:       3px !default;
 $nf-shadow-offset-hover: 6px !default;
 $nf-shadow-pop: 0 18px 40px -18px rgba(23, 19, 16, .35) !default;
@@ -75,9 +69,7 @@ $nf-shadow-pop: 0 18px 40px -18px rgba(23, 19, 16, .35) !default;
 // ============================================
 // Typography
 // ============================================
-// Fraunces (optical-sized serif) for display; Schibsted Grotesk for body/UI.
-// Both VENDORED in the theme's fonts/ dir (css/base/_fonts.scss); the
-// runtime reads the --omega-font-* tokens, which _root.scss re-points.
+// Fraunces display + Schibsted Grotesk UI, VENDORED (css/base/_fonts.scss); _root.scss re-points them.
 $font-family-sans-serif: 'Schibsted Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !default;
 $nf-font-display: 'Fraunces', Georgia, 'Times New Roman', serif !default;
 
@@ -88,8 +80,7 @@ $font-weight-bold: 700 !default;
 // ============================================
 // Motion — smooth editorial easing
 // ============================================
-// Rides the shared motion tokens (the root re-values them to the editorial
-// curve), so consumer token overrides retime every transition at once.
+// Rides the shared motion tokens (the editorial curve), so token overrides retime every transition.
 $nf-transition: all var(--omega-speed) var(--omega-ease) !default;
 
 // ============================================

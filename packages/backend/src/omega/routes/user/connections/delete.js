@@ -9,7 +9,7 @@ import { buildGrantContext, runStep, REVOKE_UNSUPPORTED } from './_grant.js';
  */
 export default async ({ ctx, user, data }) => {
   // An admin may pass `uid`: revoking happens AT THE PROVIDER, on the user's
-  // behalf, and needs no browser ([#782](https://github.com/Omega-JS-Stack/omega/issues/782))
+  // behalf, and needs no browser
   const context = await buildContext({ ctx, user, data, honorUid: true });
 
   if (context.error) {

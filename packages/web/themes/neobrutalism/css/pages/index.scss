@@ -1,22 +1,17 @@
 // Neobrutalism Theme: Homepage page-specific CSS
-// Styles the homepage identity fork
-// (themes/neobrutalism/_layouts/frontend/pages/index.html).
-//
-// Fork markup wears neo-<block>__<element>--<modifier> BEM: the
-// asymmetric split hero, the alternating offset showcase, and the numbered
-// step cards. The delegated bands (trusted-by, stats, testimonials, cta)
-// render base omega-* markup styled by the MAIN bundle
-// (css/components/_marketing.scss). Compiles standalone, so it pulls in the
-// theme tokens + mixins via loadPaths.
+// Styles the homepage identity fork (themes/neobrutalism/_layouts/frontend/pages/index.html).
+// Fork markup wears neo-<block>__<element>--<modifier> BEM: the asymmetric split hero, the
+// alternating offset showcase, and the numbered step cards. The delegated bands (trusted-by,
+// stats, testimonials, cta) render base omega-* markup styled by the MAIN bundle
+// (css/components/_marketing.scss). Compiles standalone, so it pulls in the theme tokens +
+// mixins via loadPaths.
 @use 'config' as *;
 @import 'css/base/mixins';
 
 // ============================================
 // Fork vocabulary shared by the bands below
 // ============================================
-// Eyebrow / kicker label above headlines: a mono chip. Default is the
-// signature yellow block; --ink flips to an ink block with yellow text for
-// placement on bright surfaces (the hero's warning-yellow field).
+// Eyebrow / kicker: a yellow mono chip; --ink flips it to ink with yellow text for bright fields.
 .neo-kicker {
   display: inline-block;
   font-family: $nb-font-mono;

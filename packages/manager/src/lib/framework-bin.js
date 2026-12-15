@@ -147,8 +147,8 @@ function resolveTargetCommand(entry, verb, argv, options = {}) {
 }
 
 /**
- * The scaffold function the brand-root deploy runs on one target, IN-PROCESS
- * (#901): every framework exposes its `ensureTarget` at the one subpath
+ * The scaffold function the brand-root deploy runs on one target, IN-PROCESS:
+ * every framework exposes its `ensureTarget` at the one subpath
  * `@omega.js/<framework>/ensure-target`, so the fan-out composes each target's
  * workflow into the brand root before its one push without a verb to spawn.
  *

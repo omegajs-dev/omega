@@ -22,7 +22,7 @@ const MODE_KEYS = ['environment', 'build', 'publish'];
  * @param {object} input.config - the target's resolved omega.json5.
  * @param {object} input.pkg - the project package (`{ name, version, … }`), the wrapper's `package`.
  * @param {object} input.mode - `{ environment, build, publish }`.
- * @param {object} input.license - the build's license stamp (#320).
+ * @param {object} input.license - the build's license stamp.
  * @param {object} input.facts - the build facts that ride on the config (`runtime`, `environment`, `version`, `buildTime`, `target`, `dev`).
  * @returns {object} `{ config, package, mode, license, builtAt }`.
  * @throws {Error} when `mode` is missing one of its three keys: a half-stated verdict is a build bug, never a default.

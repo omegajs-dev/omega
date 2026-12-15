@@ -1,5 +1,5 @@
 /**
- * The `@dev-only` marker contract — ONE home (#18).
+ * The `@dev-only` marker contract: ONE home.
  *
  * Code between the markers runs in development and is cut out of every
  * PRODUCTION bundle, so dev warnings and simulation hooks never ship. Each

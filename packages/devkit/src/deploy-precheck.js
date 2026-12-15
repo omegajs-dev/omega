@@ -42,7 +42,7 @@ async function runDeployPrecheck({ projectDir, options, logger, steps, dryRun, e
       if (e.stopped) throw e;
 
       // A FATAL step guards something the deploy would otherwise ship broken:
-      // it stops the run instead of narrating it (#891).
+      // it stops the run instead of narrating it.
       if (step.fatal) {
         throw new Error(`${step.name} failed during the deploy precheck: ${e.message}`);
       }

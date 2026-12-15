@@ -123,7 +123,7 @@ function generateLinks(brandConfig, targets = [], extras = {}) {
     ];
   }
 
-  // GitHub: the brand's SOURCE monorepo (#883)
+  // GitHub: the brand's SOURCE monorepo
   if (source) {
     links.GitHub = [
       { title: 'Repository', url: `https://github.com/${source.slug}` },

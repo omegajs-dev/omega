@@ -148,6 +148,26 @@ async function recordIn(own) {
   return (await own.read(USER_PATH))?.connections?.[PROVIDER_ID]?.[IDENTITY_ID] || {};
 }
 
+/**
+ * Every write op the case's Firestore takes, by its document's path, in order: a plain
+ * write and a transaction's both put theirs through WriteBatch, so this sees every form.
+ */
+function writesOf(t, admin) {
+  const { prototype } = admin.firestore.WriteBatch;
+  const paths = [];
+
+  for (const kind of ['create', 'set', 'update', 'delete']) {
+    const real = prototype[kind];
+
+    t.mock.method(prototype, kind, function (ref, ...rest) {
+      paths.push(ref.path);
+      return real.call(this, ref, ...rest);
+    });
+  }
+
+  return paths;
+}
+
 describe('Connections refresh: the cross-instance lease', () => {
   after(() => {
     delete global[CALL_STATE];
@@ -221,9 +241,10 @@ describe('Connections refresh: the cross-instance lease', () => {
   });
 
   test('clearing-the-lease-removes-the-note-and-nothing-else', async () => {
-    const own = await lane({ user: storedRecord({ refreshing: heldLease(1, INSTANCE_ID) }) });
+    const lease = heldLease(1, INSTANCE_ID);
+    const own = await lane({ user: storedRecord({ refreshing: lease }) });
 
-    await clearRefreshLease(leaseOn(own));
+    await clearRefreshLease({ ...leaseOn(own), lease });
 
     // With the note gone the next caller wins immediately, over the token it was taken on
     assert.deepStrictEqual(await own.read(USER_PATH), storedRecord(), 'the note is gone, and nothing else is');
@@ -234,8 +255,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     const own = await lane({ user: storedRecord() });
     const { ctx } = own;
-    // Counted as they pass through to Firestore: a plain `set`, beside the transaction's own
-    const set = t.mock.method(own.admin.firestore.DocumentReference.prototype, 'set');
+    const writes = writesOf(t, own.admin);
 
     await postRoute({
       ctx,
@@ -256,7 +276,7 @@ describe('Connections refresh: the cross-instance lease', () => {
     assert.strictEqual(record.token.access_token, 'refreshed-783', 'the stored token is the new one');
     assert.strictEqual(record.updated.timestampUNIX, ctx.meta.startTime.timestampUNIX, 'stamped with the request');
     assert.strictEqual('refreshing' in record, false, 'and the lease is gone');
-    assert.deepStrictEqual(set.mock.calls.map((call) => call.this.path), [USER_PATH], 'by ONE write after the lease, so the token and the release land together: the record is never one write away from consistent');
+    assert.deepStrictEqual(writes, [USER_PATH, USER_PATH], 'the lease note, then ONE write, so the token and the release land together: the record is never one write away from consistent');
   });
 
   // The pre-lease read can be one rotation old: it happens before the
@@ -312,7 +332,7 @@ describe('Connections refresh: the cross-instance lease', () => {
     resetRefreshCalls();
 
     const own = await lane({ user: storedRecord(), provider: providerSource({ fail: true }) });
-    const leased = t.mock.method(own.admin.firestore.Transaction.prototype, 'set');
+    const writes = writesOf(t, own.admin);
 
     await postRoute({
       ctx: own.ctx,
@@ -324,7 +344,7 @@ describe('Connections refresh: the cross-instance lease', () => {
 
     assert.strictEqual(response.options.code, 500, `the provider failure is still reported: ${response.message}`);
     assert.match(response.message, /Token refresh failed/, 'with its own message');
-    assert.strictEqual(leased.mock.callCount(), 1, 'the lease WAS taken');
+    assert.deepStrictEqual(writes, [USER_PATH, USER_PATH], 'the lease WAS taken, then cleared');
     assert.strictEqual(refreshCalls(), 1, 'and this caller ran the provider');
     assert.deepStrictEqual(await own.read(USER_PATH), storedRecord(), 'the lease is gone, so a crash never wedges the record for the whole expiry, and the stored token is untouched: there was no new one');
   });
@@ -392,7 +412,7 @@ describe('Connections refresh: the cross-instance lease', () => {
     // ONE Firestore, two callers: the shape two Cloud Functions instances have
     const own = await lane({ user: storedRecord(), provider: providerSource({ delayMs: 300 }) });
     const callers = [own, laneRequest(own.omega)];
-    const leased = t.mock.method(own.admin.firestore.Transaction.prototype, 'set');
+    const writes = writesOf(t, own.admin);
 
     const call = (caller) => postRoute({
       ctx: caller.ctx,
@@ -420,7 +440,7 @@ describe('Connections refresh: the cross-instance lease', () => {
     }
 
     assert.strictEqual('refreshing' in await recordIn(own), false, 'the lease is gone when the pair is done');
-    assert.strictEqual(leased.mock.callCount(), 1, 'only one caller ever wrote a lease note');
+    assert.deepStrictEqual(writes, [USER_PATH, USER_PATH], "only the winner wrote: its lease note, then its token: the loser never wrote a note of its own");
   });
 
   // The one case that costs its own SLA: the loser polls the real 500ms for

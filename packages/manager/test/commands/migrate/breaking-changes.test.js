@@ -20,7 +20,7 @@ Every shape OMEGA changed, newest first, with its by-hand step.
 
 Nothing to do.
 
-## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))
+## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/omegajs-dev/omega/issues/1009))
 
 Load \`emulator\` from \`@omega.js/backend/test\`.
 
@@ -49,7 +49,7 @@ describe('breaking-changes', () => {
   });
 
   test('dueEntries: the title drops the trailing issue link', () => {
-    const text = '## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))\n';
+    const text = '## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/omegajs-dev/omega/issues/1009))\n';
     assert.deepStrictEqual(dueEntries(text, '2026-09-30T00:00:00.000Z'), [
       { date: '2026-09-30', title: 'the backend and the router have exports maps' },
     ]);

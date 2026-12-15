@@ -9,7 +9,7 @@
  * needs a live Stripe subscription. Same technique as
  * routes/payments/checkout/discount-coupons.test.js.
  */
-const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { withStripe } = require('../../../lib/_webhook-harness.js');
 const stripeWinback = require('../../../../dist/omega/routes/payments/winback/providers/stripe.js');
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 const assert = require('node:assert/strict');
@@ -18,19 +18,6 @@ const { ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-winback-coupon-uid';
 const RESOURCE_ID = 'sub_test_winback_coupon';
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = StripeLib.init;
-
-  StripeLib.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    StripeLib.init = realInit;
-  }
-}
 
 /**
  * A stand-in SDK that records the coupon it was asked for and the subscription
@@ -65,7 +52,7 @@ function sdkCapturing(captured) {
 async function applyOffer(omega, discount) {
   const captured = {};
 
-  await withStripeSdk(sdkCapturing(captured), () => stripeWinback.applyOffer({
+  await withStripe(sdkCapturing(captured), () => stripeWinback.applyOffer({
     resourceId: RESOURCE_ID,
     uid: UID,
     subscription: { product: { id: 'premium' }, payment: { provider: 'stripe', resourceId: RESOURCE_ID } },

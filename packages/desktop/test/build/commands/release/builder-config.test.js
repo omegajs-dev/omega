@@ -1,9 +1,6 @@
 // Build-layer tests for gulp/tasks/build-config.js: verify the object generation
 // from @omega.js/desktop defaults + consumer config + override merging.
 
-// The task cases load a staged project's config, which records its brand in the machine registry
-require('../../../../dist/vendor/devkit/test/temp-home.js');
-
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const yaml = require('js-yaml');
@@ -577,11 +574,11 @@ describe('build-config: generate electron-builder.yml from omega.json5', () => {
     // framework monorepo, and a feed baked from it would 404 forever.
     assert.deepStrictEqual(publishConfig({
       brand: { id: 'omega-playground' },
-      repo: { provider: 'github', owner: 'Omega-JS-Stack' },
+      repo: { provider: 'github', owner: 'omegajs-dev' },
       releases: {},
     }), {
       provider:    'github',
-      owner:       'Omega-JS-Stack',
+      owner:       'omegajs-dev',
       repo:        'omega-playground-releases',
       releaseType: 'release',
     });

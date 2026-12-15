@@ -7,9 +7,7 @@
 // ============================================
 // Section rhythm
 // ============================================
-// Shared layouts rely on the theme to provide vertical section padding.
-// The masthead is sticky (in-flow), so no first-section navbar offset is
-// needed — content starts right under the bar.
+// Shared layouts leave section padding to the theme; the sticky masthead needs no first-section offset.
 section {
   padding-top: clamp(3rem, 6vw, 5rem);
   padding-bottom: clamp(3rem, 6vw, 5rem);
@@ -113,9 +111,7 @@ hr {
 // ============================================
 // Shared section header (base markup: micro eyebrow + display headline + sub)
 // ============================================
-// Authored here because classy's layout/general (its usual home) is not
-// imported: its fixed-nav clearance rhythm has no place under the sticky
-// masthead.
+// Authored here as classy's layout/general is not imported: its nav clearance has no place here.
 .omega-section-head {
   max-width: 44rem;
 
@@ -138,10 +134,7 @@ hr {
 // ============================================
 // Footer — the ink slab that closes every page
 // ============================================
-// Structure comes from the classy footer floor (grid, columns, base row —
-// see _theme.scss); this overlay re-inks it: panel slab instead of surface,
-// pale text, volt column heads. Same selectors as the floor at equal
-// specificity — the overlay wins by landing later in the bundle.
+// The classy footer floor (see _theme.scss) gives structure; this re-inks it, landing later.
 .omega-footer {
   background: var(--nf-panel-bg);
   border-top: 0; // the slab's own edge against the paper IS the rule

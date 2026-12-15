@@ -2,8 +2,8 @@ const crypto = require('crypto');
 
 // How many ids one mint may try before it gives up. 12 random digits is a
 // trillion-wide space, so a run that collides this many times in a row is not
-// bad luck — it is a broken generator or a broken read, and both are worth
-// hearing about ([#664](https://github.com/Omega-JS-Stack/omega/issues/664)).
+// bad luck: it is a broken generator or a broken read, and both are worth
+// hearing about.
 const MAX_ATTEMPTS = 5;
 
 /**

@@ -9,8 +9,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js), with only the Stripe SDK
  * stubbed. Stripe, because it gives an affirmative not-found (`resource_missing` / 404).
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -18,19 +17,6 @@ const UID = '_test-journey-flows-upgrade';
 const ORDER_ID = '5060-5060-5060';
 const RESOURCE_ID = 'sub_test_lookup_trust';
 const EVENT_ID = '_test-lookup-trust-evt';
-
-/** Run fn with the library's SDK replaced by a stand-in, restored afterwards */
-async function withStripeSdk(sdk, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => sdk;
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
-}
 
 /** A stand-in SDK whose subscription retrieve throws `error` */
 function sdkThrowing(error) {
@@ -74,7 +60,7 @@ function unreachable() {
 
 /** The event under test — a subscription update whose payload claims `active` */
 function runSubscriptionUpdated(sdk) {
-  return withStripeSdk(sdk, () => runTrigger({
+  return withStripe(sdk, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
     resourceId: RESOURCE_ID,

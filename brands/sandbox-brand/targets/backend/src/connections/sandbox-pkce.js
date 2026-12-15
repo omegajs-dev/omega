@@ -20,7 +20,6 @@ export default {
   urls: {
     authorize: `${AUTH_SERVER}/authorize`,
     // One endpoint for the exchange AND the refresh, as at every provider
-    // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
     token: `${AUTH_SERVER}/token`,
     removeAccess: `${AUTH_SERVER}/connections`,
   },
@@ -32,8 +31,7 @@ export default {
   async identity(context) {
     const { ctx, uid, token } = context;
 
-    // Provider, owner, outcome — never the exchange response
-    // ([#641](https://github.com/Omega-JS-Stack/omega/issues/641))
+    // Provider, owner, outcome: never the exchange response
     ctx.log(`identity(): provider=${this.provider}, uid=${uid || 'null'}, tokenExchange=${token?.access_token ? 'succeeded' : 'failed'}`);
 
     // The fake authorization server names the user in its token response, so

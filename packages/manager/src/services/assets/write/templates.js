@@ -230,7 +230,7 @@ module.exports = async function writeTemplates(context) {
 
   const brandTemplatesDir = join(brandRoot, 'assets', 'templates');
   // The shared templates resolve by the ONE inheritance rule: the same
-  // relative path inside the company tree, or null (#677).
+  // relative path inside the company tree, or null.
   const companyTemplatesDir = resolveCompany(brandRoot, undefined, { env: options?.env }).file(join('assets', 'templates'));
 
   let seeded = 0;

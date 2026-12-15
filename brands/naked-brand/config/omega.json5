@@ -1,4 +1,4 @@
-// Naked Brand — the BARE fixture (#687): the LEAST a brand monorepo can
+// Naked Brand, the BARE fixture: the LEAST a brand monorepo can
 // declare and still be walked. brand.id, brand.name, one enabled web target,
 // and a demo-* project id. Everything else — theme, analytics, payment,
 // monitoring, connections, marketing, repo, domain — is deliberately ABSENT so a

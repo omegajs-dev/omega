@@ -13,6 +13,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { tempSegmentPrefix } = require('../../../dist/omega/libraries/email/constants.js');
 
 applyEnv(PROVIDER_KEYS);
 
@@ -165,6 +166,19 @@ describe('A campaign audience that resolves to nothing fails before anything is 
     assert.ok(scoped[0].includes('"subscription_status" = \'active\''), 'the first line\'s condition is kept');
     assert.ok(scoped[0].includes('"subscription_plan" != \'basic\''), 'the condition on the next line is kept, so the audience is not widened');
     assert.ok(scoped[0].includes('"brand_id" = \'acme\''), 'the audience is still scoped to the brand');
+  });
+
+  // The manager's sweep deletes a leftover temp segment only under this brand's prefix
+  test('the brand-scoped segment is named with this brand\'s temp prefix and a number', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS });
+
+    await attempt(api, campaign({ providers: ['campaigns'], segments: ['subscription_free'] }));
+
+    const names = api.tempSegments().map((call) => call.body.name);
+    const prefix = tempSegmentPrefix(brandConfig().brand.id);
+    assert.strictEqual(names.length, 1, `one brand-scoped segment is created, got ${JSON.stringify(names)}`);
+    assert.ok(names[0].startsWith(prefix), `${names[0]} starts with ${prefix}`);
+    assert.match(names[0].slice(prefix.length), /^\d+$/);
   });
 
   test('a key Beehiiv cannot resolve sends no post and the failure names it', async () => {

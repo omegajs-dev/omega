@@ -223,8 +223,8 @@ export default function ({ omega }) {
   function copyToClipboard(shareConfig) {
     const url = shareConfig.url;
 
-    // Use omega utility for clipboard copy — the confirmation is owed to a copy
-    // that actually happened, and a refused clipboard rejects since #726, so
+    // Use omega utility for clipboard copy: the confirmation is owed to a copy
+    // that actually happened, and a refused clipboard rejects, so
     // the failure lane is handled here rather than left unhandled.
     omega.utilities.clipboardCopy(url)
       .then(() => showCopySuccess())
@@ -237,7 +237,7 @@ export default function ({ omega }) {
   function showCopySuccess() {
     // The name class createShareButton gave the copy icon (`fa-link`), which
     // the confirmation swaps for `fa-check` and puts back. Swapping CLASSES is
-    // the whole job: the runtime icon watcher (#619) re-renders an `<i>` whose
+    // the whole job: the runtime icon watcher re-renders an `<i>` whose
     // classes change, so the check draws itself.
     const [, copyIconName] = platforms.copy.icon.split('/');
 

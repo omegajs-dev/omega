@@ -19,7 +19,7 @@ function plan() {
 module.exports = async function (options) {
   logger.log('Running production build...');
 
-  // The local scaffold BEFORE the pipeline (#675): the gulp `defaults` task
+  // The local scaffold BEFORE the pipeline: the gulp `defaults` task
   // ensures too, but gulp itself is one of the peer deps the ensure installs,
   // so a fresh consumer outside any node_modules hoist never reaches it.
   await ensureTarget({ log: (line) => logger.log(line), warn: (line) => logger.warn(line), env: options?.env });

@@ -26,13 +26,13 @@ class Auth {
     // Bumped by every auth state change so builds stay strictly ordered: a
     // signed-in build awaits its account fetch while a signed-out one lands
     // instantly, so a slow fetch would otherwise land a STALE signed-in state
-    // after a newer signed-out one (#196).
+    // after a newer signed-out one.
     this._stateGeneration = 0;
 
     // The newest build's promise (see _buildState), or null before the first
     this._newestBuild = null;
 
-    // The one probe in flight, or null (#798; see probeSession)
+    // The one probe in flight, or null (see probeSession)
     this._sessionProbe = null;
 
     // The account as one `User`, never null: signed out until Firebase settles,
@@ -290,7 +290,7 @@ class Auth {
       };
     }
 
-    // A counter the account carries that the catalog no longer defines still
+    // A counter the account carries that the catalog does not define still
     // rides the bindings — a page that reads it must not blank out mid-release
     for (const key of Object.keys(accountUsage)) {
       if (key !== 'overrides' && !usage[key]) {
@@ -445,8 +445,8 @@ class Auth {
     }
   }
 
-  // Register the GENERIC auth triggers on the shared click-trigger registry
-  // (#16). `omega-signout` is the one cross-surface trigger — web, desktop and
+  // Register the GENERIC auth triggers on the shared click-trigger registry.
+  // `omega-signout` is the one cross-surface trigger: web, desktop and
   // extension all get it from here; surface-specific ones (the extension's
   // `omega-signin`) are registered by that surface.
   setupEventListeners() {

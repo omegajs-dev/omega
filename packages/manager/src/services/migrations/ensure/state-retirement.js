@@ -99,7 +99,7 @@ function planMoves(state, brandConfig = {}) {
     const declared = brandConfig.targets?.[key];
     const target = declared ? key : (LEGACY_DIR_TARGETS[key] || key);
     // The config path is keyed by NAME, but the .env key is the env schema's
-    // own, spelled per TYPE (#678): GOOGLE_ANALYTICS_SECRET_WEB is the only
+    // own, spelled per TYPE: GOOGLE_ANALYTICS_SECRET_WEB is the only
     // name declared for a web stream, whatever the target is called
     const type = declared?.type || LEGACY_DIR_TARGETS[key] || key;
     toConfig(

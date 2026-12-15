@@ -91,7 +91,7 @@ function ensureRunnerJobGuard(home, options) {
   jetpack.copy(path.join(__dirname, '..', 'runner', HOOK_FILE), paths.hook, { overwrite: true });
 
   // An org is answered for by a `<org>/*` line OR by any single repo of it: a
-  // person who narrowed `Omega-JS-Stack/*` to one repo does not get the
+  // person who narrowed `omegajs-dev/*` to one repo does not get the
   // wildcard back on the next install.
   const addedRepos = appendMissing(
     paths.repos,

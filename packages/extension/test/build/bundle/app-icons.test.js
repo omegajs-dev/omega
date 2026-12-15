@@ -3,7 +3,6 @@
 // the build writes only into dist/. Each test stages a real project and runs the
 // task fresh inside it (utils/package-project.js), sharp included.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path  = require('path');
 const fs    = require('fs');
 const gulp  = require('gulp');

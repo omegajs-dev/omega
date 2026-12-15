@@ -15,7 +15,7 @@ const { walkWhitelist } = require('../lib/whitelist-walkthrough.js');
 const { DOMAIN_PROVIDERS } = require('../lib/providers.js');
 
 // A freshly created zone gets its nameservers within seconds; a zone still
-// bare after this many reads is not going to fill in while we watch (#662).
+// bare after this many reads is not going to fill in while we watch.
 const ZONE_NS_READS = 6;
 const ZONE_NS_INTERVAL_MS = 5000;
 
@@ -29,7 +29,7 @@ const warnedRead = (message) => ({
 /**
  * The read failed for something the whitelist walk cannot fix — name it, point
  * at the likeliest cause, and step aside. The walk's own recheck failure lands
- * here too, so the hint stays reachable on that branch (#698).
+ * here too, so the hint stays reachable on that branch.
  */
 function warnUnreadable(message) {
   console.log(`      ${chalk.yellow('⚠')} Could not read nameservers at Namecheap${chalk.dim(`: ${message}`)}`);
@@ -58,7 +58,7 @@ module.exports = async function ensureNameservers(context) {
 
   // A zone created earlier in THIS walk (the edge service) may still be
   // initializing — wait for its nameservers instead of leaving the registrar
-  // to a second run (#662). Bounded: the poll gives up on its own.
+  // to a second run. Bounded: the poll gives up on its own.
   if ((zone.name_servers || []).length === 0 && canPrompt(options)) {
     zone = await waitForAssignedNameservers(cloudflareApi, zoneName, zone, options);
   }
@@ -133,7 +133,7 @@ async function ensureRegistrarNameservers(domain, required, api, options) {
     current = await api.getDns(sld, tld);
   } catch (error) {
     // The IP-whitelist rejection is the ONE read failure this walk can fix in
-    // place (#698): open the API access page, then recheck the refused read.
+    // place: open the API access page, then recheck the refused read.
     if (!isWhitelistError(error)) {
       return warnUnreadable(error.message);
     }
@@ -141,7 +141,7 @@ async function ensureRegistrarNameservers(domain, required, api, options) {
     const recovered = await walkWhitelist(error, () => api.getDns(sld, tld), options);
     if (recovered.error) {
       // The recheck cleared the whitelist and failed for its own reason — that
-      // error is the one to report; the pre-walk rejection is stale (#698).
+      // error is the one to report; the pre-walk rejection is stale.
       return warnUnreadable(recovered.error);
     }
     if (!recovered.success) {

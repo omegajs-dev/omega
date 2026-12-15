@@ -1,17 +1,10 @@
 {% comment %}
-  Per-unit pricing math — shared by every theme's pricing layout. Jekyll
-  includes share the caller's variable scope, so the assigns land in the
-  calling template.
-
-  In:  include.plan — a composed resolved.pricing.plans item
-       resolved.pricing.price_per_unit — consumer knob { enabled, feature_id, label }
-
-  Out: monthly_price_per_unit — $/unit at monthly billing (nil unless computable)
-       annual_price_per_unit  — $/unit at annual billing, monthly-equivalent
-
-  Only computes for paid plans whose target feature resolves to a usable
-  positive number (guards the divided_by). Re-assigned on every call so loop
-  iterations never see a previous plan's values.
+  Per-unit pricing math for every theme's pricing layout; an include shares its caller's
+  scope, so the assigns land in the calling template.
+  In: include.plan (a resolved.pricing.plans item), resolved.pricing.price_per_unit
+  ({ enabled, feature_id, label }). Out: monthly_price_per_unit and annual_price_per_unit
+  (monthly-equivalent), nil unless a paid plan's feature is a positive number (guards the
+  divided_by). Re-assigned on every call, so a loop never sees a previous plan's values.
 {% endcomment %}
 
 {% assign monthly_price_per_unit = nil %}

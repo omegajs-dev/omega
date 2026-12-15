@@ -6,8 +6,8 @@
 const path    = require('path');
 const fs      = require('fs');
 const jetpack = require('fs-jetpack');
-const { spawn, spawnSync } = require('child_process');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const opener = require('@omega.js/devkit/open');
 
 // The tee'd surfaces a project writes into logs/ — one file each, same names on
 // every framework (docs/shared/logging.md).
@@ -33,13 +33,16 @@ module.exports = async function logs(options) {
     return;
   }
 
-  // --open: open in default editor and exit.
+  // --open: hand the file to the system's opener and exit.
   if (options.open) {
     if (!exists) {
       console.error(`No log file at ${logPath}. Run the app or verb that writes it at least once to generate logs.`);
       return 1;
     }
-    openInDefaultEditor(logPath);
+    if (!await opener.openExternal(logPath, { env: options.env })) {
+      console.error(`Could not open ${logPath}: no program to open it was found.`);
+      return 1;
+    }
     console.log(`Opened ${logPath}`);
     return;
   }
@@ -80,20 +83,6 @@ function resolveLogPath(surface) {
   // CLI runs from the consumer project root, so this matches dev-mode logger
   // resolution exactly: <cwd>/logs/<surface>.log.
   return path.join(process.cwd(), 'logs', `${surface}.log`);
-}
-
-// Cross-platform "open in default app" — uses the OS's URL/file handler.
-function openInDefaultEditor(filePath) {
-  const platform = process.platform;
-  if (platform === 'darwin') {
-    spawnSync('open', [filePath], { stdio: 'inherit' });
-  } else if (platform === 'win32') {
-    // start needs the shell to interpret it. Empty quoted title arg avoids cmd
-    // treating the first quoted token as a window title.
-    spawnSync('cmd', ['/c', 'start', '""', filePath], { stdio: 'inherit' });
-  } else {
-    spawnSync('xdg-open', [filePath], { stdio: 'inherit' });
-  }
 }
 
 // `tail -f` semantics in pure Node, because Windows has no `tail` binary. It
@@ -153,8 +142,7 @@ function tailFollow(logPath) {
     }
 
     // Clean up on every way this follow is asked to stop, off the ONE devkit
-    // list ([#629](https://github.com/Omega-JS-Stack/omega/issues/629)): a
-    // closed terminal (SIGHUP) used to kill the run with the watcher still open.
+    // list: a closed terminal (SIGHUP) must not leave the watcher open.
     STOP_SIGNALS.forEach((signal) => process.on(signal, () => {
       if (watcher) watcher.close();
       console.log('\n(stopped following)');

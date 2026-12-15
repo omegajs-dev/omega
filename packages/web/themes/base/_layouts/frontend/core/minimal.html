@@ -12,10 +12,9 @@ config:
 ---
 
 <!-- ═══ Masthead (document pages: legal, plain-markdown content) ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and no reveal attribute on the hand-rolled h1/p below. The
-bands after it keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+no reveal attribute on the hand-rolled h1/p below. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
     {% comment %} The h1 is gated on its own arg. Rendered

@@ -1,18 +1,14 @@
 /**
- * Brand Claude settings: which copy of the omega plugin a brand session loads.
- * `omega` is the published copy, from GitHub with a sparse checkout; the
- * committed `.claude/settings.json` turns it on and the local copy off.
- * `omega-local` is a linked monorepo's copy, read in place; while the brand is
- * linked to a checkout, the private `.claude/settings.local.json` turns it on and
- * the published copy off, and those keys leave again when the brand goes live.
- * Every file that turns one copy on turns the other off, since both on loads
- * either copy from run to run. Only the omega keys are written, a correct
- * file is not rewritten, and a file that does not parse is never overwritten.
+ * Brand Claude settings: every session in a brand turns the omega plugin on.
+ * The committed `.claude/settings.json` carries `omega@omega` on and declares
+ * no marketplace, so a brand never moves the machine's `omega` record; the
+ * private `.claude/settings.local.json` carries no omega key. Every other key
+ * is kept, a correct file is not rewritten, and a file that does not parse is
+ * never overwritten.
  */
 const { join } = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const jetpack = require('fs-jetpack');
-const { resolveLinkedMonorepo } = require('@omega.js/devkit/local');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
 // Posix spellings: the .gitignore line reads LOCAL_SETTINGS_FILE as is.
@@ -20,36 +16,12 @@ const SETTINGS_FILE = '.claude/settings.json';
 const LOCAL_SETTINGS_FILE = '.claude/settings.local.json';
 const MARKETPLACE_KEY = 'extraKnownMarketplaces';
 const PLUGIN_KEY = 'enabledPlugins';
+const PLUGIN_NAME = 'omega';
 const MARKETPLACE_NAME = 'omega';
-const LOCAL_MARKETPLACE_NAME = 'omega-local';
-const PLUGIN_ID = `omega@${MARKETPLACE_NAME}`;
-const LOCAL_PLUGIN_ID = `omega@${LOCAL_MARKETPLACE_NAME}`;
-const PLUGIN_REPO = 'Omega-JS-Stack/omega';
+const PLUGIN_ID = `${PLUGIN_NAME}@${MARKETPLACE_NAME}`;
+const PLUGIN_REPO = 'omegajs-dev/omega';
 // The published manifest and the plugin folder: all a machine needs to fetch.
 const SPARSE_PATHS = ['.claude-plugin', 'agent-plugins/claude'];
-const LOCAL_MANIFEST = join('.claude-plugin', 'marketplace.local.json');
-
-/**
- * The marketplace entry a brand's committed settings carry: the published copy.
- *
- * @returns {object} - The `extraKnownMarketplaces.omega` value
- */
-function marketplaceEntry() {
-  return {
-    source: { source: 'github', repo: PLUGIN_REPO, sparsePaths: [...SPARSE_PATHS] },
-    autoUpdate: true,
-  };
-}
-
-/**
- * The marketplace entry that names the local copy of one monorepo checkout.
- *
- * @param {string} monorepoRoot - Absolute monorepo root
- * @returns {object} - The `extraKnownMarketplaces['omega-local']` value
- */
-function localMarketplaceEntry(monorepoRoot) {
-  return { source: { source: 'file', path: join(monorepoRoot, LOCAL_MANIFEST) } };
-}
 
 /**
  * Read a JSON settings file.
@@ -75,55 +47,31 @@ function writeSettings(file, settings) {
   writeJson(file, settings);
 }
 
+// The marketplace a plugin key names: `<plugin>@<marketplace>`.
+const marketplaceOf = (id) => id.slice(id.lastIndexOf('@') + 1);
+
 /**
- * The settings with one copy declared and on, and the other copy off.
+ * The settings with every omega key taken out: the `omega` marketplace, the
+ * plugin under any marketplace (`omega@<name>`), and each marketplace such a
+ * key names while no other plugin key, on or off, still names it. Each
+ * object left empty is dropped.
  *
  * @param {object} settings - The parsed file
- * @param {{ name: string, entry: object, on: string, off: string }} copy
  * @returns {object} - A new object; every other key kept
  */
-function withCopy(settings, { name, entry, on, off }) {
-  return {
-    ...settings,
-    [MARKETPLACE_KEY]: { ...(settings[MARKETPLACE_KEY] || {}), [name]: entry },
-    [PLUGIN_KEY]: { ...(settings[PLUGIN_KEY] || {}), [on]: true, [off]: false },
-  };
-}
-
-/**
- * The published copy on, the local copy off.
- *
- * @param {object} settings - The parsed file
- * @returns {object}
- */
-function withPublished(settings) {
-  return withCopy(settings, { name: MARKETPLACE_NAME, entry: marketplaceEntry(), on: PLUGIN_ID, off: LOCAL_PLUGIN_ID });
-}
-
-/**
- * The local copy of one checkout on, the published copy off.
- *
- * @param {object} settings - The parsed file
- * @param {string} monorepoRoot - Absolute monorepo root
- * @returns {object}
- */
-function withLocal(settings, monorepoRoot) {
-  return withCopy(settings, { name: LOCAL_MARKETPLACE_NAME, entry: localMarketplaceEntry(monorepoRoot), on: LOCAL_PLUGIN_ID, off: PLUGIN_ID });
-}
-
-/**
- * The settings with the local keys taken out, and each object they leave
- * empty dropped.
- *
- * @param {object} settings - The parsed file
- * @returns {object}
- */
-function withoutLocal(settings) {
+function withoutOmega(settings) {
   const marketplaces = { ...(settings[MARKETPLACE_KEY] || {}) };
   const plugins = { ...(settings[PLUGIN_KEY] || {}) };
-  delete marketplaces[LOCAL_MARKETPLACE_NAME];
-  delete plugins[LOCAL_PLUGIN_ID];
-  delete plugins[PLUGIN_ID];
+  delete marketplaces[MARKETPLACE_NAME];
+  const omegaIds = Object.keys(plugins).filter((key) => key.startsWith(`${PLUGIN_NAME}@`));
+  omegaIds.forEach((id) => delete plugins[id]);
+  const stillNamed = new Set(Object.keys(plugins).map(marketplaceOf));
+  for (const id of omegaIds) {
+    const name = marketplaceOf(id);
+    if (!stillNamed.has(name)) {
+      delete marketplaces[name];
+    }
+  }
 
   const next = { ...settings, [MARKETPLACE_KEY]: marketplaces, [PLUGIN_KEY]: plugins };
   for (const key of [MARKETPLACE_KEY, PLUGIN_KEY]) {
@@ -135,7 +83,18 @@ function withoutLocal(settings) {
 }
 
 /**
- * The committed file names the published copy.
+ * The settings with `omega@omega` on as the one omega key.
+ *
+ * @param {object} settings - The parsed file
+ * @returns {object}
+ */
+function withPlugin(settings) {
+  const next = withoutOmega(settings);
+  return { ...next, [PLUGIN_KEY]: { ...(next[PLUGIN_KEY] || {}), [PLUGIN_ID]: true } };
+}
+
+/**
+ * The committed file turns the plugin on.
  *
  * @returns {'created'|'healed'|'present'|'invalid'}
  */
@@ -146,7 +105,7 @@ function ensureCommitted(brandRoot, dryRun) {
     return 'invalid';
   }
 
-  const next = withPublished(settings);
+  const next = withPlugin(settings);
   if (exists && isDeepStrictEqual(next, settings)) {
     return 'present';
   }
@@ -157,22 +116,20 @@ function ensureCommitted(brandRoot, dryRun) {
 }
 
 /**
- * The private file names the local copy while the brand is linked, and
- * carries no omega key once it is not. A file left empty is removed.
+ * The private file carries no omega key. A file left empty is removed.
  *
- * @returns {'written'|'removed'|'present'|'absent'|'invalid'}
+ * @returns {'removed'|'absent'|'invalid'}
  */
 function ensureLocal(brandRoot, dryRun) {
   const file = join(brandRoot, LOCAL_SETTINGS_FILE);
-  const { exists, settings } = readSettings(file);
+  const { settings } = readSettings(file);
   if (settings === null) {
     return 'invalid';
   }
 
-  const monorepoRoot = resolveLinkedMonorepo(brandRoot);
-  const next = monorepoRoot ? withLocal(settings, monorepoRoot) : withoutLocal(settings);
+  const next = withoutOmega(settings);
   if (isDeepStrictEqual(next, settings)) {
-    return monorepoRoot ? 'present' : 'absent';
+    return 'absent';
   }
   if (!dryRun) {
     if (Object.keys(next).length === 0) {
@@ -181,15 +138,15 @@ function ensureLocal(brandRoot, dryRun) {
       writeSettings(file, next);
     }
   }
-  return monorepoRoot ? 'written' : 'removed';
+  return 'removed';
 }
 
 /**
- * Ensure both brand settings files name the right copy of the omega plugin.
+ * Ensure both brand settings files carry the omega plugin as they should.
  *
  * @param {string} brandRoot - Absolute brand monorepo root
  * @param {{ dryRun?: boolean }} [options] - dryRun: the same verdicts, nothing written
- * @returns {{ committed: 'created'|'healed'|'present'|'invalid', local: 'written'|'removed'|'present'|'absent'|'invalid' }}
+ * @returns {{ committed: 'created'|'healed'|'present'|'invalid', local: 'removed'|'absent'|'invalid' }}
  */
 function ensureClaudeSettings(brandRoot, { dryRun = false } = {}) {
   return {
@@ -198,21 +155,25 @@ function ensureClaudeSettings(brandRoot, { dryRun = false } = {}) {
   };
 }
 
+/**
+ * The warning for a settings file that does not parse, by what the writer
+ * needed to do there.
+ *
+ * @param {string} file - SETTINGS_FILE or LOCAL_SETTINGS_FILE
+ * @returns {string}
+ */
+function invalidWarning(file) {
+  const need = file === LOCAL_SETTINGS_FILE ? 'its omega entries can be removed' : 'the omega plugin can be set there';
+  return `${file} is not valid JSON: fix it so ${need}`;
+}
+
 module.exports = {
   SETTINGS_FILE,
   LOCAL_SETTINGS_FILE,
-  MARKETPLACE_KEY,
-  PLUGIN_KEY,
   MARKETPLACE_NAME,
-  LOCAL_MARKETPLACE_NAME,
   PLUGIN_ID,
-  LOCAL_PLUGIN_ID,
   PLUGIN_REPO,
   SPARSE_PATHS,
-  LOCAL_MANIFEST,
-  marketplaceEntry,
-  readSettings,
-  writeSettings,
-  withLocal,
   ensureClaudeSettings,
+  invalidWarning,
 };

@@ -35,8 +35,7 @@ const cachedApiKeys = new WeakMap();
  *
  * ONE-TIME ONLY. Coinbase Commerce sells a hosted CHARGE — a single payment at a
  * single price — and has no subscription, plan or billing-agreement concept at
- * all, so nothing here ever reaches the pipeline's subscription half
- * ([#642](https://github.com/Omega-JS-Stack/omega/issues/642)).
+ * all, so nothing here ever reaches the pipeline's subscription half.
  */
 const Coinbase = {
   /**

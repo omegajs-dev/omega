@@ -40,7 +40,7 @@ describe('Webhook pipeline writes are atomic (no split payment state)', () => {
 
   test('a failed order write leaves NO subscription behind it', async () => {
     // The order's own write, in the batch: the claim taken on that doc before it lands
-    const { store } = await runEvent({ failPath: (path, data) => path === `payments-orders/${ORDER_ID}` && !!data.unified });
+    const { store } = await runEvent({ failPath: (path, data) => path === `payments-orders/${ORDER_ID}` && !!data?.unified });
 
     assert.ok(!store.get(`users/${UID}`)?.subscription, 'the user must not be left paid with no order');
     assert.deepStrictEqual(Object.keys(store.get(`payments-orders/${ORDER_ID}`)), ['transitions'], 'the order write is the one that failed: only the claim is there');

@@ -223,7 +223,7 @@ await omega.initialize({
 
 - **One blob from every surface**: web, desktop and the extension all hand over
   `OMEGA_BUILD_JSON.config`, the browser-safe subset of the brand's resolved
-  `omega.json5` ([#894](https://github.com/Omega-JS-Stack/omega/issues/894)). The client
+  `omega.json5` ([#894](https://github.com/omegajs-dev/omega/issues/894)). The client
   maps that canonical shape onto the reference above itself: the `client` section IS this
   top level (so a brand's `client.consent` reads as `config.consent`), `cloud.config` is
   the Firebase home it boots from, and `monitoring.providers.sentry` is the one
@@ -884,12 +884,12 @@ OMEGA Client is transpiled to ES5 for broad browser support:
 - [SoundGrail Music App](https://app.soundgrail.com/): A resource for producers, musicians, and DJs
 - [Hammock Report](https://hammockreport.com/): An API for exploring and listing backyard products
 
-*Want your project listed? [Open an issue](https://github.com/Omega-JS-Stack/omega/issues)!*
+*Want your project listed? [Open an issue](https://github.com/omegajs-dev/omega/issues)!*
 
 ## Support
 
 If you're having issues or have questions:
-- [Open an issue](https://github.com/Omega-JS-Stack/omega/issues) on GitHub
+- [Open an issue](https://github.com/omegajs-dev/omega/issues) on GitHub
 - Include code samples and relevant files to help us help you faster
 
 ## License

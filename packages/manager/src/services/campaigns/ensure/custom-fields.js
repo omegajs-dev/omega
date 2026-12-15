@@ -2,7 +2,7 @@
  * Ensure @omega.js/backend's custom fields exist in SendGrid with the right types.
  *
  * The field list comes from @omega.js/backend's marketing SSOT — its OWN
- * per-provider view of the catalog (#695), the same derivation the backend's
+ * per-provider view of the catalog, the same derivation the backend's
  * contact sync writes through, so what is provisioned here and what is sent
  * there are one list (SendGrid has first/last name built in: its row's
  * nativeFields, left out on both sides). A type mismatch can't be patched in SendGrid, so

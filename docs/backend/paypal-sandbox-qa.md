@@ -1,9 +1,9 @@
 # PayPal sandbox QA drives (live sale + refund fixtures)
 
 The repeatable recipe for driving a REAL PayPal sandbox payment through the deployed
-playground backend, proven 2026-08-17 on the [#240](https://github.com/Omega-JS-Stack/omega/issues/240)
+playground backend, proven 2026-08-17 on the [#240](https://github.com/omegajs-dev/omega/issues/240)
 v1 sale fixture drive. Use it whenever a webhook change needs a live delivery instead
-of a fixture replay. [#348](https://github.com/Omega-JS-Stack/omega/issues/348) precreated
+of a fixture replay. [#348](https://github.com/omegajs-dev/omega/issues/348) precreated
 what it could: the QA product's provider objects exist on every provider. The BUYER
 stays hand-made — PayPal retired the sandbox-accounts API (see below).
 
@@ -15,7 +15,7 @@ stays hand-made — PayPal retired the sandbox-accounts API (see below).
   (`payment.providers.paypal.clientId`, public by design) and
   `PAYPAL_CLIENT_SECRET` in the playground backend's `.env`
   (`brands/playground-omega/targets/backend/.env`). ONE home each since
-  [#893](https://github.com/Omega-JS-Stack/omega/issues/893): the provider
+  [#893](https://github.com/omegajs-dev/omega/issues/893): the provider
   library reads the id off the config and the secret off the env, and
   `PAYPAL_CLIENT_ID` in a `.env` is a retired key that fails the load.
 - **Webhook** — registered by the manager payment walk, pointing at the deployed
@@ -103,5 +103,5 @@ All API calls go to `https://api-m.sandbox.paypal.com` with an OAuth token from 
   fold) is covered by `test/fixtures/paypal/sale-refunded.json`. Both uid paths
   stay pinned.
 - v1 resources spell status `state`; the pipeline reads both
-  (`resource.status ?? resource.state`, [#347](https://github.com/Omega-JS-Stack/omega/issues/347)),
+  (`resource.status ?? resource.state`, [#347](https://github.com/omegajs-dev/omega/issues/347)),
   so a successful v1 fetch logs its real status (`status=refunded`).

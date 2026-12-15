@@ -7,9 +7,6 @@
 const { describe, test, mkTmp, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
-// The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('../../../src/test/temp-home.js');
-
 const {
   parseRemoteUrl,
   dispatchRepo,
@@ -65,7 +62,7 @@ function laneSteps(order) {
 
 describe('deploy', () => {
   test('parseRemoteUrl: ssh, https, and .git-less forms', () => {
-    assert.deepStrictEqual(parseRemoteUrl('git@github.com:Omega-JS-Stack/omega.git'), { owner: 'Omega-JS-Stack', repo: 'omega' });
+    assert.deepStrictEqual(parseRemoteUrl('git@github.com:omegajs-dev/omega.git'), { owner: 'omegajs-dev', repo: 'omega' });
     assert.deepStrictEqual(parseRemoteUrl('https://github.com/acme/site.git'), { owner: 'acme', repo: 'site' });
     assert.deepStrictEqual(parseRemoteUrl('https://github.com/acme/site'), { owner: 'acme', repo: 'site' });
     assert.strictEqual(parseRemoteUrl('https://gitlab.com/acme/site.git'), null, 'non-GitHub remotes are not silently accepted');
@@ -266,7 +263,7 @@ describe('deploy', () => {
 
     const result = await deployViaDispatch({
       workflow: 'desktop-build.yml',
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       repo: 'playground-omega',
       dir: nested.targetDir,
       token: 'tok',
@@ -469,7 +466,7 @@ describe('deploy', () => {
 
     await deliverLane({
       lane,
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       repo: 'playground-omega',
       token: 'tok',
       steps: {
@@ -610,7 +607,7 @@ describe('deploy', () => {
 
     const result = await deployViaDispatch({
       workflow: 'desktop-build.yml',
-      owner: 'Omega-JS-Stack',
+      owner: 'omegajs-dev',
       repo: 'playground-omega',
       dir: nested.targetDir,
       token: 'tok',

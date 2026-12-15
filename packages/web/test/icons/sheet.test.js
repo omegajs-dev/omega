@@ -74,9 +74,8 @@ describe('icons', () => {
   test('fa-bounce and fa-beat are implemented, not silent no-ops, and park too', () => {
     const { css } = compileIconSheet();
 
-    // Both are already in core markup (core/_includes/core/body.html's
-    // outdated-browser and payment-issue alerts), where they rendered nothing
-    // until this sheet grew its own keyframes.
+    // fa-bounce is in core markup (core/_includes/core/body.html's
+    // outdated-browser and payment-issue alerts); fa-beat is for any page.
     assert.match(css, /@keyframes fa-bounce \{[^@]*translateY\(-0\.25em\)/, 'a bounce actually moves the glyph');
     assert.match(css, /\.fa-bounce \{[^}]*animation: fa-bounce 1s ease-in-out infinite/s);
 

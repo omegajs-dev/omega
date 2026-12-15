@@ -10,9 +10,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 
-// The machine registry is per-machine state: this file's fixtures record into a temp home.
-require('@omega.js/devkit/test/temp-home');
-
 const {
   schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath, loadConfig, validateConfig, writeConfigValues,
 } = require('../../src/index.js');

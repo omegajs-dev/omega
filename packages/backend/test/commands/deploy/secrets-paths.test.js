@@ -15,7 +15,6 @@ const ServiceAccountTest = require('../../../dist/cli/commands/setup-tests/servi
 const ProjectIdConsistencyTest = require('../../../dist/cli/commands/setup-tests/project-id-consistency.js');
 const { SERVICE_ACCOUNT_REL } = require('../../../dist/vendor/devkit/service-account.js');
 const { writeJson } = require('../../../dist/vendor/devkit/write-json.js');
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 

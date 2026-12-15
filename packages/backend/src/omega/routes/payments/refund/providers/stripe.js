@@ -34,13 +34,13 @@ module.exports = {
       throw new Error('No invoice found for this subscription');
     }
 
-    // 2. Retrieve the latest invoice to get payment_intent + timing
-    const invoiceId = typeof sub.latest_invoice === 'string'
-      ? sub.latest_invoice
-      : sub.latest_invoice.id;
-    const invoice = await stripe.invoices.retrieve(invoiceId);
+    // 2. Retrieve the latest invoice with its payments: the paid one names the
+    //    payment intent the money moved through, beside any that failed
+    const invoice = await stripe.invoices.retrieve(StripeLib.idOf(sub.latest_invoice), { expand: ['payments'] });
+    const paidPayment = (invoice.payments?.data || []).find((entry) => entry.status === 'paid');
+    const paymentIntentId = StripeLib.idOf(paidPayment?.payment?.payment_intent);
 
-    if (!invoice.payment_intent) {
+    if (!paymentIntentId) {
       throw new Error('No payment found for the latest invoice');
     }
 
@@ -60,9 +60,15 @@ module.exports = {
       refundAmount = invoiceAmount;
       isFullRefund = true;
     } else {
-      // Prorated: remaining days / total days * amount
-      const periodStart = sub.current_period_start || invoice.period_start;
-      const periodEnd = sub.current_period_end || invoice.period_end;
+      // Prorated: remaining days / total days * amount, over the period the payment
+      // bought, which is the subscription item's. The invoice's own period is not it.
+      const periodStart = sub.items?.data?.[0]?.current_period_start;
+      const periodEnd = sub.items?.data?.[0]?.current_period_end;
+
+      if (!periodStart || !periodEnd) {
+        throw new Error(`Stripe subscription ${resourceId} names no current period on its item, so the refund cannot be prorated`);
+      }
+
       const totalDays = (periodEnd - periodStart) / 86400;
       const daysRemaining = Math.max(0, (periodEnd - Date.now() / 1000) / 86400);
 
@@ -75,9 +81,6 @@ module.exports = {
     }
 
     // 4. Issue the refund
-    const paymentIntentId = typeof invoice.payment_intent === 'string'
-      ? invoice.payment_intent
-      : invoice.payment_intent.id;
 
     // Idempotency key scoped to the subscription prevents double-refund from
     // a user double-clicking the refund button. Stripe caches the response for
@@ -85,7 +88,8 @@ module.exports = {
     // within that window returns the original refund instead of issuing a new one.
     const refund = await stripe.refunds.create({
       payment_intent: paymentIntentId,
-      amount: refundAmount,
+      // A full refund names no amount: the whole payment comes back
+      ...(isFullRefund ? {} : { amount: refundAmount }),
       reason: 'requested_by_customer',
     }, {
       idempotencyKey: `omega-refund-${resourceId}`,
@@ -125,9 +129,7 @@ module.exports = {
 
     const session = await stripe.checkout.sessions.retrieve(resourceId);
 
-    const paymentIntentId = typeof session.payment_intent === 'string'
-      ? session.payment_intent
-      : session.payment_intent?.id;
+    const paymentIntentId = StripeLib.idOf(session.payment_intent);
 
     if (!paymentIntentId) {
       throw new Error(`No payment found for checkout session ${resourceId}`);

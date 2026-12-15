@@ -36,7 +36,7 @@ function getArguments() {
 
 // The notifly argv for a build error. Build messages routinely carry apostrophes
 // and parentheses, so the message is a spawn ARG, never interpolated into a shell
-// string, which mangled it and killed the notification (#104).
+// string, which would mangle it and kill the notification.
 function getBuildErrorNotificationArgs(plugin, message) {
   return [
     '--title', `Build Error: ${plugin}`,
@@ -47,8 +47,8 @@ function getBuildErrorNotificationArgs(plugin, message) {
 }
 
 // notifly is an optional local nicety, so a MISSING BINARY is one friendly note,
-// never the raw `spawn notifly ENOENT` dump that used to land after a suite (#123).
-// Every other spawn failure keeps the logged-not-thrown error path from #104.
+// never the raw `spawn notifly ENOENT` dump after a suite. Every other spawn
+// failure keeps the logged-not-thrown error path.
 function reportNotificationFailure(error) {
   const log = logger('build-error');
 

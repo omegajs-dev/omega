@@ -87,10 +87,10 @@ function convertText(text, file) {
     }
   });
   const scratch = exportCall.arguments.length === 1
-    && unwrapScratchHome({ ast, call: exportCall.arguments[0], defineCasesFrom: String(importDecl.declarations[0].init.arguments[0].value) });
+    && unwrapScratchHome({ ast, call: exportCall.arguments[0] });
   if (scratch) {
     removed.add(scratch.id);
-    replace(scratch.decl, scratch.line);
+    drop(scratch.decl, '');
   }
   const spec = scratch ? scratch.spec : exportCall.arguments[0];
   if (exportCall.arguments.length !== 1 || !/^(Object|Array)Expression$/.test(spec.type)) throw new Left('a spec that is not written in place', exportStmt);

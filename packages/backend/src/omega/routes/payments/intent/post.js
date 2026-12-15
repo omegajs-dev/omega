@@ -139,8 +139,8 @@ export default async ({ ctx, omega, user, data }) => {
   }
 
   // Mint the order id against the intents that already exist. The id keys the
-  // intent doc written below, so an unchecked repeat overwrote another
-  // customer's checkout ([#664](https://github.com/Omega-JS-Stack/omega/issues/664)).
+  // intent doc written below, so an unchecked repeat would overwrite another
+  // customer's checkout.
   const orderId = await OrderId.mint({ admin, ctx });
 
   ctx.log(`Generated orderId=${orderId}`);
@@ -219,7 +219,7 @@ export default async ({ ctx, omega, user, data }) => {
     }
 
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to create ${provider} intent: uid=${uid}, product=${productId}, error=${e.message}`);
     return ctx.respond('We could not start your checkout right now. Please try again shortly.', { code: 500 });
   }

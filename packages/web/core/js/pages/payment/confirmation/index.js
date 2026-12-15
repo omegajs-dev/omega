@@ -34,9 +34,9 @@ async function initializeConfirmation() {
   // Update UI with loaded data
   updateUI();
 
-  // The browser half of the purchase (if the track=true param is present) —
+  // The browser half of the purchase (if the track=true param is present):
   // Meta's and TikTok's retargeting signal, deduped against the webhook's own
-  // fire (#386). The revenue TRUTH is the webhook's, always.
+  // fire. The revenue TRUTH is the webhook's, always.
   trackPurchaseIfNeeded(state);
 
   // Subscribe to push notifications on CTA click (requires user gesture).
@@ -57,8 +57,8 @@ async function initializeConfirmation() {
     await new Promise((resolve) => omega.auth.listen({ once: true }, resolve));
 
     // ONE reveal: the update that answers the page is the update that brings
-    // the order details with it, and the celebration rides that same flip —
-    // numbers arriving seconds before the confetti read as broken (Ian's QA).
+    // the order details with it, and the celebration rides that same flip:
+    // numbers arriving seconds before the confetti read as broken.
     state.status = await verifyPurchase(state);
     updateUI();
 

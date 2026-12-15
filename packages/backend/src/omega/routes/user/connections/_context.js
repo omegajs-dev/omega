@@ -1,6 +1,5 @@
 /**
- * WHO a call acts on, and the two 400s that decide it
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): the
+ * WHO a call acts on, and the two 400s that decide it: the
  * authenticated caller, the target user an admin may name, the stored record a
  * call names, and the destination an authorize leg may come back to.
  *
@@ -33,12 +32,10 @@ function droppedUidError(data) {
 }
 
 // The rule `returnUrl` has to satisfy, in the words the 400 says it in
-// ([#784](https://github.com/Omega-JS-Stack/omega/issues/784))
 const RETURN_PATH_RULE = 'a path on this site: it starts with a single `/` and carries no scheme, no `//`, no backslash and no whitespace (a query and a hash are fine)';
 
 /**
- * The 400 `authorize` answers when its optional `returnUrl` is not a path
- * ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)).
+ * The 400 `authorize` answers when its optional `returnUrl` is not a path.
  *
  * The parameter is optional, so an absent one is no error. A value that is not a
  * path is refused rather than dropped: a caller that asked to be sent somewhere

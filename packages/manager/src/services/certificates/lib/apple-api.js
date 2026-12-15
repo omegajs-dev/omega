@@ -28,9 +28,9 @@ let agreementsNoticePrinted = false;
 
 /**
  * Detect Apple's "agreements expired" 403 from an error message. Matches
- * BOTH the error code and the human title — live 2026-07-14: the message
- * carried only title+detail (no code) and the code-only detector missed it,
- * so the first certificates exercise errored raw instead of warning.
+ * BOTH the error code and the human title: the message can carry only
+ * title+detail (no code), which a code-only detector misses, and the run
+ * would then error raw instead of warning.
  */
 function isAgreementsError(errorMessage) {
   return /FORBIDDEN\.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED|required agreement is missing or has expired/i.test(errorMessage || '');

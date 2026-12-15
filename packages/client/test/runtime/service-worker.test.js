@@ -87,21 +87,19 @@ describe('service-worker', () => {
     });
   }
 
-  // the worker payload's `environment` is read through the ONE
-  // environment surface, the same module every OMEGA target answers from, never
-  // off `config.environment` by hand: an artifact that baked no environment fails
-  // the registration by name instead of handing the worker `undefined`.
-  test('Service Worker environment fact > should fail registration by name when the artifact baked no environment', async () => {
-    // Registered by hand, the config resolved and not booted, so the rejection
-    // under test is this call's and not the boot's.
-    const { environment, ...withoutEnvironment } = PAGE_CONFIG;
-    const { call, requests } = await clientPage();
+  // The worker reads its own settings from /build.js, so registering it needs no environment.
+  test('Service Worker registration > should register at scope / when the config names no environment', async (t) => {
+    // Registered by hand, the config resolved and not booted, so the registration is this call's.
+    const { environment, ...withoutEnvironment } = WITH_WORKER;
+    const { call } = await clientPage({ routes: { '/service-worker.js': WORKER } });
 
-    await assert.rejects(call(async ({ omega }, config) => {
+    await call(async ({ omega }, config) => {
       omega.config = omega._processConfiguration(config);
       await omega.serviceWorker.register({});
-    }, withoutEnvironment), { message: /OMEGA_ENVIRONMENT/ });
-    assert.deepStrictEqual(await registrationsOf(call), [], 'nothing was registered on a broken artifact');
-    assert.deepStrictEqual(requests(), []);
+    }, withoutEnvironment);
+
+    await t.waitFor(async () => assert.deepStrictEqual(await registrationsOf(call), [
+      { url: 'https://brand.test/service-worker.js', scope: 'https://brand.test/', updateViaCache: 'none' },
+    ]), { timeout: SPAWN_TIMEOUT });
   });
 });

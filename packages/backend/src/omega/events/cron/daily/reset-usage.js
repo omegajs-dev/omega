@@ -7,7 +7,7 @@
  * - Authenticated user daily counters: reset every day
  * - Authenticated user monthly counters: reset on the 1st of each month
  * - Per-user overrides (`usage.overrides`): never touched — an admin granted
- *   those credits and a reset is not a revoke ([#647](https://github.com/Omega-JS-Stack/omega/issues/647))
+ *   those credits and a reset is not a revoke
  */
 
 // The features contract, shared with the gate, through the backend's one account door

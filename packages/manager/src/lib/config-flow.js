@@ -13,8 +13,7 @@ const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 const { setAtPath, getAtPath, resolveConfigPath } = require('@omega.js/config');
 const { onUnlessOff } = require('@omega.js/config/env-when');
-const { input, select, isInteractive } = require('@omega.js/devkit/prompt');
-const { openBrowser } = require('@omega.js/devkit/flows');
+const { input, select, isInteractive, openOrPrint } = require('@omega.js/devkit/prompt');
 const { writeBrandConfig } = require('./config-write.js');
 const { canPrompt } = require('./run-gates.js');
 
@@ -212,7 +211,7 @@ async function runSelection(context, spec) {
   // Create new via browser, then re-list or paste back
   console.log(`    ${chalk.dim('→')} Opening browser to create a new ${createNew.label || label}...`);
   console.log(`    ${chalk.dim('→')} URL: ${chalk.cyan(createNew.url)}`);
-  await openBrowser(createNew.url, { env });
+  await openOrPrint(createNew.url, { env, write: (line) => console.log(line), indent: '    ' });
   await input({ message: 'Press ENTER when done...', env });
 
   if (createNew.refreshChoices) {
@@ -241,7 +240,7 @@ async function runEntry(context, spec) {
 
   for (const { url, message, validate } of [].concat(spec.entry)) {
     if (url) {
-      await openBrowser(url, { env });
+      await openOrPrint(url, { env, write: (line) => console.log(line), indent: '    ' });
     }
 
     const value = await input({

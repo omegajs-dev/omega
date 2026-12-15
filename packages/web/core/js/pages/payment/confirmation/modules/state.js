@@ -13,14 +13,14 @@ export const state = {
   currency: 'USD',
   // What was bought, straight off the redirect the intent route builds
   // ('subscription' | 'one-time'): the one thing here that does not have to be
-  // inferred from the cadence beside it (#668)
+  // inferred from the cadence beside it
   type: '',
   frequency: '',
   paymentMethod: '',
   hasFreeTrial: false,
 
-  // Whether the purchase has actually landed in the account yet (#232). The
-  // page opens UNSURE — the redirect is the provider's claim, and the webhook
+  // Whether the purchase has actually landed in the account yet. The
+  // page opens UNSURE: the redirect is the provider's claim, and the webhook
   // that grants entitlement arrives after the browser does.
   // 'processing' | 'confirmed' | 'timeout'
   status: 'processing',
@@ -72,7 +72,7 @@ export function buildBindingsState() {
     confirmation: {
       order: {
         id: state.orderId || 'Loading...',
-        // "Plan" is subscription language on a one-time buy (#282)
+        // "Plan" is subscription language on a one-time buy
         itemLabel: isOneTime ? 'Item' : 'Plan',
         productName: state.productName || state.productId || 'Product',
         total: formatCurrency(state.amount),
@@ -80,7 +80,7 @@ export function buildBindingsState() {
       },
       subscription: {
         // "Your subscription is now active" is a claim about the account, so it
-        // waits for the account to say so (#232)
+        // waits for the account to say so
         show: isSubscription && state.status === 'confirmed',
         hasFreeTrial: state.hasFreeTrial,
         billingCycle: billingCycleText,
@@ -88,11 +88,11 @@ export function buildBindingsState() {
       },
       purchase: {
         // The same gate the subscription note sits behind: a note about what
-        // was bought waits until the purchase is known to have landed (#232)
+        // was bought waits until the purchase is known to have landed
         show: isOneTime && state.status === 'confirmed',
         infoText: purchaseInfoText,
       },
-      // Which of the three moments the page is rendering (#232). Only
+      // Which of the three moments the page is rendering. Only
       // `confirmed` may say the words "payment received".
       verification: {
         processing: state.status === 'processing',

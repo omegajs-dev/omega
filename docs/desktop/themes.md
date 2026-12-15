@@ -43,7 +43,7 @@ main {
 recoloring the app is a config edit. Want an accent that DIVERGES from the
 brand? Put the literal back in its place: `$primary: #2563EB,`. No `brand.color`
 set at all, and the partial carries the framework default
-([shared/theming.md](../shared/theming.md), [#912](https://github.com/Omega-JS-Stack/omega/issues/912)).
+([shared/theming.md](../shared/theming.md), [#912](https://github.com/omegajs-dev/omega/issues/912)).
 
 That single import gives you:
 - Full Bootstrap 5 (utilities, components, grid, etc.)
@@ -134,7 +134,7 @@ Any element with `data-omega-theme-set` becomes a theme switch (wired by the ren
 
 ## Where the themes live
 
-The SSOT is **`@omega.js/web/themes/`** — one theme tree for web, desktop, and extension (C4 cp109: the classy triplication is dead). @omega.js/desktop declares `omega.vendorAssets` in its package.json, and every `prepare-package` run copies the resolved web package's `themes/` into `<em>/dist/assets/themes/`. Consumers import via the sass `loadPaths` mechanism — **nothing is ever copied into the consumer's tree**. Desktop-specific theme bits (the `.omega-titlebar` component, the `$min-contrast-ratio` knob) were upstreamed INTO the shared classy rather than kept as a fork.
+The SSOT is **`@omega.js/web/themes/`** — one theme tree for web, desktop, and extension (the classy triplication is dead). @omega.js/desktop declares `omega.vendorAssets` in its package.json, and every `prepare-package` run copies the resolved web package's `themes/` into `<em>/dist/assets/themes/`. Consumers import via the sass `loadPaths` mechanism — **nothing is ever copied into the consumer's tree**. Desktop-specific theme bits (the `.omega-titlebar` component, the `$min-contrast-ratio` knob) were upstreamed INTO the shared classy rather than kept as a fork.
 
 ## Updating themes
 

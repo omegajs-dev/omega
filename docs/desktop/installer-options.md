@@ -89,7 +89,7 @@ Reference plists from a working MAS-published Electron app (Slapform) are archiv
 | `platforms.linux.arch` | `['x64']` | Architectures. ia32 is essentially extinct on modern Linux. |
 | `platforms.linux.formats.deb` | on | The Debian package. `false` drops it. |
 | `platforms.linux.formats.appimage` | on | The AppImage. `false` drops it. |
-| `platforms.linux.formats.snap` | on | Snap Store publishing. Presence is the switch ([#867](https://github.com/Omega-JS-Stack/omega/issues/867)): `false` drops it. On by default, it owes `SNAPCRAFT_STORE_CREDENTIALS`: a Linux package or release, and a publish, refuse without it. The snap is named `brand.id`. |
+| `platforms.linux.formats.snap` | on | Snap Store publishing. Presence is the switch ([#867](https://github.com/omegajs-dev/omega/issues/867)): `false` drops it. On by default, it owes `SNAPCRAFT_STORE_CREDENTIALS`: a Linux package or release, and a publish, refuse without it. The snap is named `brand.id`. |
 | `platforms.linux.formats.snap.confinement` | `'strict'` | `strict` (sandboxed) or `classic` (unrestricted, requires Snap Store approval). |
 | `platforms.linux.formats.snap.grade` | `'stable'` | `stable` or `devel`. |
 | `platforms.linux.formats.snap.autoStart` | `true` | Register the snap to auto-start on login. |

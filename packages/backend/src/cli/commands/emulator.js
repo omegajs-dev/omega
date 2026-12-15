@@ -33,7 +33,7 @@ const { readProcessTable, readProcessRow, descendantsOf, endProcesses, STOP_GRAC
 const EMULATOR_FLAGS = `--only ${['functions', 'hosting', ...EMULATED_SERVICES].join(',')}`;
 
 // The pid record this run writes when its stack is up — the sweep's primary
-// ownership proof ([#274](https://github.com/Omega-JS-Stack/omega/issues/274)).
+// ownership proof.
 const PID_RECORD_FILE = 'emulator-pids.json';
 
 // How long a recorded pid stays evidence. A recorded pid is a kill order the
@@ -197,11 +197,10 @@ function formatPortPreflightFailure(blocked) {
 /**
  * Stop the boot BEFORE firebase is spawned when the plan cannot work.
  *
- * The allocator already relocates around a busy port (N7 bump-if-taken), so a
+ * The allocator already relocates around a busy port (bump-if-taken), so a
  * plan that still names a held port names one this run cannot move off. Left
  * to firebase, that boot never prints its ready marker and the run burns the
- * whole ready timeout before anything says why
- * ([#332](https://github.com/Omega-JS-Stack/omega/issues/332)).
+ * whole ready timeout before anything says why.
  * @param {Array<{name: string, port: number}>} planned - What the child will bind.
  * @param {(port: number) => Promise<boolean>} [isFree] - The probe (injectable).
  * @returns {Promise<void>} Rejects with the report when a planned port is held.
@@ -336,13 +335,13 @@ function collectDescendantPids(rootPid, options) {
 
 class EmulatorCommand extends BaseCommand {
   async execute() {
-    // Custom-server mode exports no Cloud Functions to emulate (#584)
+    // Custom-server mode exports no Cloud Functions to emulate
     if (refuseWhenCustom(this.main.firebaseProjectPath, 'emulator', { env: this.env })) return 1;
     if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'emulator', ['java', 'firebase'], { env: this.env })) return 1;
 
     // The emulator IS the backend's dev leg under brand-root `omega dev`, so it
     // shares the dev-log lane with `omega serve` (they never run together — same
-    // ports). The firebase CHILD keeps its own dist/emulator.log (#197).
+    // ports). The firebase CHILD keeps its own dist/emulator.log.
     this.attachVerbLog('dev');
 
     this.log(chalk.cyan('\n  Starting Firebase emulator (keep-alive mode)...\n'));
@@ -523,9 +522,9 @@ class EmulatorCommand extends BaseCommand {
     const environment = options?.environment || 'development';
     await this.ensureStaged({ environment });
 
-    // N7 port allocation: firebase.json values (classic defaults) when free,
-    // bump-if-taken — a second brand's stack relocates instead of the old
-    // behavior of KILLING the incumbent. Explicit config `ports` pins never
+    // Port allocation: firebase.json values (classic defaults) when free,
+    // bump-if-taken, so a second brand's stack relocates instead of KILLING
+    // the incumbent. Explicit config `ports` pins never
     // bump (busy pin = hard error).
     const wanted = loadEmulatorPorts(projectDir);
 
@@ -556,7 +555,7 @@ class EmulatorCommand extends BaseCommand {
     // Then the leftovers no ORPHAN test can reach: a dead run's members that
     // still hang off another member of that same dead run. The record naming
     // them is about to be overwritten by this boot — read it while it still
-    // exists ([#721](https://github.com/Omega-JS-Stack/omega/issues/721)).
+    // exists.
     const recorded = this.readEmulatorOwnership();
     const ownership = {
       pids: recorded.pids,
@@ -772,7 +771,7 @@ class EmulatorCommand extends BaseCommand {
 
     // The stage watcher lives exactly as long as the emulator child — bound
     // here, before the readiness wait, so a boot that never comes up takes it
-    // down too ([#304](https://github.com/Omega-JS-Stack/omega/issues/304)).
+    // down too.
     exitPromise.then(() => stageWatch.close());
 
     // shutdown() signals the whole group `ownGroup` gave the child (sh, firebase and its direct
@@ -921,7 +920,7 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Read explicit port pins from the brand config's `ports` section (N7).
+   * Read explicit port pins from the brand config's `ports` section.
    * Lenient — a missing/broken config means no pins, never a boot failure.
    */
   loadPortPins(projectDir) {
@@ -1020,7 +1019,7 @@ class EmulatorCommand extends BaseCommand {
     const alive = (pids) => pids.filter((pid) => rows.set(pid, read(pid)).get(pid) !== null);
     const isOurs = (pid) => isStoppableEmulatorProcess({ pid: pid, command: rows.get(pid).command }, ownership);
 
-    // Gone already (the group signal took it), not ours anymore, or unreadable: not signalled.
+    // Gone already (the group signal took it), not ours, or unreadable: not signalled.
     const targets = alive(ownership.pids.map(Number)).filter(isOurs);
 
     // The grace window, then whatever still stands as ours is forced, and the
@@ -1109,8 +1108,7 @@ class EmulatorCommand extends BaseCommand {
   }
 
   /**
-   * Pre-boot reap of every ORPHANED emulator-family process on the MACHINE
-   * ([#781](https://github.com/Omega-JS-Stack/omega/issues/781)).
+   * Pre-boot reap of every ORPHANED emulator-family process on the MACHINE.
    *
    * The verdict, the escalation and the settle wait all live in
    * cli/commands/emulator-orphans.js, which reads the world through seams; this

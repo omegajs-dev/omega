@@ -1,6 +1,5 @@
 /**
- * @omega.js/desktop's half of the shared dependency checks
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)) — the logic is
+ * @omega.js/desktop's half of the shared dependency checks. The logic is
  * `@omega.js/devkit/target-dependencies` (one copy for every framework); this
  * file is the DATA: which peer deps install as devDependencies, and the
  * framework's own `safeInstall`.

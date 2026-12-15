@@ -4,8 +4,8 @@
  * The setup gate already collected what an interactive run could, so by here
  * the environment IS the answer. What is still missing is a publish that will
  * die on a runner with a half-finished store, which is why this refuses rather
- * than warns: the refusal carries the same line shape push-secrets prints
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), naming the key,
+ * than warns: the refusal carries the same line shape push-secrets prints,
+ * naming the key,
  * the declaration that requires it, and the walk that collects it.
  *
  * Names only: a value never reaches the log.

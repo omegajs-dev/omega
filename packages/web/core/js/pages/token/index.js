@@ -101,7 +101,7 @@ export default function () {
           destinationUrl.searchParams.set('authToken', token);
 
           // LEGACY: Add the legacy payload shape for old desktop app deep links
-          // TODO: Remove this block when legacy desktop app support is no longer needed
+          // TODO: Remove this block when legacy desktop app support is dropped
           _legacyTranslateTokenRedirect(destinationUrl, token);
 
           const redirectUrl = destinationUrl.toString();
@@ -192,7 +192,7 @@ export default function () {
   // Legacy desktop apps read ?payload={"token":"X"} on custom protocol URLs — ADDED
   // alongside ?authToken=X (never replacing it): old apps read payload and ignore
   // authToken, modern apps (@omega.js/desktop) read authToken and ignore payload.
-  // TODO: Remove this function AND its call above when legacy desktop app support is no longer needed
+  // TODO: Remove this function AND its call above when legacy desktop app support is dropped
   function _legacyTranslateTokenRedirect(returnUrl, token) {
     if (returnUrl.protocol !== 'http:' && returnUrl.protocol !== 'https:') {
       returnUrl.searchParams.set('payload', JSON.stringify({ token: token }));

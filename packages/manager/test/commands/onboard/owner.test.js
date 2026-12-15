@@ -12,7 +12,6 @@ const {
   useGh, withoutGh, ghCalls, folder, readConfig, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough,
   ENTER_THE_REST,
 } = require('../../lib/onboard-seams.js');
-require('@omega.js/devkit/test/temp-home');
 
 const { runOnboard } = require('../../../src/onboard.js');
 const { openTtyPrompt } = require('../../lib/interactive.js');

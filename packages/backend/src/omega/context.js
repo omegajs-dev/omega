@@ -18,6 +18,7 @@ const Metadata = require('./services/metadata.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
 const { instanceEnv } = require('./libraries/env.js');
+const printAs = require('./helpers/print-as.js');
 const logging = require('./context/logging.js');
 const respond = require('./context/respond.js');
 const authenticate = require('./context/authenticate.js');
@@ -233,5 +234,17 @@ Object.assign(
   authenticate.methods,
   parse.methods,
 );
+
+// A print shows which invocation this is, never the request's headers, the
+// caller's document or a service. The path drops its query, which can carry a
+// key, and the uid is read off a caller already resolved: a print builds nothing.
+printAs(Context, (ctx) => ({
+  id: ctx.id,
+  tag: ctx.tag,
+  meta: ctx.meta,
+  method: ctx.req?.method,
+  path: ctx.req ? `${ctx.req.path || ctx.req.url || ''}`.split('?')[0] : undefined,
+  uid: ctx._services.user?.auth?.uid,
+}));
 
 module.exports = Context;

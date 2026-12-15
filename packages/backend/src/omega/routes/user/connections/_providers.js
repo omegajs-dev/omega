@@ -133,11 +133,9 @@ function loadBrandProvider(file) {
 
 /**
  * The credential pair a provider was registered with — the ONE home of the env
- * key convention ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)):
- * the provider name uppercased, dashes as underscores.
+ * key convention: the provider name uppercased, dashes as underscores.
  *
- * A public client has no secret ([#785](https://github.com/Omega-JS-Stack/omega/issues/785)),
- * and an unset key resolves to nothing rather than an empty string the grant
+ * A public client has no secret, and an unset key resolves to nothing rather than an empty string the grant
  * would send.
  *
  * @param {string} providerName - The provider key

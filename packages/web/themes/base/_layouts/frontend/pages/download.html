@@ -1,18 +1,10 @@
 ---
 layout: frontend/core/base
 
-# ═══ /download (the page knows your
-# platform and leads with YOUR button; everything else is one scroll away).
-# Data contract preserved: resolved.downloads.platforms drives cards + the
-# detection JS; site.targets.desktop.downloads[platform][format] supplies the
-# desktop URLs (the curated targets view is the ONE home). Each is a
-# DIRECT download of a versionless asset, so a button hands over the
-# file and a desktop release never touches this page. A desktop card's links
-# ARE that map's formats, in offer order: the first is the main button, the
-# rest sit in its menu, so a format the brand ships (the snap included) gets a
-# link and a dropped one gets none; `format_names` only words them.
-# Mobile derives nothing while MAM is parked, so every mobile store stays on
-# the notify form.
+# ═══ /download: the page knows your platform and leads with YOUR button.
+# resolved.downloads.platforms drives the cards and the detection JS. A desktop
+# card's links ARE site.targets.desktop.downloads[platform][format], in offer order,
+# each a DIRECT download of a versionless asset (docs/shared/config.md).
 
 # Hero Section
 hero:
@@ -32,6 +24,7 @@ downloads:
     headline: "Detecting platform"
     description: "Determining your operating system..."
     button_text: "Please wait"
+  # Mobile derives nothing while MAM is parked, so every mobile store shows this notify form.
   coming_soon_mobile:
     headline: "Coming soon to mobile"
     description: "Leave your email and the download link arrives the moment it ships."
@@ -170,10 +163,9 @@ cta:
 
 {% include core/brandmark-src.html %}
 <!-- ═══ Hero: the page already picked your button ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-0" data-omega-first-paint data-omega-dotfield>
   <div class="container text-center">
     {% component "heading/masthead", eyebrow: "Download", headline: resolved.hero.headline, headline_accent: resolved.hero.headline_accent, sub: resolved.hero.description, sub_class: "omega-hero__sub mx-auto", first_paint: true %}
@@ -684,12 +676,10 @@ bands below keep the reveal lane. {% endcomment %}
             <div class="step-slide" data-step="3">
               <div class="step-number-badge">3</div>
                 <h5 class="step-title" id="linux-step-3-label">Install the package</h5>
-              <!-- <p class="text-muted mb-3">Run the appropriate command for your distribution</p> -->
-              <!-- The command installs the file the button just handed over:
-                   the basename of the SAME derived URL, never a second
-                   hand-spelled rule. Debian is the only install step there is —
-                   the pipeline builds a .deb and an AppImage (which needs no
-                   install), and never an .rpm. -->
+              <!-- The command installs the file the button just handed over: the
+                   basename of the SAME derived URL, never a second hand-spelled
+                   rule. Debian is the only install step: the pipeline builds a
+                   .deb and an AppImage (which needs no install), never an .rpm. -->
               {% assign deb_file = site.targets.desktop.downloads.linux.deb | split: "/" | last %}
               <div class="omega-dl-modal__pane p-4 overflow-hidden position-relative">
                 <div>

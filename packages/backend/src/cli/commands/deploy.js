@@ -32,11 +32,16 @@ class DeployCommand extends BaseCommand {
     // file: the firebase transcript.
     this.attachVerbLog('deploy');
 
-    // Custom-server mode has no Cloud Functions to publish (#584) — refuse
+    // Custom-server mode has no Cloud Functions to publish: refuse
     // before staging, so nothing is written for a deploy that cannot happen.
     if (refuseWhenCustom(self.firebaseProjectPath, 'deploy', { env: this.env })) return 1;
 
-    // The lane's ONE production config read ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)):
+    // Both lanes run on the project's own .env cascade, never dist/.env: the build
+    // leaves OMEGA_LICENSE_KEY out of that file, and a backend used alone has no
+    // brand root above dist/ to supply it. Named `production`, like the upload.
+    loadEnv(self.firebaseProjectPath, { environment: 'production', env: this.env });
+
+    // The lane's ONE production config read:
     // a deploy IS a production run, so the gate below, the dispatch address and
     // the license verdict all read the same layers, once, instead of each
     // asking again.
@@ -75,7 +80,7 @@ class DeployCommand extends BaseCommand {
 
     // The NETWORK half, as a precheck: the runner has no `.env` and no service
     // account, so the workflow rebuilds both from repo secrets. A DRY RUN runs
-    // it too ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)):
+    // it too:
     // every step is a read or a plan under `dryRun`, so the preview is real.
     await deployPrecheck({
       projectDir: self.firebaseProjectPath,
@@ -85,20 +90,20 @@ class DeployCommand extends BaseCommand {
       env: this.env,
     });
 
-    // The ONE dispatch address helper ([#847](https://github.com/Omega-JS-Stack/omega/issues/847)):
+    // The ONE dispatch address helper:
     // the repo the brand's CONFIG names, and the workflow the target's scaffold
-    // actually composed at the brand root under a per-target name (#265).
+    // actually composed at the brand root under a per-target name.
     const { owner, repo, workflow } = dispatchTarget({
       projectRoot: self.firebaseProjectPath,
       // A deploy is a PRODUCTION run, so every config read in the lane is the
-      // production one (#856): the address it dispatches to and the artifact
+      // production one: the address it dispatches to and the artifact
       // the runner stages read the same layers.
       config,
       workflow: 'deploy.yml',
     });
     const logger = { log: (line) => this.log(chalk.gray(`  ${line}`)), warn: (line) => this.logWarning(`  ${line}`) };
     // Read BEFORE the dispatch: it is what tells the follower which run is this
-    // one rather than the run before it (#873).
+    // one rather than the run before it.
     const since = new Date();
     const { plan, dispatched, lane, sha } = await deployViaDispatch({
       workflow,
@@ -107,7 +112,7 @@ class DeployCommand extends BaseCommand {
       dir: self.firebaseProjectPath,
       dryRun,
       // The brand root's one snapshot for the whole fan-out, when a brand-root
-      // deploy spawned this verb (#901): the push is done, so this run
+      // deploy spawned this verb: the push is done, so this run
       // dispatches against that sha instead of pushing over it. Nobody types it.
       snapshot: self.argv?.snapshot,
       logger,
@@ -149,7 +154,7 @@ class DeployCommand extends BaseCommand {
     const self = this.main;
     const only = self.argv?.only ? ` --only ${self.argv.only}` : '';
 
-    // The plan and nothing else, the same line the other three print (#872).
+    // The plan and nothing else, the same line the other three print.
     if (self.argv?.dryRun || self.argv?.['dry-run']) {
       return this.log(`DRY RUN, would run: firebase deploy${only} (this machine)`);
     }
@@ -169,11 +174,6 @@ class DeployCommand extends BaseCommand {
     try {
       this.log(chalk.gray(`  Logs saving to: ${logPath}\n`));
 
-      // Loaded here because nothing else in the CLI boot does: the license check
-      // below reads OMEGA_LICENSE_KEY from this command's environment. Named
-      // `production`, so the verdict and the staged dist/.env read one overlay.
-      loadEnv(path.join(self.firebaseProjectPath, 'dist'), { environment: 'production', env: this.env });
-
       // Once per deploy, BEFORE the stage: the verdict rides dist/.env as
       // OMEGA_LICENSE_STATUS (keyless gates the payment provider libraries at
       // runtime). A key that cannot be answered for throws, which stops the
@@ -181,7 +181,7 @@ class DeployCommand extends BaseCommand {
       const licenseStatus = (await resolveLicenseStamp({
         // The verdict rides the artifact (dist/.env), so it is asked for against
         // the PRODUCTION config, the same environment the stage below composes
-        // both halves of the upload for (#856).
+        // both halves of the upload for.
         config,
         production: true,
         env: this.env,
@@ -192,7 +192,7 @@ class DeployCommand extends BaseCommand {
       // dist/ is staged output (src/dist pillar): a fresh stage carries the
       // composed config + public/ hosting boilerplate across the upload boundary.
       // The upload is composed for PRODUCTION: base .env + `.env.production`,
-      // and no other environment's overlay ever rides along (#586).
+      // and no other environment's overlay ever rides along.
       await this.ensureStaged({ environment: 'production', licenseStatus });
       await stop.throwIfAsked();
 
@@ -280,9 +280,9 @@ class DeployCommand extends BaseCommand {
   /**
    * Ensure all HTTP-triggered functions have allUsers as cloudfunctions.invoker.
    *
-   * Firebase CLI used to set this automatically but stopped around the Node 10
-   * runtime transition. Without it, HTTP requests get a 403 at the IAM level
-   * before @omega.js/backend's application-level auth (the omega-admin-key header) can run.
+   * The Firebase CLI does not set this binding itself. Without it, HTTP requests
+   * get a 403 at the IAM level before @omega.js/backend's application-level auth
+   * (the omega-admin-key header) can run.
    *
    * Dynamically discovers all deployed functions via gcloud and fixes any
    * HTTP-triggered function missing the allUsers invoker binding.

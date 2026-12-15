@@ -1,6 +1,5 @@
 /**
- * The one-time secrets a connect is made of
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)): the CSRF token,
+ * The one-time secrets a connect is made of: the CSRF token,
  * the PKCE pair, and the encrypted state that carries a leg across the trip to
  * the provider and back.
  *
@@ -39,8 +38,7 @@ function pkceChallenge(verifier) {
 }
 
 /**
- * Mint one PKCE pair for an authorize leg
- * ([#771](https://github.com/Omega-JS-Stack/omega/issues/771)). The CHALLENGE
+ * Mint one PKCE pair for an authorize leg. The CHALLENGE
  * rides the authorize URL; the VERIFIER stays server-side beside the CSRF
  * token in `usage/<uid>` until the exchange proves it.
  *

@@ -2,9 +2,9 @@
  * Orders Section JavaScript
  *
  * The account's purchase history. A one-time purchase writes nothing to the
- * user doc, so before this section the only trace of one a customer could reach
- * was the receipt email — while the confirmation copy told them to find it in
- * their account ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * user doc, so without this section the only trace of one a customer could
+ * reach is the receipt email, while the confirmation copy tells them to find
+ * it in their account.
  */
 
 // Libraries

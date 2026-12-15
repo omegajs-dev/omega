@@ -25,7 +25,7 @@ const MANAGER = '@omega.js/manager';
 
 // Every package in the OMEGA monorepo carries this name prefix; no consumer
 // target ever does. A manifest with it IS the package, never a project built
-// on top of one (#757).
+// on top of one.
 const OMEGA_SCOPE = '@omega.js/';
 
 // A backend's runtime cwd (functions/) and its staged output (dist/): a VIEW of the target one
@@ -487,7 +487,7 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2) }) {
     // …but ONLY for a verb that cannot write. The fallback hands a mutating verb
     // to whichever framework won npm's bin link, and that verb scaffolds its own
     // target into the cwd — a directory that owns no target is never where that
-    // should land (#699). Twin of ensure-target's refusal (devkit scaffold-guard.js).
+    // should land. Twin of ensure-target's refusal (devkit scaffold-guard.js).
     const boxVerb = boxVerbOf(argv);
     if (boxVerb) {
       if (hostName === DESKTOP) return hostRun();

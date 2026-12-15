@@ -2,12 +2,13 @@
  * Ensure custom firewall rules match `edge.providers.cloudflare.rules.security`.
  *
  * 1. Reads the http_request_firewall_custom entrypoint ruleset (and managed for cache only).
- * 2. Diffs each configured rule by description (name) — creates/updates `skip`-style rules.
+ * 2. Diffs each configured rule by description (name): creates/updates `skip`-style rules,
+ *    removes unconfigured ones that carry omega's ref.
  * 3. PUTs the merged ruleset, or PUT to the phase entrypoint if it doesn't exist yet.
  */
 const chalk = require('chalk').default;
 const { cacheRead } = require('../lib/read-cache.js');
-const { fetchRuleset, getZoneId, zoneGate } = require('../lib/ruleset-helper.js');
+const { fetchRuleset, getZoneId, zoneGate, ruleRef, ruleBase, pruneRules } = require('../lib/ruleset-helper.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 
 const PHASE = 'http_request_firewall_custom';
@@ -58,7 +59,8 @@ module.exports = async function ensureRulesSecurity(context) {
     }
 
     const expectedRule = {
-      ...(currentRule || {}),
+      ...ruleBase(currentRule, ruleName),
+      ref: ruleRef(ruleName),
       action: configRule.action || 'skip',
       action_parameters: actionParameters,
       expression: configRule.expression || currentRule?.expression,
@@ -79,7 +81,8 @@ module.exports = async function ensureRulesSecurity(context) {
     const currentProducts = JSON.stringify(currentRule.action_parameters?.products || []);
     const currentPhases = JSON.stringify(currentRule.action_parameters?.phases || []);
     const needsUpdate =
-      currentRule.action !== expectedRule.action
+      currentRule.ref !== expectedRule.ref
+      || currentRule.action !== expectedRule.action
       || currentProducts !== JSON.stringify(expectedRule.action_parameters.products)
       || currentPhases !== JSON.stringify(expectedRule.action_parameters.phases || [])
       || currentRule.action_parameters?.ruleset !== expectedRule.action_parameters.ruleset
@@ -94,17 +97,8 @@ module.exports = async function ensureRulesSecurity(context) {
     }
   }
 
-  // Remove stale rules (in Cloudflare but not in config)
-  const configNames = new Set(securityRulesConfig.map((r) => r.name));
-  const staleIndices = [];
-  for (let i = modifiedRules.length - 1; i >= 0; i--) {
-    if (modifiedRules[i].description && !configNames.has(modifiedRules[i].description)) {
-      console.log(`      ${chalk.dim('·')} remove ${chalk.cyan(`"${modifiedRules[i].description}"`)}`);
-      staleIndices.push(i);
-      hasChanges = true;
-    }
-  }
-  for (const i of staleIndices) modifiedRules.splice(i, 1);
+  const pruned = pruneRules(modifiedRules, securityRulesConfig.map((r) => r.name));
+  hasChanges = hasChanges || pruned.removedAny;
 
   if (!hasChanges) {
     console.log(`      ${chalk.dim('⊘ No changes needed')}`);
@@ -112,7 +106,7 @@ module.exports = async function ensureRulesSecurity(context) {
   }
 
   if (options.dryRun) {
-    return dryRunPlan('update security rules', { status: 'success', output: { security: { planned: modifiedRules.length } } });
+    return dryRunPlan('update security rules', { status: 'success', output: { security: { planned: pruned.rules.length } } });
   }
 
   // === WRITE ===
@@ -122,13 +116,13 @@ module.exports = async function ensureRulesSecurity(context) {
     if (customRuleset?.id) {
       await api.makeRequest(`/zones/${zoneId}/rulesets/${customRuleset.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ rules: modifiedRules, description }),
+        body: JSON.stringify({ rules: pruned.rules, description }),
       });
       console.log(`      ${chalk.green('✓')} Security rules updated`);
     } else {
       await api.makeRequest(`/zones/${zoneId}/rulesets/phases/${PHASE}/entrypoint`, {
         method: 'PUT',
-        body: JSON.stringify({ rules: modifiedRules, description }),
+        body: JSON.stringify({ rules: pruned.rules, description }),
       });
       console.log(`      ${chalk.green('✓')} Security rules created`);
     }

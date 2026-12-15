@@ -11,7 +11,7 @@ import { handleAuthSignout, handleCustomTokenSignin, handlePrivateKeySignin, upd
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
-// The auth pages' dev control lives in the dev palette (#234, #342). The import
+// The auth pages' dev control lives in the dev palette. The import
 // is inside the block, so production strips it with the section.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 /* @dev-only:end */

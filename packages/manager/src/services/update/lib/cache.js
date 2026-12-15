@@ -1,5 +1,5 @@
 /**
- * The update service's incremental cache (#445) — `.omega/cache/update.json`
+ * The update service's incremental cache: `.omega/cache/update.json`
  * at the brand root: per target, the two fingerprints its last successful build
  * ran against. Derived data, so it lives with the brand's other caches under
  * `.omega/cache/` (the edge service's read cache is its neighbour) — never in
@@ -15,7 +15,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
-const CACHE_VERSION = 2; // v2: the per-target map key renamed apps -> targets (#455)
+const CACHE_VERSION = 2; // v2: the per-target map key renamed apps -> targets
 
 /**
  * @param {string} brandRoot - The brand monorepo root.

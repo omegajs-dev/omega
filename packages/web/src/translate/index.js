@@ -48,7 +48,7 @@ function routeOf(relPath) {
 
 /**
  * The routes the FRAMEWORK never sends to a provider, whatever a brand says:
- * its own default pages (derived from the defaults tree, #605, each guarding
+ * its own default pages (derived from the defaults tree, each guarding
  * its subtree, since nothing under /app or /payment is marketing copy), the
  * socials redirects, the system folders, and every KNOWN language code as a
  * folder (not just the configured ones) so copies from a previous run are
@@ -72,7 +72,7 @@ function buildFrameworkExclusionTest(config) {
 
 /**
  * Is this route one of the BRAND's own translated pages? The
- * `translation.include` globs decide (#858), unless the page stamped its own
+ * `translation.include` globs decide, unless the page stamped its own
  * answer on `<html>`, which wins. Framework routes are not this test's
  * business: buildExclusionTest asks that first.
  * @param {object} config - resolved config (translation.include)
@@ -87,10 +87,10 @@ function buildIncludeTest(config, stamps) {
 
 /**
  * Build the route-exclusion test from config + the framework's own sets.
- * `translation.include` is for BRAND pages only (#605): the framework's
+ * `translation.include` is for BRAND pages only: the framework's
  * default pages exclude themselves, and no list or page stamp puts one back.
  * Excluded here means excluded from PROVIDER calls: those default pages still
- * get copies, from the translations packaged with @omega.js/web (#621, the
+ * get copies, from the translations packaged with @omega.js/web (the
  * default-page pass below).
  * @param {object} config - resolved config (translation.include, socials)
  * @param {Map<string, boolean>} stamps - route → the page's own answer
@@ -104,10 +104,10 @@ function buildExclusionTest(config, stamps = new Map()) {
 }
 
 /**
- * Every page that stamped its own `translation.include` on `<html>`, by route
- * (#858). The pass runs post-build over dist/ and `omega translate` runs with
+ * Every page that stamped its own `translation.include` on `<html>`, by route.
+ * The pass runs post-build over dist/ and `omega translate` runs with
  * no build at all, so the built page IS where a page's frontmatter answer is
- * readable, the same seam #355's base path uses. One read of the site's own
+ * readable, the same seam the base path uses. One read of the site's own
  * HTML, before any provider call.
  * @param {string} outDir - the build output dir
  * @param {string[]} files - built pages, relative to outDir
@@ -126,7 +126,7 @@ function readPageStamps(outDir, files) {
 
 /**
  * Rewrite same-site links on a translated page to their /{lang}/ versions.
- * On a MOUNTED site (#355) the hrefs already carry the base path: the route
+ * On a MOUNTED site the hrefs already carry the base path: the route
  * is read underneath it, and the language segment goes back on AFTER it.
  * @param {object} $ - cheerio root
  * @param {string} lang - target language
@@ -300,8 +300,7 @@ function renderCopy(options) {
  * Canonical URLs are extensionless (about.html ↔ /about), so the language HOME
  * must land as <lang>.html for /es to resolve as a FILE. An es/index.html
  * forces GitHub Pages' directory redirect (/es → /es/), which fights the zone's
- * strip-trailing-slash rule into a 301 loop (live find, launch night
- * 2026-07-19).
+ * strip-trailing-slash rule into a 301 loop.
  * @param {string} relPath - the source page's path relative to the output dir
  * @param {string} lang - target language
  * @returns {string} path relative to the output dir
@@ -422,7 +421,7 @@ async function translateSite(options) {
   const allHtml = jetpack.find(outDir, { matching: '**/*.html' })
     .map((file) => path.relative(outDir, file));
 
-  // The per-page overrides (#858), read off the BRAND's own pages: a framework
+  // The per-page overrides, read off the BRAND's own pages: a framework
   // default page is never in anyone's hands, so its HTML is not read for one.
   const frameworkExcluded = buildFrameworkExclusionTest(config);
   const stamps = readPageStamps(outDir, allHtml.filter((relPath) => !frameworkExcluded(routeOf(relPath))));
@@ -445,10 +444,10 @@ async function translateSite(options) {
   });
   const defaultFiles = options.only ? allDefaultFiles.filter(onlyFilter) : allDefaultFiles;
 
-  // Base path (#355): the build stamped the mount point on every page it
-  // emitted, so the pass reads it off the site itself — no caller plumbing,
+  // Base path: the build stamped the mount point on every page it
+  // emitted, so the pass reads it off the site itself (no caller plumbing),
   // and `omega translate` run on its own gets it too. dist IS the mount root,
-  // so only the URLs carry it; the copies' file paths never do (#359).
+  // so only the URLs carry it; the copies' file paths never do.
   const prefixSource = files[0] || defaultFiles[0];
   const pathPrefix = prefixSource ? readPathPrefixStamp(jetpack.read(path.join(outDir, prefixSource))) : '';
 
@@ -549,7 +548,7 @@ async function translateSite(options) {
   }
 
   // The framework's own default pages, from the cache packaged with
-  // @omega.js/web (#621) — zero provider calls, so this runs on every pass,
+  // @omega.js/web: zero provider calls, so this runs on every pass,
   // cachedOnly included. Their copies join translatedRoutes, which is what
   // gives them hreflang alternates and sitemap entries like any other page.
   const defaults = translateDefaultPages({

@@ -9,8 +9,6 @@
  * company layer from resolving, so no answer depends on the machine.
  * Run: npm test -- scripts/env-needs-golden.test.js
  */
-// Every brand here loads and records in a scratch machine home
-require('@omega.js/devkit/test/temp-home');
 const assert = require('node:assert/strict');
 const { describe, test, after, mkTmp, ownEnv, silenceConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');

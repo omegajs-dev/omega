@@ -1,15 +1,15 @@
 // Tests for src/lib/config-flow.js, the config-landing interactive flows.
 //
 // Interactive paths drive REAL inquirer prompts through the fake-TTY
-// harness; the browser opener is stubbed via devkit's setBrowserOpener seam
-// (workspace symlinks resolve to one module instance, so the seam set here
-// is the one config-flow sees). Writebacks are asserted at the byte level
-// against a hand-commented fixture omega.json5.
+// harness; devkit's one opener is replaced for the case (workspace symlinks
+// resolve to one module instance, so the opener replaced here is the one
+// config-flow calls). Writebacks are asserted at the byte level against a
+// hand-commented fixture omega.json5.
 
 const assert = require('node:assert/strict');
 const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { makeStreams, DOWN_ARROW, UP_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const JSON5 = require('json5');
 const { stripVTControlCharacters } = require('node:util');
@@ -34,7 +34,6 @@ function makeContext({ config, options = {} } = {}) {
 
 const afterEachHook = () => {
   setPromptStreams(null);
-  setBrowserOpener(null);
 };
 
 const CHATSY_HEADLESS_LINE = '→ Set inbound.chat.providers.chatsy.agentId in config/omega.json5, or run manage in a terminal to answer';
@@ -228,7 +227,7 @@ describe('config-flow', () => {
   test('config-flow: entry flow opens the dashboard, lands the pasted id in file + memory', async (t) => {
     t.after(afterEachHook);
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -429,7 +428,7 @@ describe('config-flow', () => {
   test('config-flow: create-new via browser refreshes the list and lands the new pick', async (t) => {
     t.after(afterEachHook);
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {

@@ -28,7 +28,7 @@ export default function ({ omega }) {
   });
 
   // LEGACY: Handle desktop app auth params (e.g. ?destination=appscheme://page&source=app)
-  // TODO: Remove this call AND the _legacyTranslateAppAuth function when legacy desktop app support is no longer needed
+  // TODO: Remove this call AND the _legacyTranslateAppAuth function when legacy desktop app support is dropped
   _legacyTranslateAppAuth();
 
   // Track if we just signed out to avoid redirect loops
@@ -186,7 +186,7 @@ function redirect(url, returnUrl) {
 
   // Set the returnUrl to the current URL
   // The policy's routes are site-relative ('/signin'), so they resolve against
-  // the path the site is mounted under, not the domain root (#355)
+  // the path the site is mounted under, not the domain root
   const newURL = new URL(siteUrl(url), window.location.origin);
 
   // Attach return URL
@@ -197,9 +197,6 @@ function redirect(url, returnUrl) {
   // Log
   logger.log('Redirecting to:', newURL.href);
 
-  // Quit on testing
-  // return;
-
   // Redirect to the new URL
   window.location.href = newURL;
 }
@@ -208,7 +205,7 @@ function redirect(url, returnUrl) {
 // Uses click handler so the return URL always reflects the *current* location (e.g. after chat ID is added)
 function updateAuthLinks() {
   // Mounted: a link's pathname carries the site's base path, so the routes
-  // compared against it carry it too (#355)
+  // compared against it carry it too
   const authPaths = ['/signin', '/signup'].map(siteUrl);
 
   document.querySelectorAll('a[href]').forEach(($link) => {
@@ -320,7 +317,7 @@ export async function sendUserSignupMetadata(omega, user) {
     }
 
     // A post for this uid is already in flight (or landed and the doc has not caught
-    // up yet). Every page load in that window used to re-post and collect a
+    // up yet). A page load in that window that posted again would collect a
     // "Signup has already been processed" 400.
     if (markerKey && readSignupMetadataMarker(omega, markerKey)) {
       logger.log('Skipping user metadata — a signup post is already in flight for this account');
@@ -397,7 +394,7 @@ export async function sendUserSignupMetadata(omega, user) {
 // LEGACY: Translate older desktop app auth params to this page's format
 // Legacy apps send: ?destination=appscheme://page&source=app&signout=true&cb=timestamp
 // This page reads: ?returnUrl=...&authSignout=true
-// TODO: Remove this function AND its call above when legacy desktop app support is no longer needed
+// TODO: Remove this function AND its call above when legacy desktop app support is dropped
 function _legacyTranslateAppAuth() {
   const url = new URL(window.location.href);
   const destination = url.searchParams.get('destination');

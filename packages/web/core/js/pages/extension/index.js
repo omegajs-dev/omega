@@ -7,7 +7,7 @@ import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 /* @dev-only:start */
-// The page's dev control lives in the dev palette, not on window (#234, #342).
+// The page's dev control lives in the dev palette, not on window.
 // The import is inside the block, so production strips it with the section.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 /* @dev-only:end */

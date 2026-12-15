@@ -12,10 +12,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const envRulesOp = require('../../../src/services/workspace/ensure/env-rules.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { OPERATIONS } = require('../../../src/config.js');

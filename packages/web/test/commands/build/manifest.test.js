@@ -20,7 +20,7 @@ const { WEB, CORE_DIR, BASE_THEME, CLIENT_DIR, CLIENT_ENTRY } = require('../../l
 const SITE_DATA = {
   brand: { id: 'contract', name: 'Contract' },
   theme: { id: 'newsflash' },
-  repo: { provider: 'github', owner: 'Omega-JS-Stack' },
+  repo: { provider: 'github', owner: 'omegajs-dev' },
   cloud: { config: { projectId: 'demo-contract' } },
 };
 
@@ -81,9 +81,9 @@ describe('build-manifest', () => {
   // monorepo (`<brand.id>-omega`), never the website repo the built site is
   // pushed to. Both derive from the one `repo.owner`.
   test('repo: the SOURCE repo, derived through @omega.js/config', () => {
-    assert.deepStrictEqual(emit().json.repo, { user: 'Omega-JS-Stack', name: 'contract-omega' }, 'owner from repo.owner, name derived as `<brand.id>-omega`');
+    assert.deepStrictEqual(emit().json.repo, { user: 'omegajs-dev', name: 'contract-omega' }, 'owner from repo.owner, name derived as `<brand.id>-omega`');
     assert.strictEqual(emit({ siteData: { brand: { id: 'contract' } } }).json.repo, null, 'no owner, no repo link: never half a URL');
-    assert.strictEqual(emit({ siteData: { repo: { owner: 'Omega-JS-Stack' } } }).json.repo, null, 'and no brand.id is half an address too');
+    assert.strictEqual(emit({ siteData: { repo: { owner: 'omegajs-dev' } } }).json.repo, null, 'and no brand.id is half an address too');
   });
 
   test('commit: the sha when the consumer is a repo, null when it is not', () => {

@@ -13,7 +13,7 @@ class ServeCommand extends BaseCommand {
     const self = this.main;
     const projectDir = self.firebaseProjectPath;
 
-    // Custom-server mode boots its own server, not the emulator suite (#584)
+    // Custom-server mode boots its own server, not the emulator suite
     if (refuseWhenCustom(projectDir, 'serve', { env: this.env })) return 1;
 
     // logs/dev.log holds our own output PLUS every chunk of the firebase child,
@@ -27,7 +27,7 @@ class ServeCommand extends BaseCommand {
     // internal port (classic 5443). Disable with --no-https.
     const httpsEnabled = self.argv.https !== false;
 
-    // N7: allocate instead of killing the incumbent — a taken port bumps +1
+    // Allocate instead of killing the incumbent: a taken port bumps +1
     // (a second brand's serve just lands next door). An explicit --port (or
     // positional) PINS: busy = hard error, never a silent move.
     const flagPort = parseInt(self.argv.port || self.argv?._?.[1], 10) || null;
@@ -88,11 +88,11 @@ class ServeCommand extends BaseCommand {
 
     // Start Stripe webhook forwarding in background, aimed at the port that
     // actually speaks plain http: the internal firebase-serve port under the
-    // https proxy, the public port otherwise. (Pre-N7 it re-derived hosting
-    // from firebase.json and pointed http at the TLS proxy — a dead target.)
+    // https proxy, the public port otherwise. Hosting's port from firebase.json
+    // would point http at the TLS proxy, a dead target.
     beside.push(this.startStripeWebhookForwarding(httpsReady ? internalPort : port, { stop }));
 
-    // Publish the resolved map for siblings (N7): `omega dev` composes it
+    // Publish the resolved map for siblings: `omega dev` composes it
     // into the page chrome, so @omega.js/client's getApiUrl follows even a
     // bumped serve. `https` = the mkcert proxy, `hosting` = wherever hosting
     // speaks plain http. Retracted when the firebase child exits.
@@ -147,7 +147,7 @@ class ServeCommand extends BaseCommand {
       }
       firebaseEnv.OMEGA_HTTPS_PORT = String(port);
     }
-    // Where hosting speaks plain http (N7 env channel — functions inherit)
+    // Where hosting speaks plain http (the env channel: functions inherit)
     firebaseEnv.OMEGA_HOSTING_PORT = String(firebasePort);
 
     const { child, closed } = spawnShell(`firebase serve --port ${firebasePort}`, {

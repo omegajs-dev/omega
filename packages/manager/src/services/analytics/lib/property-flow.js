@@ -28,7 +28,7 @@ async function resolveGoogleProperty(context, api) {
   const configuredAccountId = context.brandConfig.analytics?.providers?.google?.accountId;
   const accountPreConfigured = Boolean(configuredAccountId);
 
-  // Company-default GA account (Ian 2026-07-21): a company-managed brand
+  // Company-default GA account: a company-managed brand
   // inherits the company's accountId through the merge chain — note the
   // provenance instead of prompting (an explicit brand-level accountId
   // wins in the merge before this ever runs)

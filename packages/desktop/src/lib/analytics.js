@@ -8,9 +8,8 @@
 
 const LoggerLite = require('./logger-lite.js');
 const fetch      = require('wonderful-fetch');
-// The MP semantics live in ONE place — @omega.js/analytics' core
-// (C4 cp106b): identity math, payload + URL shape are shared with the browser
-// engine and can never drift again.
+// The MP semantics live in ONE place, @omega.js/analytics' core: identity
+// math, payload + URL shape are shared with the browser engine and cannot drift.
 const core = require('@omega.js/analytics/core');
 // And so does WHAT an event is called: the shared catalog and its adapters decide
 // the native name and payload. Only the transport, the pre-init queue and the IPC
@@ -121,7 +120,7 @@ const analytics = {
     // Auto-emit app_launch from the main process — the one launch event for the
     // whole app. A renderer emits nothing of its own on init: it forwards the
     // events its own code fires through the IPC bridge below, and this sender
-    // is what delivers them ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)).
+    // is what delivers them.
     if (analytics._isMain()) {
       analytics.event('app_launch');
     }

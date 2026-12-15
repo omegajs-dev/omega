@@ -298,12 +298,8 @@ export default class CalendarEvents {
       return;
     }
 
-    // Recurring template: editable only if still pending
+    // Recurring template: still pending here, since sent/failed opened the results above
     if (displayType === DISPLAY_TYPES.RECURRING_TEMPLATE) {
-      if (campaign.status === 'sent' || campaign.status === 'failed') {
-        this._openResultsModal(campaign);
-        return;
-      }
       this.editingCampaignId = campaignId;
       this._toggleDeleteButton(true);
       this._showCampaignId(campaignId);
@@ -809,6 +805,11 @@ export default class CalendarEvents {
 
     html += `</table>`;
     html += '</div>';
+
+    // Why it failed, as the backend stored it
+    if (campaign.error) {
+      html += `<div class="alert alert-danger small mb-4" style="white-space:pre-wrap">${omega.utilities.escapeHTML(campaign.error)}</div>`;
+    }
 
     // Content (email only)
     const resultContent = settings.data?.content?.message;

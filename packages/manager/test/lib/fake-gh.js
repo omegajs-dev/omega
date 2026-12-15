@@ -94,7 +94,7 @@ function createGh(account) {
  * call here changes `process.env`: each answers an env to pass as `env`. The
  * stand-in's folder is removed when the process exits.
  * @param {Object<string, string>} [base=process.env] - The env the copy is taken
- *   from now, so a file's `temp-home` and its other set-once vars come first
+ *   from now, so a file's set-once vars come first
  * @returns {{ env: Object<string, string>, useGh: function, withoutGh: function, ghCalls: function }}
  */
 function ghOnPath(base = process.env) {

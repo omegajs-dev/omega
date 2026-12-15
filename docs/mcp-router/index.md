@@ -2,7 +2,7 @@
 
 The one MCP endpoint an omega session pays for. A single stdio MCP server that proxies many upstream MCP servers, serves their tool schemas from a disk cache, and spawns an upstream's child process only when a tool call actually needs it.
 
-**Published package, latched private** until the publish proving checkpoint ([docs/shared/publishing.md](../shared/publishing.md)). Provenance: the engine graduated from a personal dotfiles checkout ([#75](https://github.com/Omega-JS-Stack/omega/issues/75)) and was depersonalized on the way in — no absolute paths in a config, bare `npx`/`node` commands, `OMEGA_*` env names. A bare `node`/`npm`/`npx` is resolved at spawn time to the absolute binary beside the router's own node (`process.execPath`); PATH is only the fallback when no sibling exists.
+**Published package, latched private** until the publish proving checkpoint ([docs/shared/publishing.md](../shared/publishing.md)). Provenance: the engine graduated from a personal dotfiles checkout ([#75](https://github.com/omegajs-dev/omega/issues/75)) and was depersonalized on the way in — no absolute paths in a config, bare `npx`/`node` commands, `OMEGA_*` env names. A bare `node`/`npm`/`npx` is resolved at spawn time to the absolute binary beside the router's own node (`process.execPath`); PATH is only the fallback when no sibling exists.
 
 ## Why a router at all
 
@@ -43,7 +43,7 @@ Everything the router says goes to **stderr** (stdout is the MCP wire), through 
 
 ## An upstream's lifecycle
 
-A child exists only while it is earning its keep ([#779](https://github.com/Omega-JS-Stack/omega/issues/779)).
+A child exists only while it is earning its keep ([#779](https://github.com/omegajs-dev/omega/issues/779)).
 
 - **It starts on a call**, never at startup — the lazy spawn above.
 - **It is closed once it goes quiet.** An unref'd sweep closes any upstream whose child is spawned, has no call in flight, and has not been called for **15 minutes** (`MCP_ROUTER_IDLE_MS` is the user's setting for it, and the sweep cadence is a quarter of the limit, floored at a second, so a shorter limit is checked more often). A call IN FLIGHT is never closed under: a long tool call looks idle by the clock the whole time it runs, so an in-flight counter, not the clock, is what protects it. The upstream stays ACTIVE for the session — the next call spawns a fresh child through the unchanged lazy path, and `router__list_upstreams` carries the `pid` and `idle_ms` that show which state it is in. Before this, a child lived until the router got a signal: a session left open for a day held its browser open for the day, at 2.5 cores.
@@ -75,11 +75,11 @@ A tool-list-changed notification follows each of them, so the client re-lists.
 | `chrome-devtools` | `npx -y chrome-devtools-mcp@1.4.0 --isolated --acceptInsecureCerts --usage-statistics=false` | auto | The session's private Chrome, throwaway profile |
 | `chrome-devtools-electron` | `npx -y chrome-devtools-mcp@1.4.0 --browserUrl=http://127.0.0.1:${OMEGA_CDP_PORT:-9222} --usage-statistics=false` | auto | Attaches to a running omega desktop dev app. No shell: the router expands the `${NAME:-default}` itself, so the command still goes through bin resolution |
 | `chrome-devtools-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-cft.js` | on-demand | Chrome for Testing + the unpacked extension at `$OMEGA_EXTENSION_PATH`; 34 tools, hence on-demand |
-| `omega-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-omega-extension.js` | auto | The OMEGA companion extension's automation bridge. Needs nothing installed: the server ships here ([#927](https://github.com/Omega-JS-Stack/omega/issues/927)) |
+| `omega-extension` | `node ${MCP_ROUTER_ROOT}/dist/launch-omega-extension.js` | auto | The OMEGA companion extension's automation bridge. Needs nothing installed: the server ships here ([#927](https://github.com/omegajs-dev/omega/issues/927)) |
 
 Each ships with its tool schemas cached, so a fresh install lists tools without spawning anything.
 
-`omega-extension` needs the extension itself at the other end of its socket, and that is the ONE thing to install: the OMEGA Companion on the Chrome Web Store for use, or, to develop it, `omega-omega/targets/extension/packaged/chrome/raw/` loaded unpacked at `chrome://extensions` (Developer mode on; `npx omega build --target=extension` at the `omega-omega` brand root writes it, and a brand still on a pre-[#867](https://github.com/Omega-JS-Stack/omega/issues/867) framework writes `packaged/chromium/raw/` under the old browser vocabulary). The extension is the brand's own target, not the router's and not the manager's: whichever side holds the socket, the port is 9876 and `OMEGA_EXTENSION_PORT` moves the server half of it.
+`omega-extension` needs the extension itself at the other end of its socket, and that is the ONE thing to install: the OMEGA Companion on the Chrome Web Store for use, or, to develop it, `omega-omega/targets/extension/packaged/chrome/raw/` loaded unpacked at `chrome://extensions` (Developer mode on; `npx omega build --target=extension` at the `omega-omega` brand root writes it, and a brand still on a pre-[#867](https://github.com/omegajs-dev/omega/issues/867) framework writes `packaged/chromium/raw/` under the old browser vocabulary). The extension is the brand's own target, not the router's and not the manager's: whichever side holds the socket, the port is 9876 and `OMEGA_EXTENSION_PORT` moves the server half of it.
 
 `launch-cft.js` replaces a mac-arm64-only shell glob with a real lookup over `~/.cache/puppeteer/chrome/`: it knows each platform's shape (`chrome-mac-arm64`/`chrome-mac-x64` → `*.app/Contents/MacOS/*`, `chrome-linux64/chrome`, `chrome-win64/chrome.exe`), picks the highest version numerically, and fails loudly with the `npx puppeteer browsers install chrome` hint rather than falling back to the user's own Chrome.
 
@@ -103,13 +103,14 @@ Secrets live in `~/.omega/mcp-router/.env` and reach a command as `${NAME}`. `${
 
 Four settings are the user's, read from the environment: `MCP_ROUTER_SERVERS_DIR` (overlay servers dir), `MCP_ROUTER_ENV_FILE` (the `.env`), `MCP_ROUTER_SPAWN_TIMEOUT_MS` (the spawn timeout, cold spawns and refresh alike, default 30000), and `MCP_ROUTER_IDLE_MS` (the idle-close limit, which the sweep cadence follows, default 900000).
 
+- The overlay sits in the omega home, `<omega home>/mcp-router/` (`overlayRoot({ env })` in `src/lib/paths.js`), so `OMEGA_HOME` moves it whole, read on each call through devkit's `omegaHome()`; with no `OMEGA_HOME` it is `~/.omega/mcp-router/`. Each of the first two settings still wins over it for its own part.
 - The first two are read from the `env` option (default `process.env`, [docs/shared/config.md § The `env` option](../shared/config.md#the-env-option)) of `overlayServersDir`, `envFile`, `loadEnvFile`, `interpolate`, `resolveSpawn`, `layers` with every registry call built on it, and the CLI's `run`.
 - `resolveSpawn(upstream, overrideEnv, { env })`: the second argument is the session override, which beats the `.env` file and `env` alike.
 - The two limits are read once from `process.env` as the router starts: it is a program of its own.
 
 ## Where the router comes from
 
-The router launches from the plugin folder first, then from the open project. The local copy of the plugin sits in this monorepo, so it always finds the workspace router. The published copy is a GitHub checkout with no install around it, so it finds the router the open brand installed (the manager depends on it; a normal published dependency, deliberately not vendored), and the brand's router moves with the brand's OMEGA. A folder with neither gets an empty tool list. Each session spawns its own router process from that one engine, reads the bundled defaults beside it, layers the user's `~/.omega/mcp-router/` overlay on top, and serves the merged list to that session alone. The `omega-extension` upstream resolves nothing at all any more: its server is a file inside this package, so it starts from wherever the router sits, with no other package installed anywhere.
+The router launches from the plugin folder first, then from the open project. A machine whose `omega` marketplace points at a checkout of this monorepo loads the plugin from inside it, so it always finds the workspace router. The GitHub copy is a checkout with no install around it, so it finds the router the open brand installed (the manager depends on it; a normal published dependency, deliberately not vendored), and the brand's router moves with the brand's OMEGA. A folder with neither gets an empty tool list. Each session spawns its own router process from that one engine, reads the bundled defaults beside it, layers the user's `~/.omega/mcp-router/` overlay on top, and serves the merged list to that session alone. The `omega-extension` upstream resolves nothing at all any more: its server is a file inside this package, so it starts from wherever the router sits, with no other package installed anywhere.
 
 ## Plugin wiring
 
@@ -123,7 +124,7 @@ The omega Claude plugin declares **exactly one** MCP server, in [agent-plugins/c
 
 | Order | Resolved from | Finds |
 |---|---|---|
-| 1 | the plugin folder (`__dirname`) | this workspace copy, when the plugin is the local copy read from this monorepo |
+| 1 | the plugin folder (`__dirname`) | this workspace copy, when the machine's `omega` marketplace points at a checkout of this monorepo |
 | 2 | the open project (the launcher's working directory, the session's project) | the router a brand installed, wherever npm hoisted it (the manager depends on it, which is why the router joined the publish set) |
 | neither | | no router: the launcher itself answers `initialize` and `tools/list` with an empty tool list, prints one stderr line, and exits 0 when its input closes, so a folder with no brand shows no failed server |
 
@@ -156,5 +157,5 @@ There are no other native MCP declarations anywhere in the plugin — anything e
 
 ## Noted gaps
 
-- **`npx -y @omega.js/mcp-router` does not resolve from the public registry yet.** The package is latched private with the rest of the publishables, which is why the plugin's `.mcp.json` launches through `${CLAUDE_PLUGIN_ROOT}` and node resolution instead of npx (an npx entry 404s from any project cwd — Omega-JS-Stack/omega#77). Whether the entry ever moves to npx is a call for the publish checkpoint ([docs/shared/publishing.md](../shared/publishing.md)) — node resolution already works in both eras, so nothing forces the move.
-- **The `omega-extension` upstream is only half a product without the extension.** The bridge ships here and starts anywhere, but the tools answer only once the OMEGA Companion is connected: from the Chrome Web Store, or loaded unpacked out of `omega-omega/targets/extension/packaged/chrome/raw/` (above). The store listing does not exist yet, so today the unpacked load is the only way in. Until [#927](https://github.com/Omega-JS-Stack/omega/issues/927) the server lived in `@omega.js/manager`'s `extension/` tree, which that package never publishes: the upstream could not start on any install but a monorepo checkout, and the sibling-package fallback hid it here.
+- **`npx -y @omega.js/mcp-router` does not resolve from the public registry yet.** The package is latched private with the rest of the publishables, which is why the plugin's `.mcp.json` launches through `${CLAUDE_PLUGIN_ROOT}` and node resolution instead of npx (an npx entry 404s from any project cwd — omegajs-dev/omega#77). Whether the entry ever moves to npx is a call for the publish checkpoint ([docs/shared/publishing.md](../shared/publishing.md)) — node resolution already works in both eras, so nothing forces the move.
+- **The `omega-extension` upstream is only half a product without the extension.** The bridge ships here and starts anywhere, but the tools answer only once the OMEGA Companion is connected: from the Chrome Web Store, or loaded unpacked out of `omega-omega/targets/extension/packaged/chrome/raw/` (above). The store listing does not exist yet, so today the unpacked load is the only way in. Until [#927](https://github.com/omegajs-dev/omega/issues/927) the server lived in `@omega.js/manager`'s `extension/` tree, which that package never publishes: the upstream could not start on any install but a monorepo checkout, and the sibling-package fallback hid it here.

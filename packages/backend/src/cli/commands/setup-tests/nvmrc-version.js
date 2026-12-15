@@ -26,7 +26,7 @@ class NvmrcVersionTest extends BaseTest {
     jetpack.write(`${this.self.firebaseProjectPath}/.nvmrc`, `v${v}/*`);
     this.restage();
 
-    // #15: the pin is now correct — the fix IS complete and the run
+    // The pin is now correct: the fix IS complete and the run
     // continues (manage runs spawn setup under the target's own Node; only a
     // standalone shell needs the nvm switch, for NEXT time).
     console.log(chalk.yellow(`.nvmrc pinned to v${v}/* — standalone shells: run ${chalk.bold(`nvm use ${v}`)}`));

@@ -4,7 +4,6 @@
 // `_.` renames, omega.json5 defaults merge (consumer keys survive), preserve-if-exists
 // rules, .nvmrc templating, convergence.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');

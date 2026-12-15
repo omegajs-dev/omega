@@ -62,7 +62,7 @@ Nothing in the email path carries a built-in human or company identity. Every na
 
 | Surface | Config key | Missing behavior |
 |---|---|---|
-| Email footer parent entity | `company.name` (RESOLVED from `company: { id }`, [#677](https://github.com/Omega-JS-Stack/omega/issues/677)) | Falls back to `brand.name`, and a brand with no company resolves to its own name anyway |
+| Email footer parent entity | `company.name` (RESOLVED from `company: { id }`, [#677](https://github.com/omegajs-dev/omega/issues/677)) | Falls back to `brand.name`, and a brand with no company resolves to its own name anyway |
 | Email footer parent wordmark | `company.images.wordmark` (RESOLVED from the parent's own `brand.images.wordmark`) | The wordmark block is **omitted**: never another company's logo |
 | Audit BCCs on `copy: true` sends | `brand.contact.carbonCopy` (`[{ email, name }]`) | No BCCs. A listed entry missing `email` throws 400 |
 
@@ -90,7 +90,7 @@ Newsletter template rendering (`generators/lib/templates/newsletter-shared.js`) 
 
 ### Internal-only send fields
 
-Four send/campaign fields hand the renderer raw HTML, or the trust to render it. Each is a real first-party lane AND a complete bypass of the escaped one, so first-party callers keep all four and **no caller arriving over the API may set any of them**. Ian's call on [#90](https://github.com/Omega-JS-Stack/omega/issues/90), extended to `html` on [#125](https://github.com/Omega-JS-Stack/omega/issues/125).
+Four send/campaign fields hand the renderer raw HTML, or the trust to render it. Each is a real first-party lane AND a complete bypass of the escaped one, so first-party callers keep all four and **no caller arriving over the API may set any of them**. Ian's call on [#90](https://github.com/omegajs-dev/omega/issues/90), extended to `html` on [#125](https://github.com/omegajs-dev/omega/issues/125).
 
 | Field | What it does | Its internal user |
 |---|---|---|
@@ -109,7 +109,7 @@ The check is one shared helper over one field table: `prepare.internalOnlyFieldF
 
 Three of the four (`html`, `contentHtml`, `trustedContent`) are also undeclared on the route schemas, and a zod object strips unknown keys — that strip is the belt, this guard the braces, and it is the guard that holds the moment a schema gains the field or a consumer route forwards raw settings. `data.content.html` has no belt: `data` is a schema passthrough, so the guard is its only stop.
 
-`html` was a declared field on the `POST /admin/email` schema and a documented MCP `send_email` parameter until [#125](https://github.com/Omega-JS-Stack/omega/issues/125); Ian ruled the admin/MCP lane matches the API lane exactly, so both the schema field and the tool parameter are gone and the guard covers it like the rest.
+`html` was a declared field on the `POST /admin/email` schema and a documented MCP `send_email` parameter until [#125](https://github.com/omegajs-dev/omega/issues/125); Ian ruled the admin/MCP lane matches the API lane exactly, so both the schema field and the tool parameter are gone and the guard covers it like the rest.
 
 Markdown in `data.content.message` is the external caller's lane, and it renders through the untrusted (escaped) renderer.
 
@@ -134,6 +134,14 @@ Steps inside `build()`:
 6. **Assemble** — SendGrid Mail Send object with `content: [{ type: 'text/html', value: html }]`
 
 After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h → queue), and persists an audit trail to `emails/{messageId}`.
+
+### Queued emails (`cron/frequent/email-queue.js`)
+
+- The frequent cron sends each `emails-queue` email that is now inside the 71-hour window back through `send()`.
+- Each email is claimed in a transaction that writes `sendStartedAt` (a UNIX second), then sent, then removed, so an email whose removal never landed is never sent again.
+- A failed send clears the claim and counts a retry: a 4xx is dropped at once, anything else is retried up to `MAX_RETRIES` (5). A failed removal is logged and never counts as a failed send.
+- An email found already claimed is skipped while the claim is under `PROCESSING_LEASE_SECONDS` (30 min, shared with the campaigns cron) old. Past that it is dropped, and a `ctx.error` line names its id and says it may have gone out.
+- When the campaigns cron and the admin route store a campaign's send: [marketing-campaigns.md § Claim/Lease Lifecycle](marketing-campaigns.md#claimlease-lifecycle).
 
 ### Marketing Pipeline (`marketing/index.js`)
 
@@ -388,7 +396,7 @@ A SendGrid unsubscribe (ASM) group id belongs to the SendGrid ACCOUNT that creat
 it, so ids are never code. `constants.js` carries `GROUP_KEYS` — the seven keys
 above — and nothing else; the id of each lives in the brand's own config at
 `marketing.campaigns.providers.sendgrid.groups.<key>`
-([#649](https://github.com/Omega-JS-Stack/omega/issues/649)).
+([#649](https://github.com/omegajs-dev/omega/issues/649)).
 
 - The manager's campaigns service provisions the groups (matched by NAME, so
   sibling brands on one account converge on the same ids) and writes each id back
@@ -403,7 +411,7 @@ above — and nothing else; the id of each lives in the brand's own config at
 
 ### The testing-mode capture (the SendGrid stand-in)
 
-Outside extended mode, `Transactional.send()` **records** the email instead of delivering it and returns `{ status: 'captured' }` ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). The seam sits past `build()` (after the brand, the recipients, the template data and the MJML render, before SendGrid is even required), so a broken template or a config hole fails a test rather than reaching production, and the audit trail and the `admin/email` analytics event (both facts about a DELIVERY) are not written.
+Outside extended mode, `Transactional.send()` **records** the email instead of delivering it and returns `{ status: 'captured' }` ([#774](https://github.com/omegajs-dev/omega/issues/774)). The seam sits past `build()` (after the brand, the recipients, the template data and the MJML render, before SendGrid is even required), so a broken template or a config hole fails a test rather than reaching production, and the audit trail and the `admin/email` analytics event (both facts about a DELIVERY) are not written.
 
 **The gate is the library's, not the caller's.** `isCapturing(ctx)` (`src/omega/libraries/capture-gate.js`) is the one gate, true on a testing run without `--extended`, read from the instance's [env object](index.md#the-env-object):
 

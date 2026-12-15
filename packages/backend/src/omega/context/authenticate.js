@@ -106,7 +106,7 @@ async function resolveCaller(self, options) {
   }
 
   // Extract the token / API key
-  // This is the main token that will be used to authenticate the user (it can be a JWT or a user's API key)
+  // This is the main token that authenticates the user (it can be a JWT or a user's API key)
   if (authHeader.startsWith('Bearer ')) {
     // Read the ID Token from the Authorization header.
     idToken = authHeader.split('Bearer ')[1];
@@ -150,7 +150,7 @@ async function resolveCaller(self, options) {
 
       // Whether a doc was there AT ALL is the pre-heal lane's own question, and
       // it still decides the answer below on its own. Losing it would turn every
-      // caller the heal declines to touch into a 401 it never used to get.
+      // caller the heal declines to touch into a 401 it should not get.
       const existed = doc.exists;
 
       let userDoc = existed ? doc.data() : null;

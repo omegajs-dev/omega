@@ -15,15 +15,19 @@ share the account.
 | Operation | What it does |
 |---|---|
 | `domain-auth` | SendGrid domain authentication for `brand.url`'s domain. Missing → authenticate (`automatic_security` returns three CNAMEs under `emailauth.`), diff-sync those records into the Cloudflare apex zone, then validate — an interactive run polls until DNS propagates and SendGrid confirms. |
-| `link-branding` | SendGrid link branding for `brand.url`'s domain — the `emailurl.` host every transactional link is rewritten through. Missing → brand the links (`POST /v3/whitelabel/links` with subdomain `emailurl`), diff-sync both returned CNAMEs into the Cloudflare apex zone UNPROXIED, then validate — an interactive run polls until SendGrid confirms. On valid, the `emailurl` CNAME is PATCHed to proxied ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)). Skipped on a subdomain project: the apex records belong to the parent brand's walk. |
+| `link-branding` | SendGrid link branding for `brand.url`'s domain — the `emailurl.` host every transactional link is rewritten through. Missing → brand the links (`POST /v3/whitelabel/links` with subdomain `emailurl`), diff-sync both returned CNAMEs into the Cloudflare apex zone UNPROXIED, then validate — an interactive run polls until SendGrid confirms. On valid, the `emailurl` CNAME is PATCHed to proxied ([#693](https://github.com/omegajs-dev/omega/issues/693)). Skipped on a subdomain project: the apex records belong to the parent brand's walk. |
 | `sender-identity` | The verified senders Single Sends require, one per row of `@omega.js/backend`'s `SENDERS` (below). They auto-verify because `domain-auth` ran first. |
 | `list` | The brand's marketing list, resolved config id → exact-name lookup → create, with the id written back to `marketing.campaigns.providers.sendgrid.listId`. |
 | `unsubscribe-groups` | The account's ASM groups (below). |
 | `custom-fields` | `@omega.js/backend`'s custom fields, from its marketing SSOT, less the provider row's `nativeFields` (SendGrid has first/last name built in): ONE derivation (`fieldsForProvider()`), the same one the backend's contact sync writes through, so a native field is neither provisioned here nor sent there. A type mismatch cannot be patched in SendGrid, so the field is deleted and recreated. |
-| `segments` | `@omega.js/backend`'s segments, each one's `query_dsl` rebuilt from its conditions and compared against the live segment; stale ones are PATCHed, falling back to delete + recreate. Orphaned `__temp_` segments (leaked by a brand-scoped campaign send that crashed) are swept. |
+| `segments` | `@omega.js/backend`'s segments, each one's `query_dsl` rebuilt from its conditions and compared against the live segment; stale ones are PATCHed, falling back to delete + recreate. This brand's orphaned `__temp_<brand.id>_<digits>` segments are swept (below). |
 | `event-webhook` | The account-global Event Webhook pointed at the PARENT backend's forwarder, with the consent toggles (`bounce`, `dropped`, `spam_report`, `unsubscribe`, `group_unsubscribe`) enabled and drift patched by minimum diff. |
 
 Fields and segments `@omega.js/backend` does not own are never touched.
+
+- A campaign send makes a temporary segment named `__temp_<brand.id>_<digits>` and deletes it after; one a crashed send leaked is an orphan.
+- The `segments` sweep deletes only this brand's orphans: in the backend's email constants, `tempSegmentPrefix(brandId)` builds the name's start for the send, and `isTempSegmentOf(name, brandId)` (that start, then only digits) is the sweep's test.
+- Another brand's temporary segment, maybe mid-send on a shared account, stays, and a dim `⊘ Left alone` line names it.
 
 ## Verified senders
 
@@ -37,7 +41,7 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 - A dry run plans one action per row and writes nothing, and a finished brand's rerun makes no change.
 - The output is `senderIdentities`, keyed by sender key; the operation is warned when any row is.
 
-## Unsubscribe groups ([#649](https://github.com/Omega-JS-Stack/omega/issues/649))
+## Unsubscribe groups ([#649](https://github.com/omegajs-dev/omega/issues/649))
 
 The `unsubscribe-groups` operation ensures the SendGrid ASM groups the backend's send path
 names actually exist, and lands their ids in config. The KEYS come from `@omega.js/backend`'s
@@ -70,7 +74,7 @@ send time. A dry run names the groups it would create and writes nothing.
   `brand.url is the hosting provider's default address (<host>): no domain to manage`, before the SendGrid key ask: there is no
   sender domain to authenticate.
 - `marketing.campaigns.providers.sendgrid` — the vendor is a KEY under `providers`
-  ([#425](https://github.com/Omega-JS-Stack/omega/issues/425)): no entry means none chosen.
+  ([#425](https://github.com/omegajs-dev/omega/issues/425)): no entry means none chosen.
   The service runs only for the provider whose row serves the `campaigns` role
   (`emailProviderForRole('campaigns')` in `@omega.js/config`), and its field and segment
   views take that row's id.
@@ -78,17 +82,17 @@ send time. A dry run names the groups it would create and writes nothing.
 - `marketing.campaigns.providers.sendgrid.groups.<key>` — written back by `unsubscribe-groups`.
 - `brand.address` — the physical mailing address CAN-SPAM requires on a sender. omega-manager
   stamped the company's address on every brand; this ASKS for the brand's own
-  ([#635](https://github.com/Omega-JS-Stack/omega/issues/635)), five fields behind ONE gate,
+  ([#635](https://github.com/omegajs-dev/omega/issues/635)), five fields behind ONE gate,
   and warns only when nobody can be asked.
 - `company` names whose backend the Event Webhook points at
-  ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)): the RESOLVED `company.url`,
+  ([#677](https://github.com/omegajs-dev/omega/issues/677)): the RESOLVED `company.url`,
   which is this brand's own url when it names no company. `company: { webhooks: false }` is
   the one deliberate opt-out, for a shared provider ACCOUNT whose single account-level webhook
   belongs to somebody else.
 
 **Credentials**: `SENDGRID_API_KEY` in the brand `.env`. `OMEGA_WEBHOOK_KEY` is OMEGA's own
 and is MINTED by the setup contract rather than asked for
-([#635](https://github.com/Omega-JS-Stack/omega/issues/635)), so the webhook operation can
+([#635](https://github.com/omegajs-dev/omega/issues/635)), so the webhook operation can
 read it even when this service runs before the workspace one did.
 
 ## Gotchas
@@ -107,7 +111,7 @@ read it even when this service runs before the workspace one did.
   This operation diff-syncs both link CNAMEs itself (unproxied, the only state SendGrid can
   validate) through the same writer `domain-auth` uses. Edge still stays the RECONCILER: its
   next live read sees `valid: true` and desires the record proxied, so both services agree
-  ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)).
+  ([#693](https://github.com/omegajs-dev/omega/issues/693)).
 - **The senders need human input** where config has none: the address prompt is a genuine ask,
   not a wait, so a headless run legitimately warns.
 - **Changing the query builder re-syncs every segment.** The generated SQL is compared against

@@ -63,7 +63,7 @@ case "$file_path" in
     refuse <<EOF
 omega:guard — $rel is inside node_modules (an installed @omega.js package).
 A dependency bug is fixed UPSTREAM: change it in the Omega monorepo and re-link
-(\`omega i local\`), or file an issue on Omega-JS-Stack/omega. Patching an
+(\`omega i local\`), or file an issue on omegajs-dev/omega. Patching an
 install in place is erased by the next npm install and ships to nobody.
 EOF
     ;;
@@ -214,7 +214,7 @@ fi
 
 refuse <<EOF
 omega:guard — $rel shadows @omega.js/$framework/$shadow (framework-owned).
-If this is a framework gap, file an issue on Omega-JS-Stack/omega instead
+If this is a framework gap, file an issue on omegajs-dev/omega instead
 (upstream-first). If this brand genuinely needs its own copy, add
 \`// omega:consumer-override: <reason>\` to the top of the file and retry
 (OMEGA_CONSUMER_OVERRIDE=1 skips this check for the session).

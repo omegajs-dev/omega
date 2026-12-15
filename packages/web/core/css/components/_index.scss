@@ -1,13 +1,9 @@
-// OMEGA shared component vocabulary — structural css for the `omega-*` markup
-// the BASE layer emits, so every skin inherits it (C3, same deal as the shell
-// and motion sheets). Paint comes exclusively from the token contract
-// (tokens/_index.scss), and main.scss emits this BEFORE the theme, so a skin
-// restyles by redefining tokens or layering its own rules — never by fighting
-// these.
-//
-// Promotion rule ([#242](https://github.com/Omega-JS-Stack/omega/issues/242)):
-// a component the base layer renders belongs HERE, not in one theme's
-// partials — the icon-CSS ruling (presentation SSOT in the shared sheet). A
+// OMEGA shared component vocabulary: structural css for the `omega-*` markup the
+// BASE layer emits, so every skin inherits it, like the shell and motion sheets.
+// Paint comes only from the token contract (tokens/_index.scss), and main.scss
+// emits this BEFORE the theme, so a skin restyles by redefining tokens or layering
+// its own rules, never by fighting these. Promotion rule (docs/shared/theming.md):
+// a component the base layer renders belongs HERE, not in one theme's partials; a
 // theme-only component (classy's marketing vocabulary) stays in its theme.
 
 // ============================================
@@ -66,9 +62,8 @@
 }
 
 // ============================================
-// Search pill — the topbar ⌘K field, its input, and its shortcut badge (the
-// badge is skinned HERE: reboot paints a bare kbd body-color-on-body-bg, i.e.
-// a solid cream slab on a dark theme)
+// Search pill: the topbar ⌘K field, its input and its shortcut badge (skinned HERE,
+// since reboot paints a bare kbd as a solid cream slab on a dark theme)
 // ============================================
 .omega-search {
   display: flex;
@@ -123,11 +118,8 @@
 }
 
 // ============================================
-// Dialog mark — the icon medallion a promotional dialog opens on (the cancel
-// flow's save offer and its trial warning, [#323]): ONE accent disc carrying a
-// single glyph, so the dialog leads with a mark instead of a title bar. The
-// danger modifier is the same disc in the status hue, for a dialog that warns
-// rather than offers.
+// Dialog mark: ONE accent disc with a single glyph that a promotional dialog (the
+// cancel flow's save offer) opens on in place of a title bar; `--danger` warns.
 // ============================================
 .omega-dialog-mark {
   display: inline-flex;

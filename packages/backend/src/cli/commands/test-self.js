@@ -3,7 +3,7 @@
  * in @omega.js/backend) against the sandbox brand's backend target, or the
  * bundled fixture wired up to boot. Methods mixed into TestCommand (test.js)
  * with `Object.assign(TestCommand.prototype, ...)`, so they stay on the instance;
- * beside them, the package's bundled fixture.
+ * beside them, the package's two projects: the bundled fixture and the sandbox target.
  */
 const path = require('path');
 const chalk = require('chalk').default;
@@ -59,7 +59,8 @@ const selfTestMethods = {
   },
 
   /**
-   * Point the package's own run at its project (selfTestProject). The bundled
+   * Point the package's own run at its project (selfTestProject), on a scratch
+   * home when that is the bundled fixture or the sandbox target. The bundled
    * fixture, named so, is wired up first (wireBundledFixture).
    * @param {string} project - The project the package's suites run against.
    * @returns {() => void} The undo of what the wiring linked, run once the run ends.
@@ -67,7 +68,7 @@ const selfTestMethods = {
   setupSelfTest(project) {
     const self = this.main;
 
-    fixtureScratchHome(project, BUNDLED_FIXTURE, { env: this.env });
+    fixtureScratchHome(project, [BUNDLED_FIXTURE, SANDBOX_TARGET], { env: this.env });
 
     this.env.OMEGA_TEST_BOOT_PROJECT = project;
     self.firebaseProjectPath = project;
@@ -200,4 +201,4 @@ const selfTestMethods = {
   },
 };
 
-module.exports = { selfTestMethods, BUNDLED_FIXTURE };
+module.exports = { selfTestMethods, BUNDLED_FIXTURE, SANDBOX_TARGET };

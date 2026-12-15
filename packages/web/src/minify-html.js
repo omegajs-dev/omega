@@ -76,7 +76,7 @@ function restore(html, token, extracted) {
     if (!content.includes(placeholder)) {
       // The minifier ate the placeholder (a comment or raw-text context we
       // failed to see swallowed it), so the page cannot be trusted: throw, and
-      // minifyHtml() ships it unminified rather than truncated (#762)
+      // minifyHtml() ships it unminified rather than truncated
       throw new Error(`minify-html lost ${placeholder}`);
     }
     return content.replace(placeholder, () => block);

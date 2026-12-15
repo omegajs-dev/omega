@@ -16,7 +16,7 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 
 const CLAUDE_VERSION = '2.1.284 (Claude Code)';
 const MUTATING_VERBS = ['add', 'remove', 'rm', 'install', 'i', 'uninstall', 'enable', 'disable', 'update'];
-const PUBLISHED_REPO = 'Omega-JS-Stack/omega';
+const PUBLISHED_REPO = 'omegajs-dev/omega';
 
 // ─── State files ─────────────────────────────────────────────────────────────
 

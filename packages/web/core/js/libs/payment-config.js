@@ -7,8 +7,7 @@
  * /omega/brand at runtime.
  *
  * A feature is DEFINED once, in the catalog (name, icon, definition, and a
- * `usage` block on the metered ones); a product names only its VALUE
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)).
+ * `usage` block on the metered ones); a product names only its VALUE.
  */
 
 import omega from '@omega.js/web/runtime';

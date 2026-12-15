@@ -53,8 +53,7 @@ export default async ({ ctx, omega, user, data }) => {
     response: 'json',
     tries: 2,
     // NO `log: true`: wonderful-fetch prints its whole configuration, headers
-    // included, and this request's omega-admin-key header IS the live admin key
-    // ([#702](https://github.com/Omega-JS-Stack/omega/issues/702)).
+    // included, and this request's omega-admin-key header IS the live admin key.
     headers: {
       'omega-admin-key': env.get('OMEGA_ADMIN_KEY'),
     },
@@ -83,9 +82,8 @@ export default async ({ ctx, omega, user, data }) => {
 
   ctx.log(`Account deleted: ${uid}${reason ? `, reason: ${reason}` : ''}`);
 
-  // Send confirmation email (fire-and-forget). No testing-mode gate — the mailer's
-  // own seam captures a testing send instead of delivering it
-  // ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)).
+  // Send confirmation email (fire-and-forget). No testing-mode gate: the mailer's
+  // own seam captures a testing send instead of delivering it.
   if (email) {
     sendConfirmationEmail(ctx, email, uid, reason, userData?.personal?.name?.first);
   }

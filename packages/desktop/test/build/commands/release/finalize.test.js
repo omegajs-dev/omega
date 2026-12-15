@@ -7,7 +7,6 @@
 // The ids here are hard-coded on purpose: an expectation computed from the
 // fixture would pass against any ordering rule at all.
 
-require('../../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const assert = require('node:assert/strict');
@@ -49,7 +48,7 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
 
   test('findRelease: the NEWEST draft with the matching tag wins over an older draft and a published one', step(async () => {
     const release = await findRelease({
-      octokit: stubOctokit(), owner: 'Omega-JS-Stack', repo: 'omega-playground-releases', tag: 'v0.0.1',
+      octokit: stubOctokit(), owner: 'omegajs-dev', repo: 'omega-playground-releases', tag: 'v0.0.1',
     });
 
     assert.strictEqual(release.id, 384558163);
@@ -57,7 +56,7 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
 
   test('findRelease: a tag with only a PUBLISHED release resolves to it', step(async () => {
     const release = await findRelease({
-      octokit: stubOctokit(), owner: 'Omega-JS-Stack', repo: 'omega-playground-releases', tag: 'v0.0.2',
+      octokit: stubOctokit(), owner: 'omegajs-dev', repo: 'omega-playground-releases', tag: 'v0.0.2',
     });
 
     assert.strictEqual(release.id, 384000001);
@@ -65,7 +64,7 @@ describe('finalize-release: the release lookup sees drafts, and same-name assets
 
   test('findRelease: no release for the tag is null, not a throw (the upload step creates the draft)', step(async () => {
     const release = await findRelease({
-      octokit: stubOctokit(), owner: 'Omega-JS-Stack', repo: 'omega-playground-releases', tag: 'v9.9.9',
+      octokit: stubOctokit(), owner: 'omegajs-dev', repo: 'omega-playground-releases', tag: 'v9.9.9',
     });
 
     assert.strictEqual(release, null);

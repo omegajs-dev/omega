@@ -1,27 +1,15 @@
-// Newsflash root — the editorial skin re-VALUED onto the shared --omega-*
-// token contract (core/css/tokens/_index.scss). The core sheet ships classy
-// values as placeholders; this file restamps the same NAMES with paper/ink,
-// so core chrome (shell, motion, fall-through app surfaces) and newsflash
-// components all paint editorial without a parallel token economy. Genuinely
-// newsflash-only extras (volt, ink panels, hard-offset shadows, grain) keep
-// the --nf-* namespace.
-//
-// Plumbing mirrors the core sheet exactly (three stamps: OS preference via
-// media query, appearance.js's data-bs-theme attribute beats it both ways),
-// and the Bootstrap bridge mirrors classy's _root.scss: the
-// `:root[data-bs-theme]` arm (0,1,1) outranks Bootstrap's own compiled
-// [data-bs-theme='dark'] block (0,1,0) regardless of load order, so no
-// doubled selector is needed.
-//
-// brand.color: when the consumer sets it, head.html emits inline accent
-// ramps AFTER the css bundles — those win over the vermilion placeholders
-// stamped here, exactly as the contract intends.
+// Newsflash root: the editorial skin re-VALUED onto the shared --omega-* token contract
+// (core/css/tokens/_index.scss). The core sheet ships classy values as placeholders; this restamps
+// the same NAMES with paper/ink, so core chrome and newsflash components paint editorial; extras
+// (volt, ink panels, hard-offset shadows, grain) stay --nf-*. Plumbing mirrors the core sheet (three
+// stamps: OS preference via media query, appearance.js's data-bs-theme beats it both ways); the
+// Bootstrap bridge's `:root[data-bs-theme]` (0,1,1) outranks Bootstrap's dark block (0,1,0) in any
+// load order, as in classy's _root.scss. brand.color: head.html's inline accent ramps load AFTER
+// the css bundles and win over the vermilion placeholders here.
 
-// Vendored faces take over the font tokens (scheme-agnostic — one :root
-// stamp). Everything below (Bootstrap bridge, typography, components) reads
-// THESE tokens, so a consumer re-points fonts by redefining two properties.
-// --omega-font-marketing already defaults to the serif slot (the "mix"
-// pairing) — exactly newsflash's voice; app display stays grotesk.
+// Vendored faces take over the font tokens (scheme-agnostic, one :root stamp); everything below
+// reads THESE, so a consumer re-points fonts by redefining two properties. --omega-font-marketing
+// already defaults to the serif slot (the "mix" pairing), newsflash's voice; app display stays grotesk.
 :root {
   --omega-font-ui: 'Schibsted Grotesk', -apple-system, blinkmacsystemfont, 'Segoe UI', roboto, 'Helvetica Neue', arial, sans-serif;
   --omega-font-serif: 'Fraunces', ui-serif, georgia, 'Times New Roman', times, serif;
@@ -36,8 +24,7 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
 // ============================================
 // The editorial token sheet (light / dark)
 // ============================================
-// Values compute from the _config.scss knobs so a consumer's Sass overrides
-// flow into the runtime tokens automatically.
+// Values compute from the _config.scss knobs, so a consumer's Sass overrides reach the runtime tokens.
 @mixin nf-light-tokens {
   --omega-ground: #{$nf-paper};
   --omega-surface: #{$nf-paper}; // cards sit ON the paper — ink frames, not tint, mark the edge
@@ -147,9 +134,7 @@ $nf-primary-dark-mode: if($primary == $nf-vermilion, $nf-vermilion-dark-mode, mi
 // ============================================
 // Bootstrap bridge
 // ============================================
-// Bootstrap's CSS variables re-pointed at the tokens (classy's pattern), so
-// mode switching, brand ramps, and consumer token overrides restyle every
-// Bootstrap component with ZERO recompilation.
+// Bootstrap's CSS vars point at the tokens (classy's pattern), so modes and overrides need no recompile.
 :root,
 :root[data-bs-theme] {
   // Surfaces + text

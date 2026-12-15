@@ -1,6 +1,6 @@
-// Auth analytics — the three auth outcomes, fired as canonical events (#328).
+// Auth analytics: the three auth outcomes, fired as canonical events.
 // The catalog decides what each provider is told; the transport under it is
-// guarded per provider, so a blocked pixel never takes the sign-in with it (#306).
+// guarded per provider, so a blocked pixel never takes the sign-in with it.
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 export function trackLogin(method, user) {

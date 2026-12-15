@@ -52,7 +52,7 @@ async function sha256(value) {
   }
 
   // A page with no secure context and no node under it has no digest at all,
-  // which means no identity — and silence, never a raise at a visitor (#306).
+  // which means no identity, and silence, never a raise at a visitor.
   if (!isNode()) {
     return null;
   }
@@ -81,7 +81,7 @@ function normalizeEmail(email) {
  * the only spec that states the rule ("Trim any leading and trailing spaces
  * before hashing and ensure you are consistent with the External ID used"), and
  * an id is case-SENSITIVE — lowercasing it the way an email is normalized would
- * hand TikTok a digest of a uid that never existed (#410).
+ * hand TikTok a digest of a uid that never existed.
  * @param {string} [uid] - The account's uid.
  * @returns {string} The normalized id, or '' when there is none.
  */

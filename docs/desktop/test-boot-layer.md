@@ -65,6 +65,7 @@ describe('consumer boot smoke', () => {
 4. @omega.js/desktop's `main.js` boots normally; once `omega.initialize()` resolves under `OMEGA_TEST_BOOT=1`, it hands the instance to [harness/boot-entry.js](../../packages/desktop/src/test/harness/boot-entry.js).
    - The harness waits up to 3s for the main window, runs the payload in this main process (or in a view, below), and writes one kit event line per case on stdout.
 5. The harness ends the run itself with `endRun` (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once. **No sleep, no kill, no wait on Electron's shutdown work.**
+   - It first gives up Electron's single-instance lock (`app.releaseSingleInstanceLock()`), which deletes the lock's `scoped_dir` folder in the temp folder at once and waits on nothing.
    - A harness that cannot start writes its error on stderr and exits 1, and every case it never reported fails.
 
 ## Views in this lane

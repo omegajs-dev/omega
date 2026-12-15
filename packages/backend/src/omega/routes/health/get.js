@@ -7,10 +7,9 @@ import { readTestMode, applyEnvFromFile } from '../../../test/utils/test-mode-fi
  *
  * Public by design: no auth, and it echoes NO request input, so it is safe at a
  * production URL. @omega.js/manager's live API check reads it on a real host and
- * the test runner reads it to confirm the emulator's project + mode. It used to
- * live at `test/health` and needed a carve-out in the dev-only folder gate; a
- * liveness probe is not a test route, so it is a real route now and the folder
- * has zero exceptions ([#238](https://github.com/Omega-JS-Stack/omega/issues/238)).
+ * the test runner reads it to confirm the emulator's project + mode. A liveness
+ * probe is not a test route, so it lives outside the dev-only `test/` folder,
+ * whose gate has zero exceptions.
  */
 export default async ({ ctx, omega }) => {
   const env = instanceEnv(omega);

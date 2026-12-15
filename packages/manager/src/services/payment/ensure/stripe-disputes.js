@@ -5,7 +5,7 @@
  * this follows the no-API manual-action pattern: print the settings
  * deep-link, confirm interactively, and stay warned until activation is
  * confirmed. A confirmation nothing can re-check is the one kind of
- * reconcile flag config keeps (#434): it lands at
+ * reconcile flag config keeps: it lands at
  * `payment.providers.stripe.disputesConfirmed`. Cannot mutate by
  * construction.
  */

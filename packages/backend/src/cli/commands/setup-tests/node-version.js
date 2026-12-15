@@ -22,7 +22,7 @@ class NodeVersionTest extends BaseTest {
     const localVer = process.versions.node;
     const localMajor = parseInt(localVer, 10);
 
-    // #15: a wrong RUNNING Node no longer halts the whole setup — the
+    // A wrong RUNNING Node does not halt the whole setup: the
     // remaining checks complete and this lands in the summary as a warning
     // (manage runs spawn setup under the target's own .nvmrc Node, so this
     // fires mostly in standalone shells).

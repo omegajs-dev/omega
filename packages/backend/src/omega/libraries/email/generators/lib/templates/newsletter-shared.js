@@ -408,26 +408,30 @@ function sponsorshipBlock({ sponsorship, theme, padding, background, label, with
 }
 
 /**
- * Render all sponsorships at a given position. Position matches the
- * sponsorship's `position` field — 'top', 'middle', or 'end'.
- * Sponsorships without an explicit position default to 'middle'.
+ * The sponsorships that stand at a position, in their order: those with a `url`
+ * whose `position` ('top', 'middle' or 'end') matches, a missing one meaning
+ * 'middle'. Every renderer, HTML and markdown, picks its sponsorships here.
  *
- * Note: 'middle' sponsorships are NOT rendered automatically by the shell —
- * templates that want them interleaved between sections must call this
- * themselves. 'top' and 'end' are always handled by the shell.
+ * @param {Array<object>} [sponsorships] - The brand's sponsorships
+ * @param {string} position - 'top' | 'middle' | 'end'
+ * @returns {Array<object>} The matching sponsorships, possibly empty
+ */
+function sponsorshipsFor(sponsorships, position) {
+  if (!Array.isArray(sponsorships)) {
+    return [];
+  }
+
+  return sponsorships.filter((s) => s?.url && (s.position || 'middle') === position);
+}
+
+/**
+ * Render all sponsorships at a given position (sponsorshipsFor() picks them).
+ *
+ * Note: the shell renders 'top' and 'end' itself; a template that wants the
+ * 'middle' ones between its sections calls this for them.
  */
 function sponsorshipsAt({ sponsorships, position, theme, padding, background, label, withRules }) {
-  if (!Array.isArray(sponsorships) || !sponsorships.length) {
-    return '';
-  }
-
-  const matching = sponsorships.filter((s) => (s.position || 'middle') === position);
-
-  if (!matching.length) {
-    return '';
-  }
-
-  return matching
+  return sponsorshipsFor(sponsorships, position)
     .map((sponsorship) => sponsorshipBlock({ sponsorship, theme, padding, background, label, withRules }))
     .join('\n');
 }
@@ -556,6 +560,7 @@ module.exports = {
   footerBlock,
   citationsBlock,
   sponsorshipBlock,
+  sponsorshipsFor,
   sponsorshipsAt,
   sectionCard,
   // campaign/transactional

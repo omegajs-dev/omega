@@ -158,7 +158,7 @@ Main is Node — Firebase defaults to in-memory there — so @omega.js/desktop p
 
 A TEST RUN is always `none`, whatever this config says, on the main and boot layers
 alike: the harness never signs a real user in, so it never asks the OS keychain
-([#907](https://github.com/Omega-JS-Stack/omega/issues/907), the mechanics in
+([#907](https://github.com/omegajs-dev/omega/issues/907), the mechanics in
 [test-framework.md](test-framework.md)).
 
 Storage only — distribution across processes stays the IPC sync protocol above.
@@ -189,7 +189,7 @@ Firebase is **bundled from @omega.js/desktop's module context** (@omega.js/clien
 
 If you're building a no-auth Electron app, just leave `cloud.config` empty — the bridge is a clean no-op.
 
-In a TESTING run (`OMEGA_ENVIRONMENT=testing`) the bridge connects its auth instance to the local auth emulator at `getAuthEmulatorUrl(omega)` from `src/utils/url-helpers.js`: `OMEGA_AUTH_PORT` when the CLI that booted the stack published one, then the `dev.ports.auth` value the bundle baked into `OMEGA_BUILD_JSON` (a packaged main process has no parent env, [#745](https://github.com/Omega-JS-Stack/omega/issues/745)), then a throw naming the port, answered as `http://127.0.0.1:<port>`. It is the same client chain `getApiUrl()` delegates to ([environment-detection.md](environment-detection.md)), and the same one @omega.js/extension's background worker connects through for its emulator runs; development and production are untouched.
+In a TESTING run (`OMEGA_ENVIRONMENT=testing`) the bridge connects its auth instance to the local auth emulator at `getAuthEmulatorUrl(omega)` from `src/utils/url-helpers.js`: `OMEGA_AUTH_PORT` when the CLI that booted the stack published one, then the `dev.ports.auth` value the bundle baked into `OMEGA_BUILD_JSON` (a packaged main process has no parent env, [#745](https://github.com/omegajs-dev/omega/issues/745)), then a throw naming the port, answered as `http://127.0.0.1:<port>`. It is the same client chain `getApiUrl()` delegates to ([environment-detection.md](environment-detection.md)), and the same one @omega.js/extension's background worker connects through for its emulator runs; development and production are untouched.
 
 ## Common patterns
 
@@ -281,7 +281,7 @@ The root suite [test/e2e/desktop-auth.serial.test.js](../../test/e2e/desktop-aut
 npx omega test --extended                                   # or: TEST_EXTENDED_MODE=true npx omega test
 ```
 
-It asks for NO credential of its own. The SIGN-IN proof belongs to [#904](https://github.com/Omega-JS-Stack/omega/issues/904), which signs desktop in as a persona the backend emulator seeds, the same mechanism web and the extension use. Without the opt-in the suite skips cleanly with a reason, so CI stays green.
+It asks for NO credential of its own. The SIGN-IN proof belongs to [#904](https://github.com/omegajs-dev/omega/issues/904), which signs desktop in as a persona the backend emulator seeds, the same mechanism web and the extension use. Without the opt-in the suite skips cleanly with a reason, so CI stays green.
 
 ## Implementation notes
 

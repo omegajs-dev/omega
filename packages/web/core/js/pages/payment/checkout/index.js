@@ -12,7 +12,7 @@ import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
-// The page's dev controls live in the dev palette, not on the page (#234).
+// The page's dev controls live in the dev palette, not on the page.
 // Both imports are inside the block, so production strips them entirely.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 import { checkoutDevSection } from './modules/dev-section.js';
@@ -23,7 +23,7 @@ const logger = createLogger('checkout');
 // How long the trial spot may hold its skeleton before the page settles on the
 // fallback answer. Past this the visitor is told something rather than watching
 // a shimmer, and the money line still resolves exactly ONCE
-// ([#637](https://github.com/Omega-JS-Stack/omega/issues/637)).
+// (docs/web/page-contract.md).
 const ELIGIBILITY_TIMEOUT_MS = 8000;
 
 // What the race hands back when the timeout beat the server
@@ -57,9 +57,9 @@ function updateUI() {
   omega.bindings.update(buildBindingsState());
 }
 
-// Everything the build config already knows — the product, the plan tiles and
+// Everything the build config already knows: the product, the plan tiles and
 // their prices, the frequency radios, the pay buttons. No user data goes into
-// it, so it paints before anything is awaited (#637, rule 1).
+// it, so it paints before anything is awaited (page-contract.md, rule 1).
 function paintStatic() {
   const { checkout } = buildBindingsState();
 
@@ -68,7 +68,7 @@ function paintStatic() {
 
 // The half only the server can answer: the trial spot and the money line. Its
 // own bindings root is what kept those skeletons up through the paint above,
-// so this writes them ONCE, with the answer already in (#637, rule 3).
+// so this writes them ONCE, with the answer already in (page-contract.md, rule 3).
 function paintOrder() {
   const { order, auth } = buildBindingsState();
 
@@ -135,7 +135,7 @@ async function initializeCheckout() {
     state.capabilities = getCapabilities();
 
     // Resolve frequency: `once` for a one-time buy, otherwise the URL param if
-    // valid and the longest available term if not (#668)
+    // valid and the longest available term if not
     state.frequency = resolveFrequency(product, frequencyParam);
 
     // Check payment methods are available: the same capability rows the
@@ -147,12 +147,12 @@ async function initializeCheckout() {
       return;
     }
 
-    // Paint everything the build config knows, before a single wait (#637).
+    // Paint everything the build config knows, before a single wait.
     // Nothing below this line is allowed to hold the page's copy hostage.
     paintStatic();
 
-    // Setup form and events — gated, so the pay buttons stay disabled until
-    // both async answers are in (#637, rule 5)
+    // Setup form and events: gated, so the pay buttons stay disabled until
+    // both async answers are in (page-contract.md, rule 5)
     setupForm();
 
     // Sync radio button to match URL frequency
@@ -199,7 +199,7 @@ async function initializeCheckout() {
 
 // Finish the order half now that its answer is in. The form arms FIRST, on
 // purpose: a paint that throws must never leave a visitor looking at a pay
-// button that can no longer arm (#637, rule 5). Both run in the same tick, so
+// button that cannot arm (page-contract.md, rule 5). Both run in the same tick, so
 // nothing renders between them.
 function settleOrder() {
   formManager.resolveGate('eligibility');
@@ -250,8 +250,7 @@ async function resolveTrialEligibility(urlParams, product) {
   {
     // The dev palette's trial-eligibility override, a URL param like every
     // other checkout dev control. The read lives INSIDE the block, so
-    // production never looks and the literal never reaches a real bundle
-    // (#245) — the last triple-gate violation on this page.
+    // production never looks and the literal never reaches a real bundle.
     if (omega.isDevelopment()) {
       const _dev_trialEligible = urlParams.get('_dev_trialEligible');
       if (_dev_trialEligible) {
@@ -273,7 +272,7 @@ async function resolveTrialEligibility(urlParams, product) {
 async function askTrialEligibility(urlParams) {
   /* @dev-only:start */
   {
-    // The slow-backend rehearsal (#342), applied to the ONE wait the page still
+    // The slow-backend rehearsal, applied to the ONE wait the page still
     // has: the trial spot and the money line hold their skeletons this long, and
     // a delay past ELIGIBILITY_TIMEOUT_MS rehearses the fallback too.
     const _dev_preDelay = urlParams.get('_dev_preDelay');
@@ -303,7 +302,7 @@ function setupForm() {
 
   // Nothing may be paid for until the page knows what it is charging: the
   // trial answer prices the order, and reCAPTCHA is what the intent route
-  // verifies. ready() below is held until both land (#637, rule 5).
+  // verifies. ready() below is held until both land (page-contract.md, rule 5).
   formManager.addGate('eligibility');
   formManager.addGate('recaptcha');
 
@@ -375,7 +374,7 @@ function setupForm() {
     $switchAccountLink.href = siteUrl(`/signin?authSignout=true&returnUrl=${currentUrl}`);
   }
 
-  // Help button — the pay-stack capture renders once per viewport (#374), so
+  // Help button: the pay-stack capture renders once per viewport, so
   // the id appears twice and getElementById would leave the phone copy dead.
   document.querySelectorAll('#checkout-help-button').forEach(($helpButton) => {
     $helpButton.addEventListener('click', (e) => {

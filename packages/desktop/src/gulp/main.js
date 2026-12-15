@@ -108,8 +108,7 @@ exports.packageQuick = series(
 
 // Publish: build + hook:release:pre + electron-builder release + hook:release:post.
 // Single sign+notarize pass. The artifacts land in the brand's ONE public releases
-// repo under versionless names (#620/#799), which is what the site links: there is
-// no mirror step any more.
+// repo under versionless names, which is what the site links: there is no mirror step.
 exports.publish = series(
   exports.build,
   exports['hook:release:pre'],

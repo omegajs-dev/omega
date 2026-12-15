@@ -46,21 +46,50 @@ function legacyRunnerHomes(platform = process.platform, { env = process.env } = 
   // Windows paths whichever OS asks (the tests ask from a Mac).
   const localAppData = env.LOCALAPPDATA || path.win32.join(os.homedir(), 'AppData', 'Local');
   const systemDrive  = env.SystemDrive || 'C:';
+  // `C:\actions-runners` is a common name for a runner set up by hand, so it is
+  // ours only with em runner's own registration in it; `em-runner` is ours by name.
   return [
-    path.win32.join(localAppData, 'em-runner'),
-    path.win32.join(`${systemDrive}${path.win32.sep}`, 'actions-runners'),
+    { dir: path.win32.join(localAppData, 'em-runner'), needsProof: false },
+    { dir: path.win32.join(`${systemDrive}${path.win32.sep}`, 'actions-runners'), needsProof: true },
   ];
 }
 
-// The legacy homes actually on disk — never the current home, wherever
-// OMEGA_RUNNER_HOME points it. `exists` is injected by the tests.
+// The legacy homes actually on disk, never the current home, wherever
+// OMEGA_RUNNER_HOME points it. `exists` and `isEmHome` are injected by the tests.
 function listLegacyRunnerHomes(options) {
-  const { platform, env, home, exists } = options || {};
+  const { platform, env, home, exists, isEmHome = isEmRunnerHome } = options || {};
   const current = String(home || RUNNER_HOME).toLowerCase();
   const isDir   = exists || ((p) => jetpack.exists(p) === 'dir');
   return legacyRunnerHomes(platform, { env })
-    .filter((dir) => dir.toLowerCase() !== current)
-    .filter((dir) => isDir(dir));
+    .filter(({ dir }) => dir.toLowerCase() !== current)
+    .filter(({ dir }) => isDir(dir))
+    .filter(({ dir, needsProof }) => !needsProof || isEmHome(dir))
+    .map(({ dir }) => dir);
+}
+
+// Does one of the `actions-runner-*` folders in `dir` hold a registration em runner
+// made? GitHub's runner writes `.runner` at registration, its `agentName` the runner's
+// name, and the file can open with a byte order mark.
+function isEmRunnerHome(dir) {
+  return (jetpack.list(dir) || [])
+    .filter((name) => /^actions-runner-.+$/i.test(name))
+    .some((name) => {
+      const raw = jetpack.read(path.join(dir, name, '.runner'));
+      if (!raw) return false;
+      let agentName;
+      try {
+        ({ agentName } = JSON.parse(raw.replace(/^\uFEFF/, '')));
+      } catch (e) {
+        return false;   // not a registration GitHub's runner wrote, so no proof
+      }
+      return String(agentName || '').toLowerCase().startsWith(LEGACY_RUNNER_PREFIX);
+    });
+}
+
+// Every runner home this command owns: the current one and the legacy ones on disk.
+// A service or process is ours only when it runs from one of these.
+function ownRunnerHomes({ home, env }) {
+  return [home, ...listLegacyRunnerHomes({ home, env })];
 }
 
 // Each registration writes its config files at the top of its own directory, so
@@ -649,9 +678,11 @@ async function stopServices(options) {
   // under the runner home. /T also kills any Runner.Worker.exe children mid-job.
   // Startup shortcuts are left in place so a logout/login still re-spawns;
   // for a permanent stop, run `mgr runner uninstall`.
-  const procs = listRunnerListenerProcessesUnder(home, { env });
+  const rows  = runnerProcessRows(['Runner.Listener.exe'], { env });
+  const procs = runnerProcessesUnder(rows, [home]).map(({ pid, path: execPath }) => ({ pid, execPath }));
+  reportUnreadableRunners(rows, log);
   if (procs.length === 0) {
-    log.log(`No Runner.Listener.exe processes under ${home} — already stopped.`);
+    log.log(`No Runner.Listener.exe processes under ${home}: already stopped.`);
   } else {
     const { spawnSync } = require('child_process');
     for (const { pid, execPath } of procs) {
@@ -680,8 +711,7 @@ async function statusServices(options) {
   logger.log(`  set: ${envKeys.filter((k) => k.set).map((k) => k.key).join(', ') || '(none)'}`);
   const unset = envKeys.filter((k) => !k.set).map((k) => k.key);
   if (unset.length > 0) logger.warn(`  unset: ${unset.join(', ')}`);
-  // The runner's private HOME and the real `.gitconfig` it exists for
-  // ([#807](https://github.com/Omega-JS-Stack/omega/issues/807)). A missing one
+  // The runner's private HOME and the real `.gitconfig` it exists for. A missing one
   // is what a job's checkout dies on, so it is named here rather than guessed.
   const privateHome = runnerPrivateHome(home);
   const gitconfig = path.join(privateHome, '.gitconfig');
@@ -735,10 +765,9 @@ async function statusServices(options) {
   if (orphans.length > 0) {
     logger.log('');
     logger.warn(`Unaccounted Runner.Listener.exe under the runner home (${orphans.length}) — no registered org claims them:`);
-    for (const { pid, sessionId, execPath } of orphans) {
-      logger.warn(`  · PID=${pid} session=${sessionId} ${execPath || '(path unavailable)'}`);
-    }
+    for (const { pid, sessionId, execPath } of orphans) logger.warn(`  · PID=${pid} session=${sessionId} ${execPath}`);
   }
+  reportUnreadableRunners(runnerProcessRows(RUNNER_EXES, { env }), logger);
 
   // The legacy install (`em runner`): its home, its Startup
   // shortcuts, and any listener still running out of it. None of it answers to
@@ -752,17 +781,17 @@ async function statusServices(options) {
       const orgs = listOrgRunnerDirs(legacyHome).map((d) => d.org);
       logger.warn(`  · ${legacyHome}${orgs.length > 0 ? ` (orgs: ${orgs.join(', ')})` : ''}`);
       for (const { pid, sessionId, execPath } of listRunnerListenerProcessesUnder(legacyHome, { env })) {
-        logger.warn(`      PID=${pid} session=${sessionId} ${execPath || '(path unavailable)'} — still picking up jobs`);
+        logger.warn(`      PID=${pid} session=${sessionId} ${execPath}: still picking up jobs`);
       }
     }
     for (const name of legacyShortcuts) logger.warn(`  · ${runnerStartupFile(name, startupDir)}`);
   }
 
-  // Surface leftover legacy services so users can clean them up.
-  const legacyServices = listActionsRunnerServices({ env });
+  // Leftover services running from one of this command's homes, so users can clean them up.
+  const legacyServices = listActionsRunnerServices({ env, homes: ownRunnerHomes({ home, env }) });
   if (legacyServices.length > 0) {
     logger.log('');
-    logger.warn(`Legacy actions.runner.* services detected (${legacyServices.length}). Run 'npx omega runner uninstall' to remove them.`);
+    logger.warn(`Leftover actions.runner.* services in a runner home (${legacyServices.length}). Run 'npx omega runner uninstall' to remove them.`);
     for (const name of legacyServices) logger.log(`  · ${name}`);
   }
 
@@ -786,21 +815,19 @@ async function uninstall(options) {
   // Delete each omega-runner-<host>-<org>.cmd file in the user's Startup folder
   // so the runner doesn't auto-spawn at next logon. Scoped by STARTUP_DIR, which
   // a test points at a scratch, so this one runs under a test like any other day.
-  const shortcuts = listRunnerStartupShortcuts(startupDir);
-  for (const runnerName of shortcuts) {
-    const removed = removeRunnerStartupShortcut(runnerName, startupDir);
-    if (removed) logger.log(`  ✓ Removed Startup shortcut: ${runnerName}.cmd`);
+  for (const runnerName of listRunnerStartupShortcuts(startupDir)) {
+    if (removeRunnerStartupShortcut(runnerName, startupDir)) logger.log(`  ✓ Removed Startup shortcut: ${runnerName}.cmd`);
   }
 
-  // These three sweeps are MACHINE-WIDE and take no path, so unlike the home and
-  // the Startup folder they have no scratch twin: the only safe thing a test run
-  // can do is skip them, and say so.
+  // These three sweeps are MACHINE-WIDE, scoped only by the legacy homes' fixed
+  // paths, so unlike the home and the Startup folder they have no scratch twin:
+  // the only safe thing a test run can do is skip them, and say so.
   if (isTestRun()) {
     logger.log('Test run: skipping the machine-wide sweeps (services, logon tasks, legacy homes).');
   } else {
-    await uninstallWatcherService({ env });
+    await uninstallWatcherService({ env, homes: ownRunnerHomes({ home, env }) });
     await uninstallLegacyLogonTasks({ env });
-    await uninstallActionsRunnerServices({ env });
+    await uninstallActionsRunnerServices({ env, homes: ownRunnerHomes({ home, env }) });
   }
 
   // Deregister every org-side runner, BEFORE the directories that hold the
@@ -809,8 +836,9 @@ async function uninstall(options) {
 
   // BEFORE the directory goes: a live listener's open file handles inside the
   // runner dirs fail jetpack.remove with EPERM, and one started by hand from
-  // run.cmd is known to nothing else here.
-  killRunnerListenerProcessesUnderHome(home, { env });
+  // run.cmd is known to nothing else here. Another account's runner is only named.
+  reportUnreadableRunners(runnerProcessRows(RUNNER_EXES, { env }), logger);
+  killRunnerProcessesUnderHome(home, { env });
 
   // Now safe to remove disk state, minus any directory still holding a live
   // registration. Retry a few times if files are locked (services release file
@@ -857,7 +885,7 @@ async function uninstallLegacyRunnerInstalls({ env, home, startupDir }) {
   return { failed };
 }
 
-async function uninstallWatcherService({ env }) {
+async function uninstallWatcherService({ env, homes }) {
   // Quick check: does the service exist? Avoid noisy 1060 errors on a clean uninstall.
   const exists = await scQueryExists(WATCHER_SERVICE_NAME, { env });
   if (!exists) return;
@@ -871,21 +899,11 @@ async function uninstallWatcherService({ env }) {
   spawnSync('sc', ['stop', WATCHER_SERVICE_NAME], { stdio: 'ignore', env });
 
   // The watcher's wrapper executable is `emrunnerwatcher.exe` (node-windows
-  // names the daemon after the service). Force-kill any process by that
-  // name + any node.exe child whose CommandLine references watcher.js, in
-  // case SCM's stop didn't fully take.
+  // names the daemon after the service). Force-kill it, and the node.exe running
+  // a runner home's watcher.js, in case SCM's stop didn't fully take.
   spawnSync('taskkill', ['/F', '/IM', 'emrunnerwatcher.exe', '/T'], { stdio: 'ignore', env });
-  const r = spawnSync('powershell', [
-    '-NoProfile', '-NonInteractive', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*watcher.js*' } | ForEach-Object { $_.ProcessId }`,
-  ], { encoding: 'utf8', env });
-  if (r.status === 0) {
-    for (const line of (r.stdout || '').split(/\r?\n/)) {
-      const pid = line.trim();
-      if (/^\d+$/.test(pid)) {
-        spawnSync('taskkill', ['/F', '/PID', pid, '/T'], { stdio: 'ignore', env });
-      }
-    }
+  for (const { pid } of runnerProcessesUnder(runnerProcessRows(['node.exe'], { env }), homes)) {
+    spawnSync('taskkill', ['/F', '/PID', String(pid), '/T'], { stdio: 'ignore', env });
   }
 
   // Now safe to delete the service definition.
@@ -893,14 +911,9 @@ async function uninstallWatcherService({ env }) {
   logger.log(`  ✓ Removed legacy watcher service: ${WATCHER_SERVICE_NAME}`);
 }
 
-async function uninstallActionsRunnerServices({ env }) {
+async function uninstallActionsRunnerServices({ env, homes }) {
   const { spawnSync } = require('child_process');
-  // sc query state= all returns all services; grep for "actions.runner.".
-  const r = spawnSync('sc', ['query', 'state=', 'all'], { encoding: 'utf8', env });
-  if (r.status !== 0) return;
-  const names = (r.stdout || '').match(/SERVICE_NAME:\s*(actions\.runner\.\S+)/g) || [];
-  for (const n of names) {
-    const name = n.replace(/SERVICE_NAME:\s*/, '').trim();
+  for (const name of listActionsRunnerServices({ env, homes })) {
     logger.log(`Removing leftover service ${name}…`);
     spawnSync('sc', ['stop',   name], { stdio: 'inherit', env });
     spawnSync('sc', ['delete', name], { stdio: 'inherit', env });
@@ -965,83 +978,56 @@ async function removeRunnerHomeWithRetry(keepDirs, home, { env } = {}) {
   }
 }
 
+// The two runner programs, matched case-blind; a cmd.exe or node.exe is told by its command line.
+const RUNNER_EXES = ['Runner.Listener.exe', 'Runner.Worker.exe'];
+const isRunnerExe = (name) => RUNNER_EXES.some((n) => n.toLowerCase() === String(name).toLowerCase());
+
 // Force-kill every process running out of the runner home, its cmd.exe wrappers
 // included: `taskkill /T` reaches children, never the parent cmd.exe, and that
-// wrapper holds the runner dir as its cwd, so removing it fails with EPERM. A
-// listener with no readable path goes too, but not in a test (listenerFilterScript).
+// wrapper holds the runner dir as its cwd, so removing it fails with EPERM.
 function killRunnerProcessesUnderHome(home, { env }) {
-  if (process.platform !== 'win32') return;
-  const { spawnSync } = require('child_process');
-
-  // Single PowerShell call gets both Runner.Listener.exe AND cmd.exe wrappers
-  // (any cmd.exe whose CommandLine references run.cmd under the home).
-  // PID|ExecutablePath|Name|MatchedAs — '|' separators, easy to parse.
-  const homeLower = String(home || RUNNER_HOME).toLowerCase().replace(/'/g, "''");
-  // A test run drops the unreadable-path arm: that arm matches whatever home it
-  // is given, so under a test it is the ONE clause in here that is not scoped by
-  // anything (see listenerFilterScript).
-  const ps = listenerFilterScript(homeLower, { includeUnreadable: !isTestRun() });
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', env });
-  if (r.status !== 0) return;
-
-  const targets = [];
-  for (const rawLine of (r.stdout || '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const parts = line.split('|');
-    if (parts.length < 4) continue;
-    const [pid, execPath, name, tag] = parts;
-    if (!/^\d+$/.test(pid)) continue;
-    targets.push({ pid, execPath: execPath || '(path unavailable)', name, tag });
-  }
-
+  const targets = runnerProcessesUnder(runnerProcessRows([...RUNNER_EXES, 'cmd.exe'], { env }), [home || RUNNER_HOME]);
   if (targets.length === 0) return;
-
+  const { spawnSync } = require('child_process');
   logger.log(`Killing ${targets.length} runner-related process(es) before disk cleanup…`);
-  for (const { pid, execPath, name, tag } of targets) {
-    const k = spawnSync('taskkill', ['/F', '/PID', pid, '/T'], { encoding: 'utf8', env });
+  for (const { pid, name, path: exe, commandLine } of targets) {
+    const k = spawnSync('taskkill', ['/F', '/PID', String(pid), '/T'], { encoding: 'utf8', env });
     if (k.status === 0) {
-      logger.log(`  ✓ Killed PID ${pid} (${name} ${tag}) ${execPath}`);
+      logger.log(`  ✓ Killed PID ${pid} (${name}) ${exe || commandLine}`);
     } else {
       // Non-fatal: process may already be dead from a /T tree-kill of a
       // sibling target. Only warn on truly unexpected codes.
       const msg = (k.stderr || '').trim().slice(0, 200);
-      if (!/not found|There are no/.test(msg)) {
-        logger.warn(`  ✗ taskkill ${pid} failed (exit ${k.status}): ${msg}`);
-      }
+      if (!/not found|There are no/.test(msg)) logger.warn(`  ✗ taskkill ${pid} failed (exit ${k.status}): ${msg}`);
     }
   }
 }
 
-// The PowerShell `killRunnerProcessesUnderHome` runs. `homeLc` arrives lowercased
-// and PowerShell-escaped. `includeUnreadable` also matches a listener whose path
-// cannot be read, WHATEVER home is passed: wanted on a real box, but a test run
-// with it would `taskkill /F` another account's runner.
-function listenerFilterScript(homeLc, options) {
-  const { includeUnreadable } = options || {};
-  const listenerMatch = includeUnreadable
-    ? `$ep.StartsWith($home_lc) -or $ep -eq ''`
-    : `$ep.StartsWith($home_lc)`;
-
-  return `
-    $home_lc = '${homeLc}';
-    Get-CimInstance Win32_Process -Filter "Name='Runner.Listener.exe' OR Name='cmd.exe' OR Name='Runner.Worker.exe'" | ForEach-Object {
-      $name = $_.Name;
-      $cl = if ($_.CommandLine) { $_.CommandLine.ToLower() } else { '' };
-      $ep = if ($_.ExecutablePath) { $_.ExecutablePath.ToLower() } else { '' };
-      $matched = $false; $tag = '';
-      if ($name -eq 'Runner.Listener.exe' -or $name -eq 'Runner.Worker.exe') {
-        if (${listenerMatch}) { $matched = $true; $tag = 'listener' }
-      } elseif ($name -eq 'cmd.exe') {
-        if ($cl -like ('*' + $home_lc + '*') -and $cl -like '*run.cmd*') { $matched = $true; $tag = 'wrapper' }
-      }
-      if ($matched) { "$($_.ProcessId)|$($_.ExecutablePath)|$($_.Name)|$tag" }
-    }
-  `;
+// The rows to kill, of `{ pid, name, path, commandLine }` rows: a runner whose program
+// sits in one of `homes` (an unreadable path is another account's, never ours), the
+// cmd.exe around a home's run.cmd, and the old watcher's node.exe inside a home.
+function runnerProcessesUnder(rows, homes) {
+  return rows.filter(({ name, path: exe, commandLine }) => {
+    const kind = String(name).toLowerCase();
+    if (kind === 'cmd.exe')  return commandLineNames(commandLine, 'run.cmd', homes);
+    if (kind === 'node.exe') return commandLineNames(commandLine, 'watcher.js', homes);
+    return isRunnerExe(kind) && !!exe && homes.some((home) => isListenerUnder(exe, home));
+  });
 }
 
-// Backwards-compatible alias — old name used in uninstall code paths.
-const killRunnerListenerProcessesUnderHome = killRunnerProcessesUnderHome;
+// A command line holding `word` and one of `homes` with a separator after it, so the
+// home `omega-runner` never claims `omega-runner-2`.
+function commandLineNames(commandLine, word, homes) {
+  const line = slashed(commandLine);
+  return line.includes(word) && homes.some((home) => line.includes(`${slashed(home)}/`));
+}
+
+// `stop` and `uninstall` name each runner whose path Windows will not show, and kill none.
+function reportUnreadableRunners(rows, log) {
+  for (const { pid } of rows.filter(({ name, path: exe }) => isRunnerExe(name) && !exe)) {
+    log.log(`Left alone: PID ${pid}, a runner of another account (its path cannot be read)`);
+  }
+}
 
 // The diagnostic for when removeRunnerHomeWithRetry gives up: names the processes
 // holding handles inside `targetPath`, via Sysinternals handle.exe. Windows does
@@ -1153,21 +1139,41 @@ async function discoverAdminOrgs({ env }) {
   return orgs;
 }
 
-// Enumerate all `actions.runner.*` services on this machine (one per registered org).
-// Uses `sc query state= all` (note the space — that's the documented form) to get every
-// service including stopped ones, then filters by SERVICE_NAME prefix.
-function listActionsRunnerServices({ env }) {
+// The `actions.runner.*` services, stopped ones included, whose program sits in one
+// of `homes`. Any other machine runner is someone else's.
+function listActionsRunnerServices({ env, homes }) {
+  const rows = cimRows('Win32_Service', "Name LIKE 'actions.runner.%'", 'Name,PathName', { env });
+  return runnerServicesUnder(rows.map((s) => ({ name: s.Name, path: s.PathName })), homes);
+}
+
+// The service names, of `{ name, path }` rows, whose program sits in one of `homes`.
+// A PathName is the program, in quotes when it holds a space, then any arguments.
+function runnerServicesUnder(rows, homes) {
+  return rows
+    .filter(({ path: pathName }) => {
+      const program = (/^\s*"([^"]*)"/.exec(pathName || '') || [])[1] ?? String(pathName || '').trim();
+      return program !== '' && homes.some((home) => isListenerUnder(program, home));
+    })
+    .map(({ name }) => name)
+    .sort();
+}
+
+// One WMI class's rows as objects, through JSON because a command line can hold any
+// separator; `@()` keeps a lone row an array. Off Windows there is nothing to ask.
+function cimRows(className, filter, fields, { env }) {
   if (process.platform !== 'win32') return [];
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('sc', ['query', 'state=', 'all'], { encoding: 'utf8', env });
+  const ps = `ConvertTo-Json -Compress -InputObject @(Get-CimInstance ${className} -Filter "${filter}" | Select-Object ${fields})`;
+  const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', env });
   if (r.status !== 0) return [];
-  const out = r.stdout || '';
-  const names = [];
-  for (const line of out.split(/\r?\n/)) {
-    const m = /^SERVICE_NAME:\s*(actions\.runner\..+)$/.exec(line.trim());
-    if (m) names.push(m[1]);
-  }
-  return names.sort();
+  return JSON.parse((r.stdout || '').trim() || '[]');
+}
+
+// The processes of these image names as `{ pid, sessionId, name, path, commandLine }`
+// rows; a path or command line Windows will not show is ''.
+function runnerProcessRows(names, { env }) {
+  const filter = names.map((n) => `Name='${n}'`).join(' OR ');
+  return cimRows('Win32_Process', filter, 'ProcessId,SessionId,Name,ExecutablePath,CommandLine', { env })
+    .map((p) => ({ pid: p.ProcessId, sessionId: p.SessionId, name: p.Name, path: p.ExecutablePath || '', commandLine: p.CommandLine || '' }));
 }
 
 // Parse the current STATE from `sc query <name>`. Returns 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN'.
@@ -1257,9 +1263,8 @@ function orgRunnerStateLines(state) {
   const lines = [`  ${RUNNER_STATE_SYMBOLS[state.state] || '?'} ${state.org} — ${state.state} (${notes.join('; ')})`];
 
   for (const { pid, sessionId, execPath } of state.listeners) {
-    const where  = execPath || '(path unavailable)';
     const suffix = sessionId === 0 ? ` — ${SESSION_0_NOTE}` : '';
-    lines.push(`      PID=${pid} session=${sessionId} ${where}${suffix}`);
+    lines.push(`      PID=${pid} session=${sessionId} ${execPath}${suffix}`);
   }
 
   return lines;
@@ -1454,47 +1459,24 @@ function spawnRunnerDetached(runnerDir, home, { env }) {
 }
 
 // The Runner.Listener.exe processes living under `targetDir`, as
-// [{ pid, sessionId, execPath }, ...]. One whose path cannot be read comes back
-// too, with execPath = null: status warns about it, stop kills it.
+// [{ pid, sessionId, execPath }, ...]. One whose path cannot be read is another
+// account's, so it is never one of them.
 function listRunnerListenerProcessesUnder(targetDir, { env }) {
-  if (process.platform !== 'win32') return [];
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('powershell', [
-    '-NoProfile', '-NonInteractive', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='Runner.Listener.exe'" | ForEach-Object { "$($_.ProcessId)|$($_.SessionId)|$($_.ExecutablePath)" }`,
-  ], { encoding: 'utf8', env });
-  if (r.status !== 0) return [];
-  const out = [];
-  for (const rawLine of (r.stdout || '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const parts = line.split('|');
-    if (parts.length !== 3) continue;
-    const [pid, sessionId, execPath] = parts;
-    if (!/^\d+$/.test(pid)) continue;
-    if (!execPath) {
-      // Path unavailable — the process belongs to another account. Surface it
-      // so status can call it out and stop can kill it. Never under a test run:
-      // this is `listenerFilterScript`'s `includeUnreadable` arm in JS, one rule
-      // in two places, and a test may not kill a stranger's runner.
-      if (isTestRun()) continue;
-      out.push({ pid: parseInt(pid, 10), sessionId: parseInt(sessionId, 10), execPath: null });
-      continue;
-    }
-    if (isListenerUnder(execPath, targetDir)) {
-      out.push({ pid: parseInt(pid, 10), sessionId: parseInt(sessionId, 10), execPath });
-    }
-  }
-  return out;
+  return runnerProcessesUnder(runnerProcessRows(['Runner.Listener.exe'], { env }), [targetDir])
+    .map(({ pid, sessionId, path: execPath }) => ({ pid, sessionId, execPath }));
 }
 
 // Does this listener live INSIDE that runner dir? Never a bare prefix match:
 // `actions-runner-acme` would claim every listener under `actions-runner-acme-2`.
-// Separators are normalised because the box's paths are Windows ones whichever
-// OS is asking.
 function isListenerUnder(execPath, targetDir) {
-  const [exec, dir] = [execPath, targetDir].map((p) => String(p).replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase());
+  const [exec, dir] = [execPath, targetDir].map(slashed);
   return exec !== dir && isInside(dir, exec);
+}
+
+// A path or command line compared case-blind with `/` separators, because the box's
+// paths are Windows ones whichever OS is asking.
+function slashed(text) {
+  return String(text || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
 // Idempotent cleanup of any leftover omega-runner-* Logon Tasks. Runners start
@@ -1733,4 +1715,8 @@ module.exports.startPreflight = startPreflight;
 module.exports.listRunnerStartupShortcuts = listRunnerStartupShortcuts;
 module.exports.isListenerUnder = isListenerUnder;            // the dir-containment rule start reads a live listener with
 module.exports.listLegacyRunnerStartupShortcuts = listLegacyRunnerStartupShortcuts;
-module.exports.listenerFilterScript = listenerFilterScript;
+module.exports.isEmRunnerHome = isEmRunnerHome;
+module.exports.runnerServicesUnder = runnerServicesUnder;
+module.exports.runnerProcessesUnder = runnerProcessesUnder;
+module.exports.listActionsRunnerServices = listActionsRunnerServices;
+module.exports.reportUnreadableRunners = reportUnreadableRunners;

@@ -3,7 +3,6 @@
 // vendored package loads from dist, the desktop refinements apply, and the shipped
 // defaults stay compatible with the shared schema.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const { validateConfig, runSchema, formatErrors, loadConfig } = require('../../../dist/vendor/config/index.js');
 
 const path = require('path');

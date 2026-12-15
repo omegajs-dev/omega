@@ -19,14 +19,10 @@
   }
 }
 
-// The signature interaction: the element sits on a hard offset shadow, then
-// "presses" toward the page on hover/active. THE INVARIANT: the element's
-// translate distance + the shrunk shadow offset must always equal the RESTING
-// shadow offset, so the bottom-right edge stays perfectly pinned (the face and
-// shadow line up exactly when the press completes — no drift).
-//
-// $rest = the element's resting shadow offset. Pass the SAME size you gave
-// nb-shadow() (default 5px = md; pass $nb-shadow-offset-lg for lg-shadow elements).
+// The signature interaction: the element sits on a hard offset shadow and "presses" toward the page
+// on hover/active. THE INVARIANT: translate distance + shrunk shadow offset = the RESTING offset, so
+// the bottom-right edge stays pinned (face and shadow meet exactly when the press completes).
+// $rest: the resting offset, the SAME size given nb-shadow() (5px = md; $nb-shadow-offset-lg for lg).
 @mixin nb-press($rest: $nb-shadow-offset) {
   transition: $nb-transition;
 

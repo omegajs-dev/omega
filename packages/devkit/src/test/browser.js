@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
+const { clearLockOnExit } = require('../chrome-lock.js');
 
 // The dependency that identifies a BRAND root — every brand installs it.
 const BRAND_DEPENDENCY = '@omega.js/manager';
@@ -115,26 +116,32 @@ function chromeMissing(fromDir) {
   }
 }
 
+// The skip of a case about a Chrome's lock folder: Windows makes no link to read it by.
+const NO_LOCK_FOLDER = process.platform === 'win32' && 'Chrome makes no lock folder link on Windows';
+
 /**
- * Launch the lane's browser.
+ * Launch the lane's browser. Its lock folder in the temp folder goes once its process
+ * has ended, however it ended.
  *
  * @param {object} [options]
  * @param {string} [options.from] - Directory to resolve puppeteer from (default: cwd)
  * @param {string[]} [options.args] - Extra Chrome args, appended to LAUNCH_ARGS
- * @param {object} [options.puppeteer] - A resolved puppeteer (the test seam)
+ * @param {object} [options.puppeteer] - A puppeteer already loaded (the extension's own)
  * @param {...*} [options.rest] - Forwarded to puppeteer.launch()
  * @returns {Promise<object>} The puppeteer browser
  */
-function launchBrowser(options = {}) {
+async function launchBrowser(options = {}) {
   const { from, args = [], puppeteer, ...launchOptions } = options;
   const driver = puppeteer || resolvePuppeteer(from);
 
-  return driver.launch({
+  const browser = await driver.launch({
     headless: true,
     protocolTimeout: PROTOCOL_TIMEOUT,
     ...launchOptions,
     args: [...LAUNCH_ARGS, ...args],
   });
+  clearLockOnExit(browser.process());
+  return browser;
 }
 
 // How long a closing Chrome gets to exit by itself before it is killed. Puppeteer's
@@ -158,4 +165,4 @@ async function closeChrome(browser) {
   await closing;
 }
 
-module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, PROTOCOL_TIMEOUT, BRAND_DEPENDENCY };
+module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, PROTOCOL_TIMEOUT, BRAND_DEPENDENCY, NO_LOCK_FOLDER };

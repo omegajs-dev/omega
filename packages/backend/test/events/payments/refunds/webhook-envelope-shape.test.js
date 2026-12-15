@@ -9,8 +9,7 @@
  * The real trigger runs on the emulator (_webhook-harness.js): the Stripe SDK is the ONE
  * thing stubbed.
  */
-const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
-const Stripe = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const { runTrigger, subscriptionPayload, stripeAccount, withStripe } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -19,38 +18,9 @@ const ORDER_ID = '5360-5360-5360';
 const SUBSCRIPTION_ID = 'sub_test_envelope_shape';
 const EVENT_ID = '_test-envelope-shape-evt';
 
-/**
- * Run fn with the SDK replaced by one that records every charge id it is asked
- * for and throws the way Stripe does on an id that is not one
- */
-async function withStripeAnswering(calls, fn) {
-  const realInit = Stripe.init;
-
-  Stripe.init = () => ({
-    charges: {
-      retrieve: async (id) => {
-        calls.push(`charge:${id}`);
-
-        // Stripe's own shape for a malformed request: NOT a 404, so the trigger
-        // would read it as "could not be reached" and retry
-        const error = new Error(`Invalid charge id: ${id}`);
-
-        error.type = 'StripeInvalidRequestError';
-        error.statusCode = 400;
-
-        throw error;
-      },
-    },
-    subscriptions: {
-      retrieve: async () => subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }),
-    },
-  });
-
-  try {
-    return await fn();
-  } finally {
-    Stripe.init = realInit;
-  }
+/** A subscriber's account: a lookup by an id it does not hold is answered as Stripe answers it */
+function account() {
+  return stripeAccount({ subscriptions: [subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID })] });
 }
 
 /** A charge.refunded envelope whose data.object names no charge at all */
@@ -63,16 +33,16 @@ function idlessRefund() {
   };
 }
 
-/** The event under test: a subscription refund whose envelope carries no charge id */
-function runIdlessRefund(calls = []) {
-  return withStripeAnswering(calls, () => runTrigger({
+/** The event under test: a refund whose envelope carries no charge id, stored as the route stores a refund */
+function runIdlessRefund(stripe = account()) {
+  return withStripe(stripe, () => runTrigger({
     uid: UID,
     orderId: ORDER_ID,
-    resourceId: SUBSCRIPTION_ID,
+    resourceId: null,
     eventId: EVENT_ID,
     eventType: 'charge.refunded',
-    resourceType: 'subscription',
-    category: 'subscription',
+    resourceType: 'charge',
+    category: 'one-time',
     provider: 'stripe',
     payload: idlessRefund(),
   }));
@@ -80,11 +50,11 @@ function runIdlessRefund(calls = []) {
 
 describe('A Stripe refund envelope with no charge id is a permanent failure, not a retry', () => {
   test('the charge is never asked for by an id the envelope does not have', async () => {
-    const calls = [];
+    const stripe = account();
 
-    await runIdlessRefund(calls);
+    await runIdlessRefund(stripe);
 
-    assert.ok(!calls.some((call) => call.startsWith('charge:')), 'a lookup keyed by `undefined` is not a lookup: the guard runs before the call');
+    assert.deepStrictEqual(stripe.called('charges.retrieve'), [], 'a lookup keyed by `undefined` is not a lookup: the guard runs before the call');
   });
 
   test('the event is terminal on the first attempt, not deferred to the ladder', async () => {

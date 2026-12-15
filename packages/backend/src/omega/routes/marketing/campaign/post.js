@@ -4,8 +4,9 @@
  *
  * - sendAt defaults to 'now' (immediate send)
  * - Future sendAt → saved as 'pending' for cron pickup
- * - Past/now sendAt → fires immediately, saved as 'sent'/'failed'
- * - Supports type: 'email' (default) or 'push' (future)
+ * - Past/now sendAt → saved as 'processing' with `sendStartedAt` from its first write,
+ *   so the cron never sees it due, then fired at once and saved as 'sent'/'failed'
+ * - Supports type: 'email' (default) or 'push'
  *
  * Content is markdown — converted to HTML at send time per provider.
  */
@@ -13,6 +14,7 @@ import pushid from 'pushid';
 import { buildCampaignDoc } from './utils.js';
 import Marketing from '../../../libraries/email/marketing/index.js';
 import prepare from '../../../libraries/email/prepare.js';
+import { CAMPAIGN_TYPES, sendPushCampaign, stamp } from '../../../events/cron/helpers/marketing-campaigns.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -45,11 +47,13 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   }
 
   const isFuture = docFields.sendAt > now.unix();
+  const sendsNow = !isFuture && CAMPAIGN_TYPES.includes(docFields.type);
 
   const doc = {
     ...docFields,
     settings: campaignSettings,
-    status: 'pending',
+    status: sendsNow ? 'processing' : 'pending',
+    ...(sendsNow ? { processingStartedAt: now.unix(), sendStartedAt: now.unix() } : {}),
     metadata: {
       created: {
         timestamp: now.toISOString(),
@@ -63,7 +67,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   };
 
   // Save to Firestore
-  await admin.firestore().doc(`marketing-campaigns/${campaignId}`).set(doc);
+  const ref = admin.firestore().doc(`marketing-campaigns/${campaignId}`);
+
+  await ref.set(doc);
 
   ctx.log('marketing/campaign created:', { campaignId, sendAt: docFields.sendAt, isFuture, type: docFields.type });
 
@@ -71,43 +77,23 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   let results = null;
   let status = doc.status;
 
-  if (!isFuture) {
-    if (docFields.type === 'email') {
-      const mailer = ctx.email;
-      results = await mailer.sendCampaign({ ...campaignSettings, sendAt: 'now' });
-    } else if (docFields.type === 'push') {
-      const { default: notification } = await import('../../../libraries/notification.js');
-      const pushFilters = campaignSettings.test
-        ? { owner: campaignSettings._testUid || null, ...campaignSettings.filters }
-        : (campaignSettings.filters || {});
-
-      results = {
-        push: await notification.send(ctx, {
-          title: campaignSettings.name,
-          body: campaignSettings.subject,
-          icon: campaignSettings.icon || omega.config.brand?.images?.brandmark,
-          clickAction: campaignSettings.clickAction || omega.config.brand?.url,
-          filters: pushFilters,
-        }),
-      };
+  if (sendsNow) {
+    try {
+      results = await sendNow(ctx, omega, docFields.type, campaignSettings);
+    } catch (e) {
+      await ref.set({ status: 'failed', error: e.message, metadata: { updated: stamp() } }, { merge: true });
+      throw e;
     }
 
-    if (results) {
-      status = Marketing.campaignSucceeded(results) ? 'sent' : 'failed';
+    status = Marketing.campaignSucceeded(results) ? 'sent' : 'failed';
 
-      await admin.firestore().doc(`marketing-campaigns/${campaignId}`).set({
-        status,
-        results,
-        metadata: {
-          updated: {
-            timestamp: new Date().toISOString(),
-            timestampUNIX: Math.round(Date.now() / 1000),
-          },
-        },
-      }, { merge: true });
+    await ref.set({
+      status,
+      results,
+      metadata: { updated: stamp() },
+    }, { merge: true });
 
-      ctx.log('marketing/campaign sent:', { campaignId, status, results });
-    }
+    ctx.log('marketing/campaign sent:', { campaignId, status, results });
   }
 
   // Analytics
@@ -124,3 +110,12 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     providers: results,
   });
 };
+
+/** Send an email or push campaign at once, answering its provider results. */
+function sendNow(ctx, omega, type, campaignSettings) {
+  if (type === 'email') {
+    return ctx.email.sendCampaign({ ...campaignSettings, sendAt: 'now' });
+  }
+
+  return sendPushCampaign(ctx, omega, campaignSettings);
+}

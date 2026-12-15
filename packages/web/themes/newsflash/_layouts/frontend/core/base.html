@@ -12,12 +12,10 @@ config:
     #   class: "flex-fill"
 ---
 
-<!-- News ticker — the latest headlines marquee above the masthead.
-     Rides the shared motion engine (data-omega-marquee: one authored set,
-     the engine clones it for the seamless -50% loop, hover pauses, clones
-     are aria-hidden + untabbable, reduced-motion/no-JS = static row).
-     Absent when the site has no posts. Nav-chrome: pages that disable the
-     masthead (cover chain — 404, auth) drop the ticker with it. -->
+<!-- News ticker: the latest headlines marquee above the masthead, on the shared motion engine
+     (data-omega-marquee: one authored set, cloned for the seamless -50% loop, hover pauses, clones
+     aria-hidden + untabbable, reduced-motion/no-JS = static row). Absent with no posts; nav-chrome,
+     so pages that disable the masthead (cover chain: 404, auth) drop it too. -->
 {% if site.posts.size > 0 and resolved.config.theme.nav.enabled != false %}
   <div class="newsflash-ticker omega-marquee" data-omega-marquee="50">
     <div class="newsflash-ticker__track omega-marquee__track">

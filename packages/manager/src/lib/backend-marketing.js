@@ -2,11 +2,13 @@
  * @omega.js/backend's marketing SSOT: the FIELDS + SEGMENTS dictionaries that
  * define every custom field and segment the backend expects in the marketing
  * providers (SendGrid, Beehiiv), GROUP_KEYS (the unsubscribe groups its send
- * path names) and SENDERS (the senders it sends from). Required straight from
+ * path names), SENDERS (the senders it sends from), TEMP_SEGMENT_START (the start
+ * of any brand's temporary segment name) and isTempSegmentOf (whether a name is one
+ * brand's temporary segment). Required straight from
  * the @omega.js/backend workspace package, so the definitions can never drift
  * from the code that consumes them at runtime.
  */
-const { FIELDS, SEGMENTS, GROUP_KEYS, SENDERS, senderFrom, fieldsForProvider } = require('@omega.js/backend/lib/email-constants');
+const { FIELDS, SEGMENTS, GROUP_KEYS, SENDERS, senderFrom, fieldsForProvider, TEMP_SEGMENT_START, isTempSegmentOf } = require('@omega.js/backend/lib/email-constants');
 
 // The sender keys, one per SENDERS row; senderFrom(key, { brandName, domain }) answers each one's address and name
 const BACKEND_SENDERS = Object.keys(SENDERS);
@@ -42,4 +44,4 @@ function segmentsFor(provider) {
   return BACKEND_SEGMENTS.filter((segment) => !segment.skip.includes(provider));
 }
 
-module.exports = { BACKEND_FIELDS_MAP: FIELDS, BACKEND_FIELDS, BACKEND_SEGMENTS, BACKEND_GROUP_KEYS: GROUP_KEYS, BACKEND_SENDERS, senderFrom, fieldsFor, segmentsFor };
+module.exports = { BACKEND_FIELDS_MAP: FIELDS, BACKEND_FIELDS, BACKEND_SEGMENTS, BACKEND_GROUP_KEYS: GROUP_KEYS, BACKEND_SENDERS, senderFrom, TEMP_SEGMENT_START, isTempSegmentOf, fieldsFor, segmentsFor };

@@ -61,7 +61,7 @@ module.exports.run = createServiceRunner({
 
     const outDir = join(context.brandRoot, MINT_ROOT);
 
-    // The force refresh (#214): clear the asked kinds before the operations
+    // The force refresh: clear the asked kinds before the operations
     // run, so the mtime gate below sees them missing and rebuilds them. Loud
     // by design, because this is the one thing the service destroys and an
     // operator who typed the flag by accident has to see what went.

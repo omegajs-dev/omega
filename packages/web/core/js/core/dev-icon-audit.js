@@ -1,6 +1,6 @@
 // Dev icon audit (development only; main.js only imports this chunk when
 // omega.isDevelopment()). The build's inlining pass marks every icon the set
-// had no file for with data-omega-icon-missing="<style>/<name>" (#619, web
+// had no file for with data-omega-icon-missing="<style>/<name>" (web
 // src/inline-icons.js) and leaves it EMPTY — this scan turns those silent
 // gaps into console errors you can't miss, and re-checks once after load for
 // late-rendered markup. Its runtime twin is the transport's own dev error
@@ -8,8 +8,8 @@
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 /* @dev-only:start */
-// Inside the block so production strips the import with the registration below
-// (#342): main.js only calls this module in development, but esbuild resolves
+// Inside the block so production strips the import with the registration below:
+// main.js only calls this module in development, but esbuild resolves
 // the dynamic import either way, so the chunk itself always gets emitted.
 import { registerDevSection } from '__main_assets__/js/core/dev-sections.js';
 /* @dev-only:end */

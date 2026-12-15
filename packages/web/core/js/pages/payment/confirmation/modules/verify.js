@@ -1,4 +1,4 @@
-// Has the purchase the redirect claims actually LANDED? (#232)
+// Has the purchase the redirect claims actually LANDED?
 //
 // Entitlement is granted by the payment webhook, which arrives AFTER the
 // provider has redirected the browser here — usually a second or two later,
@@ -35,10 +35,10 @@ export function isVerifiable(state) {
 /**
  * The moment the page OPENS in.
  *
- * A purchase with a poll behind it opens UNSURE — nothing about the order may
+ * A purchase with a poll behind it opens UNSURE: nothing about the order may
  * render until the account answers, or the receipt sits on screen beside a
- * spinner and reads as broken (Ian's QA). One with no poll — a one-time buy the
- * account doc never records — is already answered, so it renders at once.
+ * spinner and reads as broken. One with no poll (a one-time buy the
+ * account doc never records) is already answered, so it renders at once.
  *
  * @param {object} state - the confirmation page state (frequency)
  * @returns {'processing'|'confirmed'}

@@ -21,8 +21,7 @@ const { targetNameFromDir } = require('@omega.js/config');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
 
-// The build+publish command, ONE spelling for both lanes
-// ([#865](https://github.com/Omega-JS-Stack/omega/issues/865)): the scaffolded
+// The build+publish command, ONE spelling for both lanes: the scaffolded
 // `publish.yml` runs exactly this with `OMEGA_IS_PUBLISH` in its env, and so
 // does `--direct` below.
 const PUBLISH_COMMAND = 'npm run build';
@@ -33,14 +32,12 @@ module.exports = async function (options) {
   const dryRun = options.dryRun || options['dry-run'];
   const projectDir = process.cwd();
 
-  // The whole verb goes to the target's own deploy log, from its first line
-  // ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)): the scaffold,
+  // The whole verb goes to the target's own deploy log, from its first line: the scaffold,
   // the precheck's refusals and the followed run all land in one file instead
   // of scrollback. Tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(projectDir, 'logs', 'deploy.log'), { env });
 
-  // The local half of the retired `omega setup` (#675) — idempotent, offline,
-  // and quiet on a converged target.
+  // The local scaffold: idempotent, offline, and quiet on a converged target.
   await ensureTarget({ projectDir, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
 
   // The brand's ONE version: refused before the precheck, because a target that
@@ -67,15 +64,14 @@ module.exports = async function (options) {
   }
 
   // The NETWORK half, as a precheck: the CI lane needs the remote side right
-  // (its secrets). A DRY RUN runs it too
-  // ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)): every step is
+  // (its secrets). A DRY RUN runs it too: every step is
   // a read or a plan under `dryRun`, so the preview is the real one.
   await deployPrecheck({ projectDir, options, logger, dryRun, env });
 
-  // The ONE dispatch address helper ([#847](https://github.com/Omega-JS-Stack/omega/issues/847)):
+  // The ONE dispatch address helper:
   // the repo the brand's CONFIG names (never the git remote, which inside a
   // brand nested in another repo is the enclosing one), and the workflow the
-  // target's scaffold actually composed at the brand root (#265).
+  // target's scaffold actually composed at the brand root.
   const { owner, repo, workflow: WORKFLOW } = dispatchTarget({
     projectRoot: process.cwd(),
     config: build.getConfig({ env }),
@@ -93,7 +89,7 @@ module.exports = async function (options) {
     dir: process.cwd(),
     dryRun,
     // The brand root's one snapshot for the whole fan-out, when a brand-root
-    // deploy spawned this verb (#901): the push is done, so this run
+    // deploy spawned this verb: the push is done, so this run
     // dispatches against that sha instead of pushing over it. Nobody types it.
     snapshot: options.snapshot,
     logger,

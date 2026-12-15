@@ -63,7 +63,7 @@ const STEPS = [
   {
     // STRICT, and fatal: a deploy is how a signed release ships, so signing
     // material that is missing, expired or unreadable stops it here rather than
-    // producing a green run with an unsigned app in it (#891).
+    // producing a green run with an unsigned app in it.
     name: 'validate-certs',
     fatal: true,
     run: async ({ env }) => {

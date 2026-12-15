@@ -204,7 +204,7 @@ function validateRepo(config) {
 }
 
 /**
- * authDomain must be the brand's OWN host (cp268). Firebase's default
+ * authDomain must be the brand's OWN host. Firebase's default
  * `<project>.firebaseapp.com` is a third-party host: under browser storage
  * partitioning its redirect sign-in loses the session, which is why the web
  * build self-hosts Firebase's `/__/auth/*` helper files on the brand domain.
@@ -519,7 +519,7 @@ function validateConfig(config, options) {
       const entry = targets[key];
 
       // The key is a NAME, and the name is the folder (targets/<name>), so it
-      // has to be a dir-safe slug (#886).
+      // has to be a dir-safe slug.
       if (!TARGET_NAME_PATTERN.test(key)) {
         errors.push(`config.targets.${key} is not a usable target name (lowercase, starts with a letter, alnum/-): the name IS the folder targets/${key}`);
         return;
@@ -556,10 +556,10 @@ function validateConfig(config, options) {
     }
   }
 
-  // ─── the repo block, and where a web target is hosted (#883) ───────────
+  // ─── the repo block, and where a web target is hosted ──────────────────
   validateRepo(config).forEach((error) => errors.push(error));
 
-  // ─── authDomain is the brand's own host (cp268) ────────────────────────
+  // ─── authDomain is the brand's own host ────────────────────────────────
   validateAuthDomain(config).forEach((error) => errors.push(error));
 
   // ─── the snap carries brand.id as its name ─────────────────────────────
@@ -610,7 +610,7 @@ function validateConfig(config, options) {
     });
   }
 
-  // ─── the features catalog and the values products name (#647) ──────────
+  // ─── the features catalog and the values products name ─────────────────
   validateFeatures(config).forEach((error) => errors.push(error));
 
   // ─── each connection provider's account limit ──────────────────────────

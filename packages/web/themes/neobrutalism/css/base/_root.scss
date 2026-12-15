@@ -33,10 +33,9 @@
   --nb-accent-purple: #{$nb-accent-purple};
   --nb-accent-orange: #{$nb-accent-orange};
 
-  // INTERACTIVE accent — the single token every hover/active fill points at
-  // (nav links, footer links, dropdown items, body links, mobile toggler). It
-  // tracks the rendered primary blue (--bs-primary), NOT the yellow signature
-  // accent. Retune all interactive states from this one line. Yellow stays
+  // INTERACTIVE accent: the one token every hover/active fill points at (nav, footer and body
+  // links, dropdown items, mobile toggler). It tracks the rendered primary blue (--bs-primary), NOT
+  // the yellow signature accent; retune every interactive state from this line. Yellow stays
   // reserved for static signature blocks (kicker, highlight, hero, badges).
   --nb-accent-interactive: var(--bs-primary);
   --nb-accent-interactive-ink: #ffffff; // readable text on the interactive fill
@@ -63,15 +62,9 @@
 }
 
 // ============================================
-// The --omega-* token re-value
+// The --omega-* token re-value, neobrutalist (extras stay --nb-*). Plumbing mirrors the core sheet
+// (three stamps: OS preference via media query, appearance.js's data-bs-theme beats it both ways).
 // ============================================
-// The classy floor partials and core chrome paint through the shared
-// --omega-* contract (core/css/tokens/_index.scss). Restamp the same NAMES
-// with the neobrutalist sheet so fall-through surfaces (pricing, marketing
-// sections, app panels) read ink/paper/hard-shadow instead of the core
-// placeholders. Plumbing mirrors the core sheet exactly (three stamps: OS
-// preference via media query, appearance.js's data-bs-theme attribute beats
-// it both ways). Genuinely neobrutalist extras keep the --nb-* namespace.
 @mixin nb-omega-light-tokens {
   --omega-ground: #{$nb-paper};
   --omega-surface: #{$nb-surface};

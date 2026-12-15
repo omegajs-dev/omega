@@ -7,16 +7,10 @@ hero:
   headline_accent: "product"
   description: "A small team with strong opinions, shipping every week."
 
-# Portrait grid head — OPTIONAL: author superheadline/headline/
-# headline_accent/subheadline and the cluster renders above the portraits;
-# author none and the grid runs straight off the masthead, as it always has.
-# Each member's own one-line `bio:` (in their _team doc) reads under their
-# name and position on the card.
-# grid_head:
-#   superheadline: "Who we are"
-#   headline: "The people behind the"
-#   headline_accent: "magic"
-#   subheadline: "A short line about how the team works."
+# Portrait grid head, OPTIONAL: `grid_head` { superheadline, headline,
+# headline_accent, subheadline } renders above the portraits; unauthored, the
+# grid runs straight off the masthead. Each member's one-line `bio:` (their
+# _team doc) reads on their card. Both: docs/web/sections.md.
 
 # Mission quote (rendered as the serif quote; attributed to the CEO/owner).
 # mission_headline is OPTIONAL: authored, it heads the band as its h2.
@@ -52,10 +46,9 @@ join_cta:
 ---
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield>
   <div class="container">
     {% component "heading/masthead", eyebrow: "Team", headline: resolved.hero.headline, headline_accent: resolved.hero.headline_accent, sub: resolved.hero.description, first_paint: true %}

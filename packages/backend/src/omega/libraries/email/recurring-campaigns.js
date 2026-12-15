@@ -12,6 +12,7 @@
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
 const { marketingOn } = require('@omega.js/config/env-when');
+const { stamp } = require('../../events/cron/helpers/marketing-campaigns.js');
 
 const COLLECTION = 'marketing-campaigns';
 
@@ -62,8 +63,8 @@ function saleCampaign(sale, metadata) {
  * @returns {Array<{id: string, doc: object, enforced: object}>} The five definitions.
  */
 function recurringCampaigns() {
-  const stamp = timestamp();
-  const metadata = { created: stamp, updated: stamp };
+  const now = stamp();
+  const metadata = { created: now, updated: now };
 
   const sales = [
     {
@@ -213,18 +214,11 @@ async function ensureRecurringCampaigns(admin, config) {
       continue;
     }
 
-    await ref.update({ ...Object.fromEntries(drift), 'metadata.updated': timestamp() });
+    await ref.update({ ...Object.fromEntries(drift), 'metadata.updated': stamp() });
     enforced.push(campaign.id);
   }
 
   return { created, enforced };
-}
-
-function timestamp() {
-  return {
-    timestamp: new Date().toISOString(),
-    timestampUNIX: Math.round(Date.now() / 1000),
-  };
 }
 
 module.exports = { recurringCampaigns, ensureRecurringCampaigns };

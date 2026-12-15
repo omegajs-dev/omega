@@ -29,7 +29,7 @@ module.exports = function buildConfig(done) {
 
     // 1. Generate entitlements.mac.plist into dist/config/. Consumer overrides live at
     // `platforms.mac.entitlements` (an object map of plist key → value, with `null` to
-    // remove an @omega.js/desktop default). Top-level `entitlements.mac` is no longer read.
+    // remove an @omega.js/desktop default). Top-level `entitlements.mac` is not read.
     const entitlementsPath = writeMacEntitlements(distRoot, config.platforms?.mac?.entitlements);
     logger.log(`wrote ${entitlementsPath}`);
 
@@ -66,7 +66,7 @@ module.exports = function buildConfig(done) {
     }
 
     // Inject `publish` from config. This is the feed URL electron-updater bakes
-    // into the shipped app, so it comes from the config alone (#799).
+    // into the shipped app, so it comes from the config alone.
     const publish = publishConfig(config);
     if (publish) {
       builderConfig.publish = publish;
@@ -88,7 +88,7 @@ module.exports = function buildConfig(done) {
     }
 
     // The deb target's metadata, checked AFTER the overrides so a consumer that
-    // spells `linux.maintainer` itself passes (#872).
+    // spells `linux.maintainer` itself passes.
     assertLinuxPackageMetadata(builderConfig);
 
     // Serialize to YAML and write.
@@ -98,7 +98,7 @@ module.exports = function buildConfig(done) {
   }).then(() => done(), done);
 };
 
-// OMEGA's format words → electron-builder's target names (#867). THE one point
+// OMEGA's format words → electron-builder's target names. THE one point
 // where the foreign spelling is used: `appimage` is `AppImage` to
 // electron-builder, and its per-target config block is `appImage` again.
 const BUILDER_TARGETS = {
@@ -194,7 +194,7 @@ function baseConfig(config, extras = {}) {
   const winArch   = Array.isArray(winTargetCfg.arch)   && winTargetCfg.arch.length   ? winTargetCfg.arch   : ['x64', 'ia32'];
   const linuxArch = Array.isArray(linuxTargetCfg.arch) && linuxTargetCfg.arch.length ? linuxTargetCfg.arch : ['x64'];
 
-  // The arch sets the versionless names can spell (#620) — checked HERE, the
+  // The arch sets the versionless names can spell, checked HERE, the
   // last moment a colliding build is still fixable.
   assertArchRules({ mac: macArch, linux: linuxArch }, extras);
 
@@ -261,7 +261,7 @@ function baseConfig(config, extras = {}) {
     copyright,
 
     // Merged into the app's package.json for the build: the only way to hand
-    // electron-builder a homepage, which the .deb target requires (#872).
+    // electron-builder a homepage, which the .deb target requires.
     ...(homepage ? { extraMetadata: { homepage } } : {}),
 
     directories: {
@@ -319,7 +319,7 @@ function baseConfig(config, extras = {}) {
       // Signed with the same Developer ID identity as the app: Gatekeeper
       // assesses a downloaded image by its OWN signature (the notarize-artifacts
       // hook's `--context context:primary-signature`), and electron-builder
-      // leaves the image unsigned unless told (#891).
+      // leaves the image unsigned unless told.
       sign: true,
     },
 
@@ -520,7 +520,7 @@ function trimmed(value) {
 }
 
 /**
- * Refuse to write a config whose .deb target cannot build (#872). electron-builder
+ * Refuse to write a config whose .deb target cannot build. electron-builder
  * fails on a missing homepage or maintainer at PACKAGE time, one target into the
  * linux run and after the AppImage has uploaded; this says the same thing at
  * config time, naming the omega.json5 key to set.
@@ -548,8 +548,7 @@ function assertLinuxPackageMetadata(builderConfig) {
   throw new Error(`The linux .deb target cannot be built from this config. Set in config/omega.json5: ${missing.join('; ')}. A brand that genuinely has neither can spell targets.desktop.electronBuilder.linux.maintainer and .extraMetadata.homepage directly.`);
 }
 
-// Exported for tests. deepMerge is @omega.js/config's (cp73c consolidation) —
-// same contract the local copy had: objects merge per-key, arrays REPLACE
+// Exported for tests. deepMerge is @omega.js/config's: objects merge per-key, arrays REPLACE
 // (consumer `mac.target: [...]` fully replaces ours, never concatenates).
 module.exports.baseConfig    = baseConfig;
 module.exports.deepMerge     = deepMerge;

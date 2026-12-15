@@ -23,6 +23,7 @@
   generatedFrom: '_recurring-newsletter', // Present on generated docs
   results: { campaigns: {...}, newsletter: {...} },
   processingStartedAt: 1743465610,  // Set while claimed by a cron run (lease)
+  sendStartedAt: 1743465620, // UNIX second written right before the send; the next claim clears it
   generatorAttempts: 2,      // Consecutive empty generator runs (retry-cap bookkeeping)
   error: 'Unknown generator "..."',  // Set when marked failed without sending
   metadata: { created: {...}, updated: {...} },
@@ -40,16 +41,25 @@
 
 ## Claim/Lease Lifecycle
 
-Every due campaign is **claimed** before any work happens: the cron transactionally flips `status: 'pending'` → `'processing'` (stamping `processingStartedAt`). A campaign another (overlapping) run already claimed is skipped, so two runs never send one campaign.
+Every due campaign is **claimed** before any work happens: the cron transactionally flips `status: 'pending'` → `'processing'` (stamping `processingStartedAt`, and clearing an older `sendStartedAt` so each occurrence starts clean). A campaign another (overlapping) run already claimed is skipped, so two runs never send one campaign.
 
+- **The send is written down before it starts**: right before the send, on the generated lane and the plain one alike, the cron writes `sendStartedAt`. A write that fails sends nothing, and the campaign is retried like any crashed run.
 - **The end state is the first write after the send answers** (`endCampaign()`), ahead of the newsletter's report and the history doc, on every lane.
-  - So nothing that fails later leaves a sent campaign at `processing`, where the reclaim below would send it again. A history doc that cannot be stored is logged and costs that record alone.
-  - Still open: when that end-state write itself fails, or the run dies between the send and it, the reclaim sends the campaign a second time.
+  - So nothing that fails later leaves a sent campaign at `processing`. A history doc that cannot be stored is logged and costs that record alone.
 - Every terminal path writes a final status: `sent`/`failed` for one-offs, back to `pending` (with an advanced `sendAt`) for recurring
-- If a run dies mid-flight (crash, function timeout), the doc stays `processing` until the **stale-lease reclaim** flips it back to `pending` after `PROCESSING_LEASE_SECONDS` (30 min) — a natural retry backoff
+- If a run dies mid-flight (crash, function timeout), the doc stays `processing` until the **stale-lease reclaim** takes it after `PROCESSING_LEASE_SECONDS` (30 min).
+  - The reclaim is one transaction (`reclaimCampaign()`) that reads the campaign again and acts only while its claim is still the stale one, so two overlapping runs never undo each other.
+  - **No `sendStartedAt`**: the run died before sending, so the campaign goes back to `pending` and is sent: a natural retry backoff.
+  - **`sendStartedAt` on a one-off**: it may have gone out, so it ends `failed` and is never sent again by itself. Its `error` reads `The send started at <ISO time> and its result was never stored, so it may have gone out. Check the provider before sending it again.` (`unconfirmedSendError()`), also logged with `ctx.error`.
+  - **`sendStartedAt` on a recurring campaign**: a history doc with status `failed` and that error, and the move to its next future occurrence, land in the same transaction, so one lost confirmation never stops a weekly newsletter.
+  - Neither email provider takes a key that makes a repeat harmless, so a send is never guaranteed exactly once. Between a repeat and a miss, the miss is the one a person can see and fix: the admin calendar's results window shows the `error`, and its Retry button opens a new campaign to check and send.
+- **An immediate campaign from the admin route** (`POST /marketing/campaign` with a `sendAt` of now or past, `email` or `push`) is stored as `processing` with `processingStartedAt` and `sendStartedAt` from its first write, so the cron never sees it due while the request sends it.
+  - A send that throws there is stored as `failed` with its message, and the route answers as it always did (a missing `brand.url` is still the 400).
 - Unknown campaign `type`s and unknown `generator`s are marked `failed` with an `error` field (a config typo must not retry every 10 minutes forever)
-- A **coded 400** — the framework's permanent-fault convention (`errorWithCode(..., 400)` in the email library, the missing-`brand.url` throw in `notification.js`, the AI library's invalid-request rejects) — is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so the lease reclaim would retry it forever; recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all three places it can arrive: thrown by the send, thrown by a generator's `generate()` (which the empty-generation attempts ladder never counts), and **carried** in a provider result — `sendCampaign()` converts each provider's throw to `{ success: false, error, code }`, so the email path's config-hole 400s reach the cron as data, not as throws
+- A **coded 400**, the framework's permanent-fault convention (`errorWithCode(..., 400)` in the email library, the missing-`brand.url` throw in `notification.js`, the AI library's invalid-request rejects), is finalized as `failed` with the message in `error`, in ONE pass. Such a fault never heals, so before `sendStartedAt` the lease reclaim would retry it forever (after it, the reclaim fails it, never resends); recurring campaigns fail outright too, since the next occurrence meets the same hole. It is caught in all three places it can arrive: thrown by the send, thrown by a generator's `generate()` (which the empty-generation attempts ladder never counts), and **carried** in a provider result: `sendCampaign()` converts each provider's throw to `{ success: false, error, code }`, so the email path's config-hole 400s reach the cron as data, not as throws
 - Every other failure keeps its existing path: a code-less throw stays `processing` for the reclaim, a code-less provider failure rides the `success: false` bookkeeping
+  - A throw before the send starts (no `sendStartedAt`) is retried by the reclaim.
+  - A throw after it is marked `failed` by the reclaim (a recurring campaign moves on), never resent: nothing can tell that the send did not go out.
 - `PUT /marketing/campaign` only edits `pending` campaigns, so a mid-flight campaign can't be edited out from under the cron
 
 ## Recurring Campaigns
@@ -203,9 +213,9 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 ## Contact Pruning
 
-**Pruning is ON by default** ([#478](https://github.com/Omega-JS-Stack/omega/issues/478), superseding #422's opt-in): the config schema's default supplies `marketing.prune.enabled: true` through the resolved chain, so a brand with no `marketing` block, no `prune` key, or `prune: {}` prunes. The ONLY shape that stops it is an explicit `enabled: false`, which logs the skip and deletes nothing. The per-provider safety floors below bound the blast radius of the on-default.
+**Pruning is ON by default** ([#478](https://github.com/omegajs-dev/omega/issues/478), superseding #422's opt-in): the config schema's default supplies `marketing.prune.enabled: true` through the resolved chain, so a brand with no `marketing` block, no `prune` key, or `prune: {}` prunes. The ONLY shape that stops it is an explicit `enabled: false`, which logs the skip and deletes nothing. The per-provider safety floors below bound the blast radius of the on-default.
 
-`cron/daily/marketing-prune.js` — runs 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/Omega-JS-Stack/omega/issues/365)). Three stages:
+`cron/daily/marketing-prune.js` — runs 1st of each month. Pruning is strictly PER-PROVIDER: each provider's own engagement decides that provider's removals, so a reader who opens every newsletter but ignores offer mail is never deleted from the newsletter on a SendGrid-only signal ([#365](https://github.com/omegajs-dev/omega/issues/365)). Three stages:
 1. **Re-engagement**: send email to `engagement_inactive_5m` (excluding `engagement_inactive_6m`), its text in `data.content.message`, through the `campaigns` role alone (`providers: ['campaigns']`): that provider holds the engagement segments, which Beehiiv cannot create by API.
 2. **Prune (SendGrid)**: export `engagement_inactive_6m` contacts, bulk delete from SendGrid only. Never prunes paying customers: the `subscription_paid` segment is excluded from the delete list, and when that exclusion cannot be built (the paid segment has no usable query, or its export fails) the stage logs one error line and deletes nothing that run. An export that comes back empty is no failure: nobody is paying, and the prune goes on.
 3. **Prune (Beehiiv)**: list the publication's active subscriptions with Beehiiv's own per-subscriber stats (`expand[]=stats`) and delete the ones that have received at least `NEWSLETTER_RECEIVED_FLOOR` newsletters, joined more than `NEWSLETTER_MIN_AGE_DAYS` ago, and have never opened or clicked. A quiet channel keeps everyone under the floor and prunes nobody, which is the guard working. Never prunes paying customers either: Beehiiv cannot see app subscriptions, so each candidate's email is resolved to its user doc and skipped when its `User` reads `active` (an active paid plan), which is the same `subscription_paid` rule stage 2 uses. A lookup that finds no user doc leaves the subscriber a delete target; a lookup that FAILS keeps the subscriber for that run, and the run logs how many it kept in one error line, their addresses only at the debug level. The skipped count rides the run log as `skippedPaid`, as it does for SendGrid.
@@ -275,7 +285,7 @@ Existing classic-shape templates (`clean`, `editorial`) share their schema via `
 
 Set `TEST_EXTENDED_MODE=1` to switch to the full AI pipeline against real sources from the parent server. That mode requires `OPENAI_API_KEY`, `OMEGA_ADMIN_KEY` and a parent URL, plus `ANTHROPIC_API_KEY` when a step's provider is `anthropic`.
 
-Per-brand customization lives under `marketing.newsletter.content` — nested under `newsletter` because the newsletter role owns the content pipeline. The whole pipeline is gated by `marketing.newsletter.enabled`. Each role names its vendor as a KEY under `providers` ([#425](https://github.com/Omega-JS-Stack/omega/issues/425)); provider-hung facts (the publication id) live inside it, while `enabled` and `content` stay role-level — `content` is generator config, not Beehiiv config:
+Per-brand customization lives under `marketing.newsletter.content` — nested under `newsletter` because the newsletter role owns the content pipeline. The whole pipeline is gated by `marketing.newsletter.enabled`. Each role names its vendor as a KEY under `providers` ([#425](https://github.com/omegajs-dev/omega/issues/425)); provider-hung facts (the publication id) live inside it, while `enabled` and `content` stay role-level — `content` is generator config, not Beehiiv config:
 
 ```js
 marketing.newsletter = {

@@ -1,6 +1,6 @@
 /**
  * The ONE reader of an `<html>` stamp (P1). The build stamps its post-build
- * facts on the root element (the #355 mount point, the #858 page translate
+ * facts on the root element (the mount point, the page translate
  * switch) and a pass over dist/ reads them back. Production HTML goes through
  * the minifier on its way there, which drops the attribute QUOTES
  * (`data-omega-path-prefix=/app`), so a reader that only accepts a quoted

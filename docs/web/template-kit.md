@@ -57,7 +57,7 @@ Port simplification: the Ruby `member`/`post` `image-tag` property re-parsed a
 directly — same output, no re-parse.
 
 Tag options (`src/variable-resolver.js`): a typed literal resolves TYPED —
-`max_width=640` is the number 640 and `webp=false` the boolean ([#102](https://github.com/Omega-JS-Stack/omega/issues/102));
+`max_width=640` is the number 640 and `webp=false` the boolean ([#102](https://github.com/omegajs-dev/omega/issues/102));
 quote it (`max_width="640"`) to keep a string. A bare word keeps its literal
 text unless the context has it (`class=card` works), a dotted path always
 resolves, and a missing path yields `null` so a typo never renders its own
@@ -68,7 +68,7 @@ name into the page.
 omega's own template helpers live in the filter pack (`src/filters.js`) under
 `omega_*` names. The contract is CORRECT BEHAVIOR, not emulation of Jekyll
 internals: where Jekyll's own semantics are surprising, these do the sane thing
-and the tests pin it ([#102](https://github.com/Omega-JS-Stack/omega/issues/102)).
+and the tests pin it ([#102](https://github.com/omegajs-dev/omega/issues/102)).
 
 | Name (registered) | Replaces | Notes |
 |---|---|---|
@@ -88,7 +88,7 @@ and the tests pin it ([#102](https://github.com/Omega-JS-Stack/omega/issues/102)
 expression subset (`item.path <op> literal`, contains, bare paths); extend it
 when a site needs more.
 
-`omega_slugify` is the ONE slugifier ([#488](https://github.com/Omega-JS-Stack/omega/issues/488)):
+`omega_slugify` is the ONE slugifier ([#488](https://github.com/omegajs-dev/omega/issues/488)):
 downcase, non-alphanumeric runs become `-`, and an apostrophe is deleted. It is
 what LINKS a taxonomy term and what the term's page is GENERATED at
 (`src/collections.js`), so `A&R` is `a-r` on both sides.
@@ -125,7 +125,7 @@ config (machinery keys `targets`/`enabled` stripped; `url` derived from
 `brand.url` unless explicit; `baseurl` defaulted) — the site.* audit showed
 the resolved omega.json5 shape IS the template shape. Engine-owned keys
 (`site.posts`, `site.pages`, `site.data`, `site.time`) are the SSG's
-responsibility. `site.collections` is not among them ([#207](https://github.com/Omega-JS-Stack/omega/issues/207)):
+responsibility. `site.collections` is not among them ([#207](https://github.com/omegajs-dev/omega/issues/207)):
 it carries the `targets.web.collections` DECLARATION through the identity
 mapping, and the engine reads it to generate each declared collection's pages.
 
@@ -139,7 +139,7 @@ cascade / eleventyComputed; Astro: helpers). Plan §4 A1.
 
 ## Usage numbers that set the porting priority (2026-07-06 audit)
 
-UJM theme/blueprints: `uj_icon` 612 (retired — icons are native markup since [#619](https://github.com/Omega-JS-Stack/omega/issues/619)), `iftruthy` ~370, `omega_content_format` 97,
+UJM theme/blueprints: `uj_icon` 612 (retired — icons are native markup since [#619](https://github.com/omegajs-dev/omega/issues/619)), `iftruthy` ~370, `omega_content_format` 97,
 `iffalsy` 72, `omega_liquify` 71, `omega_member` 62, `omega_cachebreak` 34,
 `omega_title_case` 27, `urlmatches` 19, `omega_commaify` 18, `omega_post` 17,
 `omega_readtime` 15, everything else single digits. somiibo adds only

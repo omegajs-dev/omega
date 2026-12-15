@@ -38,6 +38,8 @@ npx omega test --extended               # extended suites against REAL external 
 - The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
 - A console line the worker or a page prints that is not a case event reaches stdout as it comes, tagged with where it came from (`[sw:log]`, `[page:error]`).
 - In @omega.js/extension itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture extension (`npm test -- test/boot` for one folder).
+  - That run is on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) takes an empty one before any config load, so the machine's brand list stays as it was. A consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home in the verb.
+- Every suite file runs on a throwaway home of its own, taken by the test door; under the verb it starts with a copy of the verb's brand list ([testing.md](../shared/testing.md)).
 
 ## Layers
 
@@ -64,6 +66,9 @@ npx omega test --extended               # extended suites against REAL external 
   - To skip, a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is not `'true'`.
   - **Extended mode** (`npx omega test --extended` or `TEST_EXTENDED_MODE=true`) runs the same code against the **real** service. `TEST_EXTENDED_MODE` is the shared, unprefixed name across all OMEGA frameworks; the verb sets it for the run and prints the shared warning with the extension's two lines.
   - **Anything an extended test creates externally MUST be cleaned up by the test**, in an `after` hook. Leave no residue in the real backend.
+- **A test run opens no outside page.**
+  - A build made for testing opens no install page: the worker's install handler logs `Testing build, skipping install page` and opens no tab.
+  - The Chrome a normal run loads the built extension in resolves no host but this machine (`127.0.0.1` and `localhost`), whatever the build points at, so a production build's install page reaches no live site ([test-boot-layer.md](test-boot-layer.md#extension-directory-discovery)). `--extended` leaves every host open.
 
 - **What a test may replace is one list, shared by every framework**: [Allowed stand-ins](../shared/testing.md#allowed-stand-ins). On the extension that is mostly another browser (Firefox's `browser`), a gulp build the case only has to reach, and the stores and GitHub behind a publish. The door's `stubModule` is the one way to replace a module.
 - If you can run it for real, you must.
@@ -173,7 +178,7 @@ describe('the popup', () => {
 });
 ```
 
-- `inApp('boot', { view: '<name>' }, fn)` runs in YOUR built `views/<name>/index.html` ([#959](https://github.com/Omega-JS-Stack/omega/issues/959)), the same pair a desktop built-view call takes, and lives under `test/boot/`. `inApp('view', ...)` always means a harness page, and `test/view/` holds those harness-page suites only.
+- `inApp('boot', { view: '<name>' }, fn)` runs in YOUR built `views/<name>/index.html` ([#959](https://github.com/omegajs-dev/omega/issues/959)), the same pair a desktop built-view call takes, and lives under `test/boot/`. `inApp('view', ...)` always means a harness page, and `test/view/` holds those harness-page suites only.
 - It loads your packaged extension (`packaged/chrome/raw/`, [test-boot-layer.md](test-boot-layer.md)): the page is your real built view with its real bundle, talking to your real background, and `page` is its `window`. Build first (`npm run build`); without a build every case reports skipped.
 - The page opens at `domcontentloaded` and the cases start at once, so a case waits for its own UI to settle (`waitFor` on the DOM) before it reads.
 - A view the project never built (no `views/<name>/index.html` in the loaded extension) fails the call, naming the missing file.
@@ -197,7 +202,7 @@ describe('the extension boots end to end', () => {
 
 - `await extension()` opens Chrome with the packaged extension loaded at its first call in the file's process, and answers `{ id, manifest, popupUrl, optionsUrl, worker, page }`. Chrome closes at the file's end, pass or fail ([test-boot-layer.md](test-boot-layer.md#the-boot-helpers)).
 - `await page()` opens a Puppeteer page; `callPage(tab, fn, ...args)` from the door runs `fn` in it and answers its value, the page holding its promise until the value has arrived (never a bare `page.evaluate` for a promise, [devkit/index.md](../devkit/index.md#test-modules-srctest)).
-- The newest page handed out stays in front of any tab the extension opens itself (a fresh install's welcome page), so its waits fire.
+- The newest page handed out stays in front of any tab the extension opens itself (the install page a build not made for testing opens), so its waits fire.
 - `await worker()` attaches the live service worker and answers a CDP session; the door's `evaluateInWorker(session, id, expression)` reads one value through it, awaiting a promise-valued expression.
 - Each page and worker session closes when the case that opened it ends (one a `before` opened, when the first case ends).
 - On a run with no built extension, `extension()` throws, and the door's `test`, `it`, `before` and `beforeEach` turn that into a skip naming `npm run build`, for that case and every later one in the file.

@@ -1,68 +1,66 @@
 /**
- * `fixtureScratchHome(project, bundled, { env })` takes temp-home's whole-process
- * home, and names it on `env`, only when the project is the bundled fixture. It changes
- * the home for the process that calls it, so each case runs in a child with no
- * `OMEGA_HOME` of its own.
+ * `fixtureScratchHome(project, own, { env })`: a framework's own run takes an empty
+ * home in its verb, before its first config load, when the project is one of the
+ * package's own projects, and names it on `env` too. It changes the home of the
+ * process that calls it, so each case runs in a child whose HOME is a folder the
+ * case made, its brand list holding one brand as a developer's does.
  *
  * Run: npm test -- test/runner/env/scratch-home.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, ownEnv, run, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, run, describeRun, machineEnv, seededMachine } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const MODULE = require.resolve('@omega.js/devkit/test/scratch-home');
-const TMP = [os.tmpdir(), fs.realpathSync(os.tmpdir())];
+const CONFIG = require.resolve('@omega.js/config');
 
-const underTmp = (dir) => TMP.some((root) => dir.startsWith(`${root}${path.sep}`));
-
-// Call fixtureScratchHome in a child with no OMEGA_HOME; it reports the answer and the home after.
-function fixtureFrom(project, bundled) {
+/**
+ * Call fixtureScratchHome in a verb-like child on a HOME whose list holds a brand.
+ * @param {(root: string) => { project: string, own: string[] }} pick - The project and the own list, from the case's folder
+ * @returns {{ answer: boolean, home: ?string, claude: ?string, handed: object, list: object, root: string }} What the child saw
+ */
+function verbOn(pick) {
+  const { root, home } = seededMachine('devkit-scratch-home-');
+  const { project, own } = pick(root);
+  const report = path.join(root, 'seen.json');
   const script = `
+    const fs = require('node:fs');
     const { fixtureScratchHome } = require(${JSON.stringify(MODULE)});
-    const answer = fixtureScratchHome(${JSON.stringify(project)}, ${JSON.stringify(bundled)});
-    process.stderr.write(JSON.stringify({ answer, home: process.env.OMEGA_HOME === undefined ? null : process.env.OMEGA_HOME }));
+    const handed = { OMEGA_HOME: undefined, CLAUDE_CONFIG_DIR: undefined };
+    const answer = fixtureScratchHome(${JSON.stringify(project)}, ${JSON.stringify(own)}, { env: handed });
+    const { readRegistry } = require(${JSON.stringify(CONFIG)});
+    const seen = { answer, home: process.env.OMEGA_HOME ?? null, claude: process.env.CLAUDE_CONFIG_DIR ?? null, handed: { OMEGA_HOME: handed.OMEGA_HOME ?? null, CLAUDE_CONFIG_DIR: handed.CLAUDE_CONFIG_DIR ?? null }, list: readRegistry() };
+    fs.writeFileSync(process.argv[1], JSON.stringify(seen));
   `;
-  const result = run(process.execPath, ['-e', script], { env: ownEnv(['OMEGA_HOME']) });
+  const result = run(process.execPath, ['-e', script, report], { env: machineEnv(home) });
   assert.strictEqual(result.status, 0, describeRun(result));
-  return JSON.parse(result.stderr);
+  return { ...JSON.parse(fs.readFileSync(report, 'utf8')), root };
 }
 
 describe('scratch-home', () => {
-  test('an env handed to fixtureScratchHome holds both names the process got, and one of another project keeps its own', () => {
-    const bundled = mkTmp('devkit-scratch-handed-');
-    const script = `
-    const { fixtureScratchHome } = require(${JSON.stringify(MODULE)});
-    const other = { OMEGA_HOME: 'own' };
-    fixtureScratchHome(${JSON.stringify(path.join(bundled, 'brand'))}, ${JSON.stringify(bundled)}, { env: other });
-    const env = {};
-    fixtureScratchHome(${JSON.stringify(bundled)}, ${JSON.stringify(bundled)}, { env });
-    const { OMEGA_HOME, CLAUDE_CONFIG_DIR } = process.env;
-    process.stderr.write(JSON.stringify({ other, env, taken: { OMEGA_HOME, CLAUDE_CONFIG_DIR } }));
-  `;
-    const result = run(process.execPath, ['-e', script], { env: ownEnv(['OMEGA_HOME', 'CLAUDE_CONFIG_DIR']) });
-    assert.strictEqual(result.status, 0, describeRun(result));
-    const { other, env, taken } = JSON.parse(result.stderr);
+  test('a project that is any of the package\'s own takes an empty throwaway home for the verb, named on the env it hands on', () => {
+    const seen = verbOn((root) => ({
+      project: `${path.join(root, 'sandbox', 'backend')}${path.sep}`,
+      own: [path.join(root, 'fixture'), path.join(root, 'sandbox', 'backend')],
+    }));
 
-    assert.deepStrictEqual(other, { OMEGA_HOME: 'own' });
-    assert.deepStrictEqual(env, taken);
-    assert.ok(underTmp(env.OMEGA_HOME) && underTmp(env.CLAUDE_CONFIG_DIR), JSON.stringify(env));
+    assert.strictEqual(seen.answer, true, 'an own project takes the scratch home');
+    assert.ok(seen.home && !seen.home.startsWith(seen.root), `the home is a throwaway one, not under HOME: ${seen.home}`);
+    assert.deepStrictEqual(seen.list, {}, 'the verb\'s list starts empty, whatever the list under HOME holds');
+    assert.deepStrictEqual(seen.handed, { OMEGA_HOME: seen.home, CLAUDE_CONFIG_DIR: seen.claude }, 'the env it hands on names both folders');
+    assert.strictEqual(fs.existsSync(seen.home), false, `${seen.home} is gone once the verb ended`);
   });
 
-  test('fixtureScratchHome with the bundled fixture takes a scratch home for the process', () => {
-    const bundled = mkTmp('devkit-scratch-bundled-');
-    const { answer, home } = fixtureFrom(`${bundled}${path.sep}`, bundled);
+  test('a project that is none of the package\'s own keeps the home it found and answers false', () => {
+    const seen = verbOn((root) => ({
+      project: path.join(root, 'brand', 'targets', 'backend'),
+      own: [path.join(root, 'fixture'), path.join(root, 'sandbox', 'backend')],
+    }));
 
-    assert.strictEqual(answer, true, 'the bundled fixture takes the scratch home');
-    assert.strictEqual(home && underTmp(home) && path.basename(home).startsWith('omega-test-home-'), true, `the home is ${home}`);
-  });
-
-  test('fixtureScratchHome with any other project leaves the home alone and answers false', () => {
-    const root = mkTmp('devkit-scratch-other-');
-    const { answer, home } = fixtureFrom(path.join(root, 'brand'), path.join(root, 'bundled'));
-
-    assert.strictEqual(answer, false);
-    assert.strictEqual(home, null, 'the home is still unset');
+    assert.strictEqual(seen.answer, false);
+    assert.strictEqual(seen.home, null, 'the process home is still unset');
+    assert.deepStrictEqual(seen.handed, { OMEGA_HOME: null, CLAUDE_CONFIG_DIR: null }, 'the env it was handed is left alone');
+    assert.deepStrictEqual(Object.keys(seen.list), ['kept-brand'], 'the verb reads the list under HOME');
   });
 });

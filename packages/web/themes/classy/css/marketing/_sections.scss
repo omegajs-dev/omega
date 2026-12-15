@@ -66,7 +66,7 @@
     }
   }
 
-  // Word-logos (the draft-2 treatment): typographic brand names, alternating
+  // Word-logos: typographic brand names, alternating
   // grotesk/serif voices so the row reads like a real logo wall.
   .omega-logos__word {
     font-size: 1.15625rem;
@@ -271,12 +271,10 @@
   }
 }
 
-// Billing toggle — segmented ink control.
-// The track is the RAISED surface: --omega-surface + the strong hairline lift
-// it off the page in BOTH modes, and the selected segment inverts to the
-// recessed surface-2 (the footer's appearance control re-skins its thumb the
-// same way). The platform rail below is the other reading of the same control:
-// a recessed track with a raised selected segment.
+// Billing toggle: segmented ink control. The track is the RAISED surface (--omega-surface +
+// the strong hairline lift it off the page in BOTH modes); the selected segment inverts to the
+// recessed surface-2, as the footer's appearance thumb does. The platform rail below is the
+// other reading of the same control: a recessed track with a raised selected segment.
 .omega-billing-toggle {
   display: inline-flex;
   padding: 0.25rem;
@@ -329,11 +327,9 @@
   }
 }
 
-// Platform rail — the download page's segmented selector (Bootstrap tab
-// machinery underneath: .active is stamped by tab JS / platform detection).
-// The recessed track sits straight on the page ground, so it reads only
-// because surface-2 is a real well now; the selected segment is the
-// raised white surface on top of it.
+// Platform rail: the download page's segmented selector (Bootstrap tab machinery underneath:
+// .active is stamped by tab JS / platform detection). The recessed track sits straight on the
+// page ground and reads because surface-2 is a real well; the selected segment is raised white.
 .omega-platform-rail {
   display: inline-flex;
   flex-wrap: wrap;

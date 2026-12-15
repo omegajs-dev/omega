@@ -47,7 +47,7 @@ function isAutomatedBrowser() {
 }
 
 /**
- * The url params that ARE a credential (#661): `?authPrivateKey` is a durable
+ * The url params that ARE a credential: `?authPrivateKey` is a durable
  * key and `?authCustomToken` signs in whoever holds it. A module constant, not
  * config — a page cannot be allowed to opt its own credentials back into an
  * event. Not exhaustive by design: only params the framework's own auth lanes
@@ -141,7 +141,7 @@ function buildInitOptions(params) {
     beforeBreadcrumb(breadcrumb) {
       // The SDK patches history.replaceState, so the very call that STRIPS a key
       // from the address bar records the pre-strip url as `data.from` — and the
-      // breadcrumb then rides with every later event on that page load (#661).
+      // breadcrumb then rides with every later event on that page load.
       if (breadcrumb && breadcrumb.category === 'navigation' && breadcrumb.data) {
         ['from', 'to'].forEach((key) => {
           if (typeof breadcrumb.data[key] === 'string') {
@@ -182,7 +182,7 @@ function buildInitOptions(params) {
         ...(getTags ? getTags() : {}),
       };
 
-      // The other half of the #661 scrub: httpContext attaches the address bar
+      // The other half of the credential scrub: httpContext attaches the address bar
       // as the request url when the event is CAPTURED, key and all.
       if (typeof event.request?.url === 'string') {
         event.request.url = scrubAuthParams(event.request.url);

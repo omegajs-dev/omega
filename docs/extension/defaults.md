@@ -39,7 +39,7 @@ Engine built-ins (no rule needed): `_.foo` → `.foo` renames, `.gitkeep` create
 
 ## Brand monorepos
 
-When the target sits inside a brand monorepo (`{brand}/targets/{target}` — the `@omega.js/config` seed mode), `scaffoldDefaults` adjusts the map: the local-layer `config/omega.json5` is skipped (the brand root's `targets.*` is the home), per-target docs retire to the brand root, and **`.github/**` never scaffolds**. GitHub executes workflows from the REPO ROOT's `.github/workflows/` only, so a per-target copy is dead on arrival — no CI build, no store publish, silently ([#265](https://github.com/Omega-JS-Stack/omega/issues/265)).
+When the target sits inside a brand monorepo (`{brand}/targets/{target}` — the `@omega.js/config` seed mode), `scaffoldDefaults` adjusts the map: the local-layer `config/omega.json5` is skipped (the brand root's `targets.*` is the home), per-target docs retire to the brand root, and **`.github/**` never scaffolds**. GitHub executes workflows from the REPO ROOT's `.github/workflows/` only, so a per-target copy is dead on arrival — no CI build, no store publish, silently ([#265](https://github.com/omegajs-dev/omega/issues/265)).
 
 Instead, setup composes the framework's workflow into the brand root as `.github/workflows/<target>-<workflow>.yml` (`extension-publish.yml`) via the shared devkit `ci-workflows` module:
 

@@ -29,7 +29,7 @@ function disabled(options, reason) {
 }
 
 /**
- * The Sentry settings inside a `monitoring` role section (#425). The role level
+ * The Sentry settings inside a `monitoring` role section. The role level
  * carries only `enabled`; every SDK-facing key hangs off the provider, so this
  * is the one place that knows the nesting. `{ sentry: false }` (deliberately
  * disabled) and a missing block both resolve to nothing — no dsn, no boot.
@@ -129,7 +129,7 @@ function eventFrameFilenames(event) {
 }
 
 /**
- * The client-side doctrine gate (#380): a browser event reports ONLY when our
+ * The client-side doctrine gate: a browser event reports ONLY when our
  * own framework code is on its stack.
  *
  * An event with no matching frame is DROPPED, and that includes an event with no

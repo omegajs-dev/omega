@@ -7,7 +7,7 @@
 <p align="center">One framework with auth, database, payments, email, analytics &amp; more already wired for your website, backend, desktop app &amp; browser extension.</p>
 
 <p align="center">
-  <a href="https://github.com/Omega-JS-Stack/brand-template/generate">
+  <a href="https://github.com/omegajs-dev/brand-template/generate">
     <img src="https://img.shields.io/badge/Use_this_template-Create_your_brand-2ea44f?style=for-the-badge&logo=github&logoColor=white" height="56" alt="Use this template: create your brand">
   </a>
 </p>
@@ -16,7 +16,7 @@
 
 OMEGA calls your project a **brand**: one name, one look, and every app that carries them. You need Node 24 or newer and a GitHub account.
 
-1. [**Use this template**](https://github.com/Omega-JS-Stack/brand-template/generate). Name your new repo `<your-brand>-omega`, for example `acme-omega`.
+1. [**Use this template**](https://github.com/omegajs-dev/brand-template/generate). Name your new repo `<your-brand>-omega`, for example `acme-omega`.
 2. Clone your new repo and step inside it.
 3. Start it:
    ```bash

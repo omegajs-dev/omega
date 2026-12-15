@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { openTtyPrompt } = require('../../lib/interactive.js');
 const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const {
@@ -693,13 +693,12 @@ describe('cloud', () => {
 
   test('authentication: interactive redirect-URI confirm records completion in config', async (t) => {
     const handler = require('../../../src/services/cloud/ensure/authentication.js');
-    const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase(convergedResponses());
     const tty = openTtyPrompt();
 
     // Stub the real browser launch behind the press-Enter-to-open step
     const opened = [];
-    t.mock.method(prompt, 'openInBrowser', (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
 
     try {
       const context = handlerContext(brandConfig(), api);
@@ -730,11 +729,10 @@ describe('cloud', () => {
 
   test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes', async (t) => {
     const handler = require('../../../src/services/cloud/ensure/cloud-messaging.js');
-    const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase({ isServiceEnabled: () => true });
     const tty = openTtyPrompt();
 
-    t.mock.method(prompt, 'openInBrowser', () => true);
+    t.mock.method(opener, 'openExternal', async () => true);
 
     try {
       const env = ownEnv(['VAPID_PRIVATE_KEY']);
@@ -950,7 +948,7 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: Internal + interactive STOPS — ENTER opens the console page and polls until it flips', async () => {
+  test('oauth-consent: Internal + interactive STOPS: ENTER opens the console page and polls until it flips', async (t) => {
     // Google gives no API write for the audience: the human flips it in the
     // console and the ensure watches the brand read for it
     let reads = 0;
@@ -958,7 +956,7 @@ describe('cloud', () => {
       listBrands: () => (++reads === 1 ? [INTERNAL_BRAND] : [{ ...INTERNAL_BRAND, orgInternalOnly: false }]),
     });
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -974,13 +972,12 @@ describe('cloud', () => {
       assert.deepStrictEqual(api.mutations(), [], 'no write exists to attempt');
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
-  test('oauth-consent: (s) at the audience poll = later — Internal, warned with the reason', async () => {
+  test('oauth-consent: (s) at the audience poll = later, so Internal is warned with the reason', async (t) => {
     const api = fakeFirebase({ listBrands: [INTERNAL_BRAND] }); // never flips
-    setBrowserOpener(async () => true);
+    t.mock.method(opener, 'openExternal', async () => true);
     const tty = openTtyPrompt();
 
     try {
@@ -995,7 +992,6 @@ describe('cloud', () => {
       assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 

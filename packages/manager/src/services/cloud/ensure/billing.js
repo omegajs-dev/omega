@@ -2,7 +2,7 @@
  * Ensure the project is on the Blaze plan.
  *
  * omega-manager silently linked a hardcoded company billing account; the
- * account is tri-state config now (#33) — `cloud.billingAccount` set →
+ * account is tri-state config: `cloud.billingAccount` set →
  * link it, `false` → the user chose Spark (silent, no nagging), missing →
  * ask in an interactive run (pick from the accounts the authed user can
  * see, or create one in the console; the answer lands in omega.json5) and
@@ -51,7 +51,7 @@ module.exports = async function ensureBilling(context) {
     };
   }
 
-  // A failed READ is not a Spark verdict (#56): getProjectBillingInfo() turns
+  // A failed READ is not a Spark verdict: getProjectBillingInfo() turns
   // every failure (auth timeout, permission denied, disabled API) into null,
   // and a live run announced "on the Spark plan" right after its auth attempt
   // timed out. "Could not check" and "checked: Spark" are separate outputs.
@@ -65,7 +65,7 @@ module.exports = async function ensureBilling(context) {
     };
   }
 
-  // Tri-state (#33): false = the user chose Spark — a clean state, not a warning
+  // Tri-state: false = the user chose Spark, a clean state, not a warning
   if (brandConfig.cloud?.billingAccount === false) {
     console.log(`      ${chalk.dim('⊘ Billing opted out (cloud.billingAccount: false) — staying on the Spark plan')}`);
     return { output: { billing: { note: 'billing opted out — Spark plan' } } };

@@ -6,7 +6,6 @@
 // condition. The task reads its project from cwd at REQUIRE time, so the test
 // stages a temp project, chdirs into it, and requires the task fresh.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const path = require('path');
 const fs   = require('fs');
 const vm   = require('vm');

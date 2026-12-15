@@ -49,7 +49,7 @@ module.exports.run = createServiceRunner({
       github = createGitHub({ env });
     }
 
-    // ONE plan read per walk (#883): the plan is the OWNER's, not a target's, so
+    // ONE plan read per walk: the plan is the OWNER's, not a target's, so
     // a brand with three web targets still asks GitHub once. Lazy, so a brand
     // with no website role never asks at all.
     let plan = null;

@@ -75,13 +75,13 @@ pinned by `packages/manager/test/services/workspace/translation-sdk.test.js`).
 - **JSON array in → same-length JSON array out**, batches of 25.
 - **Batches fly concurrently**, `CONCURRENCY` wide (the constant at the top of
   `packages/devkit/src/translate/engine.js`, currently 5 —
-  [#604](https://github.com/Omega-JS-Stack/omega/issues/604)). A batch is one
+  [#604](https://github.com/omegajs-dev/omega/issues/604)). A batch is one
   model call and the model's latency dominates it, so a serial pass paid that
   latency once per 25 strings and one language took minutes it never needed.
   Results are stitched back in BATCH order, never completion order, and
   everything below still happens per batch, unchanged. Raise it only as far as
   the providers' rate limits allow.
-- **Duplicates are deduped before batching** ([#529](https://github.com/Omega-JS-Stack/omega/issues/529)):
+- **Duplicates are deduped before batching** ([#529](https://github.com/omegajs-dev/omega/issues/529)):
   a page sends its title and description once per meta tag (`<title>`,
   `og:title`, `twitter:title`), so the same string used to ride a batch three
   times over — three times the AI spend, and adjacent twins are what a model
@@ -93,7 +93,7 @@ pinned by `packages/manager/test/services/workspace/translation-sdk.test.js`).
 - Validation failures (parse, length, sentinel) retry up to 2× then throw.
 - An ALIGNMENT failure (length or sentinel) that survives the retries splits the
   batch in half and re-asks each half, down to one string
-  ([#523](https://github.com/Omega-JS-Stack/omega/issues/523)): a model that
+  ([#523](https://github.com/omegajs-dev/omega/issues/523)): a model that
   merges a pair of strings does it every time, so retrying the same array can
   only fail the same way — the playground's ship-the-docs page came back
   25-for-26 on all six attempts, in both languages, and shipped untranslated.
@@ -142,7 +142,7 @@ string. Committed to git — that's the whole point:
 - **Survives clones/CI**: a warm cache builds a fully-translated site with NO
   AI credentials (kills the BXM parked finding where fresh clones burned live
   Claude calls). No AI key is delivered to CI by default
-  ([#819](https://github.com/Omega-JS-Stack/omega/issues/819), Ian 2026-09-13):
+  ([#819](https://github.com/omegajs-dev/omega/issues/819), Ian 2026-09-13):
   translation runs on the developer's machine and a runner reads the committed
   cache, which is why `OPENAI_API_KEY` is an `env` delivery on every target that
   names it and no workflow carries a line for it. A build on a runner is
@@ -171,7 +171,7 @@ An untranslated pair still lands the SOURCE page at its translated path
 (`dist/{lang}/...`, `{lang}.html` for the home) with its links rewritten into
 the language, because every produced copy links there and a missing file is a
 dead link that fails `omega test`'s link check and ships with `omega deploy`
-([#953](https://github.com/Omega-JS-Stack/omega/issues/953)). It is never
+([#953](https://github.com/omegajs-dev/omega/issues/953)). It is never
 ADVERTISED: its `<html lang dir>` and `og:locale` name the source language its
 text is in, its canonical and `og:url` stay the source page's (it duplicates
 that page), no hreflang alternate names it (on it or on the original), and the
@@ -195,19 +195,19 @@ source-language tags) is stripped first, on the copies as on the originals.
 and on the source pages the head include renders. Cache namespace:
 `pages/{route}` (`pages/home` for `/`).
 
-On a site served under a base path ([#355](https://github.com/Omega-JS-Stack/omega/issues/355)),
+On a site served under a base path ([#355](https://github.com/omegajs-dev/omega/issues/355)),
 link rewriting composes **prefix, then language**: the pass reads the mount
 point off the `<html data-omega-path-prefix>` stamp the build wrote (so
 `omega translate` standalone sees it too), takes the route from underneath it,
 and mounts the language segment after it — `/workkit/es/pricing`, never
-`/es/workkit/pricing` ([#359](https://github.com/Omega-JS-Stack/omega/issues/359)).
+`/es/workkit/pricing` ([#359](https://github.com/omegajs-dev/omega/issues/359)).
 Exclusions are matched on that same underneath-the-prefix route. ABSOLUTE URLs
 (canonical, `og:url`, hreflang alternates, the sitemap entries) are built from
 `brand.url`, which for a mounted site already carries the path — nothing
 prefixes them twice.
 
 Never sent to the PROVIDER, and the framework owns the list
-([#605](https://github.com/Omega-JS-Stack/omega/issues/605)): every one of its
+([#605](https://github.com/omegajs-dev/omega/issues/605)): every one of its
 OWN default pages whose layout says it is plumbing rather than marketing copy —
 the auth flows, the `/app` shell, the account/payment/portal screens, the legal
 boilerplate, `404`, and the redirect stubs (`/login`, `/account`, `/cancel`, …).
@@ -221,7 +221,7 @@ redirects (config `socials` keys), the `admin`/`test`/`team`/`updates` folders,
 every known language-code folder.
 
 **Which of the BRAND's own pages are translated is `translation.include`**
-([#858](https://github.com/Omega-JS-Stack/omega/issues/858), Ian 2026-09-13,
+([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13,
 the same-name ruling): a list of route GLOBS read like a `.gitignore`, where
 `!` negates and the LAST pattern that matches a route decides it. A route no
 pattern matches is not translated, so an empty list translates nothing. A
@@ -259,7 +259,7 @@ Element opt-out: `data-omega-no-translate`, unchanged. Collector fixes vs UJM:
 `aria-describedby`/`aria-labelledby` are NOT collected (ID refs), `value`
 only on button-type inputs (hidden-input tokens stay intact).
 
-### Framework-shipped default-page translations ([#621](https://github.com/Omega-JS-Stack/omega/issues/621))
+### Framework-shipped default-page translations ([#621](https://github.com/omegajs-dev/omega/issues/621))
 
 The default pages above render the SAME chrome on every brand, so the framework
 translates them ONCE and ships the result: `packages/web/translations/{lang}/pages/{route}.json`,

@@ -20,7 +20,6 @@ const { serviceAccountSecret } = require('../../../dist/vendor/devkit/target-sea
 const { deployPrecheck } = require('../../../dist/cli/utils/deploy-precheck.js');
 const { CI_FLAGS } = require('../../../dist/vendor/devkit/ci.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../../dist/vendor/devkit/test/recorded-tools.js');
-const { OMEGA_HOME } = require('../../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
@@ -81,7 +80,7 @@ function publish(targetDir, gh) {
     target: 'backend',
     logger: quiet,
     // Nothing exported but the scratch home: the publish loads the config, which records the brand there.
-    env: { OMEGA_HOME },
+    env: { OMEGA_HOME: process.env.OMEGA_HOME },
     execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
   });
 }

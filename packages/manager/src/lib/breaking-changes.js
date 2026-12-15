@@ -11,7 +11,7 @@ const { resolveFrameworkPackage } = require('./framework-bin.js');
 
 // A dated section heading; the legacy sections carry no date and never match
 const DATED_HEADING = /^## (\d{4}-\d{2}-\d{2}): (.+)$/gm;
-// The heading's trailing issue link(s): ` ([#1009](url))` or ` ([#999](url), [#1000](url))`
+// The heading's trailing issue link(s): ` ([#N](url))` or ` ([#N](url), [#M](url))`
 const ISSUE_LINKS = /\s+\(\[#\d+\].*\)$/;
 
 /**

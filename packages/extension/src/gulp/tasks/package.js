@@ -89,7 +89,7 @@ const TARGETS = {
 
       // Chrome's side panel is `side_panel` + the `sidePanel` permission;
       // Firefox has neither — it ships the same surface as `sidebar_action`.
-      // Shipping the chrome keys packaged fine and left the panel unreachable (#264).
+      // Shipping the chrome keys packages fine and leaves the panel unreachable.
       if (manifest.side_panel) {
         if (manifest.side_panel.default_path && !manifest.sidebar_action) {
           manifest.sidebar_action = {
@@ -154,9 +154,9 @@ function externallyConnectableOrigins() {
     logger.warn('externally_connectable: no brand.url in config/omega.json5, so the packaged extension declares no messaging origin — your site will not be able to message it');
   }
 
-  // The dev-website origin is BUILD-TIME-BAKED by design (N7 non-goal: a shipped
+  // The dev-website origin is BUILD-TIME-BAKED by design (a shipped
   // extension can't probe ports): the origin the LIVE sibling website published,
-  // or the classic default when nothing is up (#262).
+  // or the classic default when nothing is up.
   if (!build.isBuildMode()) {
     origins.push(`${build.getDevWebsiteOrigin() || CLASSIC_DEV_ORIGIN}/*`);
   }
@@ -251,16 +251,16 @@ async function compileManifest(outputDir, target) {
     });
 
     // Add package version to manifest. Chrome REFUSES a manifest with no
-    // version — a target whose package.json has none used to build a perfectly
-    // normal-looking extension that no browser would load (#46). Fail here.
+    // version: a target whose package.json has none would build a perfectly
+    // normal-looking extension that no browser loads. Fail here.
     if (!project.version) {
       throw new Error('Cannot build the manifest: the extension app\'s package.json has no "version" (Chrome refuses to load a manifest without one)');
     }
     manifest.version = project.version;
 
     // Chrome and Firefox both link the store listing's developer-site link from
-    // `homepage_url`, and nothing emitted it — the brand's site is right there in
-    // the config (#576). A DECLARED value is authoritative; missing, it is
+    // `homepage_url`, and the brand's site is right there in
+    // the config. A DECLARED value is authoritative; missing, it is
     // derived from the brand config, the same mechanism as the firefox gecko id.
     if (manifest.homepage_url === undefined && config.brand?.url) {
       manifest.homepage_url = config.brand.url;
@@ -327,9 +327,9 @@ async function compileManifest(outputDir, target) {
 
     logger.log(`[${target}] Manifest compiled with defaults`);
   } catch (e) {
-    // Report, then FAIL the build. A swallowed error here shipped the raw JSON5
-    // source manifest as `manifest.json` and finished green — including the
-    // versionless case the guard above exists to catch (#46).
+    // Report, then FAIL the build. A swallowed error here would ship the raw JSON5
+    // source manifest as `manifest.json` and finish green, the versionless case
+    // the guard above exists to catch included.
     logger.error(`Error compiling manifest`, e);
     throw e;
   }
@@ -359,7 +359,7 @@ async function compileLocales(outputDir) {
     });
   } catch (e) {
     // Report, then re-throw — a broken locale finishing green loads as a
-    // Chrome refusal when default_locale is declared (#46).
+    // Chrome refusal when default_locale is declared.
     logger.error(`Error compiling locales`, e);
     throw e;
   }
@@ -380,7 +380,7 @@ async function packageRaw() {
     logger.log(`Finished raw packaging for all targets`);
   } catch (e) {
     // Report, then re-throw so packageFn's handler fails the gulp task — a
-    // half-packaged target is never a green build (#46).
+    // half-packaged target is never a green build.
     logger.error(`Error during raw packaging`, e);
     throw e;
   }
@@ -471,8 +471,8 @@ async function packageZip() {
       logger.log(`[${target}] Zipped package created at ${zipPath}`);
     }
   } catch (e) {
-    // Report, then re-throw — a build-mode run without its zip artifact is
-    // never a green build (#46).
+    // Report, then re-throw: a build-mode run without its zip artifact is
+    // never a green build.
     logger.error(`Error zipping package`, e);
     throw e;
   }
@@ -533,8 +533,8 @@ async function packageSource() {
 
     logger.log(`Source code zip created at ${sourceZipPath}`);
   } catch (e) {
-    // Report, then re-throw — a build-mode run without its source zip is
-    // never a green build (#46).
+    // Report, then re-throw: a build-mode run without its source zip is
+    // never a green build.
     logger.error(`Error zipping source code`, e);
     throw e;
   }
@@ -584,7 +584,7 @@ async function deployStoreAssets() {
   }
 
   // Render brand tokens the same way the html task templates a view — a store
-  // listing ships the resolved brand, never a literal `{{ brand.name }}` (#289)
+  // listing ships the resolved brand, never a literal `{{ brand.name }}`
   const renderDescription = (contents, label) => {
     const rendered = renderTokens(contents, { brand: config.brand || {} });
     const leftover = unresolvedTokens(rendered);

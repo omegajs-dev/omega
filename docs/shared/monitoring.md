@@ -1,7 +1,7 @@
 # Monitoring — the one error-reporting contract
 
 `@omega.js/monitoring` is the ONE home of error-reporting policy across every OMEGA target
-([#380](https://github.com/Omega-JS-Stack/omega/issues/380)). Private workspace package, CJS,
+([#380](https://github.com/omegajs-dev/omega/issues/380)). Private workspace package, CJS,
 vendored into the frameworks at prepare time — the same deal `@omega.js/analytics` gets.
 
 Before it, three surfaces each carried their own copy of "should we report, what release is this,
@@ -27,7 +27,7 @@ supplies only what it alone can know.
 ## Config
 
 One block, `monitoring`, in omega.json5, with the monitor named as a KEY under `providers`
-([#425](https://github.com/Omega-JS-Stack/omega/issues/425) — the same shape every role uses). DSN
+([#425](https://github.com/omegajs-dev/omega/issues/425) — the same shape every role uses). DSN
 presence IS the enable signal at runtime — there is no separate runtime `enabled` flag (the same
 convention every other role section follows: a block's credentials are its switch); the role-level
 `enabled: false` is the manager's skip switch for the provisioning service. Per-surface DSNs are
@@ -86,7 +86,7 @@ In the order they win:
 - Web, the desktop renderer and the extension all start Sentry through the client, so all three follow.
 
 The production signal is the host's to supply, and the DEFAULT is the one environment every OMEGA
-target answers from ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)):
+target answers from ([#817](https://github.com/omegajs-dev/omega/issues/817)):
 `@omega.js/config/environment`'s `isProduction()`, read off the host the gates were asked for
 (`process.env.OMEGA_ENVIRONMENT` on Node, the host's baked `config.environment` in a browser-ish
 context such as a renderer bundle). `OMEGA_BUILD_MODE` used to be that default, which made it a
@@ -125,7 +125,7 @@ by hand. Nothing tags a build stamp by design.
 |---|---|
 | Backend routes | `ctx.report()`: 5xx captures automatically, 4xx never ([backend guide](../backend/index.md)) |
 | Backend event triggers | `omega/events.js`: a handler that throws, or a handler file that will not load, goes through the SAME `report()` door. A deliberate block (an `HttpsError`, or an explicit numeric 4xx code) is the trigger's 4xx and never captures; a string `.code` (`ENOENT`, `messaging/invalid-token`) is a system error, not a block, and reports. |
-| Backend payment webhooks | the REFUSAL family's shared seam (`acknowledgeRefusal()` in `events/firestore/payments-webhooks/on-write.js`) captures ONE `warning` per refused event, tagged with the reason and the provider. A refusal is a decision, not a fault, so it never reports as an exception; a processed event reports nothing; and only IDS ride — the refusal stamp's own fields plus the event's ([#550](https://github.com/Omega-JS-Stack/omega/issues/550)). |
+| Backend payment webhooks | the REFUSAL family's shared seam (`acknowledgeRefusal()` in `events/firestore/payments-webhooks/on-write.js`) captures ONE `warning` per refused event, tagged with the reason and the provider. A refusal is a decision, not a fault, so it never reports as an exception; a processed event reports nothing; and only IDS ride — the refusal stamp's own fields plus the event's ([#550](https://github.com/omegajs-dev/omega/issues/550)). |
 | Desktop main | `@sentry/electron/main`'s own `OnUncaughtException` + `onUnhandledRejection` integrations. Desktop's process handlers log to `runtime.log` and are ADDITIVE — never a second capture. |
 | Desktop renderer | the SDK's window `error` / `unhandledrejection` handlers |
 | Browser (web, extension) | the SDK's global handlers, filtered by `beforeSend` to our bundles; before the SDK loads, the early-error buffer, replayed through the same filter ([When Sentry starts](#when-sentry-starts)) |
@@ -176,17 +176,17 @@ What survives the filter is scrubbed of credential-bearing auth params: `browser
 strips `?authPrivateKey` and `?authCustomToken` from every navigation breadcrumb (`data.from`/`data.to`,
 which the SDK records around `history.replaceState` — including the strip that removes the key) and
 from `event.request.url` (which `httpContext` attaches at capture time). A module constant, not
-config: a page never opts its own credentials back into an event ([#661](https://github.com/Omega-JS-Stack/omega/issues/661)).
+config: a page never opts its own credentials back into an event ([#661](https://github.com/omegajs-dev/omega/issues/661)).
 
 ## How the config reaches a browser
 
 The client reads a `sentry: { enabled, config }` namespace on its init blob, and it maps that
 namespace from `monitoring.providers.sentry` ITSELF, once, for every framework
-([#894](https://github.com/Omega-JS-Stack/omega/issues/894)): each browser surface bakes the
+([#894](https://github.com/omegajs-dev/omega/issues/894)): each browser surface bakes the
 canonical section into `OMEGA_BUILD_JSON.config` and `_canonicalConfiguration()` in
 `packages/client/src/index.js` turns a DSN's presence into the switch. That home outranks a
 stale `client.sentry` blob, which keeps reporting until a brand migrates
-([#485](https://github.com/Omega-JS-Stack/omega/issues/485)); with no canonical DSN the off
+([#485](https://github.com/omegajs-dev/omega/issues/485)); with no canonical DSN the off
 state rides first, so the legacy blob still decides.
 
 | Framework | Where the section is baked |

@@ -16,7 +16,7 @@ const adapter = createAdapter({
   provider: 'meta',
   attach: (descriptor, attribution) => {
     Object.assign(descriptor.userData, pick(attribution, ATTRIBUTION_KEYS));
-    // The Conversions API's `event_source_url` (#497) — the transport's to place.
+    // The Conversions API's `event_source_url`: the transport's to place.
     attachPage(descriptor, attribution);
   },
 });

@@ -17,7 +17,7 @@ const { releasesRepo } = require('./repo.js');
 const MACHINERY_KEYS = ['targets', 'enabled'];
 
 /**
- * Whether the brand OPTED IN to derived desktop download links (#124):
+ * Whether the brand OPTED IN to derived desktop download links:
  * declaring a desktop target is not enough — a `targets.desktop.releases`
  * block must be present (`enabled` defaults true when it is), and
  * `releases.enabled: false` always suppresses. On the pipeline's second
@@ -36,7 +36,7 @@ function desktopReleasesEnabled(desktop) {
 /**
  * The GitHub releases URL a desktop target's downloads point at: the brand's ONE
  * public releases repo, whose address `@omega.js/config`'s `releasesRepo` owns
- * (#799). Nothing is derived here; a repo the derivation cannot address (no
+ * Nothing is derived here; a repo the derivation cannot address (no
  * owner, no brand.id) yields no URL.
  * @param {object} desktop - the desktop target's entry
  * @param {object} config - resolved config object
@@ -54,8 +54,8 @@ function desktopReleasesUrl(desktop, config) {
 }
 
 /**
- * The download URL of every desktop FORMAT, keyed platform then format (#620,
- * #867). An `asset` format links the file itself: GitHub's
+ * The download URL of every desktop FORMAT, keyed platform then format.
+ * An `asset` format links the file itself: GitHub's
  * `/releases/latest/download/<asset>` serves the newest release's asset by
  * name, which only holds because the names are versionless. A `store` format
  * links the store page, because the store holds the file.
@@ -77,7 +77,7 @@ function desktopDownloads(desktop, config, releasesUrl) {
   if (!Object.keys(names).length) return undefined;
 
   // Only what this brand SHIPS gets a link: a dropped platform or format must
-  // not render a button that 404s (#867).
+  // not render a button that 404s.
   const downloads = {};
   for (const { platform, format } of enabledFormats(desktop, 'desktop')) {
     // An asset links its file; the one store format (the snap) links the Snap
@@ -116,7 +116,7 @@ function desktopDownloadKinds(downloads) {
 }
 
 /**
- * Whether an entry is a target of this TYPE (#886): the declared `type`, or,
+ * Whether an entry is a target of this TYPE: the declared `type`, or,
  * on the second toSiteGlobal pass, the curated fact only that type derives.
  * The NAME is never the test, so a brand that names its desktop target `app`
  * still gets `site.targets.app.downloads`.
@@ -186,7 +186,7 @@ function toSiteGlobal(config) {
   site.url = config?.url || config?.brand?.url || '';
   site.baseurl = config?.baseurl || '';
 
-  // Curated targets view (#85) — raw machinery stays stripped above.
+  // Curated targets view: raw machinery stays stripped above.
   const targets = config?.targets;
   if (targets && typeof targets === 'object') {
     site.targets = {};

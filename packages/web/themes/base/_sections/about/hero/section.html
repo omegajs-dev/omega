@@ -7,9 +7,9 @@
     </div>
   {% endfor %}
 {% endcapture %}
-{% comment %} The stats band head (legacy parity): the rail's own
+{% comment %} The stats band head: the rail's own
 superheadline/headline/subheadline, rendered only when a composition authors
-them — an unauthored rail is the bare grid it has always been. {% endcomment %}
+them; an unauthored rail is the bare grid. {% endcomment %}
 {% capture facts_head %}
   {% component "heading/section-head", superheadline: args.facts_head.superheadline.text, headline: args.facts_head.headline, headline_accent: args.facts_head.headline_accent, sub: args.facts_head.subheadline %}
 {% endcapture %}

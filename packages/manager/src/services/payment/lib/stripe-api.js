@@ -7,10 +7,11 @@
  * Radar rules API — the stripe-radar operation is manual guidance).
  */
 const Stripe = require('stripe');
+const { STRIPE_API_VERSION } = require('@omega.js/config');
 
 class StripeAPI {
   constructor(secretKey) {
-    this.stripe = new Stripe(secretKey);
+    this.stripe = new Stripe(secretKey, { apiVersion: STRIPE_API_VERSION });
   }
 
   /**
@@ -125,12 +126,14 @@ class StripeAPI {
   }
 
   /**
-   * Create a webhook endpoint
+   * Create a webhook endpoint, its events built in the stated API version: Stripe can
+   * never change it on an existing endpoint
    */
   async createWebhookEndpoint(url, enabledEvents) {
     return this.stripe.webhookEndpoints.create({
       url,
       enabled_events: enabledEvents,
+      api_version: STRIPE_API_VERSION,
     });
   }
 

@@ -8,7 +8,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
-const { setBrowserOpener } = require('@omega.js/devkit/flows');
+const opener = require('@omega.js/devkit/open');
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/advertising/index.js');
 const { makeBrandRoot, readConfigSource } = require('../lib/config-fixture.js');
@@ -233,7 +233,7 @@ describe('advertising', () => {
   });
 
   // ─── Interactive account selection (config-landing flow) ─────────────────────
-  test('setup: interactive run offers account selection and lands the client id in omega.json5', async () => {
+  test('setup: interactive run offers account selection and lands the client id in omega.json5', async (t) => {
     const api = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'READY', autoAdsEnabled: true }] });
     api.listAccounts = async () => {
       api.calls.push({ method: 'listAccounts' });
@@ -249,7 +249,7 @@ describe('advertising', () => {
   targets: { web: { type: 'web' } },
 }
 `);
-    setBrowserOpener(async () => true); // create-new is never picked, but a test must never launch a real browser
+    t.mock.method(opener, 'openExternal', async () => true); // create-new is never picked, but a test must never launch a real browser
     const tty = openTtyPrompt();
 
     try {
@@ -266,7 +266,6 @@ describe('advertising', () => {
       assert.ok(written.includes('// client lands here'));
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 
@@ -301,7 +300,7 @@ describe('advertising', () => {
     }
   });
 
-  test('sites: interactive run opens the add-site page and polls until the site appears', async () => {
+  test('sites: interactive run opens the add-site page and polls until the site appears', async (t) => {
     let listCalls = 0;
     const api = fakeAdsense();
     api.listSites = async (accountId) => {
@@ -310,7 +309,7 @@ describe('advertising', () => {
       return listCalls === 1 ? [] : [{ domain: DOMAIN, state: 'READY' }];
     };
     const opened = [];
-    setBrowserOpener(async (url) => { opened.push(url); return true; });
+    t.mock.method(opener, 'openExternal', async (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
 
     try {
@@ -324,7 +323,6 @@ describe('advertising', () => {
       assert.strictEqual(listCalls, 2); // initial read + the poll's first re-check
     } finally {
       tty.close();
-      setBrowserOpener(null);
     }
   });
 });

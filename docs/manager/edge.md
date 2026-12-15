@@ -11,27 +11,39 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 
 | Operation | What it does |
 |---|---|
-| `zone` | The zone exists; created when missing. A pending zone reports its nameservers, and an interactive run on a manual registrar opens the registrar's nameserver page and polls until the zone activates. The resolved id lands in `edge.providers.cloudflare.zone` ([#434](https://github.com/Omega-JS-Stack/omega/issues/434)) — the id `omega purge` targets from a build, where no Cloudflare token is in play — and rides the run as state for every later operation. |
+| `zone` | The zone exists; created when missing. A pending zone reports its nameservers, and an interactive run on a manual registrar opens the registrar's nameserver page and polls until the zone activates. The resolved id lands in `edge.providers.cloudflare.zone` ([#434](https://github.com/omegajs-dev/omega/issues/434)) — the id `omega purge` targets from a build, where no Cloudflare token is in play — and rides the run as state for every later operation. |
 | `dns-records` | The required platform record set (GitHub Pages, `www`, the email provider's MX/SPF, DMARC; BIMI and the SendGrid CNAMEs only when configured) plus `dns.records` custom entries, diff-synced: create, update, delete. An apex MX record pointing at another registry mailbox provider is deleted only while a provider is picked; with none picked, existing MX records stay. |
-| `email-routing` | Cloudflare Email Routing, only when `domain.email.providers` names cloudflare; rules come from `domain.email.forwarding` (`[{ from: 'support' \| '*', to: 'inbox@…' }]`). |
+| `email-routing` | Cloudflare Email Routing, only when `domain.email.providers` names cloudflare; rules come from `domain.email.forwarding` (`[{ from: 'support' \| '*', to: 'inbox@…' }]`). What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
 | `zone-settings` | A flat map matching Cloudflare's own setting IDs, diffed in one bulk read and patched per changed setting (Cloudflare has no bulk PATCH). Addon settings (`speed_brain`, `fonts`) need their own GET each. Read-only and absent settings are skipped, and one setting's failure never blocks the rest. |
 | `cache-rules` | The `http_request_cache_settings` entrypoint ruleset, rules matched by description. The framework ships the whole default set (below), so a brand that declares nothing still gets both cache lifetimes. |
 | `rules-managed-transforms` | Cloudflare's managed request/response headers, enabled or disabled per config name, PATCHed in one call. |
-| `rules-redirect` | The `http_request_dynamic_redirect` ruleset — the ONE home for a brand's templated redirects ([#466](https://github.com/Omega-JS-Stack/omega/issues/466), below). |
+| `rules-redirect` | The `http_request_dynamic_redirect` ruleset — the ONE home for a brand's templated redirects ([#466](https://github.com/omegajs-dev/omega/issues/466), below). |
 | `rules-configuration` | The `http_config_settings` ruleset. |
 | `rules-response-headers` | The `http_response_headers_transform` ruleset (always PUT — at the ruleset's id when it exists, at the phase entrypoint when it does not). |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). |
 | `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics.enabled` (a missing site is created with automatic install only when the key is `true`). A 403 (a token without "Account Settings Write") returns **warned** naming that permission, and the walk goes on; any other error, on the list or a write, fails the walk. |
-| `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names brand `.env` keys sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key named here is a brand-root custom `.env` key, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [The workers step deletes](#the-workers-step-deletes-what-config-does-not-name). |
+| `workers` | Worker scripts + routes from `edge.providers.cloudflare.workers`: `script` names a file in the brand's `workers/` folder, else the company tree's `workers/`, else the service's own `workers/` dir (a name in none fails the walk, naming where it looked); `env` becomes `plain_text` bindings beside the one every worker gets, `FUNCTIONS_REGION` (config's Cloud Functions region), and `secrets[]` names brand `.env` keys sent as `secret_text` bindings (a key with no value fails the walk before any request; values are never logged). A key named here is a brand-root custom `.env` key, and the env delivery sends every custom key to every target's deploy ([config.md's custom-key rule](../shared/config.md#the-env-schema-srcenv-schemajs--581)): the worker's secret also lands in the web and backend deploy secrets, which never read it. Nothing filters it today. `route` supports `{ domain }` templating. Every run re-uploads each worker and the upload replaces its bindings, so a secret set outside omega is dropped unless `secrets[]` names it. What it deletes: [What the edge steps delete](#what-the-edge-steps-delete). |
 
-### The workers step deletes what config does not name
+### What the edge steps delete
 
-- Once a brand configures one worker, its `workers` list is the whole desired set, and every run deletes the rest.
-- **Workers: across the whole Cloudflare ACCOUNT**, not only this brand's zone. On an account that several brands or other projects share, their workers are deleted too.
-- **Worker routes: in this brand's zone only.**
-- A brand with no workers configured deletes nothing: the step stops before it reads anything.
-- `omega manage --dry-run` prints each `remove worker` and `remove route` line and deletes nothing. Run it first on a shared account.
+- An edge step deletes a thing only when it carries omega's own mark for this brand, or stands at a name this brand's config gives to something else.
+- Anything else on the account or zone stays, whoever made it.
+- **Workers:** each upload tags the worker `omega:<brand.id>`, keeping the tags it already has.
+  - The account's worker list spans every project on the Cloudflare account.
+  - A worker config does not name is deleted only when `omega:<brand.id>` is the one `omega:` tag it carries.
+  - A worker with no tag, another brand's tag, or two brands' tags stays.
+- **Worker routes** (this zone only): a route config does not name is deleted only when it points at a worker config names, or at one this run deletes. A route to any other worker, or to none, stays.
+- **Cache, redirect, configuration, security and response header rules:** each rule omega writes carries `ref: 'omega: <name>'`, Cloudflare's own field for an outside identifier.
+  - A rule config does not name is dropped only when its `ref` starts with `omega: `.
+  - A rule found at a configured name without that `ref` is taken over: written once with the `ref` and without its old `id`, since Cloudflare treats a changed `ref` as a new rule.
+  - Response header rules keep every other rule first, in its order, then config's; a hand-made rule causes no write.
+- **Email forwarding:** omega names its rules `Forward <address>` and `Catch-all`.
+  - A forwarding rule is deleted when it has that name and config does not list its address, or when config sends the same address elsewhere.
+  - A catch-all with another name stays on when config has none.
+- **What stays is said:** each step prints one dim `⊘ Left alone` line naming what it found and kept, in a dry run too, and a dry run's planned counts hold only what would really go.
+- A thing omega made before it marked its work has no mark. One still in config gets the mark on the next run; one taken out of config before that run stays, and the line names it. Delete it by hand in the Cloudflare dashboard.
+- A brand with no workers configured touches no worker: the step stops before it reads anything.
 
 ## Config
 
@@ -42,7 +54,7 @@ Everything sits under `edge.providers.cloudflare`:
 - `dns` — `spf` (`'strict'`/`'soft'`), `dmarcPolicy`, `spfIncludes` (default
   `['_spf.google.com', 'sendgrid.net']`, plus the picked mailbox provider's), `dmarcReports.{rua,ruf}`, `bimiLogo`, and `records[]` for custom entries such as verification TXTs. The SendGrid
   domain-auth values are NOT here — they are read live off SendGrid every run
-  ([#692](https://github.com/Omega-JS-Stack/omega/issues/692), below).
+  ([#692](https://github.com/omegajs-dev/omega/issues/692), below).
 - `settings` — the zone-settings map, keyed by Cloudflare's setting IDs exactly.
 - `cacheRules[]`, `rules.{managedTransforms,redirect,configuration,responseHeaders,security}`,
   `speedTest.{frequency,region}`, `workers[]` (`{ name, route, script, env, secrets }`: `script`
@@ -87,7 +99,7 @@ apex mail records.
 ## Cache lifetimes: /assets and /build.js for a year, HTML for a minute
 
 The schema's defaults carry the whole `cacheRules` set, so a brand that declares no rules
-still reconciles both of them ([#751](https://github.com/Omega-JS-Stack/omega/issues/751)):
+still reconciles both of them ([#751](https://github.com/omegajs-dev/omega/issues/751)):
 
 | Rule | Matches | Edge TTL | Browser TTL |
 |---|---|---|---|
@@ -142,7 +154,7 @@ declaring its own `edge.providers.cloudflare.cacheRules` replaces the framework 
 wants. A subdomain project never runs this operation at all (below) — the parent brand's
 zone owns the rules its subdomains are served under. A TTL of `0` is a legal value that
 reaches Cloudflare as declared rather than falling back to the default
-([#754](https://github.com/Omega-JS-Stack/omega/issues/754)): `browserTtl: 0` is `max-age=0`,
+([#754](https://github.com/omegajs-dev/omega/issues/754)): `browserTtl: 0` is `max-age=0`,
 revalidate on every request, and a `0` edge TTL means whatever Cloudflare's own rules grammar
 makes of it (a full edge bypass is a MODE there, not a TTL).
 
@@ -157,7 +169,7 @@ A redirect whose destination is COMPUTED from the request path — DashQR's prin
 point at `/c/<id>` for unbounded ids, and every one of them must land on `/code?id=<id>` —
 cannot be enumerated as a page, and static hosting has no server to answer it with. It needs
 edge computing, so `edge.providers.cloudflare.rules.redirect` is its one home
-([#466](https://github.com/Omega-JS-Stack/omega/issues/466)): the web target's own
+([#466](https://github.com/omegajs-dev/omega/issues/466)): the web target's own
 `targets.web.redirects` block shipped in 0.45.0 and is retired, and a config still carrying
 it fails validation naming this key.
 
@@ -209,7 +221,7 @@ Firebase serving the certificate instead (`packages/manager/src/services/cloud/e
 `zoneTlsCoverage`). Traffic therefore never passes through Cloudflare, and Cloudflare's
 visitor-location headers — the ones the `addVisitorLocationHeaders` managed transform turns
 on — never reach that API. Region and city read null in the backend
-([#638](https://github.com/Omega-JS-Stack/omega/issues/638)) and no edge setting fixes it:
+([#638](https://github.com/omegajs-dev/omega/issues/638)) and no edge setting fixes it:
 nothing is missing, the name is simply outside the certificate.
 
 - **Top-level brands are unaffected**: `api.brand.com` is one label under the zone, Universal
@@ -231,7 +243,7 @@ are all built from one host, `u<id>.<whitelabel>.sendgrid.net`. Those values are
 observed facts about the domain, so `dns-records` READS them per run
 (`GET /v3/whitelabel/domains`, the same client the campaigns service uses, `SENDGRID_API_KEY`
 from the brand `.env`) instead of carrying a config copy that nothing ever wrote back
-([#692](https://github.com/Omega-JS-Stack/omega/issues/692)).
+([#692](https://github.com/omegajs-dev/omega/issues/692)).
 
 Every no-answer skips the whole SendGrid set and prints the reason: no `SENDGRID_API_KEY`, no
 authenticated domain for this brand's domain (the campaigns service creates it), an unreachable
@@ -245,11 +257,11 @@ subdomain project never asks, because the apex record set belongs to the parent 
 validates a branded link by resolving that host as a CNAME to `sendgrid.net`, and a
 Cloudflare-PROXIED record answers with the edge's own addresses instead — so proxying it
 before validation locks the branding out of ever validating and every emailed link stays
-broken ([#646](https://github.com/Omega-JS-Stack/omega/issues/646)). The handler therefore
+broken ([#646](https://github.com/omegajs-dev/omega/issues/646)). The handler therefore
 asks SendGrid first (`GET /v3/whitelabel/links`) and only proxies once that host reports
 `valid: true`.
 
-Since [#662](https://github.com/Omega-JS-Stack/omega/issues/662) the walk WAITS for that
+Since [#662](https://github.com/omegajs-dev/omega/issues/662) the walk WAITS for that
 answer instead of leaving the flip to a later run: `pollWithSpinner` re-asks SendGrid every
 10s (ENTER checks now, `s` skips) and the same pass proxies the CNAME. A skipped wait, or a
 run with no TTY, keeps the record grey and returns **warned** with the reason — "SendGrid has
@@ -260,7 +272,7 @@ domain, the SendGrid records are skipped outright).
 
 A host with NO link-branding entry is the one NO that never waits — the `campaigns` service
 creates and validates the branding LATER IN THE SAME WALK, when campaigns is enabled for the
-brand ([#693](https://github.com/Omega-JS-Stack/omega/issues/693)), so waiting on it here would
+brand ([#693](https://github.com/omegajs-dev/omega/issues/693)), so waiting on it here would
 never end. The line says so, the record lands grey (exactly the state SendGrid validates
 against), and the step is not **warned**: there is nothing pending for this service to finish.
 When the campaigns service's validation passes, it flips that same record to proxied itself;

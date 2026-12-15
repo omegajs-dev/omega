@@ -1,5 +1,5 @@
 /**
- * The routes the framework never translates (#605) — DERIVED from the packaged
+ * The routes the framework never translates, DERIVED from the packaged
  * defaults tree rather than typed out. Every default page declares the layout
  * that renders it, and a layout says which side of the line the page is on:
  * the auth flows, the user app, the account/payment/portal screens, the legal
@@ -140,8 +140,8 @@ function defaultExcludedRoutes(defaultsDir) {
 }
 
 /**
- * The framework's legal routes — the never-translated pages the generator also
- * harvests nothing for, so no packaged copy of them exists (#621).
+ * The framework's legal routes: the never-translated pages the generator also
+ * harvests nothing for, so no packaged copy of them exists.
  * @param {string} [defaultsDir] - the packaged defaults dir (tests override it)
  * @returns {Set<string>} routes, in routeOf() shape (no leading slash)
  */

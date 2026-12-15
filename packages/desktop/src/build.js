@@ -93,8 +93,7 @@ function getConfig({ env = process.env } = {}) {
   const config = hasOmegaConfig(cwd) ? loadConfig(cwd, 'desktop', { environment, env }).config : {};
 
   // The environment rides ON the resolved config as the build fact every OMEGA
-  // surface spells the same way ([#896](https://github.com/Omega-JS-Stack/omega/issues/896)),
-  // so a dev boot loading config off disk hands main the same key a packaged
+  // surface spells the same way, so a dev boot loading config off disk hands main the same key a packaged
   // app reads out of OMEGA_BUILD_JSON.
   config.environment = environment;
 

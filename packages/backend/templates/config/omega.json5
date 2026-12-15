@@ -1,10 +1,7 @@
-// omega.json5: the ONE config file for every OMEGA project type.
-//
-// Shared sections (brand, cloud, analytics, payment, monitoring, connections)
-// sit at the top level with identical spelling in every omega.json5. Backend
-// settings live under targets.backend: key presence under `targets` means
-// "this project supports this target".
-//
+// omega.json5: the ONE config file for every OMEGA project type. Shared sections
+// (brand, cloud, analytics, payment, monitoring, connections) sit at the top level
+// with identical spelling in every omega.json5. Backend settings live under
+// targets.backend: key presence under `targets` means "this project supports this target".
 // This file doubles as @omega.js/backend's framework-defaults layer: the backend
 // resolves it through @omega.js/config at boot and merges the consumer's own
 // config/omega.json5 on top. Secrets NEVER live here: they go in .env (the
@@ -61,11 +58,9 @@
     },
   },
   connections: {},
-  // The feature catalog: every feature is defined ONCE here: name,
-  // icon, definition, and a `usage` block on the ones that are METERED (day
-  // pacing is the default; `pace: false` opts out; `mirror` names the document
-  // kinds a feature's counters also land on). No `usage` block = a perk. The
-  // products below name only their VALUE.
+  // The feature catalog: every feature is defined ONCE here (name, icon, definition),
+  // and a `usage` block marks the METERED ones; no `usage` block = a perk. The products
+  // below name only their VALUE. Every key: @omega.js/manager/docs/shared/config.md.
   features: {
     requests: {
       name: 'API Requests',
@@ -160,15 +155,10 @@
     ],
   },
 
-  // Where this brand's code lives: ONE owner, and every repo derives from
-  // `<brand.id>-<role>`. The content routes (the admin/post CMS, content/post)
-  // commit to the SOURCE repo, `<brand.id>-omega` under this owner. No repo name
-  // is ever typed here. Left out by default, so the routes' "not configured"
-  // guard fires instead of aiming a real GH_TOKEN at a placeholder repo.
-  // repo: {
-  //   provider: 'github',
-  //   owner: 'MyOrg',
-  // },
+  // Where this brand's code lives: ONE owner; every repo derives from
+  // `<brand.id>-<role>`, and the content routes commit to the SOURCE repo.
+  // Left out by default: the routes then say "not configured" and touch no repo.
+  // repo: { provider: 'github', owner: 'MyOrg' },
 
   cloud: {
     provider: 'firebase',
@@ -184,10 +174,9 @@
   },
 
   // ─── Backend target ────────────────────────────────────────────────────────
-  // Every key is a target NAME (the folder targets/<name> in a brand monorepo)
-  // and every entry declares the framework `type` that runs it. Any shared key
-  // may also appear here as a target-only override (e.g. a per-surface
-  // monitoring.providers.sentry.dsn).
+  // Every key is a target NAME (the folder targets/<name> in a brand monorepo) and every
+  // entry declares the framework `type` that runs it. Any shared key may also appear here
+  // as a target-only override (e.g. a per-surface monitoring.providers.sentry.dsn).
   targets: {
     backend: {
       type: 'backend',
@@ -240,22 +229,10 @@
           enabled: false,
         },
       },
-      // Standalone blog auto-publisher (daily cron). OPT-IN: disabled by default.
-      // Set enabled: true and quantity >= 1 to auto-publish independent blog posts.
+      // Standalone blog auto-publisher (daily cron). OPT-IN: set enabled: true and quantity >= 1.
       // For newsletter-linked articles, use marketing.newsletter.content.article.enabled instead.
-      //
-      // The key under `providers` selects the article-generation provider
-      // (only 'ghostii' for now).
-      //
-      // Source types:
-      //   '$brand':                           generic brand-topic generation
-      //   '$feed:https://example.com/feed':   RSS/Atom/JSON feed: pick one unprocessed article per run
-      //   '$parent':                          fetch sources from parent server's source pool (without claiming)
-      //   'https://example.com/page':         fetch URL content as prompt seed
-      //   'Write about topic X':              text: use directly as prompt seed
-      //
-      // All feed/parent sources are tracked in Firestore (`content-sources`) so the same
-      // article is never reprocessed. When a feed is unreachable or exhausted, falls back to $brand.
+      // The key under `providers` selects the article provider (only 'ghostii' for now). Source
+      // types, dedup and fallback: @omega.js/manager/docs/backend/ghostii.md.
       blog: {
         enabled: false,
         providers: {
@@ -277,16 +254,13 @@
             chance: 1.0,
             author: null,
             postPath: 'ghostii',  // defaults to provider name; sub-folder under _posts/{year}/
-            // Per-entry Ghostii API overrides (all optional, fall back to framework defaults)
+            // Per-entry Ghostii API overrides (all optional, fall back to framework defaults;
+            // every key: @omega.js/manager/docs/backend/ghostii.md)
             overrides: {
               // keywords: ['AI', 'technology'],
               // length: 'long',              // short | medium | long | comprehensive
               // research: true,              // web search for real external links
-              // insertImages: true,          // section images from Unsplash
               // headerImageUrl: 'unsplash',  // disabled | unsplash | generate
-              // maxLinks: 6,
-              // sectionQuantity: 5,
-              // feedUrl: '',                 // brand blog feed for title dedup
             },
             // brand: 'other-app-id',                // Optional: target a different brand
             // brandUrl: 'https://api.otherapp.com',  // Required if brand is set

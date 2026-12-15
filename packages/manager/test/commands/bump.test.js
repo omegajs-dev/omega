@@ -15,10 +15,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { writeJson } = require('@omega.js/devkit/write-json');
 
-// The machine registry is per-machine state: this file's fixtures write into a
-// temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const bumpCommand = require('../../src/commands/bump.js');
 
 /** A brand with two targets and the lock npm writes beside them. */

@@ -12,7 +12,7 @@ const redactSecret = require('./redact-secret.js');
 // The header channels a credential arrives on, one-to-one with the lanes
 // context/authenticate.js reads: the bearer/API-key header, the admin key and
 // the __session cookie. Anything here is rendered presence + last-4 before it
-// reaches a log line ([#275](https://github.com/Omega-JS-Stack/omega/issues/275)).
+// reaches a log line.
 const CREDENTIAL_HEADERS = ['authorization', 'omega-admin-key', 'cookie'];
 
 // The credential FAMILIES a RESPONSE carries, at any depth, matched as the END of
@@ -80,9 +80,8 @@ function redactChannels(source, channels, render) {
 
 /**
  * The headers a log line may carry. An API key authenticates as
- * `Authorization: Bearer <api.privateKey>`, so the raw headers line wrote a
- * live credential into Cloud Logging on every API-key request
- * ([#275](https://github.com/Omega-JS-Stack/omega/issues/275)). The auth scheme
+ * `Authorization: Bearer <api.privateKey>`, so the raw headers line would write a
+ * live credential into Cloud Logging on every API-key request. The auth scheme
  * survives — it says WHICH lane the caller used, which is the diagnostic value
  * of the line — and the credential after it does not.
  * @param {object} headers - ctx.request.headers

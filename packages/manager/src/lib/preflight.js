@@ -22,7 +22,7 @@ const { REQUIRES, serviceInputs, describeServiceInputs } = require('../config.js
 const { canPrompt } = require('./run-gates.js');
 const { googleTokenStorePath } = require('./google-auth.js');
 
-// The family's ONE version (#794) — the manager's own, read at run time. A
+// The family's ONE version: the manager's own, read at run time. A
 // published brand installs the manager and its frameworks from the same
 // release, so the manager's number IS what every target must carry.
 const FAMILY_VERSION = require('../../package.json').version;
@@ -115,8 +115,8 @@ function checkService(serviceName, declaration, brandConfig, tokenStore, { env =
 }
 
 /**
- * WHERE a missing key belongs, in ONE shape for every entry this file prints
- * ([#910](https://github.com/Omega-JS-Stack/omega/issues/910)). A brand of a
+ * WHERE a missing key belongs, in ONE shape for every entry this file prints.
+ * A brand of a
  * company inherits that company's `.env` tier, so the Apple trio (and every
  * other credential a company shares) is added ONCE, in the company file, and
  * every sibling brand gets it; the brand file stays the per-brand override.
@@ -172,7 +172,7 @@ function consentParts(finding) {
 }
 
 /**
- * The gate's human-pending summary (#228) — what the run summary's ⚑ section
+ * The gate's human-pending summary: what the run summary's ⚑ section
  * prints for this skip, so the item is NAMED with a rerun hint instead of
  * counting as an anonymous "skipped". Consent/scope gaps only: a missing
  * secret already rides the 🔑 section, and double-listing is noise.
@@ -186,7 +186,7 @@ function buildPending(finding) {
 }
 
 /**
- * Print the consolidated walkthrough (cp236 tone) — one block per failing
+ * Print the consolidated walkthrough, one block per failing
  * service: what's missing, why the service needs it, the exact fix, then
  * the rerun verb. Env VALUES never appear — names, labels, and mint URLs only.
  */
@@ -287,7 +287,7 @@ function runPreflight({ services, brandConfig, brandRoot, company = null, option
   return { findings, gates };
 }
 
-// ─── The lockstep boot check (#794) ─────────────────────────────────────────
+// ─── The lockstep boot check ────────────────────────────────────────────────
 
 /**
  * The nearest installed copy of a package from a target dir (devkit's one
@@ -352,7 +352,7 @@ function readInstalledVersion(installedDir) {
   return { version: parsed.version, problem: null };
 }
 
-/** An Error the CLI prints as its message alone — a refusal is not a bug (#706). */
+/** An Error the CLI prints as its message alone: a refusal is not a bug. */
 function refusal(message) {
   const error = new Error(message);
   error.refusal = true;
@@ -390,7 +390,7 @@ function assertFamilyVersions({ brandRoot, targets = [], version = FAMILY_VERSIO
 
   for (const entry of targets) {
     const framework = targetType(entry.target)?.framework;
-    // A custom target (#603) maps to no framework — there is nothing to compare
+    // A custom target maps to no framework, so there is nothing to compare
     if (!framework) continue;
 
     const spec = declaredSpec(entry.path, framework);

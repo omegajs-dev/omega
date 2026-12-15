@@ -11,9 +11,8 @@ const lifecycle = require('./lib/_lifecycle-mixin.js');
 const storage      = require('./lib/storage.js');
 const theme        = require('./lib/theme.js');
 const fontawesome  = require('./lib/fontawesome.js');
-// Error reporting is the shared @omega.js/monitoring contract (#380): the
-// package's entry detects main vs renderer and forwards, exactly as the
-// lib/sentry/ split it replaced did.
+// Error reporting is the shared @omega.js/monitoring contract: the
+// package's entry detects main vs renderer and forwards.
 const sentry       = require('@omega.js/monitoring');
 const protocol     = require('./lib/protocol.js');
 const deepLink     = require('./lib/deep-link.js');
@@ -364,8 +363,8 @@ class Omega {
     this._bootGuard.step('context');
     await this.context.initialize(this);
 
-    // 7c. Usage tracking: opens / hours-total / hours-this-session. Reads/writes
-    // storage.usage and registers a before-quit handler to record session duration.
+    // 7c. Usage tracking: opens / hours-total / hours-this-session. Stores only
+    // storage.usage.hoursTotal and reads the rest from app state, so it runs after it.
     this._bootGuard.step('usage');
     this.usage.initialize(this);
 

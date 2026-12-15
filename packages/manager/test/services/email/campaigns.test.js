@@ -6,8 +6,8 @@
  * validate → flip the emailurl CNAME proxied), sender recreation + the de-ITW'd address requirement,
  * list resolution through config, then name, then create, unsubscribe groups
  * matched by name with their ids written to config, SSOT-driven field and
- * segment reconciliation (type recreate, stale PATCH + fallback, __temp_
- * sweep), the min-diff event webhook, and the dry-run zero-mutation
+ * segment reconciliation (type recreate, stale PATCH + fallback, the sweep
+ * of this brand's own __temp_ segments), the min-diff event webhook, and the dry-run zero-mutation
  * guarantee.
  */
 const assert = require('node:assert/strict');
@@ -227,6 +227,16 @@ function senderAccount(initial = []) {
   };
 
   return { responses, senders };
+}
+
+/** A converged account plus `leftovers` segments, whose deletes the next read reflects. */
+function leftoverAccount(leftovers) {
+  let segments = [...convergedResponses().getSegments, ...leftovers];
+  return fakeSendgrid({
+    ...convergedResponses(),
+    getSegments: () => structuredClone(segments),
+    deleteSegment: (id) => { segments = segments.filter((segment) => segment.id !== id); return null; },
+  });
 }
 
 /** Each create call's sender, ordered by address so a run's row order never matters. */
@@ -915,9 +925,9 @@ describe('campaigns', () => {
   });
 
   // ─── segments ────────────────────────────────────────────────────────────────
-  test('campaigns: stale segments PATCH in place, missing ones are created, __temp_ orphans are swept', async () => {
+  test('campaigns: stale segments PATCH in place, missing ones are created, this brand\'s __temp_ orphans are swept', async () => {
     const list = convergedResponses().getSegments;
-    const initial = [{ id: 'tmp1', name: '__temp_leak' }, ...list.slice(1)]; // segment 0 missing
+    const initial = [{ id: 'tmp1', name: '__temp_fixture-brand_1765700000000' }, ...list.slice(1)]; // segment 0 missing
     const staleId = 'seg1';
     const expectedDsl = (i) => buildQueryDsl(SENDGRID_SEGMENTS[i].conditions, SENDGRID_SEGMENTS[i].logic);
 
@@ -962,6 +972,29 @@ describe('campaigns', () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(api.callsTo('deleteSegment')[0].args, [staleId]);
     assert.strictEqual(api.callsTo('createSegment')[0].args[0], SENDGRID_SEGMENTS[2].name);
+  });
+
+  // Another brand on the account may be sending with its temp segment right now
+  test('campaigns: the sweep deletes this brand\'s leftover segments only', async () => {
+    const api = leftoverAccount([
+      { id: 'tmp-own', name: '__temp_fixture-brand_1765700000001' },
+      { id: 'tmp-other', name: '__temp_other-brand_1765700000002' },
+      { id: 'tmp-prefix', name: '__temp_fixture-brand-eu_1765700000003' },
+    ]);
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('deleteSegment').map((call) => call.args[0]), ['tmp-own']);
+  });
+
+  test('campaigns: a temp segment name the backend builds is one the sweep takes', async () => {
+    const { tempSegmentPrefix } = require('@omega.js/backend/lib/email-constants');
+    const api = leftoverAccount([{ id: 'tmp-built', name: `${tempSegmentPrefix('fixture-brand')}1765700000004` }]);
+
+    await runService(brandConfig(), { sendgrid: api });
+
+    assert.deepStrictEqual(api.callsTo('deleteSegment').map((call) => call.args[0]), ['tmp-built']);
   });
 
   // ─── event-webhook ───────────────────────────────────────────────────────────
@@ -1066,7 +1099,7 @@ describe('campaigns', () => {
       getListByName: () => undefined,
       getUnsubscribeGroups: [],
       getCustomFields: [],
-      getSegments: [{ id: 'tmp1', name: '__temp_leak' }],
+      getSegments: [{ id: 'tmp1', name: '__temp_fixture-brand_1765700000000' }],
       getEventWebhookSettings: { enabled: false, url: '', bounce: false, dropped: false, spam_report: false, unsubscribe: false, group_unsubscribe: false },
     });
     const cf = fakeCf();

@@ -40,7 +40,7 @@ function trimCert(cert) {
 /**
  * What an export result MEANS for a configured type. `current` and a real
  * export are both signing material; anything else is a rung that cannot produce
- * it, which is an error with the fix in it (#891).
+ * it, which is an error with the fix in it.
  *
  * @param {string} type - Certificate type.
  * @param {object} result - The exportToP12 return.

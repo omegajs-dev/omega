@@ -16,7 +16,7 @@ const jetpack = require('fs-jetpack');
 const { resolveBrandRoot } = require('@omega.js/config');
 
 // The starter repo every brand begins from: "Use this template", clone, `npm start`
-const TEMPLATE_URL = 'https://github.com/Omega-JS-Stack/brand-template';
+const TEMPLATE_URL = 'https://github.com/omegajs-dev/brand-template';
 
 // The README's first line in the template, a hidden comment beside the
 // `omega:consumer-override` tag OMEGA already writes into override files

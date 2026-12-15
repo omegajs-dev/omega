@@ -1,12 +1,10 @@
 // Neobrutalism Theme: Navigation
-// The BASE nav include (header.omega-nav; the theme forks no nav markup)
-// worn as a solid, ink-framed bar sitting flush at the top: a hard
-// horizontal block, true to the style. Sticky (in-flow), so pages need no
-// clearance offset. Scroll state comes from the shared motion engine
-// (data-omega-scroll-watch on the header stamps data-omega-scrolled; the
-// omega- namespace keeps the rule through the PurgeCSS greedy safelist).
-// Classy's _nav.scss (fixed glassy pill) is deliberately NOT imported: this
-// file owns the whole block.
+// The BASE nav include (header.omega-nav; the theme forks no nav markup) worn as a solid,
+// ink-framed bar flush at the top: a hard horizontal block, true to the style. Sticky (in-flow),
+// so pages need no clearance offset. Scroll state comes from the shared motion engine
+// (data-omega-scroll-watch on the header stamps data-omega-scrolled; the omega- namespace
+// keeps the rule through the PurgeCSS greedy safelist). Classy's _nav.scss (fixed glassy pill)
+// is deliberately NOT imported: this file owns the whole block.
 
 .omega-nav {
   position: sticky;

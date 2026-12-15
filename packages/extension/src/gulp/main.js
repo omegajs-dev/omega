@@ -12,7 +12,7 @@ const project = build.getPackage('project');
 const projectRoot = build.getRootPath('project');
 
 // Resolve the .env cascade from the project root (shell > app > brand > company).
-// `target` delivers the schema's `deliverAs` renames into process.env (#678);
+// `target` delivers the schema's `deliverAs` renames into process.env;
 // gulp can be invoked outside the CLI (`npx gulp build`), so it asks here too.
 require('@omega.js/config').loadEnv(projectRoot, { target: 'extension' });
 

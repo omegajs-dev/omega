@@ -1,12 +1,10 @@
 ---
 layout: frontend/core/base
 
-# ═══ /extension (family DNA with /download): the
-# detected browser's button leads, every browser card sits in the open with
-# its REAL brandmark, and "coming soon" is a designed state, not a warning
-# banner. Data contract preserved: resolved.downloads.browsers + the
-# detection JS; site.targets.extension.listings[browser.id].url supplies the
-# store URLs (the curated targets view is the ONE home).
+# ═══ /extension (family DNA with /download): the detected browser's button
+# leads, every browser card shows its REAL brandmark, and "coming soon" is a
+# designed state. resolved.downloads.browsers drives the cards and the detection
+# JS; site.targets.extension.listings[browser.id].url supplies the store URLs.
 
 # Hero Section
 hero:
@@ -130,10 +128,9 @@ cta:
 ---
 
 <!-- ═══ Hero: the page already picked your browser ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-0" data-omega-first-paint data-omega-dotfield>
   <div class="container text-center">
     {% component "heading/masthead", eyebrow: "Extension", headline: resolved.hero.headline, headline_accent: resolved.hero.headline_accent, sub: resolved.hero.description, sub_class: "omega-hero__sub mx-auto", first_paint: true %}

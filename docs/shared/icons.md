@@ -1,7 +1,7 @@
 # Icons — one Font Awesome mechanism, every surface
 
 Authoring is plain Font Awesome markup, everywhere, with **zero setup** and
-nothing to learn ([#619](https://github.com/Omega-JS-Stack/omega/issues/619)):
+nothing to learn ([#619](https://github.com/omegajs-dev/omega/issues/619)):
 
 ```html
 <i class="fa-solid fa-rocket"></i>
@@ -26,12 +26,12 @@ overdraw their viewBox).
 `icon` (nav, sidebar, topbar, page header, account dropdown, account section
 header, footer) is the full class string (`icon: 'fa-brands fa-github'`), never
 a bare name a template wraps
-([#903](https://github.com/Omega-JS-Stack/omega/issues/903)). One shape to
+([#903](https://github.com/omegajs-dev/omega/issues/903)). One shape to
 author, and every family the brand's set carries is reachable from data.
 
 The same string is what a SECTION arg, a page-layout arg and the feature
 catalog's `icon` carry
-([#929](https://github.com/Omega-JS-Stack/omega/issues/929)): `{% section
+([#929](https://github.com/omegajs-dev/omega/issues/929)): `{% section
 "marketing/stats" %}` takes `icon: 'fa-brands fa-figma'`, and every template
 and runtime builder emits the value verbatim, adding only its own size and
 spacing classes. One key, one shape, wherever it lives. The two keys that name

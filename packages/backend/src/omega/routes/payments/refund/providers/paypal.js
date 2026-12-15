@@ -31,10 +31,7 @@ module.exports = {
     const oneYearAgo = new Date(now);
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
-    const transactions = await PayPalLib.request(
-      `/v1/billing/subscriptions/${resourceId}/transactions?start_time=${oneYearAgo.toISOString()}&end_time=${now.toISOString()}`,
-      { env },
-    );
+    const transactions = await PayPalLib.listTransactions(resourceId, { startTime: oneYearAgo, env });
 
     const completedTransactions = (transactions.transactions || [])
       .filter(t => t.status === 'COMPLETED')

@@ -184,7 +184,7 @@ function checkTargetFiles(recorder, entry) {
   }
 
   if (entry.target === 'backend') {
-    // A custom-server backend (#584) deploys no Cloud Functions, so it has no
+    // A custom-server backend deploys no Cloud Functions, so it has no
     // firebase.json to carry — the ONE Firebase-only check here, noted rather
     // than failed. The staged build below is checked in both modes.
     if (entry.projectType === 'custom') {
@@ -291,8 +291,8 @@ function checkWorkingTree(recorder, ctx) {
 
 /**
  * Homepage check: the deployed site answers on ITS OWN url, which the target
- * NAME resolves (#886) through the one derivation (`targetUrl`): the entry's
- * url, else the name AS a subdomain of the brand host (#588), else the brand
+ * NAME resolves through the one derivation (`targetUrl`): the entry's
+ * url, else the name AS a subdomain of the brand host, else the brand
  * url for a target named for its type. Deploy records key per name too, so a
  * never-deployed admin target nudges without failing a live web.
  * @returns {Promise<boolean>} Whether the site answered live.
@@ -312,7 +312,7 @@ async function checkHomepage(recorder, entry, ctx) {
   }
 
   // No deploy record → a live miss means "not deployed yet", not an outage
-  // (never-deployed vs deployed-but-down — Ian 2026-07-17). A live HIT on a
+  // (never-deployed vs deployed-but-down). A live HIT on a
   // record-less brand adopts: the record is per-machine, so fresh clones of
   // deployed brands self-heal here.
   const deployed = readDeployRecord({ dir: ctx.brandRoot, target: entry.name });
@@ -440,7 +440,7 @@ async function checkApiHealth(recorder, entry, ctx) {
 
 /**
  * GitHub Actions check: the latest workflow run of the brand's SOURCE repo, the
- * one every workflow runs in (#883). Silent when the brand declares no
+ * one every workflow runs in. Silent when the brand declares no
  * `repo.owner` (the repo service already reports that skip) or when the gh CLI
  * is unavailable.
  */

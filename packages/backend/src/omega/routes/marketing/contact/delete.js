@@ -9,8 +9,8 @@
 
 export default async ({ ctx, omega, data, analytics }) => {
 
-  // The caller the middleware authenticated — the usage counter is lazy now
-  // and was never the right place to read a role from (#647)
+  // The caller the middleware authenticated: the lazy usage counter is no
+  // place to read a role from
   const isAdmin = ctx.user.roles?.admin;
 
   // Admin only endpoint

@@ -21,7 +21,7 @@ module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   setup: async (context) => {
     // No provider entry = deliberate absence — never resolve or write back an
-    // account the brand didn't opt into (wave-5 F10; authoring
+    // account the brand didn't opt into (authoring
     // `advertising: { providers: { adsense: {} } }` opts in).
     const provider = context.brandConfig.advertising?.providers?.adsense;
     if (!provider) {
@@ -36,7 +36,7 @@ module.exports.run = createServiceRunner({
     const pagesReason = defaultAddressReason(domain);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
-    // The shared setup contract (#608): ask for the Google OAuth client right
+    // The shared setup contract: ask for the Google OAuth client right
     // here — provide, skip this run, or disable AdSense for good.
     let gate = null;
     if (!context.adsenseApi) {

@@ -23,8 +23,8 @@ const package = build.getPackage('main');
 /**
  * Sync the consumer manifest: the omega verb scripts, the npm-private latch
  * (extensions are never published to npm) and the license the store listing
- * declares (#884, seeded only when the manifest states none). Identical content is not a write
- * (#572) — it matters more since #675, because this runs on EVERY verb.
+ * declares (seeded only when the manifest states none). Identical content is not a write,
+ * which matters because this runs on EVERY verb.
  */
 function setupScripts(projectDir, result) {
   projectDir = projectDir || build.getRootPath('project');
@@ -120,8 +120,7 @@ function ensureNodeVersion(log, warn) {
 
 /**
  * The framework must BE a dependency of the target: everything below it reads
- * the installed version. A `file:` spec is no finding of its own
- * ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the deploy
+ * the installed version. A `file:` spec is no finding of its own: the deploy
  * snapshot packs every locally linked package into the mirror it pushes, so a
  * local install is exactly what the deploy is built for.
  */
@@ -162,7 +161,7 @@ async function ensureTarget(options) {
   }
 
   // A workspace ROOT is not a target either — and unlike the case above, landing
-  // there is an accident (a verb run from the wrong cwd), so it fails LOUD (#699).
+  // there is an accident (a verb run from the wrong cwd), so it fails LOUD.
   assertScaffoldable(projectDir);
 
   setupScripts(projectDir, result);
@@ -172,7 +171,7 @@ async function ensureTarget(options) {
   await ensurePeerDependencies({ projectDir, package, log, warn, env });
 
   // The consumer interior — the SAME engine run the build's defaults task
-  // performs (friction #13). Required lazily: that task requires this module
+  // performs. Required lazily: that task requires this module
   // back, and only one of the two can win at load time.
   const { scaffoldDefaults } = require('../../gulp/tasks/defaults.js');
   const applied = scaffoldDefaults({ outputDir: projectDir, env });

@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PAGE = path.join(__dirname, '..', '..', 'dist', 'download.html');
-const LATEST = 'https://github.com/Omega-JS-Stack/playground-releases/releases/latest/download';
+const LATEST = 'https://github.com/omegajs-dev/playground-releases/releases/latest/download';
 
 // The html minifier drops attribute quotes where it can, so the match allows both spellings
 const href = (url) => new RegExp(`href=["']?${escapeRegex(url)}["' >]`);

@@ -9,7 +9,7 @@
  * Per-session control lives in the `router__*` meta-tools: activating or
  * deactivating an upstream changes THIS session's visible tool list and never
  * touches disk. Disk state is the layered registry (bundled defaults +
- * `~/.omega/mcp-router/servers/`), managed by the `omega-mcp` CLI.
+ * `<omega home>/mcp-router/servers/`, the home `OMEGA_HOME`, else `~/.omega`), managed by the `omega-mcp` CLI.
  */
 
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
@@ -269,7 +269,7 @@ const META_TOOLS = [
   {
     name: 'router__refresh_upstream',
     description:
-      'Force-spawn an upstream, re-read its tool list, and persist it to the overlay cache at ~/.omega/mcp-router/servers/<name>/config.json. Use when the cached schema is stale.',
+      'Force-spawn an upstream, re-read its tool list, and persist it to the overlay cache at <omega home>/mcp-router/servers/<name>/config.json (OMEGA_HOME, else ~/.omega). Use when the cached schema is stale.',
     inputSchema: {
       type: 'object',
       properties: { name: { type: 'string' } },

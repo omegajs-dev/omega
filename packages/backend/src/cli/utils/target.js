@@ -1,7 +1,7 @@
 /**
  * Which stack a CLI subcommand talks to — the ONE home of that rule.
  *
- * Ruling (#51, uniformity amendment Ian 2026-07-30): EVERY subcommand targets
+ * EVERY subcommand targets
  * the emulator by default — reads and writes alike, one rule for the whole
  * surface — and reaches live only with an explicit `--production`. A habitual
  * `--emulator` is accepted (it names the default) but consults nothing.

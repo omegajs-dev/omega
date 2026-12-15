@@ -33,7 +33,7 @@ module.exports.run = createServiceRunner({
     const pagesReason = defaultAddressReason(url);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
-    // The site key's ONE home is config (#893), so a missing one is ASKED for
+    // The site key's ONE home is config, so a missing one is ASKED for
     // right here through the config flow, which lands it in omega.json5 and
     // patches the in-memory config so the rest of this run sees it. A run that
     // cannot prompt gets null back and falls through to the warning below.
@@ -64,7 +64,7 @@ module.exports.run = createServiceRunner({
     // De-ITW: the ask points at the GCP reCAPTCHA console (the brand's OWN
     // project) via the registry entries — the paste flow is the ONLY path to
     // a key; no default value exists anywhere. The registry carries the SECRET
-    // half only: the public site key is config, asked for above (#893).
+    // half only: the public site key is config, asked for above.
     const gate = await requestServiceInput(context, serviceInputSpec('captcha'));
     if (gate) return gate;
     const siteKey = configuredSiteKey;

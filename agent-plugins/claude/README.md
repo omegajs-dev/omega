@@ -8,25 +8,23 @@ A skill kept anywhere else is a hand-maintained pointer into a repo that moves o
 
 ## Install
 
-The plugin reaches a machine under two marketplace names that never share a record, because Claude Code keeps one source record per name for the whole machine:
+The plugin has one name, `omega` (plugin id `omega@omega`), declared by the repo-root `.claude-plugin/marketplace.json`. Claude Code keeps one source record per marketplace name for the whole machine, so that record belongs to the machine: omega adds it from GitHub when it is missing and never moves or removes it.
 
-| Name | Plugin id | Declared by | Source |
-|---|---|---|---|
-| `omega` | `omega@omega` | `.claude-plugin/marketplace.json` | GitHub `Omega-JS-Stack/omega`, a sparse checkout of `.claude-plugin` and `agent-plugins/claude` |
-| `omega-local` | `omega@omega-local` | `.claude-plugin/marketplace.local.json` | this checkout, read in place as a `file` source |
-
-Every settings file that turns one copy on turns the other off: with both on, a session loads either copy from run to run.
-
-- **A consumer** gets the published copy. `omega onboard` offers the machine-wide install in a terminal, and `omega manage` prints the two commands while it is missing:
+- **A consumer** gets it from GitHub. `omega onboard` offers the machine-wide install in a terminal, and while it is missing `omega manage` prints the install line. On a machine with no `omega` marketplace that line is:
 
   ```sh
-  claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega
+  claude plugin marketplace add omegajs-dev/omega && claude plugin install omega@omega
   ```
 
-  Every brand's committed `.claude/settings.json` names `omega@omega` too, so a collaborator's session in that brand loads the same copy.
-- **An omega developer** gets the local copy. This monorepo's committed `.claude/settings.json` names `omega@omega-local` (Claude Code asks one trust question on first open), a linked brand's private `.claude/settings.local.json` names it, and `omega i local` makes it the machine default for the user. A live brand still loads the published copy, because its committed settings say so.
+  Every brand's committed `.claude/settings.json`, like this monorepo's, carries only `"omega@omega": true`, so a collaborator's session there loads the plugin from their own machine's `omega` marketplace.
+- **An omega developer** points their own `omega` marketplace at this checkout, once, by hand, and omega never touches it:
 
-The local copy loads in place, so an edit here is live at the next session start, or mid-session with `/reload-plugins`; `claude --plugin-dir ./agent-plugins/claude` is only for same-session iteration. The published copy follows releases: `plugin.json`'s `version` is the family version, the release check holds the two together, and `omega manage` runs `claude plugin marketplace update omega` and `claude plugin update omega@omega` when the installed copy is older than the brand's OMEGA. The whole contract: [docs/shared/agent-docs.md](../../docs/shared/agent-docs.md#the-omega-plugin-reaches-every-machine-from-the-right-place).
+  ```sh
+  claude plugin marketplace remove omega   # only when the machine already has one
+  claude plugin marketplace add <checkout> && claude plugin install omega@omega
+  ```
+
+A marketplace pointed at a checkout loads in place, so an edit here is live at the next session start, or mid-session with `/reload-plugins`; `claude --plugin-dir ./agent-plugins/claude` is only for same-session iteration. The GitHub copy follows releases: `plugin.json`'s `version` is the family version, the release check holds the two together, and `omega manage` runs `claude plugin marketplace update omega` and `claude plugin update omega@omega` when the installed copy is older than the brand's OMEGA. The whole contract: [docs/shared/agent-docs.md](../../docs/shared/agent-docs.md#the-omega-plugin-reaches-every-machine-from-the-right-place).
 
 **The plugin must keep working with older brands.** A brand on an older OMEGA loads the newest published plugin, so a hook never assumes the installed framework's layout: when what it reads is not there, it allows the action. The guard hook below is the one hook that reads an installed framework's layout, and it fails open on a missing one; `scripts/agent-plugins-guard.test.js` holds that.
 
@@ -96,7 +94,7 @@ Everything else is free: docs, scripts, the plugin's own files, a brand's root f
 
 On `PostToolUse` (matcher `Skill`) the hook records every skill the session invoked, in either spelling — the namespaced `omega:web` or the bare `web` the plugin namespaces. On `PreToolUse` (`Write|Edit`) an unrecorded surface exits 2 with the skill to invoke, so the model is told what to do rather than what it did wrong. Markers live under `TMPDIR/omega-gate`, keyed on the session id.
 
-**Two lanes record the read, and only two.** In the main chat the agent has a Skill tool, so invoking `omega:web` records itself and nothing else is needed. An agent with NO Skill tool (the workkit worker class writes its files through Bash, which a `Write|Edit` matcher never sees) reads the guide its brief names, then runs the ONE sanctioned command: `hooks/gate/mark.sh omega:web` (either spelling the Skill event takes, `omega:web` or bare `web`), which writes the same marker through the same lib (`hooks/lib/omega-gate.sh`) and prints the path it wrote. The script lives at `agent-plugins/claude/hooks/gate/mark.sh` in this monorepo, and under the loaded plugin's root anywhere else (the inject hook prints its full path). It takes the session id from `--session <id>` when given (explicit beats ambient), else from `$CLAUDE_SESSION_ID`, else `$CLAUDE_CODE_SESSION_ID`; with none it exits 1 with its usage. Writing a marker by hand, or running `mark.sh` before reading the guide, is a process breach rather than a third lane: the gate is a reading contract, not a lock to pick, and the verifier checks that the worker's report names the guide it read. The gate itself stays a MAIN-CHAT guard on purpose: it does not try to match the paths a heredoc, `sed`, or a python one-liner targets, because best-effort path parsing misses more than it catches ([#760](https://github.com/Omega-JS-Stack/omega/issues/760)).
+**Two lanes record the read, and only two.** In the main chat the agent has a Skill tool, so invoking `omega:web` records itself and nothing else is needed. An agent with NO Skill tool (the workkit worker class writes its files through Bash, which a `Write|Edit` matcher never sees) reads the guide its brief names, then runs the ONE sanctioned command: `hooks/gate/mark.sh omega:web` (either spelling the Skill event takes, `omega:web` or bare `web`), which writes the same marker through the same lib (`hooks/lib/omega-gate.sh`) and prints the path it wrote. The script lives at `agent-plugins/claude/hooks/gate/mark.sh` in this monorepo, and under the loaded plugin's root anywhere else (the inject hook prints its full path). It takes the session id from `--session <id>` when given (explicit beats ambient), else from `$CLAUDE_SESSION_ID`, else `$CLAUDE_CODE_SESSION_ID`; with none it exits 1 with its usage. Writing a marker by hand, or running `mark.sh` before reading the guide, is a process breach rather than a third lane: the gate is a reading contract, not a lock to pick, and the verifier checks that the worker's report names the guide it read. The gate itself stays a MAIN-CHAT guard on purpose: it does not try to match the paths a heredoc, `sed`, or a python one-liner targets, because best-effort path parsing misses more than it catches ([#760](https://github.com/omegajs-dev/omega/issues/760)).
 
 The gate and the inject hook read ONE table: `hooks/lib/omega-skills.sh`, which owns the framework → skill map, the brand walk, the JSON5 target-key scan, and the surface lookup — so the hook that ASKS for a skill and the hook that REFUSES an edit without it agree on the map itself. They can still ask different questions of it: inject reads the config's target keys too, while the gate resolves a target from its own manifest alone, so a target declared in `omega.json5` before its directory exists is asked for and not gated. That is fail-open by design — the gate refuses only what it can positively identify. Fail-open throughout: no `jq`, an unreadable manifest or config, an unusable marker directory, and the gate lets the write through. Covered by `scripts/agent-plugins-gate.test.js`.
 
@@ -108,7 +106,7 @@ Any other write leaves on the hook's first check, and a test-shaped one is polic
 
 ## The guard hook
 
-The gate makes a session READ the framework docs; the guard makes it act on them. `hooks/guard/run.sh` runs on `PreToolUse` (`Write|Edit`) beside the gate and refuses an edit to a framework-owned file inside a CONSUMER BRAND — the upstream-first rule as a mechanism, because "a framework hole gets a framework issue, never a consumer patch" had to be restated three times in one migration session before the hand-written rules and templates stopped landing ([#452](https://github.com/Omega-JS-Stack/omega/issues/452)). Two classes:
+The gate makes a session READ the framework docs; the guard makes it act on them. `hooks/guard/run.sh` runs on `PreToolUse` (`Write|Edit`) beside the gate and refuses an edit to a framework-owned file inside a CONSUMER BRAND — the upstream-first rule as a mechanism, because "a framework hole gets a framework issue, never a consumer patch" had to be restated three times in one migration session before the hand-written rules and templates stopped landing ([#452](https://github.com/omegajs-dev/omega/issues/452)). Two classes:
 
 | Class | What it catches | Escape |
 |---|---|---|
@@ -130,7 +128,7 @@ The shadow map is read from the LIVE install (`<brand>/node_modules/@omega.js/<f
 
 The web rows mirror `packages/web/src/overrides.js` `overrideLanes()` (sections, includes, css) plus the engine's layered `_layouts`: the MECHANISM lanes, where first-layer-wins resolution means a consumer file genuinely takes the framework's place. Sections sit in the theme layers only, because core ships none. The backend rows are the two lanes that really replace a framework file BY NAME (`packages/backend/src/omega/index.js` resolves a consumer route or schema of the same name and method over the framework's), plus the framework half of the rules that ships in `templates/`. They read `dist/`, the one tree a registry install and a linked checkout both carry: the package publishes `dist/`, never `src/`.
 
-**Pages are never guarded.** `src/pages/` is CONTENT: the designed place for a brand to write its own homepage, about page and pricing page, whether or not the framework ships a default of that name. There is no `defaults/` row and no page row. **There is no js row either**, because page and layout modules are a UNION ([#624](https://github.com/Omega-JS-Stack/omega/issues/624) — every layer's file runs, in layer order) rather than a shadow, so a brand's `src/assets/js/pages/blog.js` replaces nothing.
+**Pages are never guarded.** `src/pages/` is CONTENT: the designed place for a brand to write its own homepage, about page and pricing page, whether or not the framework ships a default of that name. There is no `defaults/` row and no page row. **There is no js row either**, because page and layout modules are a UNION ([#624](https://github.com/omegajs-dev/omega/issues/624) — every layer's file runs, in layer order) rather than a shadow, so a brand's `src/assets/js/pages/blog.js` replaces nothing.
 
 Two exemption sets, both by name and both traceable to a document:
 
@@ -145,7 +143,7 @@ The monorepo itself is exempt — `packages/` is the framework's own source and 
 
 ## The npx hook
 
-`npx omega` with no local bin is a registry fetch. npx downloads the public npm package named `omega`, a stranger's project, and runs it with the shell's environment. A human gets npx's own "Need to install omega@1.1.1, ok to proceed?" prompt; an agent's Bash tool has no terminal, so npx auto-installs instead of asking, which is how a runner spent 30 minutes running a stranger's CLI with the workflow secrets in env ([#872](https://github.com/Omega-JS-Stack/omega/issues/872), [#881](https://github.com/Omega-JS-Stack/omega/issues/881)).
+`npx omega` with no local bin is a registry fetch. npx downloads the public npm package named `omega`, a stranger's project, and runs it with the shell's environment. A human gets npx's own "Need to install omega@1.1.1, ok to proceed?" prompt; an agent's Bash tool has no terminal, so npx auto-installs instead of asking, which is how a runner spent 30 minutes running a stranger's CLI with the workflow secrets in env ([#872](https://github.com/omegajs-dev/omega/issues/872), [#881](https://github.com/omegajs-dev/omega/issues/881)).
 
 `hooks/npx/run.sh` runs on `PreToolUse` with matcher `Bash`, its own entry beside the `Write|Edit` one. It reads `tool_input.command`, splits it on the shell's separators so each segment starts with the program it runs, and refuses when a segment invokes `omega`, `omg` or `mgr` through `npx` or `npm exec` and no `node_modules/.bin/omega` resolves walking up from the working directory to the git root:
 

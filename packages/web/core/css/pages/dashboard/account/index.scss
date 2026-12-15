@@ -164,11 +164,9 @@
   color: var(--omega-ink-muted);
 }
 
-// Billing details row — the price, the cadence and the date line, one slot
-// each, all three drawn in every paid state. The VALUES sit at full ink
-// against their muted labels; a value the subscription never recorded falls
-// back to the muted ink, so the placeholder reads as "not known" instead of
-// passing for a fact ([#236] QA round 3).
+// Billing details row: the price, the cadence and the date line, drawn in every paid
+// state. VALUES sit at full ink against muted labels; a value the subscription never
+// recorded falls back to muted ink, so the placeholder reads as "not known", not a fact.
 #billing-details {
   .omega-billing-detail {
     color: var(--omega-ink);
@@ -179,11 +177,9 @@
   }
 }
 
-// Change-plan modal — ONE card per plan, the cadence toggle above them
-// picking which price each card shows. The radio is Bootstrap's
-// visually-hidden `.btn-check`, so the card carries the visual state while the
-// keyboard still drives a real radio group (the checkout's plan tiles read the
-// same way).
+// Change-plan modal: ONE card per plan, the cadence toggle above picking each card's
+// price. The radio is Bootstrap's visually-hidden `.btn-check`, so the card carries the
+// visual state while the keyboard drives a real radio group, like the checkout's tiles.
 #change-plan-options {
   .omega-plan-option + .omega-plan-option {
     margin-top: 0.75rem;
@@ -250,12 +246,9 @@
     outline-offset: 2px;
   }
 
-  // The plan in force: still on the list (it is a fact worth seeing) but drawn
-  // as the one card a click cannot reach. The accent read as SELECTED, so it
-  // is gone from here entirely — a recessed neutral well, the strong line so
-  // the edge survives the fill in light mode, and a faded content block. Its
-  // label points at a disabled radio, so the browser refuses the click on its
-  // own.
+  // The plan in force stays listed but is the one card a click cannot reach (its label
+  // points at a disabled radio). No accent, which reads as SELECTED: a recessed neutral
+  // well, the strong line so the edge survives the fill in light mode, faded content.
   .omega-plan-card--current {
     background: var(--omega-surface-2);
     border-color: var(--omega-line-strong);
@@ -298,8 +291,8 @@
     cursor: pointer;
 
     // The reset above strips the button's chrome, so the browser's default
-    // ring has nothing left to draw around and the trigger used to lose focus
-    // entirely ([#243]). The page's own ring recipe replaces it, on
+    // ring has nothing left to draw around and the trigger would show no focus
+    // at all. The page's own ring recipe replaces it, on
     // :focus-visible so only the keyboard sees it.
     &:focus-visible {
       outline: 2px solid var(--omega-accent);

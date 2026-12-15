@@ -15,7 +15,7 @@ walk provisions.
   enabled target.
 - **`dsn`** — each project's client-key DSN written to
   `targets.<name>.monitoring.providers.sentry.dsn`
-  ([#425](https://github.com/Omega-JS-Stack/omega/issues/425)) through the comment-preserving
+  ([#425](https://github.com/omegajs-dev/omega/issues/425)) through the comment-preserving
   writeback. DSNs are PUBLIC by design and schema-pinned, so config is their home; only the
   auth token is a secret. The resolved value always wins — a hand-set stale DSN is drift and
   gets patched — and a converged rerun leaves the file byte-identical.

@@ -93,7 +93,7 @@ function pickArtifact(feed, platform, arch) {
   if (platform === 'darwin') {
     picked = names.find((n) => n.endsWith(`-${arch}-mac.zip`))
       || names.find((n) => n.endsWith('-universal-mac.zip'))
-      // A feed published before #867 still carries the arch-shaped name; the
+      // An older feed still carries the arch-shaped name; the
       // last form is what @omega.js/desktop packages the mac auto-update zip
       // under now. This reads the RM app's OWN feed, so every published form
       // stays answerable.

@@ -3,7 +3,7 @@
 What a page (or a layout, or a collection document) may put between its `---`
 fences, and what each key drives — with the page-only guards called out where
 they are page-only. Ratified by Ian on 2026-08-26
-([#607](https://github.com/Omega-JS-Stack/omega/issues/607)).
+([#607](https://github.com/omegajs-dev/omega/issues/607)).
 
 The whole contract in one line: **frontmatter is page machinery and page
 overrides — never page content.** Content lives in the body, as `{% section %}`
@@ -76,7 +76,7 @@ Two `theme` keys are page switches the app shell honours per page
 drops the rail and its topbar toggles, and `theme.topbar.enabled: false` drops
 the topbar. The shell-chrome contract behind them:
 [docs/shared/theming.md](../shared/theming.md) § classy v2 (the app chrome
-paragraph, [#740](https://github.com/Omega-JS-Stack/omega/issues/740)).
+paragraph, [#740](https://github.com/omegajs-dev/omega/issues/740)).
 
 ## `meta:` — the page's `<head>`
 
@@ -92,7 +92,7 @@ back to when nothing sets a value.
 | `description` | the description meta + `og:description`. Unset → `brand.description` |
 | `image` | `og:image` / `twitter:image`. Unset → `brand.images.social`, then `brand.images.brandmark` |
 | `keywords` | the keywords meta (comma-separated). Unset emits none |
-| `index` | `false` marks the page `noindex` AND drops it from `sitemap.xml`, `pages.json` and the Pages and Posts sections of `llms.txt`: ONE decision, every signal ([#564](https://github.com/Omega-JS-Stack/omega/issues/564)). The site-wide default is the SAME key one level up, `targets.web.meta.index` in omega.json5 (Ian's same-name ruling 2026-09-09): its literal `false` seeds every page, and this key still wins BOTH directions, so `true` here indexes one page of an otherwise dark site. A dark site's `llms.txt` keeps its brand summary and links nothing, its Social and Downloads sections included. There is no separate sitemap opt-out: the sitemap follows this flag |
+| `index` | `false` marks the page `noindex` AND drops it from `sitemap.xml`, `pages.json` and the Pages and Posts sections of `llms.txt`: ONE decision, every signal ([#564](https://github.com/omegajs-dev/omega/issues/564)). The site-wide default is the SAME key one level up, `targets.web.meta.index` in omega.json5 (Ian's same-name ruling 2026-09-09): its literal `false` seeds every page, and this key still wins BOTH directions, so `true` here indexes one page of an otherwise dark site. A dark site's `llms.txt` keeps its brand summary and links nothing, its Social and Downloads sections included. There is no separate sitemap opt-out: the sitemap follows this flag |
 | `viewport` | overrides the framework viewport meta |
 | `referrer` | overrides the framework referrer policy meta |
 | `twitter_card` | the card type (`summary_large_image` by default) |
@@ -104,7 +104,7 @@ One exception: a `meta:` value may not read the walk it feeds
 (`{{ resolved.meta.title }}` inside `meta:`) — the page ships the literal
 `{{ … }}`; `omega migrate` DROPS such a read, key and all, because absence
 already falls through to the brand default
-([#671](https://github.com/Omega-JS-Stack/omega/issues/671)).
+([#671](https://github.com/omegajs-dev/omega/issues/671)).
 
 ## Page mechanics
 
@@ -128,10 +128,10 @@ Shipped contracts a page configures the same way a layout does.
 |---|---|
 | `schema` | JSON-LD blocks in `core/foot.html`: `schema.software_application.{enabled, name, description, application_category, operating_system, price, price_currency, features, hash_seed}`, `schema.faq_page.{enabled, items}`, and `schema.product.{enabled, name, description, price}`, the Product with its Offer that the pricing layout switches on: `name` falls back to `brand.name`, `description` to `meta.description`, `price` to `pricing.lowestPrice`, the lowest price a PAID plan card shows at rest (a free tier is no offer; 0 when every plan is free), composed once in `src/pricing.js` beside each card's own `prices.atRest`, and the currency is `payment.currency` |
 | `redirect` | the `modules/utilities/redirect` layout's target: `redirect.url` (default: the site url) and `redirect.querystring` |
-| `catalog` | this page's entry in `pages.json`, the CATALOG the site's own search box reads: `catalog.include: false` keeps the page out of it, `catalog.category` names the section the entry is filed under (a post falls back to `post.category`). Page-only, with no site-wide default: omega.json5 has no catalog section, and its `search` section is Search Console, a different thing that happens to sit near the same word ([#858](https://github.com/Omega-JS-Stack/omega/issues/858), Ian 2026-09-13). It is a SEARCH-BOX opt-out and nothing else: the page stays indexable and stays in the sitemap. The old spelling `search.include` / `search.category` is gone, and a page still writing `search:` fails the build like any bare config section |
-| `translation` | `translation.include: true` / `false`, this page's own answer to the site's `translation.include` list ([#858](https://github.com/Omega-JS-Stack/omega/issues/858), Ian's same-name ruling): `true` translates a page the list left out (one post under an untranslated `/blog`), `false` takes one out that the list covers. The build stamps it on `<html data-omega-translate>` for the post-build pass ([docs/shared/translation.md](../shared/translation.md)). `include` is the ONLY key this bare block may carry: it is a config SECTION name, and anything else under it is the bare restate the `config:` rule refuses, which fails the build |
+| `catalog` | this page's entry in `pages.json`, the CATALOG the site's own search box reads: `catalog.include: false` keeps the page out of it, `catalog.category` names the section the entry is filed under (a post falls back to `post.category`). Page-only, with no site-wide default: omega.json5 has no catalog section, and its `search` section is Search Console, a different thing that happens to sit near the same word ([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13). It is a SEARCH-BOX opt-out and nothing else: the page stays indexable and stays in the sitemap. The old spelling `search.include` / `search.category` is gone, and a page still writing `search:` fails the build like any bare config section |
+| `translation` | `translation.include: true` / `false`, this page's own answer to the site's `translation.include` list ([#858](https://github.com/omegajs-dev/omega/issues/858), Ian's same-name ruling): `true` translates a page the list left out (one post under an untranslated `/blog`), `false` takes one out that the list covers. The build stamps it on `<html data-omega-translate>` for the post-build pass ([docs/shared/translation.md](../shared/translation.md)). `include` is the ONLY key this bare block may carry: it is a config SECTION name, and anything else under it is the bare restate the `config:` rule refuses, which fails the build |
 
-`sitemap` is GONE ([#564](https://github.com/Omega-JS-Stack/omega/issues/564)):
+`sitemap` is GONE ([#564](https://github.com/omegajs-dev/omega/issues/564)):
 "indexable but out of the sitemap" no longer exists as a concept, so
 `sitemap.include` is off the allow-list and a page that carries it is stripped
 with the meta-only warning. Use `meta.index: false`, which every machine file
@@ -151,5 +151,5 @@ sitemap, `pages.json` and the page lists of `llms.txt` all print that same value
   default bands writes them — `omega customize <url>` materializes exactly
   that. `omega migrate` drops the key with a finding.
 - **Band data for a SHELL layout.** That is the page's sidecar data file,
-  `<page>.11tydata.*` ([#269](https://github.com/Omega-JS-Stack/omega/issues/269)) —
+  `<page>.11tydata.*` ([#269](https://github.com/omegajs-dev/omega/issues/269)) —
   same cascade position, arrays REPLACE.

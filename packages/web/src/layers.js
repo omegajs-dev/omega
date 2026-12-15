@@ -8,7 +8,7 @@
  *
  * Every read goes through the captured-read helper (@omega.js/devkit/reads): inside a
  * config build that is what registers each probed layer dir as a dev watch
- * target, including the ones that do not exist yet (#200).
+ * target, including the ones that do not exist yet.
  */
 const path = require('node:path');
 const reads = require('@omega.js/devkit/reads');

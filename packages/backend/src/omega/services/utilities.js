@@ -343,7 +343,7 @@ class Utilities {
       const userResolved = new User(user);
 
       // Log the user — the allow-listed projection on both, never the document:
-      // it carries api.privateKey ([#632](https://github.com/Omega-JS-Stack/omega/issues/632))
+      // it carries api.privateKey
       if (options.log) {
         console.log('User:', projectUserForLog(user));
         console.log('User (resolved):', projectUserForLog(userResolved));

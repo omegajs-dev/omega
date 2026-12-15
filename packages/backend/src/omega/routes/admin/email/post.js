@@ -60,7 +60,7 @@ export default async ({ ctx, user, data }) => {
 
   // Metadata only — never the payload. The full settings object carries every
   // recipient address and the body itself, and this line lands in Cloud Logging where
-  // it outlives the send ([#127](https://github.com/Omega-JS-Stack/omega/issues/127)).
+  // it outlives the send.
   ctx.log(`Request: recipients=${recipientCount(data)}, template=${data.template}, subject=${data.subject}`);
 
   const email = ctx.email;

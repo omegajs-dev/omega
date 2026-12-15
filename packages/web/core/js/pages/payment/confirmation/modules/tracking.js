@@ -39,7 +39,7 @@ function trackPurchase(state) {
   const canonical = state.hasFreeTrial ? 'trial_start' : 'purchase';
   // A trial charges nothing. The intent route already sends `amount=0` for one,
   // so this is DEFENSIVE: the value a trial reports is 0 here whatever the
-  // confirmation URL says ([#654]).
+  // confirmation URL says.
   const value = state.hasFreeTrial ? 0 : state.amount;
 
   event(canonical, {

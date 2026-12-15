@@ -24,7 +24,6 @@ const ServeCommand = require('../../dist/cli/commands/serve.js');
 const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const { describe, test, mkTmp, ownEnv, captureConsole, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb } = require('../lib/_backend-target.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');

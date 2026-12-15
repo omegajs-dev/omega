@@ -1,6 +1,6 @@
 # The ai service — one key per AI provider
 
-The `ai` service ([#639](https://github.com/Omega-JS-Stack/omega/issues/639)) provisions
+The `ai` service ([#639](https://github.com/omegajs-dev/omega/issues/639)) provisions
 NOTHING: there is no AI platform API to reconcile a brand against, only two credentials the
 backend needs before it can call OpenAI or Anthropic (contact inference, content and
 newsletter generation). The whole service is the shared setup contract's gate plus a line in

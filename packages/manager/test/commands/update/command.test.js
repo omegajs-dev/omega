@@ -129,11 +129,11 @@ const [NEWEST, OLDER, NOT_DUE] = [20, 21, 31].map((daysAgo) => day(daysAgo).slic
 
 const REGISTER = `# Breaking changes
 
-## ${NEWEST}: the update quarantine exempts the family ([#1046](https://github.com/Omega-JS-Stack/omega/issues/1046))
+## ${NEWEST}: the update quarantine exempts the family ([#1046](https://github.com/omegajs-dev/omega/issues/1046))
 
 Nothing to do.
 
-## ${OLDER}: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))
+## ${OLDER}: the backend and the router have exports maps ([#1009](https://github.com/omegajs-dev/omega/issues/1009))
 
 Load \`emulator\` from \`@omega.js/backend/test\`.
 

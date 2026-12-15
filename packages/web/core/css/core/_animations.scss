@@ -176,7 +176,7 @@
 }
 
 // The loop rests half-faded; parked, the element keeps its own opacity, which
-// is the readable state for a cue that no longer moves.
+// is the readable state for a cue that stays still.
 @media (prefers-reduced-motion: reduce) {
   .animation-pulse-right {
     animation: none;

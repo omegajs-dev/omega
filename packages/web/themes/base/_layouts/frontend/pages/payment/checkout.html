@@ -1,35 +1,10 @@
 ---
 layout: frontend/core/cover
 
-# ═══ Checkout — the commitment moment
-# sits on real surfaces: the left column as two hairline PANELS (plan,
-# account) each led by an icon chip, then the pay zone BARE beneath them, and
-# the order summary as a receipt CARD on the right (product identity,
-# discount, then the money rows in the shared receipt vocabulary). Reveals
-# stagger the zones in; every color is a token, both modes.
-# The pay buttons live OUTSIDE any card and under NO head, both viewports:
-# the commitment moment is the one zone with no chrome
-# around it, and a "Payment" label over a Credit/Debit button and a PayPal mark
-# names nothing the buttons do not already say. The trust chips AND the help
-# line ride the buttons' own capture, centered right under the terms line — the
-# page foot below the form is empty.
-# The HEADER is one brand lockup and nothing else: the brandmark and
-# the brand name on one line, left, linking home, and it is the page's h1.
-# A checkout page is got THROUGH, not read — an eyebrow, a serif display
-# title and a second copy of the mark were three voices for a page that
-# needs one. It reads its brand facts from config; never type them here.
-# The mobile one-screen contract is DELIBERATE and stays:
-# EVERY card collapses to a one-line row showing the value
-# it hides, so the pay buttons sit above the fold. Billing cycle and Account
-# start closed; the Order summary starts OPEN, and its folded row carries the
-# total due today (the old "never fold the numbers" note is retired). What the
-# phone must NOT have is its own vocabulary — the rows are labeled with
-# desktop's words ("Billing cycle", "Account", "Order summary"), and the pay
-# buttons are one width and one height on every viewport.
-# Every payment-engine hook is preserved verbatim: #checkout-form,
-# name="frequency" radios, data-payment-method/data-action buttons,
-# #discount-code, #apply-discount, #switch-account, #checkout-help-button,
-# #subscription-toggle, the dev panel ids, and all data-omega-bind expressions.
+# ═══ Checkout: PANELS + bare pay zone left, receipt CARD right; on mobile every card DELIBERATELY
+# folds to a one-line row with its value. Every hook the page JS reads stays verbatim: #checkout-form,
+# name="frequency", data-payment-method/data-action, #discount-code, #apply-discount, #switch-account,
+# #checkout-help-button, #subscription-toggle, the dev panel ids and every data-omega-bind.
 
 config:
   theme:
@@ -43,13 +18,10 @@ config:
       enabled: false
 ---
 
-<!-- The pay buttons captured once and rendered by both column positions (the
-     phone puts payment after the summary), so neither viewport carries its own
-     copy of this markup — and both stack them the same way: one full-width
-     column, one height per button. The capture is the WHOLE commitment
-     block: buttons, terms, trust chips, help line — every one of them
-     centered, so the assurance always sits directly under the buttons and the
-     two viewports can never drift apart. -->
+<!-- The WHOLE commitment block (buttons, terms, trust chips, help line, all centered),
+     captured once and rendered by both column positions (the phone puts payment after
+     the summary), so neither viewport carries its own copy and both stack it the same
+     way: one full-width column, one height per button. The two can never drift apart. -->
 {% capture payment_buttons_content %}
   <!-- Credit/Debit Card Button -->
   <button type="submit" class="btn btn-adaptive payment-button d-flex align-items-center justify-content-center"
@@ -111,13 +83,10 @@ config:
     By purchasing, you agree to our <a href="/terms" target="_blank">Terms of Service</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.
   </p>
 
-  <!-- Trust chips — centered inside the pay stack, right under the terms line,
-       both viewports: at the page foot they were a
-       footnote two zones away from the thing they reassure. The refund chip
-       rides the brand's `pricing.guarantee` gate; the other two state
-       facts the framework owns. No "Encrypted" chip joins them — "SSL
-       encrypted" already says it, with the same lock. The gap above is the
-       sheet's, not a utility: one home for the pay stack's rhythm. -->
+  <!-- Trust chips: inside the pay stack, right under the terms line, next to the thing
+       they reassure. The refund chip rides the brand's `pricing.guarantee` gate; the other
+       two state facts the framework owns ("SSL encrypted" already says "Encrypted").
+       The gap above is the sheet's, not a utility: one home for the pay stack's rhythm. -->
   <div class="omega-checkout__trust">
     <span><i class="fa-solid fa-lock fa-xs"></i> SSL encrypted</span>
     {% iftruthy resolved.pricing.guarantee %}
@@ -272,12 +241,10 @@ config:
                 Billed <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">$-- monthly</span>
               </div>
 
-              <!-- The trial spot. Which of the two notes below belongs
-                   here is a question only the server can answer, so the spot
-                   holds a SKELETON until it does and then renders once — never
-                   the guarantee flipping into the trial line a moment later.
-                   The placeholder is what is up first, and the `order` root
-                   landing is what takes it away. -->
+              <!-- The trial spot. Which of the two notes below belongs here only the
+                   server can answer, so the spot holds a SKELETON until the `order` root
+                   lands and then renders once: never the guarantee flipping into the trial
+                   line a moment later (docs/web/page-contract.md). -->
               <div class="omega-checkout__note mt-3 omega-binding-skeleton"
                    data-omega-bind="@hide order">
                 <span class="omega-icon-chip omega-icon-chip--neutral"><i class="fa-solid fa-gift fa-sm"></i></span>
@@ -337,11 +304,10 @@ config:
           </div>
         </div>
 
-        <!-- Pay zone (desktop only — the phone's copy sits after the summary).
-             NOT a card and NOT headed: the buttons sit in open space
-             with nothing labeling them, on this viewport exactly like the
-             phone's. The reveal rides this wrapper, so the whole stack inside
-             it — buttons, terms, chips, help — animates in as one zone. -->
+        <!-- Pay zone (desktop only; the phone's copy sits after the summary). NOT a
+             card and NOT headed: the buttons sit in open space, exactly like the
+             phone's. The reveal rides this wrapper, so the whole stack inside it
+             (buttons, terms, chips, help) animates in as one zone. -->
         <div class="omega-checkout__pay d-none d-lg-block" data-omega-reveal>
           <div class="d-grid gap-2 omega-binding-skeleton" data-omega-bind="@show checkout.paymentMethods">
             {{ payment_buttons_content }}
@@ -380,11 +346,10 @@ config:
 
               <!-- Discount Code -->
               <div class="omega-checkout__discount-zone omega-binding-skeleton" data-omega-bind="@show checkout">
-                <!-- The label sits OUTSIDE the input-group on purpose: Bootstrap
-                     rounds a group by child position, so a label as first child
-                     made the input `:not(:first-child)` and squared its left
-                     corners (and pulled it -1px left). It keeps the group's show
-                     binding so the two still appear and hide together. -->
+                <!-- The label sits OUTSIDE the input-group on purpose: Bootstrap rounds
+                     a group by child position, so a label as first child makes the input
+                     `:not(:first-child)`, squaring its left corners and pulling it -1px.
+                     It keeps the group's show binding so the two appear and hide together. -->
                 <label for="discount-code" class="visually-hidden" data-omega-bind="@show checkout" hidden>Discount code</label>
                 <div class="input-group omega-checkout__discount" data-omega-bind="@show checkout" hidden>
                   <input type="text" class="form-control" id="discount-code" name="discount" placeholder="Discount code" autocomplete="off">

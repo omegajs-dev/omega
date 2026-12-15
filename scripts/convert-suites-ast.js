@@ -7,10 +7,13 @@
 
 const acorn = require('acorn');
 
-/** The tree of a script's `text`, each node with its line: an ES module where a line opens with an import or an export. */
-function parseScript(text) {
+/**
+ * The tree of a script's `text`, each node with its line: an ES module where a line opens with an import or an export.
+ * `onComment(block, value, start, end)` hears each comment, acorn's own callback.
+ */
+function parseScript(text, { onComment } = {}) {
   const sourceType = /^(?:import|export)\s/m.test(text) ? 'module' : 'commonjs';
-  return acorn.parse(text, { ecmaVersion: 'latest', sourceType, allowHashBang: true, locations: true });
+  return acorn.parse(text, { ecmaVersion: 'latest', sourceType, allowHashBang: true, locations: true, onComment });
 }
 
 /** A file the converter leaves for a hand: `why`, at the line of `node`. */

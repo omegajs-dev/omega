@@ -69,13 +69,13 @@ describe('site-global', () => {
   test('derives the desktop releases URL: the brand\'s ONE releases repo', () => {
     const site = toSiteGlobal({
       brand: { id: 'omega-playground' },
-      repo: { owner: 'Omega-JS-Stack' },
+      repo: { owner: 'omegajs-dev' },
       targets: { desktop: { type: 'desktop', releases: {} } },
     });
 
     // `<brand.id>-releases`, the default @omega.js/config's releasesRepo owns: the
     // same address the desktop build bakes into app-update.yml.
-    assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/Omega-JS-Stack/omega-playground-releases/releases/latest');
+    assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/omegajs-dev/omega-playground-releases/releases/latest');
   });
 
   test('desktop releases URL: the address derives, with no override left to disagree with it', () => {
@@ -268,7 +268,7 @@ describe('site-global', () => {
   test('the site data carries NO download or extension page map — site.targets is the only home', () => {
     const site = toSiteGlobal({
       brand: { id: 'omega-playground' },
-      repo: { owner: 'Omega-JS-Stack' },
+      repo: { owner: 'omegajs-dev' },
       targets: {
         desktop: { type: 'desktop', releases: {} },
         extension: { type: 'extension', listings: { chrome: { url: 'https://chromewebstore.google.com/detail/x', state: 'live' } } },
@@ -279,7 +279,7 @@ describe('site-global', () => {
     // shortlink generator all read site.targets.
     assert.strictEqual(site.download, undefined, 'no derived download map');
     assert.strictEqual(site.extension, undefined, 'no derived extension map');
-    assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/Omega-JS-Stack/omega-playground-releases/releases/latest', 'the desktop releases URL is the ONE download fact');
+    assert.strictEqual(site.targets.desktop.releasesUrl, 'https://github.com/omegajs-dev/omega-playground-releases/releases/latest', 'the desktop releases URL is the ONE download fact');
     assert.deepStrictEqual(site.targets.extension.listings, { chrome: { url: 'https://chromewebstore.google.com/detail/x', state: 'live' } }, 'the store listings are the ONE extension fact');
   });
 

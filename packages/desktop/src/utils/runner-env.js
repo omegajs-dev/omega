@@ -466,7 +466,7 @@ async function askRunnerOrgs(options) {
   }
   const ticked = new Set(current.map((o) => String(o).toLowerCase()));
 
-  // An org this box already answered for that the token cannot admin any more
+  // An org this box already answered for that the token cannot admin now
   // never appears in the list below, so say why it is gone before it silently
   // disappears: admin lost, the org renamed, or a different token in the shell.
   const adminSet = new Set(admin.map((o) => o.toLowerCase()));

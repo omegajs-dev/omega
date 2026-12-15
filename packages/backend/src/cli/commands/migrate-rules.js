@@ -52,7 +52,7 @@ class MigrateRulesCommand extends BaseCommand {
 
     // A pre-family source is refused untouched, so NEITHER half may run:
     // repointing firebase.json here would deploy a compile of a file still
-    // carrying `///---...---///` markers ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
+    // carrying `///---...---///` markers.
     if (result.refused) {
       this.ui.status('fail', chalk.red(`${brandRules} still carries a pre-family marker ('{{ backend-manager }}' or a '///---...---///' block), which this migration does not speak: nothing was changed. Run ${chalk.bold(MARKER_MIGRATION_COMMAND)} first, then run this again.`));
       return 1;

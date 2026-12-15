@@ -18,8 +18,8 @@ const LINK_RELEASE_INTERVAL_MS = 5000;
 module.exports = async function ensureGoogleFirebaseLink(context) {
   const { analyticsApi: api, propertyId, brandConfig, options = {} } = context;
 
-  // Same derivation as the cloud service: ONE home (#23) — the client web
-  // config names the project (cp100)
+  // Same derivation as the cloud service, ONE home: the client web
+  // config names the project
   const projectId = brandConfig.cloud?.config?.projectId;
 
   if (brandConfig.cloud?.shared === true) {
@@ -74,7 +74,7 @@ module.exports = async function ensureGoogleFirebaseLink(context) {
 
   // === WRITE: create the link (a just-deleted link can take a moment to
   // release — GA answers with a precondition failure; the create is retried
-  // in THIS walk rather than left to a rerun, #662) ===
+  // in THIS walk rather than left to a rerun) ===
   console.log(`      ${chalk.dim('→')} Linking GA property ${chalk.cyan(propertyId)} to Firebase project ${chalk.cyan(projectId)}...`);
   let link;
   try {

@@ -1,15 +1,6 @@
 {
-  "extraKnownMarketplaces": {
-    "omega-local": {
-      "source": {
-        "source": "file",
-        "path": "./.claude-plugin/marketplace.local.json"
-      }
-    }
-  },
   "enabledPlugins": {
-    "omega@omega-local": true,
-    "omega@omega": false
+    "omega@omega": true
   },
   "permissions": {
     "allow": [

@@ -19,23 +19,10 @@ meta:
   index: false
 ---
 
-{% comment %}
-  The gallery index, one page per library: sections at
-  /test/sections, components at /test/components, each listing only its own
-  kind and linking the other. An index, one page per entry, frames beside it:
-  the two libraries share every template, so they can never read differently.
-
-  The listing itself is the shared `core/showcase/index-body.html` include.
-
-  Same shell as every entry page: the navigation rail on the left, the
-  content on the right. The shell is a top-level <section> so it takes the
-  theme's own nav clearance and clears the site masthead.
-
-  Development builds only (the engine gates the whole `defaults/showcase/`
-  dir): production never renders every section at once, which is what keeps
-  PurgeCSS self-trimming meaningful. Neutral Bootstrap vocabulary on
-  purpose: this page renders under whichever theme is active.
-{% endcomment %}
+{% comment %} The gallery index, one page per library, each listing its own kind and
+  linking the other; the listing is core/showcase/index-body.html. The shell is a
+  top-level <section> so the theme's nav clearance reaches it. The whole model:
+  @omega.js/manager/docs/web/sections.md, Showcase & docs. {% endcomment %}
 
 {% for candidate in sectionLibrary.galleries %}{% if candidate.kind != gallery.kind %}{% assign other = candidate %}{% endif %}{% endfor %}
 {% assign listed = sectionLibrary.entries | where: "kind", gallery.kind %}

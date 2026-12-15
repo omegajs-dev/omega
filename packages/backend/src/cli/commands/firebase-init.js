@@ -17,7 +17,7 @@ async function initFirebase({ firebaseProjectPath, emulator, env = process.env }
   require('@omega.js/config').loadEnv(firebaseProjectPath, { env });
 
   if (emulator) {
-    // N7: a running emulator's published map wins (it may have bumped);
+    // A running emulator's published map wins (it may have bumped);
     // otherwise firebase.json/classic values.
     const { readPortsFile } = require('@omega.js/config');
     const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readPortsFile(firebaseProjectPath) || {}) };

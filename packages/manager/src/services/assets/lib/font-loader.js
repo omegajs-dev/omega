@@ -48,7 +48,7 @@ function findFontFile(name, brandRoot) {
 /**
  * Load and parse a font. The resolved PATH rides along with the parsed
  * font: the generator names the file it read when a glyph outline comes
- * out unusable (#916), and a font name alone never says which of the
+ * out unusable, and a font name alone never says which of the
  * search dirs won.
  *
  * @param {string} name - Font filename without extension

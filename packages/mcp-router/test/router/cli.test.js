@@ -6,16 +6,12 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { run } = require('../../src/cli.js');
 const { routerEnv } = require('../lib/helpers.js');
-
-// The process names an overlay of this file's own, so a command that misses the one
-// it was handed never reads or writes the machine's real one.
-applyEnv({ MCP_ROUTER_SERVERS_DIR: mkTmp('mcp-router-cli-process-') });
 
 const ECHO_SERVER = path.join(__dirname, '..', 'fixtures', 'echo-server.js');
 

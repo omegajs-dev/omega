@@ -17,8 +17,7 @@ export default () => {
   return new Promise(async function (resolve) {
     // Warm the backend before the auth wait below: the visitor is standing on a
     // spinner while this page tokenizes their authorization code against
-    // `/omega/user/connections`, and that POST cannot go out until auth settles
-    // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)).
+    // `/omega/user/connections`, and that POST cannot go out until auth settles.
     omega.request(WAKEUP_ROUTE, { wakeup: true });
 
     await omega.dom.ready();

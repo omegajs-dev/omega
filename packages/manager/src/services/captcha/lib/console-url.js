@@ -1,6 +1,6 @@
 /**
- * The reCAPTCHA console deep-link (#444) — the ONE place the guidance URL is
- * built, shared by the setup's half-key guard (#507) and the site-key ensure
+ * The reCAPTCHA console deep-link: the ONE place the guidance URL is
+ * built, shared by the setup's half-key guard and the site-key ensure
  * handler's printed guidance.
  */
 
@@ -8,7 +8,7 @@
  * The project hosting the key. captcha.providers.recaptcha.project only exists
  * to point at a project that ISN'T the brand's own (a key minted elsewhere);
  * with no override the key lives in the brand's cloud project, whose ONE home
- * is cloud.config.projectId (#23) — resolved config already carries the
+ * is cloud.config.projectId, and resolved config already carries the
  * company/brand merge.
  *
  * @param {object} brandConfig - Resolved brand config.

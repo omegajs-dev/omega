@@ -1,7 +1,6 @@
 /**
  * The parent forwarder's API address, and the reasons a marketing webhook is
- * not configured at all: the ONE copy both provider services read
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
+ * not configured at all: the ONE copy both provider services read.
  *
  * Every provider webhook OMEGA manages points at the parent @omega.js/backend's
  * `/omega/marketing/webhook/forward` endpoint, on the `apiAddress` of the

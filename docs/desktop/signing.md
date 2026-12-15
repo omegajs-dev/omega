@@ -11,7 +11,7 @@ Cross-platform code signing reference. Covers macOS (sign + notarize), Windows (
 ## Where files live
 
 Signing material lives in the SIGNING TREE and is read there, never copied into a target
-([#891](https://github.com/Omega-JS-Stack/omega/issues/891)):
+([#891](https://github.com/omegajs-dev/omega/issues/891)):
 
 ```
 <company brand>/company/.omega/certificates/apple/   # read FIRST when the brand names a company
@@ -44,7 +44,7 @@ answer. `CSC_LINK` resolves in ONE order:
 1. **`CSC_LINK`** in the environment — an explicit answer always wins.
 2. **The COMPANY's tree**, when the brand names a company and that company is on this
    machine: a brand with a company reuses the company tree first, always
-   ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)). A brand is NEVER physically
+   ([#677](https://github.com/omegajs-dev/omega/issues/677)). A brand is NEVER physically
    inside its company folder: membership is its `company: { id }` key, resolved through
    `@omega.js/config`'s `resolveCompany` (the ecosystem's one company rule), and the
    certificate is one more relative path through that resolver's `file()`:
@@ -130,7 +130,7 @@ This checks:
 - API key file exists and `APPLE_API_KEY_ID` + `APPLE_API_ISSUER` are set
 - Team ID matches the cert
 
-The electron-builder floor is 26.16.1 (the package's peer range, installed by ensure-target for any consumer below it): every earlier build hands the `.p12` password to `security set-key-partition-list`, which wants the temporary keychain's own password, and the macos-26 runner image rejects the mismatch (electron-userland/electron-builder#10066, [#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+The electron-builder floor is 26.16.1 (the package's peer range, installed by ensure-target for any consumer below it): every earlier build hands the `.p12` password to `security set-key-partition-list`, which wants the temporary keychain's own password, and the macos-26 runner image rejects the mismatch (electron-userland/electron-builder#10066, [#891](https://github.com/omegajs-dev/omega/issues/891)).
 
 ### 5. Build + notarize
 
@@ -158,14 +158,14 @@ Buy an EV code-signing cert from Sectigo, DigiCert, SSL.com, etc. Get a physical
 
 Setting the box up is [`docs/desktop/runner.md`](runner.md) — the runner home, the Startup-folder auto-start, the commands, and the Session 0 / Session 1 rule that makes the whole thing work.
 
-**A workflow that targets this runner fires only on dispatch**, and the box enforces it ([#875](https://github.com/Omega-JS-Stack/omega/issues/875)). Whoever can start a job on the signing box can sign binaries with your token, so two guards stand between a stray trigger and `signtool`:
+**A workflow that targets this runner fires only on dispatch**, and the box enforces it ([#875](https://github.com/omegajs-dev/omega/issues/875)). Whoever can start a job on the signing box can sign binaries with your token, so two guards stand between a stray trigger and `signtool`:
 
 - The generated `windows-sign` job runs only on `workflow_dispatch`, the one trigger the file carries (#923). A `push` or `pull_request` trigger added to `build.yml` later SKIPS the sign job instead of signing what it built.
 - The runner itself refuses the job before its first step. `npx omega runner install` writes `job-started.js` beside the runner and points every registration's `ACTIONS_RUNNER_HOOK_JOB_STARTED` at it; the hook exits nonzero, failing the job with one line, unless the event is a dispatch, `GITHUB_REPOSITORY` is on `allowed-repos.txt` and `GITHUB_ACTOR` is on `allowed-actors.txt`. Both lists live on the box and are yours to edit ([`docs/desktop/runner.md`](runner.md) § One-time setup).
 
 `npx omega sign-windows` is the strategy-aware command that drives `signtool` (or the cloud provider CLI).
 
-Every signed artifact is verified before the job moves on, and the log says so in the mac lane's shape: `Signed and verified: signtool verify /pa accepts <file>.` mirrors macOS's `Stapled and verified: ...`, so a deploy log proves the Windows signature was checked rather than only claimed ([#918](https://github.com/Omega-JS-Stack/omega/issues/918)). A failing verify aborts the job.
+Every signed artifact is verified before the job moves on, and the log says so in the mac lane's shape: `Signed and verified: signtool verify /pa accepts <file>.` mirrors macOS's `Stapled and verified: ...`, so a deploy log proves the Windows signature was checked rather than only claimed ([#918](https://github.com/omegajs-dev/omega/issues/918)). A failing verify aborts the job.
 
 ### Cloud signing (future migration)
 
@@ -189,7 +189,7 @@ If no signing runner is available, CI uploads the unsigned `.exe` and a develope
 
 `omega deploy`'s precheck pushes the target's **composed env** to the repo's GitHub Actions secrets over the same shared `gh` transport the other three frameworks use (`gh secret set`, which seals each value with the repo's public key locally): values travel on **stdin**, never in argv, and are never logged. For env vars whose value is a path to a local file (`.p12`, `.p8`, etc.), the secret value pushed is the **base64-encoded file contents**: the workflow decodes back to a temp file at job start.
 
-There is no standalone `omega push-secrets` verb ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the push happens where it matters, and the manage walk's `repo` service runs the same function when you want a brand brought current without deploying.
+There is no standalone `omega push-secrets` verb ([#891](https://github.com/omegajs-dev/omega/issues/891)): the push happens where it matters, and the manage walk's `repo` service runs the same function when you want a brand brought current without deploying.
 
 ```bash
 # Make sure the brand root's .env holds CSC_KEY_PASSWORD + the APPLE_* three, and `gh auth login` has run
@@ -204,8 +204,8 @@ Behavior:
 - Files only — the shell is never a source — and an empty value never claims a key, so unset keys simply don't publish.
 - Auto-detects "is this a path?" — relative or absolute paths ending in `.p12`/`.pem`/`.cer`/`.p8`/`.provisionprofile`/`.crt`/`.key`/`.json` that exist on disk (target root first, brand root second) get base64-encoded.
 - Publishes to the brand's SOURCE repo (`repo.owner` + `brand.id` → `<brand.id>-omega`), and REFUSES unless the checkout's own remote IS that repo: a fork, a template clone or a vendored target never arms a stranger's Actions with your certificates.
-- No PAT: the credential is `gh`'s auth session. A missing or signed-out `gh` fails loudly with install/auth instructions; a CI run, an empty cascade or a remote-less checkout skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line (`origin is <slug> but config derives <derived>: ...`, [#934](https://github.com/Omega-JS-Stack/omega/issues/934)).
-- `CSC_LINK` and `APPLE_API_KEY` are DERIVED, never typed ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)): the env load resolved them from the signing tree, so the publish sends those files' bytes. A typed value still wins, and a key the config REQUIRES that neither the tree nor the `.env` answers STOPS the deploy (the step is `fatal`), naming both tier paths it looked in and `omega manage --service certificates`, publishing nothing.
+- No PAT: the credential is `gh`'s auth session. A missing or signed-out `gh` fails loudly with install/auth instructions; a CI run, an empty cascade or a remote-less checkout skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line (`origin is <slug> but config derives <derived>: ...`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
+- `CSC_LINK` and `APPLE_API_KEY` are DERIVED, never typed ([#891](https://github.com/omegajs-dev/omega/issues/891)): the env load resolved them from the signing tree, so the publish sends those files' bytes. A typed value still wins, and a key the config REQUIRES that neither the tree nor the `.env` answers STOPS the deploy (the step is `fatal`), naming both tier paths it looked in and `omega manage --service certificates`, publishing nothing.
 - Logs key NAMES only; never a value.
 
 The corresponding decode step in CI looks like:
@@ -274,6 +274,7 @@ The workflow base64-decodes secrets into temp files inside `config/certs/` at jo
     },
   }
   ```
+- The Mac App Store default (`src/defaults/_mas/entitlements.mas.plist`) leaves out `com.apple.security.automation.apple-events`, `com.apple.security.files.bookmarks.app-scope` and `com.apple.security.files.bookmarks.document-scope`: add the ones your app needs.
 
 ### Windows: "SignTool Error: No certificates were found"
 - Token unplugged or middleware not running.

@@ -8,11 +8,10 @@
   --omega-statgrid-cell: 10rem;
 
   display: grid;
-  // Container-driven, never viewport-driven: `--omega-statgrid-cols` is the
-  // CEILING (100% / cols is the widest a cell asks for, so at most that many
-  // fit), the cell floor is the collapse point, and auto-fit picks the count
-  // from the grid's OWN width — so a statgrid nested in a half-width card
-  // reflows instead of overflowing.
+  // Container-driven, never viewport-driven: `--omega-statgrid-cols` is the CEILING
+  // (100% / cols is the widest a cell asks for), the cell floor is the collapse
+  // point, and auto-fit counts from the grid's OWN width, so a statgrid nested in
+  // a half-width card reflows instead of overflowing.
   grid-template-columns: repeat(
     auto-fit,
     minmax(max(var(--omega-statgrid-cell), calc(100% / var(--omega-statgrid-cols, 4))), 1fr)

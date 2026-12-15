@@ -14,6 +14,8 @@ const paypalProvider = require('../../../dist/omega/routes/payments/webhook/prov
 const chargebeeProvider = require('../../../dist/omega/routes/payments/webhook/providers/chargebee.js');
 const stripeProvider = require('../../../dist/omega/routes/payments/webhook/providers/stripe.js');
 const testProvider = require('../../../dist/omega/routes/payments/webhook/providers/test.js');
+const { runTrigger, stripeAccount, withStripe, subscriptionPayload } = require('../../lib/_webhook-harness.js');
+const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
@@ -704,6 +706,73 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     }).chargeId, null);
   });
 
+  // A subscription's purchase is reported when it starts, so its first paid charge
+  // arrives as a payment of its own. Only the provider can say it was the first
+  // (`firstCharge`, from each library's isFirstCharge), and then it is no renewal.
+  test('a-first-invoice-that-arrives-after-its-purchase-reports-nothing-more', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_first_invoice' } } } };
+
+    const resolved = analytics.resolvePaymentEvent('subscription', null, 'invoice.payment_succeeded', renewedSubscription(), order, null, renewedSubscription(), true);
+
+    assert.strictEqual(resolved, null, 'the purchase already counted this sale');
+  });
+
+  test('a-paypal-first-sale-that-arrives-after-its-purchase-reports-nothing-more', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'WH-first-sale' } } } };
+
+    const resolved = analytics.resolvePaymentEvent('subscription', null, 'PAYMENT.SALE.COMPLETED', renewedSubscription(), order, null, renewedSubscription(), true);
+
+    assert.strictEqual(resolved, null, 'PayPal\'s first sale is the same purchase');
+  });
+
+  test('a-first-invoice-that-starts-the-subscription-is-one-purchase-under-the-order-id', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_first_invoice' } } } };
+
+    const resolved = analytics.resolvePaymentEvent('subscription', 'new-subscription', 'invoice.payment_succeeded', renewedSubscription(), order);
+
+    assert.strictEqual(resolved.event, 'purchase', 'the event that starts the subscription is its purchase');
+    assert.strictEqual(analytics.buildParams({ resolved, currency: 'USD', provider: 'stripe', order, chargeId: 'in_first' }).transaction_id, '_test-order', 'under the id the thank-you page also sends');
+  });
+
+  test('the-next-month-is-one-renewal-under-its-own-charge-id', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_october' } } } };
+
+    const resolved = analytics.resolvePaymentEvent('subscription', null, 'invoice.payment_succeeded', renewedSubscription(), order, null, renewedSubscription(), false);
+
+    assert.strictEqual(resolved.event, 'subscription_renew', 'a charge the provider says was not the first is a renewal');
+    assert.strictEqual(analytics.buildParams({ resolved, currency: 'USD', provider: 'stripe', order, chargeId: 'in_october', firstCharge: false }).transaction_id, 'in_october', 'under its own charge');
+  });
+
+  test('a-returning-subscribers-first-payment-is-one-purchase-and-no-renewal', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_winback' } } } };
+
+    const purchase = analytics.resolvePaymentEvent('subscription', 'subscription-winback', 'customer.subscription.created', renewedSubscription(), order);
+    const firstInvoice = analytics.resolvePaymentEvent('subscription', null, 'invoice.payment_succeeded', renewedSubscription(), order, null, renewedSubscription(), true);
+
+    assert.strictEqual(purchase.event, 'purchase', 'the new subscription is a purchase');
+    assert.strictEqual(firstInvoice, null, 'and its first invoice is not a renewal on top of it');
+  });
+
+  test('the-refund-of-a-first-charge-nets-against-its-purchase', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_refund' } } } };
+
+    const purchase = analytics.resolvePaymentEvent('subscription', 'new-subscription', 'customer.subscription.created', renewedSubscription(), order);
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { amount: 9.99, currency: 'USD', reason: null }, renewedSubscription(), true);
+
+    const purchaseId = analytics.buildParams({ resolved: purchase, currency: 'USD', provider: 'stripe', order, chargeId: null }).transaction_id;
+    const refundId = analytics.buildParams({ resolved: refund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_first', firstCharge: true }).transaction_id;
+
+    assert.strictEqual(refundId, '_test-order', 'the refund of the first charge names the order');
+    assert.strictEqual(refundId, purchaseId, 'the id its purchase went out under, so GA4 takes the credit back');
+  });
+
+  test('the-refund-of-a-later-charge-names-that-charge', async () => {
+    const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_refund' } } } };
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { amount: 9.99, currency: 'USD', reason: null }, renewedSubscription(), false);
+
+    assert.strictEqual(analytics.buildParams({ resolved: refund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_october', firstCharge: false }).transaction_id, 'in_october', 'a renewal\'s refund nets against that renewal');
+  });
+
   // Different event names never deduplicate, so a TRIAL checkout must not be a
   // browser `purchase` beside the server's `trial_start`: a $0 trial would
   // carry the plan's price. Both halves say trial_start, keyed on the order,
@@ -716,5 +785,151 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.strictEqual(trialStart.event, 'trial_start');
     assert.strictEqual(analytics.resolveEventId(trialStart, order), 'trial_start._test-order', 'the id the confirmation page will send');
     assert.notStrictEqual(analytics.resolveEventId(trialStart, order), 'trial_start.evt_checkout', 'the webhook delivery is not derivable in a browser, so it can never key a two-sided event');
+  });
+});
+
+// trackPayment is what the pipeline hands `firstCharge` to, and a testing run never
+// calls it, so it runs here on a production instance. GA4 is the one platform that
+// sends: its hit, the instance's one handle on Google, is recorded instead of sent.
+describe('trackPayment reports by the provider\'s firstCharge answer', () => {
+  const ORDER = { id: '_test-track-order', metadata: { updatedBy: { event: { id: 'evt_track' } } } };
+
+  /** Track one payment on a production instance, answering the GA4 hits it sent */
+  function track(fields) {
+    // No Meta or TikTok pixel is configured, so neither ad platform is reached
+    const omega = ownOmega({ config: { analytics: {} }, env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } });
+    const { ctx } = ownContext(omega);
+    const hits = [];
+
+    // fetch is every other platform's wire: any request is refused, so nothing leaves the machine
+    const realFetch = globalThis.fetch;
+
+    ctx.analytics.forUser = () => ({ event: (name, payload) => hits.push({ name, payload }) });
+    globalThis.fetch = async (url) => {
+      throw new Error(`the case reached ${url}`);
+    };
+
+    try {
+      analytics.trackPayment({
+        category: 'subscription',
+        unified: renewedSubscription(),
+        order: ORDER,
+        userDoc: { auth: { uid: '_test-track-uid' } },
+        before: renewedSubscription(),
+        uid: '_test-track-uid',
+        provider: 'stripe',
+        ctx,
+        ...fields,
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    return hits;
+  }
+
+  test('a first charge the provider named is not reported, and a later one is a renewal under its charge id', () => {
+    const payment = { transitionName: null, eventType: 'invoice.payment_succeeded', chargeId: 'in_track_charge' };
+
+    assert.deepStrictEqual(track({ ...payment, firstCharge: true }), [], 'the purchase already counted the first charge');
+
+    const renewal = track({ ...payment, firstCharge: false });
+
+    assert.strictEqual(renewal.length, 1, 'a charge after the first is reported once');
+    assert.strictEqual(renewal[0].payload.transaction_id, 'in_track_charge', 'under its own charge');
+  });
+
+  test('the refund of a first charge is reported under the order id, of a later charge under that charge', () => {
+    const refund = { transitionName: 'payment-refunded', eventType: 'charge.refunded', chargeId: 'in_track_charge', refundDetails: { amount: 9.99, currency: 'USD', reason: null } };
+
+    assert.deepStrictEqual(track({ ...refund, firstCharge: true }).map((hit) => hit.payload.transaction_id), [ORDER.id], 'the id its purchase went out under');
+    assert.deepStrictEqual(track({ ...refund, firstCharge: false }).map((hit) => hit.payload.transaction_id), ['in_track_charge'], 'a renewal\'s refund nets against that renewal');
+  });
+});
+
+// The pipeline asks the provider only when the answer can change the report, and an
+// answer it cannot get never holds up the payment. The real trigger runs over a
+// Firestore of the case's own (_webhook-harness.js); Stripe's answers are the stand-in.
+describe('The pipeline asks whether a payment was the subscription\'s first', () => {
+  const UID = '_test-first-charge-pipeline-uid';
+  const ORDER_ID = '5480-5480-5480';
+  const SUBSCRIPTION_ID = 'sub_test_first_charge_pipeline';
+  const INVOICE_ID = 'in_test_first_charge_pipeline';
+  const EVENT_ID = '_test-first-charge-pipeline-evt';
+
+  /** The paid invoice as its event carries it: it names its subscription */
+  function paidInvoice() {
+    return {
+      id: INVOICE_ID,
+      object: 'invoice',
+      status: 'paid',
+      billing_reason: 'subscription_cycle',
+      amount_paid: 499,
+      currency: 'usd',
+      parent: { type: 'subscription_details', subscription_details: { subscription: SUBSCRIPTION_ID, metadata: { uid: UID, orderId: ORDER_ID } } },
+    };
+  }
+
+  /** The subscriber's documents, `stored` the subscription as last written */
+  function subscriberDocs(stored) {
+    return {
+      [`users/${UID}`]: { auth: { uid: UID }, subscription: stored },
+      [`payments-orders/${ORDER_ID}`]: { id: ORDER_ID, type: 'subscription', owner: UID, provider: 'stripe', resourceId: SUBSCRIPTION_ID, unified: stored },
+    };
+  }
+
+  /** Deliver the paid invoice, Stripe holding `subscription` and answering from `options` */
+  function deliver({ subscription, stored, unreachable = [] }) {
+    const stripe = stripeAccount({ subscriptions: [subscription], invoices: [{ ...paidInvoice(), payments: [] }], unreachable });
+
+    return withStripe(stripe, async () => ({
+      stripe,
+      ...await runTrigger({
+        uid: UID,
+        orderId: ORDER_ID,
+        resourceId: SUBSCRIPTION_ID,
+        eventId: EVENT_ID,
+        eventType: 'invoice.payment_succeeded',
+        resourceType: 'subscription',
+        category: 'subscription',
+        chargeId: INVOICE_ID,
+        provider: 'stripe',
+        payload: paidInvoice(),
+        seed: subscriberDocs(stored),
+      }),
+    }));
+  }
+
+  const paidSubscription = () => ({
+    product: { id: 'premium', name: 'Premium' },
+    status: 'active',
+    trial: { claimed: false },
+    payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, orderId: ORDER_ID, frequency: 'monthly', price: 4.99 },
+  });
+
+  test('a subscription that began with a trial converts as today, and the provider is not asked', async () => {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+    const subscription = { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }), trial_start: nowUNIX - 14 * 86400, trial_end: nowUNIX - 60 };
+    const inTrial = { ...paidSubscription(), trial: { claimed: true, expires: { timestampUNIX: nowUNIX - 60 } }, expires: { timestampUNIX: nowUNIX - 60 } };
+
+    const { stripe, store } = await deliver({ subscription, stored: inTrial });
+
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`).status, 'completed', 'the conversion is processed');
+    assert.deepStrictEqual(stripe.called('invoices.retrieve'), [], 'a trial\'s first real charge is its conversion, so nothing is asked');
+  });
+
+  test('a provider that cannot answer leaves the payment processed, with one warning naming the charge', async () => {
+    const { store, calls } = await deliver({
+      subscription: subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: SUBSCRIPTION_ID }),
+      stored: paidSubscription(),
+      unreachable: ['invoices.retrieve', 'invoices.list', 'invoicePayments.list'],
+    });
+
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`).status, 'completed', 'reporting never holds up a payment');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).metadata?.updatedBy?.event?.id, EVENT_ID, 'which is written as today');
+
+    const warnings = calls.filter((call) => call.level === 'warn' && call.line.includes(INVOICE_ID));
+
+    assert.strictEqual(warnings.length, 1, `one warning names ${INVOICE_ID}, got: ${warnings.map((call) => call.line).join(' | ')}`);
   });
 });

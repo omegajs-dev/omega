@@ -36,11 +36,11 @@ async function initialize() {
 
   // Initialize the web runtime instance with the page-baked config: the ONE
   // snapshot name every OMEGA browser surface bakes, read the same way in the
-  // desktop renderer and in every extension context (#894).
+  // desktop renderer and in every extension context.
   const configuration = window.OMEGA_BUILD_JSON?.config;
   await omega.initialize(configuration);
 
-  // Icon upgrading (#619): the build already inlined every icon the rendered
+  // Icon upgrading: the build already inlined every icon the rendered
   // page named, so this is what covers markup JS creates afterwards and
   // classes it changes mid-flight. Every page, main bundle or not: the
   // instance's watcher, on this site's own transport.
@@ -97,12 +97,12 @@ export function bootPage(mod) {
 }
 
 /**
- * Boot a layout bundle (#624): the layout module's NAMESPACE arrives here, not
+ * Boot a layout bundle: the layout module's NAMESPACE arrives here, not
  * its default export, because a layout module's default is OPTIONAL. Layout
  * chrome that must act before the client is ready runs at import time and
  * exports nothing (the redirect layout's hop). Reading `.default` off the
  * namespace here rather than in the generated stub is what keeps esbuild from
- * proving the access undefined and warning on every build (#742).
+ * proving the access undefined and warning on every build.
  * @param {object} mod - the layout module's namespace
  * @returns {Promise<void>}
  */
@@ -111,8 +111,8 @@ export function bootLayout(mod) {
 }
 
 /**
- * Boot the section-JS registry (spec §7): after the main boot, init every
- * section/component whose markup is PRESENT on the page — one init call per
+ * Boot the section-JS registry (docs/web/sections.md): after the main boot, init every
+ * section/component whose markup is PRESENT on the page: one init call per
  * [data-omega-section="<id>"] / [data-omega-component="<id>"] element, with
  * the element and the shared context. Absent sections cost nothing; one
  * section's failure never blocks another's.

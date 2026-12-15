@@ -151,7 +151,7 @@ export function setupSignOutListener(omega) {
 
 /**
  * Register the extension's own auth triggers on the shared click-trigger
- * registry (#16). `omega-signin` and `omega-account` are surface-specific (only
+ * registry. `omega-signin` and `omega-account` are surface-specific (only
  * an extension opens a brand page in a new tab), so the extension owns them
  * here; `omega-signout` comes from @omega.js/client (setupSignOutListener
  * detects the sign-out and notifies background).

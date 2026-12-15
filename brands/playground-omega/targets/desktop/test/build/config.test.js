@@ -44,10 +44,10 @@ describe('omega.json5: the playground desktop identity', () => {
     // brand.id derive `<brand.id>-releases`, the address every release verb
     // uses and the feed a shipped app polls.
     assert.strictEqual(releasesRepo(config).name, 'playground-releases');
-    assert.strictEqual(releasesRepo(config).slug, 'Omega-JS-Stack/playground-releases');
+    assert.strictEqual(releasesRepo(config).slug, 'omegajs-dev/playground-releases');
 
     // And `<brand.id>-omega` is the SOURCE repo: where the workflows live
     // and where a release dispatch is sent.
-    assert.strictEqual(sourceRepo(config).slug, 'Omega-JS-Stack/playground-omega');
+    assert.strictEqual(sourceRepo(config).slug, 'omegajs-dev/playground-omega');
   }));
 });

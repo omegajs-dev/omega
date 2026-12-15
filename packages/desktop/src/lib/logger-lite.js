@@ -202,7 +202,7 @@ function Logger(name) {
     const self = this;
 
     // 1. Always write to console (dev visibility). The ONE identity tag, no
-    //    timestamp — devtools/electron-log stamp runtime lines themselves (#12).
+    //    timestamp: devtools/electron-log stamp runtime lines themselves.
     const consoleArgs = [`[${PACKAGE}:${self.name}]`, ...Array.from(arguments)];
     if (typeof console[method] === 'function') {
       console[method].apply(console, consoleArgs);

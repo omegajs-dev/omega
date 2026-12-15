@@ -95,7 +95,7 @@ function updateSitemap(options) {
     logger.warn(`sitemap: dropped ${lost.length} language-prefixed entr${lost.length === 1 ? 'y' : 'ies'} not produced this run (stale copies — or real pages under a language-code path): ${lost.join(', ')}`);
   }
 
-  // Byte order, as the source template emits it (cp227)
+  // Byte order, as the source template emits it
   entries.sort((a, b) => (a.loc < b.loc ? -1 : a.loc > b.loc ? 1 : 0));
 
   const header = xml.slice(0, openIndex);

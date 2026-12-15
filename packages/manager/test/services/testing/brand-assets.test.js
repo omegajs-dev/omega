@@ -9,9 +9,6 @@ const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
-// Fixtures write into a temp home, never the developer's ~/.omega.
-require('@omega.js/devkit/test/temp-home');
-
 const {
   HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig, stageWebTarget, fakeExec, runService,
 } = require('../../lib/testing-fixtures.js');

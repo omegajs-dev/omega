@@ -9,7 +9,7 @@ const { User } = account;
  * Abandoned cart reminder cron job
  *
  * Queries payments-carts where status is pending and nextReminderAt has passed,
- * sends escalating email reminders, and advances or completes the tracker.
+ * advances or completes each tracker, then sends its escalating email reminder.
  */
 export default async ({ ctx, omega, context }) => {
   const admin = omega.firebase.admin;
@@ -38,6 +38,7 @@ export default async ({ ctx, omega, context }) => {
     const data = doc.data();
     const uid = data.owner;
     const reminderIndex = data.reminderIndex || 0;
+    const ref = doc.ref;
 
     try {
       // A cart with checkout activity inside its reminder window is not abandoned: the
@@ -48,7 +49,7 @@ export default async ({ ctx, omega, context }) => {
 
       if (dueAfterActivity > nowUNIX) {
         ctx.log(`Cart for uid=${uid} had checkout activity ${nowUNIX - lastActivityAt}s ago, deferring reminder #${reminderIndex + 1} to ${dueAfterActivity}`);
-        await deferTo(doc, dueAfterActivity, nowUNIX);
+        await deferTo(ref, dueAfterActivity, nowUNIX);
         skipped++;
         continue;
       }
@@ -58,7 +59,7 @@ export default async ({ ctx, omega, context }) => {
 
       if (!userSnap.exists) {
         ctx.log(`User ${uid} not found, marking cart completed`);
-        await markCompleted(doc, admin, nowUNIX);
+        await markCompleted(ref, nowUNIX);
         skipped++;
         continue;
       }
@@ -68,7 +69,7 @@ export default async ({ ctx, omega, context }) => {
       // Belt-and-suspenders: skip if user already has active paid subscription
       if (new User(userDoc).active) {
         ctx.log(`User ${uid} now has active subscription, marking cart completed`);
-        await markCompleted(doc, admin, nowUNIX);
+        await markCompleted(ref, nowUNIX);
         skipped++;
         continue;
       }
@@ -80,6 +81,32 @@ export default async ({ ctx, omega, context }) => {
       const product = (omega.config.payment?.products || []).find(p => p.id === data.productId);
       const productName = product?.name || data.productId;
       const brandName = omega.config.brand?.name || '';
+
+      // Move the cart on BEFORE the send: a run that dies between the two costs one
+      // reminder, never a repeat, and a write that fails sends nothing
+      const nextIndex = reminderIndex + 1;
+
+      if (nextIndex >= REMINDER_DELAYS.length) {
+        await markCompleted(ref, nowUNIX);
+        ctx.log(`Last reminder due for uid=${uid}, cart marked completed`);
+        completed++;
+      } else {
+        const now = powertools.timestamp(new Date(), { output: 'string' });
+        const updatedNowUNIX = powertools.timestamp(now, { output: 'unix' });
+
+        await ref.set({
+          reminderIndex: nextIndex,
+          nextReminderAt: updatedNowUNIX + REMINDER_DELAYS[nextIndex],
+          metadata: {
+            updated: {
+              timestamp: now,
+              timestampUNIX: updatedNowUNIX,
+            },
+          },
+        }, { merge: true });
+
+        ctx.log(`Advanced uid=${uid} to reminder index ${nextIndex}, next at ${updatedNowUNIX + REMINDER_DELAYS[nextIndex]}`);
+      }
 
       // Send reminder email
       ctx.log(`Sending abandoned cart reminder #${reminderIndex + 1} to uid=${uid}, product=${data.productId}`);
@@ -109,31 +136,6 @@ export default async ({ ctx, omega, context }) => {
         .catch((e) => ctx.error(`Abandoned cart email failed for uid=${uid}: ${e.message}`));
 
       sent++;
-
-      // Advance to next reminder or mark completed if this was the last one
-      const nextIndex = reminderIndex + 1;
-
-      if (nextIndex >= REMINDER_DELAYS.length) {
-        ctx.log(`Last reminder sent for uid=${uid}, marking cart completed`);
-        await markCompleted(doc, admin, nowUNIX);
-        completed++;
-      } else {
-        const now = powertools.timestamp(new Date(), { output: 'string' });
-        const updatedNowUNIX = powertools.timestamp(now, { output: 'unix' });
-
-        await doc.ref.set({
-          reminderIndex: nextIndex,
-          nextReminderAt: updatedNowUNIX + REMINDER_DELAYS[nextIndex],
-          metadata: {
-            updated: {
-              timestamp: now,
-              timestampUNIX: updatedNowUNIX,
-            },
-          },
-        }, { merge: true });
-
-        ctx.log(`Advanced uid=${uid} to reminder index ${nextIndex}, next at ${updatedNowUNIX + REMINDER_DELAYS[nextIndex]}`);
-      }
     } catch (e) {
       ctx.error(`Error processing abandoned cart for uid=${uid}: ${e.message}`, e);
       // Continue to next document
@@ -149,14 +151,14 @@ export default async ({ ctx, omega, context }) => {
  * The reminder is DEFERRED, never spent: the index does not advance, so the
  * shopper still gets reminder #1 if this checkout goes nowhere.
  *
- * @param {object} doc - The cart's query snapshot
+ * @param {object} ref - The cart's document ref
  * @param {number} nextReminderAt - The second the reminder becomes due again
  * @param {number} nowUNIX - The second this run took its snapshot
  */
-async function deferTo(doc, nextReminderAt, nowUNIX) {
+async function deferTo(ref, nextReminderAt, nowUNIX) {
   const now = powertools.timestamp(new Date(), { output: 'string' });
 
-  await doc.ref.set({
+  await ref.set({
     nextReminderAt: nextReminderAt,
     metadata: {
       updated: {
@@ -170,10 +172,10 @@ async function deferTo(doc, nextReminderAt, nowUNIX) {
 /**
  * Mark a cart document as completed
  */
-async function markCompleted(doc, admin, nowUNIX) {
+async function markCompleted(ref, nowUNIX) {
   const now = powertools.timestamp(new Date(), { output: 'string' });
 
-  await doc.ref.set({
+  await ref.set({
     status: 'completed',
     metadata: {
       updated: {

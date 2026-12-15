@@ -4,7 +4,7 @@
 
 ## What this is
 
-The `@omega.js` framework ecosystem in one repo: npm workspaces, one family version bumped by hand. Remote: [github.com/Omega-JS-Stack/omega](https://github.com/Omega-JS-Stack/omega) (npm org `omega.js`, GH org `Omega-JS-Stack`, both Ian's, names final).
+The `@omega.js` framework ecosystem in one repo: npm workspaces, one family version bumped by hand. Remote: [github.com/omegajs-dev/omega](https://github.com/omegajs-dev/omega) (npm org `omega.js`, GH org `omegajs-dev`, both Ian's, names final).
 
 **Lineage** (the migration story, kept short): OMEGA consolidates the legacy manager ecosystem. The legacy repos keep serving production and are read-only reference: never modify them.
 
@@ -28,10 +28,10 @@ The `@omega.js` framework ecosystem in one repo: npm workspaces, one family vers
 The monorepo ships a Claude Code plugin (`agent-plugins/claude/`). It serves both audiences: developing this monorepo, and every consumer working on a brand built from these frameworks.
 
 - It is the ONLY home of the `omega:*` skills and of the hooks that do the deterministic loading above. Folder and frontmatter names stay plain (`web`, `backend`, …); Claude Code namespaces them `omega:<skill>` from the plugin manifest's `"name": "omega"`.
-- It reaches a machine under two marketplace names that never share a record. The published copy is `omega` (`omega@omega`), fetched from GitHub through the repo-root manifest `.claude-plugin/marketplace.json`. The local copy is `omega-local` (`omega@omega-local`), declared by the second manifest `.claude-plugin/marketplace.local.json` and read in place. Every settings file that turns one on turns the other off.
-- Consumers get the published copy: onboarding offers the machine-wide install, and the workspace service writes every brand's committed `.claude/settings.json` to name it. Omega developers get the local copy: this repo's committed `.claude/settings.json` names it, a linked brand's private `.claude/settings.local.json` names it, and `omega i local` makes it the machine default. The plugin manifest carries the family version, so installed copies move at each release. The contract: [shared/agent-docs.md](shared/agent-docs.md).
+- It has ONE name, `omega` (`omega@omega`), declared by the repo-root manifest `.claude-plugin/marketplace.json`. The machine's `omega` marketplace belongs to the machine: the manager adds it from GitHub (`omegajs-dev/omega`) only when the machine has none, never moves or removes one that exists, and writes no marketplace declaration into any settings file.
+- Consumers get it from GitHub: onboarding offers the machine-wide install, and every brand's committed `.claude/settings.json`, like this repo's, carries only `"omega@omega": true`. An omega developer points their own `omega` marketplace at their checkout once, by hand, and omega never touches it again. The plugin manifest carries the family version, so installed copies move at each release. The contract: [shared/agent-docs.md](shared/agent-docs.md).
 - It declares exactly ONE MCP server, in `agent-plugins/claude/.mcp.json`: the `@omega.js/mcp-router` endpoint that lazily proxies the browser, electron, and extension upstreams ([mcp-router/index.md](mcp-router/index.md)), and no other native MCP declarations, anywhere.
-- The local copy is read LIVE from the checkout, so an edit loads at the next session start: `/reload-plugins` picks it up mid-session, and `claude --plugin-dir ./agent-plugins/claude` is only for same-session iteration and edge cases, not for freshness.
+- A marketplace pointed at a checkout is read LIVE, so an edit loads at the next session start: `/reload-plugins` picks it up mid-session, and `claude --plugin-dir ./agent-plugins/claude` is only for same-session iteration and edge cases, not for freshness.
 
 ## The map: packages
 
@@ -73,13 +73,13 @@ Every framework AND `@omega.js/manager` ship `omega` + `omg` + `mgr`, all the SA
 
 - The nearest package.json walking up from cwd names the framework, and THAT framework's CLI runs via its `./cli` export, so npm's arbitrary hoist-winner in a brand monorepo is always correct.
 - A verb typed in any folder inside a target acts on that target, and a typed path is still read from the folder it was typed in.
-- A verb runs in a TARGET of an owner framework (brand target, standalone project). Framework source (`packages/*`) is never one, so a verb there refuses printing the root form, like a brand-wide manager verb in a target. At a root `--target=` picks: `npx omega test --target=backend`. One verb table: devkit's `verbs.js` ([#985](https://github.com/Omega-JS-Stack/omega/issues/985)).
+- A verb runs in a TARGET of an owner framework (brand target, standalone project). Framework source (`packages/*`) is never one, so a verb there refuses printing the root form, like a brand-wide manager verb in a target. At a root `--target=` picks: `npx omega test --target=backend`. One verb table: devkit's `verbs.js` ([#985](https://github.com/omegajs-dev/omega/issues/985)).
 - A verb that needs no brand and that only the manager owns (`status`, `onboard`) runs the manager wherever it is typed, inside a target included. `npx omega status` names what a folder is, what it lacks and the next command, and writes nothing ([manager/index.md](manager/index.md)).
-- No target context (fresh dir) → `@omega.js/manager` when installed, else the HOST package's CLI, each with a stderr note. The contextless verbs are the manager's own, so `npx omega onboard` in a fresh clone reaches it whichever framework won npm's `.bin/omega` link ([#908](https://github.com/Omega-JS-Stack/omega/issues/908)).
-- Those three are the WHOLE bin set: the per-framework `omega-<framework>` bins are gone ([#877](https://github.com/Omega-JS-Stack/omega/issues/877)), so a human types only `omega` (`npx omega` at a root, `--target=<name>` picking) and a generated CI workflow runs the framework's own `bin/omega` FILE by path. Docs say `npx omega`; `omg`/`mgr` are supported aliases.
-- Legacy to OMEGA is ONE brand-root verb, `omega migrate` (a report; `--execute` converts the config, then every target); OMEGA to newer OMEGA is by hand, a dated entry in [shared/breaking-changes.md](shared/breaking-changes.md), the file its report ends on ([#885](https://github.com/Omega-JS-Stack/omega/issues/885)).
-  - The schema is STRICT: an undeclared key fails the load naming `npx omega migrate`, the one code that knows an old config or `.env` name (its tables: `packages/manager/src/migrate/`). Rule: [shared/rulings.md](shared/rulings.md) ([#859](https://github.com/Omega-JS-Stack/omega/issues/859)).
-- Every framework-owned package.json script spells the verb BARE (`omega build`), on all four frameworks ([#748](https://github.com/Omega-JS-Stack/omega/issues/748)): npm already puts `node_modules/.bin` on the path inside a script. `npx omega` stays canonical for docs and the terminal.
+- No target context (fresh dir) → `@omega.js/manager` when installed, else the HOST package's CLI, each with a stderr note. The contextless verbs are the manager's own, so `npx omega onboard` in a fresh clone reaches it whichever framework won npm's `.bin/omega` link ([#908](https://github.com/omegajs-dev/omega/issues/908)).
+- Those three are the WHOLE bin set: the per-framework `omega-<framework>` bins are gone ([#877](https://github.com/omegajs-dev/omega/issues/877)), so a human types only `omega` (`npx omega` at a root, `--target=<name>` picking) and a generated CI workflow runs the framework's own `bin/omega` FILE by path. Docs say `npx omega`; `omg`/`mgr` are supported aliases.
+- Legacy to OMEGA is ONE brand-root verb, `omega migrate` (a report; `--execute` converts the config, then every target); OMEGA to newer OMEGA is by hand, a dated entry in [shared/breaking-changes.md](shared/breaking-changes.md), the file its report ends on ([#885](https://github.com/omegajs-dev/omega/issues/885)).
+  - The schema is STRICT: an undeclared key fails the load naming `npx omega migrate`, the one code that knows an old config or `.env` name (its tables: `packages/manager/src/migrate/`). Rule: [shared/rulings.md](shared/rulings.md) ([#859](https://github.com/omegajs-dev/omega/issues/859)).
+- Every framework-owned package.json script spells the verb BARE (`omega build`), on all four frameworks ([#748](https://github.com/omegajs-dev/omega/issues/748)): npm already puts `node_modules/.bin` on the path inside a script. `npx omega` stays canonical for docs and the terminal.
 
 ## Config: omega.json5
 

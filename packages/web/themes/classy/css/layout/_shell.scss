@@ -32,11 +32,10 @@ $shell-breakpoint: 1200px; // keep in lockstep with the core shell cutover
   border-radius: var(--omega-radius-xl);
 }
 
-// With a topbar in the shell the card is composed from TWO children, so main
-// is only its body: the cap above supplies the top inset, the top frame and
-// the top corners. A page that turns the topbar off (`topbar.enabled: false`)
-// has no cap, so main is the whole card and keeps the full frame it declares
-// above.
+// With a topbar in the shell the card is TWO children, so main is only its body:
+// the cap above supplies the top inset, frame and corners. A page with the topbar
+// off (`topbar.enabled: false`) has no cap, so main is the whole card and keeps
+// the full frame declared above.
 .omega-shell:has(> .omega-shell__topbar) .omega-shell__main {
   margin-top: 0;
   border-top: 0;

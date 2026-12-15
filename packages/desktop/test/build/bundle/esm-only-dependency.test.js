@@ -6,7 +6,6 @@
 // a staged project the way a brand installs a dependency, the REAL bundle task
 // builds it, and the bundle runs under Node as Electron runs `dist/main.bundle.js`.
 
-require('../../../dist/vendor/devkit/test/temp-home.js');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');

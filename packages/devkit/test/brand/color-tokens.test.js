@@ -108,6 +108,14 @@ describe('brand-tokens', () => {
     assert.ok(!/^:root/m.test(scss), 'no rule sits at the file root');
   });
 
+  test('renderBrandScss: the generated partial opens with a header of at most 8 lines', () => {
+    const lines = renderBrandScss(composeBrandTokens('#ff0066')).split('\n');
+    const header = lines.findIndex((line) => !line.startsWith('//'));
+
+    assert.ok(header > 0, 'the partial opens with a header');
+    assert.ok(header <= 8, `the header runs ${header} lines`);
+  });
+
   test('renderBrandScss: no usable brand.color falls back to the ONE framework default', () => {
     const fallback = renderBrandScss(null);
 

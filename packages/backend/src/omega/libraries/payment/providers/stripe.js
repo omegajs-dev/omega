@@ -1,4 +1,5 @@
 const powertools = require('node-powertools');
+const { STRIPE_API_VERSION } = require('@omega.js/config');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { envReader, instanceEnv } = require('../../env.js');
@@ -20,6 +21,9 @@ const FREQUENCY_TO_INTERVAL = { annually: 'year', monthly: 'month', weekly: 'wee
  * Provides SDK initialization, resource fetching, and unified transformations
  */
 const Stripe = {
+  // The id of a Stripe reference that may come back expanded
+  idOf,
+
   /**
    * Initialize or return the Stripe SDK instance
    * @param {object} [options]
@@ -38,7 +42,7 @@ const Stripe = {
         throw new Error('STRIPE_SECRET_KEY environment variable is required');
       }
 
-      stripeInstances.set(env, new (require('stripe'))(secretKey));
+      stripeInstances.set(env, new (require('stripe'))(secretKey, { apiVersion: STRIPE_API_VERSION }));
     }
 
     return stripeInstances.get(env);
@@ -74,8 +78,8 @@ const Stripe = {
       if (resourceType === 'charge') {
         // The refund of a one-time purchase carries the charge and nothing else, so
         // expand the intent: when the charge itself has no metadata, the intent is
-        // the only place uid/orderId/productId live
-        const charge = await stripe.charges.retrieve(resourceId, { expand: ['payment_intent'] });
+        // the only place uid/orderId/productId live. Its refunds come only when asked.
+        const charge = await stripe.charges.retrieve(resourceId, { expand: ['payment_intent', 'refunds'] });
         const intentMetadata = charge.payment_intent?.metadata;
 
         if (intentMetadata) {
@@ -114,7 +118,7 @@ const Stripe = {
 
   /**
    * Extract the UID from a Stripe resource's metadata
-   * Used to resolve UID after fetchResource() for parity with PayPal
+   * Resolves the UID after fetchResource(), for parity with PayPal
    *
    * @param {object} resource - Raw Stripe resource (subscription, session, invoice)
    * @returns {string|null}
@@ -124,11 +128,80 @@ const Stripe = {
   },
 
   /**
+   * The subscription an invoice was billed for, or null for an invoice of no subscription
+   * @returns {string|null}
+   */
+  subscriptionOfInvoice(invoice) {
+    return idOf(invoice?.parent?.subscription_details?.subscription);
+  },
+
+  /**
+   * The invoice a charge paid, or null for a one-time purchase. A charge names no invoice
+   * in the stated API version, so its invoice payment is asked by its payment intent.
+   * @returns {Promise<object|null>}
+   */
+  async invoiceOfCharge(charge, { ctx } = {}) {
+    const paymentIntent = idOf(charge?.payment_intent);
+
+    if (!paymentIntent) {
+      return null;
+    }
+
+    const stripe = this.init({ env: instanceEnv(ctx?.omega) });
+
+    try {
+      const payments = await stripe.invoicePayments.list({
+        payment: { type: 'payment_intent', payment_intent: paymentIntent },
+        limit: 1,
+      });
+      const invoiceId = idOf(payments.data[0]?.invoice);
+
+      return invoiceId ? await stripe.invoices.retrieve(invoiceId) : null;
+    } catch (e) {
+      throw fetchFailure(e, { provider: 'stripe', fn: 'invoiceOfCharge', resourceType: 'payment_intent', resourceId: paymentIntent });
+    }
+  },
+
+  /**
+   * Place a webhook by Stripe's record, so the endpoint's version never matters: a refunded
+   * charge, or a subscription invoice whose `parent` names no subscription, moves onto it.
+   * @returns {Promise<object>} The event, its category, resourceType, resourceId and chargeId settled
+   */
+  async placeEvent(event, { raw, ctx }) {
+    if (event.type === 'charge.refunded' && event.resourceType === 'charge') {
+      const chargeId = refundedChargeId(raw, { fn: 'placeEvent', eventType: event.type });
+      const charge = await this.fetchResource('charge', chargeId, { ctx });
+
+      return placeOnSubscription(event, await this.invoiceOfCharge(charge, { ctx }));
+    }
+
+    const billingReason = this.extractResource(raw)?.billing_reason || '';
+
+    if (event.resourceType === 'invoice' && billingReason.startsWith('subscription')) {
+      return placeOnSubscription(event, await this.fetchResource('invoice', event.resourceId, { ctx }));
+    }
+
+    return event;
+  },
+
+  /**
+   * Whether a charge (its invoice id) was the subscription's first: the invoice Stripe
+   * billed when the subscription was created. Throws when Stripe cannot answer.
+   * @returns {Promise<boolean>}
+   */
+  async isFirstCharge(subscription, chargeId, { ctx } = {}) {
+    const stripe = this.init({ env: instanceEnv(ctx?.omega) });
+    const invoice = await stripe.invoices.retrieve(chargeId);
+
+    return invoice.billing_reason === 'subscription_create';
+  },
+
+  /**
    * What a Stripe refund actually moved, from Stripe's own record of the charge
    *
    * The envelope gives the charge id only, never an amount: a forged payload could
    * name any total. The one-time path already fetched the charge; the subscription
-   * path looks it up, and it must link back ([../refund-linkage.js](../refund-linkage.js)).
+   * path looks it up, and a uid it carries must be this owner's ([../refund-linkage.js](../refund-linkage.js)).
    *
    * @param {object} resource - The resource already fetched from Stripe (the record the charge must link back to)
    * @param {object} [options] - { raw, eventType, ctx }: the envelope, for the charge id only
@@ -141,38 +214,16 @@ const Stripe = {
       return this.toRefundDetails(resource);
     }
 
-    const chargeId = options.raw?.data?.object?.id || null;
-
-    // Fail here, permanently: the SDK's error for an `undefined` id is not a 404, so
-    // the lookup would read as UNREACHABLE and burn the whole retry ladder on an
-    // envelope no retry can fix
-    if (!chargeId) {
-      const failure = new Error(`stripe getRefundDetails(): ${options.eventType || 'refund event'} carries no charge id at data.object.id, so Stripe cannot be asked what came back — the envelope arrived as ${describeEnvelope(options.raw)}`);
-
-      failure.permanent = true;
-
-      throw failure;
-    }
-
+    const chargeId = refundedChargeId(options.raw, { fn: 'getRefundDetails', eventType: options.eventType });
     const charge = await this.fetchResource('charge', chargeId, options);
+    const chargeUid = this.getUid(charge || {});
 
-    // The charge is a SECOND record, keyed by an id the payload chose: without a
-    // link back to the subscription this event is about, an unrelated charge from
-    // the same account would book its refund onto this order. Stripe writes that
-    // link twice, as the subscription and as the uid, and either one settles it.
-    const link = charge?.subscription
-      ? { field: 'subscription', found: charge.subscription, expected: resource?.id || null }
-      : { field: 'metadata.uid', found: this.getUid(charge || {}), expected: this.getUid(resource || {}) };
-
-    assertRefundLinkage({
-      provider: 'stripe',
-      refundType: 'charge',
-      refundId: chargeId,
-      resourceType: resource?.object || 'resource',
-      resourceId: resource?.id || null,
-      ctx: options.ctx,
-      ...link,
-    });
+    // The charge is a SECOND record, keyed by an id the payload chose. Placement decides the
+    // subscription: placeEvent put this event on the one the charge's own invoice names. A
+    // uid the charge carries must still be this owner's
+    if (chargeUid) {
+      assertRefundLinkage({ provider: 'stripe', refundType: 'charge', refundId: chargeId, field: 'metadata.uid', found: chargeUid, expected: this.getUid(resource || {}), resourceType: resource?.object || 'resource', resourceId: resource?.id || null, ctx: options.ctx });
+    }
 
     return this.toRefundDetails(charge);
   },
@@ -478,12 +529,52 @@ const Stripe = {
 };
 
 /**
+ * The id of a Stripe reference, which is an id or the expanded object
+ * @returns {string|null}
+ */
+function idOf(reference) {
+  return typeof reference === 'string' ? reference : reference?.id || null;
+}
+
+/**
+ * Place an event on the subscription an invoice was billed for, the invoice as its
+ * charge; an invoice of no subscription, or none, leaves the event as it came
+ */
+function placeOnSubscription(event, invoice) {
+  const subscriptionId = Stripe.subscriptionOfInvoice(invoice);
+
+  if (!subscriptionId) {
+    return event;
+  }
+
+  return { ...event, category: 'subscription', resourceType: 'subscription', resourceId: subscriptionId, chargeId: invoice.id };
+}
+
+/**
+ * The refunded charge's id at `data.object.id`, or a PERMANENT failure: the SDK's error
+ * for an `undefined` id is not a 404, so the lookup would read as unreachable and burn
+ * the whole retry ladder on an envelope no retry can fix
+ */
+function refundedChargeId(raw, { fn, eventType }) {
+  const chargeId = raw?.data?.object?.id || null;
+
+  if (!chargeId) {
+    const failure = new Error(`stripe ${fn}(): ${eventType || 'refund event'} carries no charge id at data.object.id, so Stripe cannot be asked what came back, the envelope arrived as ${describeEnvelope(raw)}`);
+
+    failure.permanent = true;
+
+    throw failure;
+  }
+
+  return chargeId;
+}
+
+/**
  * Say what a webhook envelope actually looked like
  *
  * A malformed envelope is a programmer/parser error, and the only thing that makes
  * one debuggable is knowing what arrived instead of what was expected: the event
- * type, and the keys the object it carried DID have
- * ([#536](https://github.com/Omega-JS-Stack/omega/issues/536)).
+ * type, and the keys the object it carried DID have.
  *
  * @param {object|null} raw - The raw Stripe webhook payload
  * @returns {string}
@@ -532,7 +623,7 @@ function resolveStatus(raw) {
 function resolveCancellation(raw) {
   // Pending cancellation: active but set to cancel at period end
   if (raw.cancel_at_period_end) {
-    const periodEnd = raw.current_period_end || raw.items?.data?.[0]?.current_period_end || 0;
+    const periodEnd = raw.items?.data?.[0]?.current_period_end || 0;
     const cancelAt = raw.cancel_at
       ? powertools.timestamp(new Date(raw.cancel_at * 1000), { output: 'string' })
       : powertools.timestamp(new Date(periodEnd * 1000), { output: 'string' });
@@ -597,10 +688,8 @@ function resolveTrial(raw) {
  * Resolve billing frequency from Stripe subscription
  */
 function resolveFrequency(raw) {
-  // Stripe stores interval on the plan/price object
-  const interval = raw.plan?.interval
-    || raw.items?.data?.[0]?.price?.recurring?.interval
-    || null;
+  // Stripe stores the interval on the item's price
+  const interval = raw.items?.data?.[0]?.price?.recurring?.interval || null;
 
   return INTERVAL_TO_FREQUENCY[interval] || null;
 }
@@ -611,9 +700,7 @@ function resolveFrequency(raw) {
  */
 function resolveProduct(raw, config) {
   // Get the Stripe product ID from the subscription
-  const stripeProductId = raw.items?.data?.[0]?.price?.product
-    || raw.plan?.product
-    || null;
+  const stripeProductId = raw.items?.data?.[0]?.price?.product || null;
 
   if (!stripeProductId || !config.payment?.products) {
     return { id: 'basic', name: 'Basic' };
@@ -669,10 +756,8 @@ function resolveProductOneTime(productId, config) {
  * Resolve subscription expiration from Stripe data
  */
 function resolveExpires(raw) {
-  // Stripe API 2025+ moves period dates to items.data[0]
-  const periodEndRaw = raw.current_period_end
-    || raw.items?.data?.[0]?.current_period_end
-    || 0;
+  // The period is the item's: the subscription itself carries none
+  const periodEndRaw = raw.items?.data?.[0]?.current_period_end || 0;
 
   const periodEnd = periodEndRaw
     ? powertools.timestamp(new Date(periodEndRaw * 1000), { output: 'string' })

@@ -27,9 +27,9 @@ describe('Marketing provider lifecycle (live SendGrid + Beehiiv round-trip)', { 
     const granted = accounts['consent-granted'];
     const declined = accounts['consent-declined'];
 
-    // Force-clean any leftovers from a prior run (e.g. the previous phase-2a
-    // left a contact in SendGrid that THIS run's phase-1 needs to start
-    // without). SendGrid's delete is an async job, so wait for absence.
+    // Force-clean any leftovers from a prior run: the previous run's phase-2a
+    // leaves a contact in SendGrid that THIS run's phase-1 needs to start
+    // without. SendGrid's delete is an async job, so wait for absence.
     await sendgridProvider.removeContact(granted.email);
     await sendgridProvider.removeContact(declined.email);
     await beehiivProvider.removeContact(granted.email);

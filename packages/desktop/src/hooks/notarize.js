@@ -42,7 +42,7 @@ module.exports = async function notarize(context, { env = process.env, run = too
 
   // Notarization verifies a Developer ID signature; an ad-hoc one (what
   // electron-builder leaves when it finds no identity) fails the submission
-  // instead ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
+  // instead.
   if (!isDeveloperIdSigned(await readCodesign(appPath, run))) {
     throw new Error(`[notarize] ${appName}.app is NOT Developer ID signed, so it cannot be notarized and every other Mac would refuse it. Set CSC_LINK + CSC_KEY_PASSWORD (or install a Developer ID Application identity) and build again.`);
   }
@@ -64,7 +64,7 @@ module.exports = async function notarize(context, { env = process.env, run = too
   logger.log(`Notarized in ${duration}s.`);
 
   // The ticket, stapled and PROVED: a notarized app whose ticket never landed
-  // still fails on a Mac that is offline when the user opens it (#891).
+  // still fails on a Mac that is offline when the user opens it.
   await stapleAndProve({ filePath: appPath, kind: 'app', run });
   logger.log(`Stapled and verified: stapler validate + spctl --assess both accept ${appName}.app.`);
 

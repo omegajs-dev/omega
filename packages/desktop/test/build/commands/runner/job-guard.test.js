@@ -34,21 +34,21 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
 
   test('a dispatch from a listed repo by a listed actor is allowed, and every other job is refused with one line naming the check and the value', step(() => {
     const home = mkTmp('omega-job-guard-');
-    const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     // The passing case, on the ONE trusted event.
-    const ok = runHook(hookPath, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' });
+    const ok = runHook(hookPath, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'ianwieds' });
     assert.strictEqual(ok.status, 0);
-    assert.strictEqual(ok.stdout.trim(), 'Allowing this job: workflow_dispatch on Omega-JS-Stack/omega-omega by ianwieds.');
+    assert.strictEqual(ok.stdout.trim(), 'Allowing this job: workflow_dispatch on omegajs-dev/omega-omega by ianwieds.');
 
     // Each failing check: nonzero, and ONE line carrying the env name that
     // failed and the value seen.
     const cases = [
-      [{ GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'pull_request'],
-      [{ GITHUB_EVENT_NAME: 'repository_dispatch', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'repository_dispatch'],
-      [{ GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'push'],
+      [{ GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'pull_request'],
+      [{ GITHUB_EVENT_NAME: 'repository_dispatch', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'repository_dispatch'],
+      [{ GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_EVENT_NAME', 'push'],
       [{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'someone-else/their-app', GITHUB_ACTOR: 'ianwieds' }, 'GITHUB_REPOSITORY', 'someone-else/their-app'],
-      [{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'mallory' }, 'GITHUB_ACTOR', 'mallory'],
+      [{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'mallory' }, 'GITHUB_ACTOR', 'mallory'],
     ];
 
     for (const [job, name, value] of cases) {
@@ -62,7 +62,7 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
 
   test('a job with no environment at all is refused, and so is one whose allow list is missing', step(() => {
     const home = mkTmp('omega-job-guard-');
-    const { hook: hookPath, repos } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const { hook: hookPath, repos } = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     // The runner always sets these; a hook run without them is a hook run
     // that cannot answer the question, which is a refusal.
@@ -71,35 +71,35 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
     // An allow list that is not there allows nothing: the guard never opens
     // the box up by failing to read its own configuration.
     fs.rmSync(repos, { force: true });
-    const refused = runHook(hookPath, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'Omega-JS-Stack/omega-omega', GITHUB_ACTOR: 'ianwieds' });
+    const refused = runHook(hookPath, { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'omegajs-dev/omega-omega', GITHUB_ACTOR: 'ianwieds' });
     assert.strictEqual(refused.status, 1);
     assert.ok(refused.stdout.includes('allowed-repos.txt'), `expected ${JSON.stringify(refused.stdout)} to include ${JSON.stringify('allowed-repos.txt')}`);
   }));
 
   test('the allow list reads `owner/*` and single repos alike, case-insensitively, and comments and blanks are not entries', step(() => {
-    const lists = { repos: ['Omega-JS-Stack/*', 'other-org/one-app'], actors: ['ianwieds'], reposFile: 'allowed-repos.txt', actorsFile: 'allowed-actors.txt' };
+    const lists = { repos: ['omegajs-dev/*', 'other-org/one-app'], actors: ['ianwieds'], reposFile: 'allowed-repos.txt', actorsFile: 'allowed-actors.txt' };
     const dispatch = (repository) => hook.checkJob({ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: repository, GITHUB_ACTOR: 'IanWieds' }, lists).allowed;
 
-    assert.strictEqual(dispatch('omega-js-stack/anything'), true);
+    assert.strictEqual(dispatch('OmegaJS-Dev/anything'), true);
     assert.strictEqual(dispatch('other-org/one-app'), true);
     assert.strictEqual(dispatch('other-org/another-app'), false);
     // `owner/*` is one owner, never a prefix of another owner's name.
-    assert.strictEqual(dispatch('Omega-JS-Stack-evil/app'), false);
+    assert.strictEqual(dispatch('omegajs-dev-evil/app'), false);
 
     const home = mkTmp('omega-job-guard-');
     const file = path.join(home, 'allowed-repos.txt');
-    fs.writeFileSync(file, '# a comment\n\n  Omega-JS-Stack/omega-omega  # trailing\n');
-    assert.deepStrictEqual(hook.readList(file), ['Omega-JS-Stack/omega-omega']);
+    fs.writeFileSync(file, '# a comment\n\n  omegajs-dev/omega-omega  # trailing\n');
+    assert.deepStrictEqual(hook.readList(file), ['omegajs-dev/omega-omega']);
   }));
 
   test('the setup writes the hook and both allow lists beside the runner, and rerunning writes the same bytes', step(() => {
     const home = mkTmp('omega-job-guard-');
-    const first = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const first = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     assert.strictEqual(first.hook, path.join(home, 'job-started.js'));
     assert.strictEqual(first.repos, path.join(home, 'allowed-repos.txt'));
     assert.strictEqual(first.actors, path.join(home, 'allowed-actors.txt'));
-    assert.deepStrictEqual(first.added.repos, ['Omega-JS-Stack/*']);
+    assert.deepStrictEqual(first.added.repos, ['omegajs-dev/*']);
     assert.deepStrictEqual(first.added.actors, ['ianwieds']);
 
     // The hook on the box is this package's file, so a framework update
@@ -108,34 +108,34 @@ describe('runner job guard: the box refuses any job that is not a trusted dispat
 
     const bytes = () => [first.hook, first.repos, first.actors].map((file) => fs.readFileSync(file, 'utf8'));
     const before = bytes();
-    const again = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const again = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
     assert.deepStrictEqual(again.added, { repos: [], actors: [] });
     assert.deepStrictEqual(bytes(), before);
 
     // A second org registered later gets its line; the first one is not
     // duplicated and the file the operator reads keeps its header.
-    const third = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack', 'ITW-Creative-Works'], actor: 'ianwieds' });
+    const third = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev', 'ITW-Creative-Works'], actor: 'ianwieds' });
     assert.deepStrictEqual(third.added.repos, ['ITW-Creative-Works/*']);
-    assert.deepStrictEqual(hook.readList(third.repos), ['Omega-JS-Stack/*', 'ITW-Creative-Works/*']);
+    assert.deepStrictEqual(hook.readList(third.repos), ['omegajs-dev/*', 'ITW-Creative-Works/*']);
     assert.strictEqual(fs.readFileSync(third.repos, 'utf8').startsWith('# The repositories this box will sign for'), true);
   }));
 
   test('an allow list narrowed by hand is never widened back by a later setup', step(() => {
     const home = mkTmp('omega-job-guard-');
-    const { repos } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const { repos } = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     // The operator narrows the org wildcard to the one repo that signs.
-    fs.writeFileSync(repos, '# mine\nOmega-JS-Stack/omega-omega\n');
-    const again = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    fs.writeFileSync(repos, '# mine\nomegajs-dev/omega-omega\n');
+    const again = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     assert.deepStrictEqual(again.added.repos, []);
-    assert.deepStrictEqual(hook.readList(repos), ['Omega-JS-Stack/omega-omega']);
+    assert.deepStrictEqual(hook.readList(repos), ['omegajs-dev/omega-omega']);
   }));
 
   test("the hook path reaches the listener through the runner dir's own .env, beside HOME", step(() => {
     const home = mkTmp('omega-job-guard-');
-    const runnerDir = path.join(home, 'actions-runner-omega-js-stack');
-    const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['Omega-JS-Stack'], actor: 'ianwieds' });
+    const runnerDir = path.join(home, 'actions-runner-omegajs-dev');
+    const { hook: hookPath } = guard.ensureRunnerJobGuard(home, { orgs: ['omegajs-dev'], actor: 'ianwieds' });
 
     // The file GitHub documents for runner env, which the listener reads at
     // startup and applies to every job: the same one the private HOME

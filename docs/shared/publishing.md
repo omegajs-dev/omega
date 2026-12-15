@@ -1,7 +1,7 @@
 # Publishing — the runbook
 
 > The publish-proving checkpoint's script, run for real on 2026-09-09: the seven
-> publishables are on the registry ([#25](https://github.com/Omega-JS-Stack/omega/issues/25)) at 0.57.0, the
+> publishables are on the registry ([#25](https://github.com/omegajs-dev/omega/issues/25)) at 0.57.0, the
 > monorepo's own number (0.1.0 went out first that night and is deprecated: the family
 > carries ONE version, the root package.json's, by ruling 2026-09-10),
 > each with `publishConfig.access: public`, and published is the new normal. The unlatch
@@ -17,7 +17,7 @@ The private six are `VENDORABLE_PACKAGES` in [packages/devkit/tools/vendor.js](.
 which is the SSOT: the vendor tool throws on a dist reference to any `@omega.js`
 package not on that list, so read the count from there rather than from this page.
 
-`@omega.js/mcp-router` joined the set (Ian 2026-07-30, [#144](https://github.com/Omega-JS-Stack/omega/issues/144)):
+`@omega.js/mcp-router` joined the set (Ian 2026-07-30, [#144](https://github.com/omegajs-dev/omega/issues/144)):
 the Claude plugin declares the router, and its launcher resolves it from the open
 brand, where the manager installs it as a real dependency, never vendored. It ships
 no docs (only the manager does), and its `exports` map has the siblings' shape, so
@@ -28,9 +28,9 @@ in backend/web/desktop/extension; `@omega.js/backend` and `@omega.js/mcp-router`
 manager: the EXACT family version (0.57.0 today), not carets, because the family is
 lockstep (below).
 
-**The Node floor follows where the code runs** ([#1126](https://github.com/Omega-JS-Stack/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions-side floor, `engines.node` `>=22.22` (past 22.12, the release that loads an ES module through `require()`, and the floor workkit declares), whose major equals the backend's `omega.functionsRuntime`; the root manifest declares it as well; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
+**The Node floor follows where the code runs** ([#1126](https://github.com/omegajs-dev/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions-side floor, `engines.node` `>=22.22` (past 22.12, the release that loads an ES module through `require()`, and the floor workkit declares), whose major equals the backend's `omega.functionsRuntime`; the root manifest declares it as well; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
 
-## Lockstep — the family ships ONE version ([#794](https://github.com/Omega-JS-Stack/omega/issues/794))
+## Lockstep — the family ships ONE version ([#794](https://github.com/omegajs-dev/omega/issues/794))
 
 A release is bumped by hand, in its own `chore(release): <x.y.z>` commit. That commit:
 
@@ -79,15 +79,15 @@ beside the docs. All of the vendored output is generated and gitignored;
 `npm test -- scripts/vendor-docs.test.js` packs every publishable for real and
 asserts the tarball listings, docs in the manager and nowhere else. A vendor
 failure ABORTS the prepare: every publishable sets `preparePackage.hooks.afterBlocking: true`
-(prepare-package 2.2.0, [#38](https://github.com/Omega-JS-Stack/omega/issues/38)),
+(prepare-package 2.2.0, [#38](https://github.com/omegajs-dev/omega/issues/38)),
 so a tarball can never build missing its vendored internals. Contract:
 [agent-docs.md](agent-docs.md).
 
-The MODULE payload is closed over itself ([#739](https://github.com/Omega-JS-Stack/omega/issues/739)): a vendored file's own cross-package requires are rewritten to the sibling vendored copy, and any vendorable only a vendored file needs is vendored too, so the raw-private-reference scan below reads `dist/vendor/` as strictly as the rest of the tree.
+The MODULE payload is closed over itself ([#739](https://github.com/omegajs-dev/omega/issues/739)): a vendored file's own cross-package requires are rewritten to the sibling vendored copy, and any vendorable only a vendored file needs is vendored too, so the raw-private-reference scan below reads `dist/vendor/` as strictly as the rest of the tree.
 
-**Self-containment has one shape** ([#848](https://github.com/Omega-JS-Stack/omega/issues/848)): a raw reference to a private package is `PRIVATE_REFERENCE` in [packages/devkit/tools/vendor.js](../../packages/devkit/tools/vendor.js), composed from the same reference prefixes the rewrite uses and from `VENDORABLE_PACKAGES`. Every reader derives it: devkit's vendor tests assert against the export, and [scripts/private-refs.js](../../scripts/private-refs.js) is the one tree scan, its `scanTree` called by `release-check` on each scratch install. The scan matches whole file contents, so `require( '@omega.js/config')`, a `from` that ends its line, and `import (  '@omega.js/analytics')` are all hits; `npm test -- scripts/private-refs.test.js` proves each reader catches them.
+**Self-containment has one shape** ([#848](https://github.com/omegajs-dev/omega/issues/848)): a raw reference to a private package is `PRIVATE_REFERENCE` in [packages/devkit/tools/vendor.js](../../packages/devkit/tools/vendor.js), composed from the same reference prefixes the rewrite uses and from `VENDORABLE_PACKAGES`. Every reader derives it: devkit's vendor tests assert against the export, and [scripts/private-refs.js](../../scripts/private-refs.js) is the one tree scan, its `scanTree` called by `release-check` on each scratch install. The scan matches whole file contents, so `require( '@omega.js/config')`, a `from` that ends its line, and `import (  '@omega.js/analytics')` are all hits; `npm test -- scripts/private-refs.test.js` proves each reader catches them.
 
-## The license check ([#320](https://github.com/Omega-JS-Stack/omega/issues/320))
+## The license check ([#320](https://github.com/omegajs-dev/omega/issues/320))
 
 A published install needs a LICENSE to enable the payment system and remove the omega
 attribution. A license is a subscription bought on omegajs.dev and the key is that
@@ -156,7 +156,7 @@ circumventing license-key functionality and removing notices.
 3. npm auth sanity: `npm whoami` (expected `itwcw2000`). Known parked mystery: `npm org ls omega.js`
    403s on the empty org — the first real publish is the definitive test. If IT 403s,
    the org-owning account must grant publish rights for the `@omega.js` scope.
-4. **License check** ([#349](https://github.com/Omega-JS-Stack/omega/issues/349)): every
+4. **License check** ([#349](https://github.com/omegajs-dev/omega/issues/349)): every
    `packages/*/package.json` reads `"license": "Elastic-2.0"`, every publishable carries a
    root `LICENSE` naming the Elastic License 2.0 (npm ships it into the tarball regardless
    of `files`), and no MIT text survives anywhere:

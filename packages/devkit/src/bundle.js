@@ -27,7 +27,7 @@ const logger = new Logger('bundle');
 // one would get a build that silently is not a bundle() build, so it crashes.
 const RESERVED_OPTIONS = ['bundle', 'metafile', 'minify', 'sourcemap', 'plugins', 'entryPoints'];
 
-// The lanes. A typo'd mode used to fall through to the one-shot branch and
+// The lanes. A typo'd mode would otherwise fall through to the one-shot branch and
 // hand back a result with no `dispose`, which a watch caller only discovers
 // when it tries to shut down.
 const MODES = ['build', 'watch'];
@@ -50,7 +50,7 @@ function requireEsbuild(frameworkRoot) {
 }
 
 /**
- * The resolve hook behind the framework-dependency contract (#2): a consumer
+ * The resolve hook behind the framework-dependency contract: a consumer
  * module lives outside the framework, so `import '@tanstack/charts'` would otherwise
  * resolve from the CONSUMER's dir — failing, or shipping the library twice.
  * Re-resolving from the framework root makes the framework's copy win always:

@@ -13,7 +13,7 @@ const { watchEnvChain } = require('@omega.js/devkit/env-watch');
 const projectRoot = build.getRootPath('project');
 
 module.exports = function serve(done) {
-  // N7: resolve livereload (and CDP when requested) through the allocator —
+  // Resolve livereload (and CDP when requested) through the allocator:
   // taken ports bump +1, so two targets of one brand (desktop + extension
   // serve) land on distinct ports automatically. Config `ports.*` pins.
   resolveServePorts()

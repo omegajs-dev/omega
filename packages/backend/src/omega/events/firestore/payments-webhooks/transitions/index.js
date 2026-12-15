@@ -81,16 +81,17 @@ function detectSubscriptionTransition(before, after, eventType, options) {
   }
 
   // 2. subscription-winback: cancelled paid → active paid. A full cancellation
-  // leaves the paid product id in place, so a returning subscriber matched
-  // nothing here — no confirmation email, and analytics read the checkout as a
-  // renewal ([#218](https://github.com/Omega-JS-Stack/omega/issues/218)).
+  // leaves the paid product id in place, so without this rule a returning
+  // subscriber matches nothing here: no confirmation email, and analytics read
+  // the checkout as a renewal.
   if (beforeStatus === 'cancelled' && isPaid(before) && afterStatus === 'active' && isPaid(after)) {
     return 'subscription-winback';
   }
 
   // 3. checkout-declined: basic/null → suspended. Users are born active on basic,
-  // so a declined FIRST checkout reads as active → suspended and used to send the
-  // renewal-dunning email to someone who never had a subscription to dun.
+  // so a declined FIRST checkout reads as active → suspended and, left to the
+  // dunning rule, sends the renewal-dunning email to someone who never had a
+  // subscription to dun.
   if (isBasicOrNull(before) && afterStatus === 'suspended') {
     return 'checkout-declined';
   }
@@ -168,8 +169,7 @@ function detectOneTimeTransition(eventType, options) {
 
   // Refunds first, and by event type alone — a one-time purchase has no
   // before/after state to diff, the event IS the transition. The strings are the
-  // same provider strings the subscription side reads
-  // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+  // same provider strings the subscription side reads.
   if (REFUND_EVENTS.includes(eventType)) {
     return 'purchase-refunded';
   }

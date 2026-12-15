@@ -29,12 +29,15 @@ omega.appState.reset()                 // wipe persisted state (test helper / fa
   installedAt:     1700000000000,    // first ever boot timestamp (ms epoch)
   launchCount:     42,
   lastLaunchAt:    1700000123456,    // THIS launch's timestamp; previous launch's value exposed via getLastLaunchAt()
-  lastQuitAt:      null,             // null while running; set on graceful quit
+  lastQuitAt:      null,             // null while running; set on graceful quit; the previous launch's value exposed via getLastQuitAt()
   version:         '1.2.3',
   previousVersion: '1.2.2',          // preserved across no-change launches (see "Upgrade detection")
   sentinel:        true              // true while running, cleared on graceful quit
 }
 ```
+
+- `getLastLaunchAt()` and `getLastQuitAt()` answer the previous launch's times as this launch found them, kept in the snapshot it loaded (`_previousLaunchAt`, `_previousQuitAt`), so they hold for the whole run. A previous run that crashed, and a first launch, have no quit time.
+- App state is the one home of the launch count, the install date and these times. [Usage](usage.md) reads them: `omega.usage.opens()` is `getLaunchCount()`, `omega.usage.installedAt()` is `getInstalledAt()` as ISO text, and the last session's hours come from the two times above.
 
 ## Crash detection
 
@@ -90,3 +93,5 @@ if (omega.appState.wasUpgraded()) {
 ## Test helper
 
 `appState.reset()` wipes the persisted state and resets the in-memory snapshot. Useful in test suites and as a real `Settings → Reset to factory defaults` command.
+
+- Usage reads its opens from here, so after a reset the app's own screen and its analytics (`app_opens`) start the count over together.

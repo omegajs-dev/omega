@@ -15,7 +15,6 @@ const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const { getEnvironment } = require('../../dist/vendor/config/environment.js');
 
 const reader = require('../../dist/omega/libraries/env.js');
-require('../../dist/vendor/devkit/test/temp-home.js');
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv, ownEnv, writeTree, captureConsole } = require('@omega.js/backend/test');
 

@@ -60,7 +60,7 @@ const removalLine = (name) => `Removing a target is by hand: delete targets/${na
 const mismatchLine = (repo, expected) => `Your repo is named ${repo}. OMEGA expects ${expected}. Rename it: gh repo rename ${expected}`;
 
 /**
- * The wizard picks TYPES; the scaffold writes NAMES (#886). A fresh brand
+ * The wizard picks TYPES; the scaffold writes NAMES. A fresh brand
  * names each target for its own type, so `web` runs the web framework in
  * targets/web, and a rename afterwards is a one-line config edit.
  * @param {string[]} types - Chosen target types.
@@ -175,7 +175,7 @@ function warnMissingTools(targets, { execFn, env }) {
 /**
  * The admin-account list a fresh brand would inherit without writing
  * anything: the company layer's account.admins when the brand names a company
- * whose tree resolves here (#677), else the manager's built-in default.
+ * whose tree resolves here, else the manager's built-in default.
  *
  * @param {object} company - The resolveCompany() answer for this brand.
  * @returns {{ list: Array, source: string }}
@@ -318,7 +318,7 @@ async function collectAnswers(options, interactive, brandRoot, origin) {
       : deriveUrl(id);
   }
 
-  // company: the ONE key that joins this brandto its company (#677): the
+  // company: the ONE key that joins this brand to its company: the
   // parent's own brand.id, `self` when this brand IS the company, blank for a
   // standalone brand. Everything the company owns (config layer, .env, hooks,
   // signing tree) follows from it; nothing else is asked or written.
@@ -424,7 +424,7 @@ function answersFromBrand(brand) {
     tagline: brand.config.brand?.tagline || null,
     email: brand.config.brand?.contact?.email || deriveEmail(url),
     // The brand's own declarations, name AND type: a target named `admin`
-    // scaffolds targets/admin around whichever framework it declares (#886)
+    // scaffolds targets/admin around whichever framework it declares.
     // A brand with none keeps none: a rerun never writes default targets.
     targets: targetEntries(brand.config),
     // The loaded config's `company` is always resolved: a standalone brand's is its own name and url
@@ -656,7 +656,7 @@ async function runOnboard(cwd, options = {}) {
   }
 
   // Port-time conversion: a carried legacy oauth.json becomes the canonical
-  // google-oauth.json once, here, so nothing downstream dual-reads it (#501)
+  // google-oauth.json once, here, so nothing downstream dual-reads it
   const legacyOAuth = convertLegacyOAuthSecret(brandRoot);
   if (legacyOAuth.converted) {
     console.log(`  ${chalk.green('✓')} google-oauth.json ${chalk.dim('← the carried legacy oauth.json (converted, legacy file removed)')}`);

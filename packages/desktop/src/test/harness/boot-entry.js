@@ -14,8 +14,11 @@ const path = require('path');
 const vm = require('vm');
 const jetpack = require('fs-jetpack');
 const { runInWindow } = require('./window-run.js');
+const { containOpenExternal } = require('./contain-open-external.js');
 const { endRun } = require('../../utils/end-run.js');
 const { handedValues } = require('@omega.js/devkit/test/handed');
+
+containOpenExternal();
 
 // One kit event line on stdout, for the boot driver to read back.
 function writeLine(line) {

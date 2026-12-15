@@ -10,7 +10,7 @@ omega.isTesting()         // true ONLY in testing
 omega.isProduction()      // true ONLY in production
 ```
 
-**ONE input, and no default** ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)). `getEnvironment()` is `@omega.js/config`'s [environment.js](../../packages/config/src/environment.js), the module @omega.js/desktop, @omega.js/extension, @omega.js/web and @omega.js/client all answer from. It reads the `OMEGA_ENVIRONMENT` variable and nothing else, and a process whose lane never named one **throws**, naming the variable. `initialize()` sets it ONCE, right after the `.env` cascade loads, from `envEnvironment()`, the AMBIENT answer, whose rules are below. Nothing re-sniffs a raw signal at read time. The variable is read and set on the instance's own env object, `initialize({ env })`, `process.env` by default ([index.md](index.md#the-env-object)). The three `is*()` checks **derive** from it live on every call, so they can never disagree with `getEnvironment()`.
+**ONE input, and no default** ([#817](https://github.com/omegajs-dev/omega/issues/817)). `getEnvironment()` is `@omega.js/config`'s [environment.js](../../packages/config/src/environment.js), the module @omega.js/desktop, @omega.js/extension, @omega.js/web and @omega.js/client all answer from. It reads the `OMEGA_ENVIRONMENT` variable and nothing else, and a process whose lane never named one **throws**, naming the variable. `initialize()` sets it ONCE, right after the `.env` cascade loads, from `envEnvironment()`, the AMBIENT answer, whose rules are below. Nothing re-sniffs a raw signal at read time. The variable is read and set on the instance's own env object, `initialize({ env })`, `process.env` by default ([index.md](index.md#the-env-object)). The three `is*()` checks **derive** from it live on every call, so they can never disagree with `getEnvironment()`.
 
 **`ctx` forwards to the instance.** Every handler receives a `ctx`, so the same methods are exposed there and return identical results; call whichever is in scope:
 
@@ -70,7 +70,7 @@ Source: `@omega.js/config`'s [environment.js](../../packages/config/src/environm
 ## How detection works
 
 `getEnvironment()` reads ONE input, `OMEGA_ENVIRONMENT` in the instance's env, and throws
-when it is absent ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
+when it is absent ([#817](https://github.com/omegajs-dev/omega/issues/817)).
 @omega.js/backend is the target whose deployed runtime legitimately arrives with
 no lane above it, so `initialize()` resolves that input ONCE, from
 `@omega.js/config`'s `envEnvironment()`: the AMBIENT answer, in this order:

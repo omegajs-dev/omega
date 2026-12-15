@@ -29,9 +29,9 @@ const { visibleProducts } = require('../pricing.js');
 const logger = new Logger('build');
 
 /**
- * C2: payment.products is the only pricing source — surface the honest empty
+ * payment.products is the only pricing source: surface the honest empty
  * state loudly so a bare catalog is a choice, not a surprise. The page composes
- * from the VISIBLE catalog (#348), so an all-hidden catalog renders the same
+ * from the VISIBLE catalog, so an all-hidden catalog renders the same
  * empty state and earns the same warning, named for what it actually is.
  * @param {object} payment - resolved config `payment` section
  * @returns {string|null} The warning to print, or null when /pricing has cards.
@@ -48,7 +48,7 @@ function catalogWarning(payment) {
 }
 
 /**
- * The port a LIVE `omega dev` is serving this target on, or null (#617).
+ * The port a LIVE `omega dev` is serving this target on, or null.
  *
  * The dev server publishes its resolved port in the target's ports file for
  * sibling tools and retracts it on shutdown, so that file already IS the dev
@@ -88,29 +88,28 @@ async function build(options) {
   const paths = consumerPaths();
 
   // Dev and build write the SAME dist/, so a build under a running dev server
-  // replaces the pages it is serving with production-stamped ones — and nothing
-  // re-renders them until that server restarts (#617). Refuse, before anything
+  // replaces the pages it is serving with production-stamped ones, and nothing
+  // re-renders them until that server restarts. Refuse, before anything
   // touches the target: stop dev first, or deploy, which runs its own build.
   const devPort = liveDevPort(paths.root);
   if (devPort) {
     throw new Error(`omega dev is serving this target on :${devPort} and both write dist/ — stop that dev leg first, then build (a deploy builds too, so it refuses the same way)`);
   }
 
-  // Tee the whole run to <targetRoot>/logs/build.log (#197). `omega test` runs this
-  // build INSIDE its own logs/test.log tee and passes logFile: false — a second
+  // Tee the whole run to <targetRoot>/logs/build.log. `omega test` runs this
+  // build INSIDE its own logs/test.log tee and passes logFile: false: a second
   // attach would detach that tee and the rest of the run would go uncaptured.
   if (options.logFile !== false) {
     attachLogFile(path.join(paths.root, 'logs', 'build.log'), { env });
   }
 
-  // The local half of the retired `omega setup` (#675) — idempotent, offline,
-  // and quiet on a converged target.
+  // The local scaffold every verb runs: idempotent, offline, and quiet on a
+  // converged target.
   ensureTarget({ projectDir: paths.root, env, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
   // `omega build` IS the production build (the license check below says so
   // too), so the config it loads is the PRODUCTION one: the environment overlay
-  // that composes is named by the lane, never by the machine the build runs on
-  // ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)).
+  // that composes is named by the lane, never by the machine the build runs on.
   const siteData = loadSiteData(paths.root, { environment: 'production', env });
   const brandRoot = findBrandRoot(paths.root);
 
@@ -126,7 +125,7 @@ async function build(options) {
   logger.log(`License: ${license.status} (attribution ${license.attribution}, payments ${license.payments})`);
 
   // The target's own package.json: the version is the client's release tag
-  // (#380) and the name rides the page bake's `package` block (#894).
+  // and the name rides the page bake's `package` block.
   const projectPackage = jetpack.read(path.join(paths.root, 'package.json'), 'json');
 
   const result = await buildSite({
@@ -167,7 +166,7 @@ async function build(options) {
   logger.log(`Built ${result.htmlCount} pages in ${result.timings.total.toFixed(2)}s → ${path.relative(paths.root, paths.out)}/`);
 
   // A mounted build looks identical on disk and wrong at the domain root, so
-  // say the base path out loud whenever OMEGA_PATH_PREFIX supplied one (#355).
+  // say the base path out loud whenever OMEGA_PATH_PREFIX supplied one.
   if (result.pathPrefix) {
     logger.log(`Base path: ${result.pathPrefix} — every emitted URL is mounted under it (OMEGA_PATH_PREFIX)`);
   }
@@ -175,7 +174,7 @@ async function build(options) {
   // GH Pages custom domain: every production build carries dist/CNAME so
   // BOTH deploy lanes publish it: a push without the file clears the Pages
   // domain. The derivation is the config's
-  // ONE `pagesHost`, the same one the manage walk sets the domain from (#883).
+  // ONE `pagesHost`, the same one the manage walk sets the domain from.
   const cname = pagesHost(siteData, targetNameFromDir(paths.root) || 'web');
   if (cname) {
     jetpack.write(path.join(paths.out, 'CNAME'), cname);

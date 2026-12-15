@@ -1,5 +1,5 @@
 /**
- * Delete the derived files the brand's current sources no longer name (#636).
+ * Delete the derived files the brand's current sources do not name.
  * Last operation in the service on purpose: everything this walk generated is
  * already on disk, so what remains inside the operations' output dirs and is
  * not in the derived set is a leftover of an older shape — a dropped logo

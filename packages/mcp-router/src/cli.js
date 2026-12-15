@@ -2,7 +2,7 @@
  * `omega-mcp` — the management CLI for the router's upstream registry.
  *
  * It reads the LAYERED view (bundled defaults + overlay) and writes ONLY the
- * overlay at `~/.omega/mcp-router/servers/`: enabling, disabling, adding,
+ * overlay at `<omega home>/mcp-router/servers/` (`OMEGA_HOME`, else `~/.omega`): enabling, disabling, adding,
  * removing, and caching tool schemas all land there. A bundled default is
  * never edited, only shadowed — for a consumer it lives in node_modules.
  *
@@ -61,9 +61,10 @@ Architecture:
   Upstreams are lazy-spawned: no child processes until a tool is actually called.
 
   Config is layered: the defaults bundled with @omega.js/mcp-router, then your
-  overlay at ~/.omega/mcp-router/servers/<name>/config.json, whose top-level
+  overlay at <omega home>/mcp-router/servers/<name>/config.json, whose top-level
   keys win. Every command here writes the overlay only. Secrets go in
-  ~/.omega/mcp-router/.env and reach a command as \${NAME} placeholders.
+  <omega home>/mcp-router/.env and reach a command as \${NAME} placeholders.
+  The omega home is OMEGA_HOME, else ~/.omega.
 
   Per-chat control (from inside Claude):
     router__list_upstreams, router__enable_upstream, router__disable_upstream,

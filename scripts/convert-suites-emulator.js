@@ -3,10 +3,10 @@
  * that read the emulator's helpers from its context takes them from the backend
  * door's `emulator()` at the top of its body, its `http` signed in as its
  * persona through `http.as`; and a spec wrapped in `withScratchHome` unwraps,
- * the file taking devkit's `temp-home` for its own process in its place.
+ * its require dropped: the test door gives each file a scratch home of its own.
  */
 const { Left, refsOf } = require('./convert-suites-ast.js');
-const { EMULATOR, DEFINE_CASES } = require('./convert-suites-doors.js');
+const { EMULATOR } = require('./convert-suites-doors.js');
 
 // The requests a signed client, `http.as(persona)`, answers.
 const REQUESTS = ['get', 'post', 'put', 'delete'];
@@ -91,12 +91,12 @@ function openOnEmulator({ fn, method, lines, text, edits, indentAt }) {
 
 /**
  * A spec `call` wrapping in the backend suites' `withScratchHome`, which took a scratch home around
- * the suite. The kit runs each file in its own process, so devkit's `temp-home`, a scratch home for
- * the process, takes the wrapper's require's place.
- * @param {object} o - `ast`, `call`, and `defineCasesFrom`, the specifier the file took defineCases from.
- * @returns {object|null} `{ spec, decl, id, line }`: the spec inside, the require statement, its binding and the line replacing it; null when `call` is no such wrapper.
+ * the suite. The kit runs each file in its own process, which the test door gives a scratch home,
+ * so the wrapper and its require go with nothing in their place.
+ * @param {object} o - `ast` and `call`.
+ * @returns {object|null} `{ spec, decl, id }`: the spec inside, the require statement and its binding; null when `call` is no such wrapper.
  */
-function unwrapScratchHome({ ast, call, defineCasesFrom }) {
+function unwrapScratchHome({ ast, call }) {
   if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || call.callee.name !== 'withScratchHome') return null;
   const decl = ast.body.find((s) => s.type === 'VariableDeclaration' && s.declarations.length === 1 && s.declarations[0].init
     && s.declarations[0].init.type === 'CallExpression' && s.declarations[0].init.callee.name === 'require'
@@ -106,10 +106,7 @@ function unwrapScratchHome({ ast, call, defineCasesFrom }) {
   if (!only || pattern.properties.length !== 1 || !only.shorthand || only.key.name !== 'withScratchHome') return null;
   if (call.arguments.length !== 1 || call.arguments[0].type !== 'ObjectExpression') throw new Left('a withScratchHome given other than a spec written in place', call);
   if (refsOf({ body: ast }, 'withScratchHome').filter((ref) => ref.node.start >= decl.end || ref.node.end <= decl.start).length !== 1) throw new Left('reads withScratchHome other than as the wrapper of its spec', call);
-  if (!DEFINE_CASES.test(defineCasesFrom)) throw new Left('a withScratchHome in a file whose devkit this converter cannot name for temp-home', call);
-  const quote = decl.declarations[0].init.arguments[0].raw[0];
-  const line = `require(${quote}${defineCasesFrom.replace(DEFINE_CASES, '$1temp-home$2')}${quote});`;
-  return { spec: call.arguments[0], decl, id: only.value, line };
+  return { spec: call.arguments[0], decl, id: only.value };
 }
 
 module.exports = {

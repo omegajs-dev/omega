@@ -36,7 +36,7 @@ export default async ({ ctx, omega, user, data }) => {
   // A cancellation already in flight is a decision of its own. The providers
   // swap the PRICE, never the schedule, so a switch here would land the caller
   // on a new plan still set to end at period end — silently. Undo the
-  // cancellation first; that is the honest button ([#237]).
+  // cancellation first; that is the honest button.
   if (subscription.cancellation?.pending === true) {
     ctx.log(`Plan change rejected: uid=${uid}, cancellation pending`);
     return ctx.respond('Your subscription is scheduled to cancel. Undo the cancellation before changing plans.', {
@@ -117,7 +117,7 @@ export default async ({ ctx, omega, user, data }) => {
     await providerModule.switchPlan({ resourceId, uid, subscription, product, productType, frequency, ctx });
   } catch (e) {
     // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals ([#212]).
+    // sentence, never an SDK message naming our internals.
     ctx.error(`Failed to change plan via ${provider}: uid=${uid}, sub=${resourceId}, product=${productId}, frequency=${frequency}, error=${e.message}`);
     return ctx.respond('We could not change your plan right now. Please try again shortly.', { code: 500 });
   }

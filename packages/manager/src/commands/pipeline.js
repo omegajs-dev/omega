@@ -41,8 +41,8 @@ function deployLeg(target) {
 
 // Services that must RUN green on a full pipeline pass — these are the
 // provisioning spine; a skip here means a seed is missing, not a choice.
-// search/campaigns/account/captcha graduated into the spine once
-// their seeds converged (cp116–120): a skip there is a regression now.
+// search/campaigns/account/captcha belong to the spine because their seeds
+// converge: a skip there is a regression.
 const CORE_SERVICES = [
   'workspace', 'repo', 'edge', 'domain', 'cloud', 'testing',
   'search', 'campaigns', 'account', 'captcha',
@@ -136,7 +136,7 @@ function findRunRecord(brandRoot, since) {
 }
 
 /**
- * The manage child's argv: the VERB first (#229 — a bare CLI prints help and
+ * The manage child's argv: the VERB first (a bare CLI prints help and
  * walks nothing, which would leave the pipeline with no run record), then the
  * run flags the pipeline always imposes.
  *
@@ -164,7 +164,7 @@ module.exports = async (argv = {}) => {
     return 1;
   }
 
-  // Tee the run to <brandRoot>/logs/pipeline.log (#623) — the scorecard is the
+  // Tee the run to <brandRoot>/logs/pipeline.log: the scorecard is the
   // verdict worth keeping; the children spawn with stdio inherit, so each leg's
   // own output stays in its own log.
   attachLogFile(path.join(brandRoot, 'logs', 'pipeline.log'), { env });
@@ -179,7 +179,7 @@ module.exports = async (argv = {}) => {
 
   const started = Date.now();
   // cli-run.js self-executes when spawned as main — spawning it directly
-  // deliberately bypasses the bin's dispatcher (#276): this child must run
+  // deliberately bypasses the bin's dispatcher: this child must run
   // THIS manager, never re-dispatch on the child's cwd.
   const bin = path.join(__dirname, '..', 'cli-run.js');
 
@@ -216,7 +216,7 @@ module.exports = async (argv = {}) => {
     }
 
     // A leg that publishes (desktop: the GH release flow, extension: the store
-    // CI dispatch) stays behind its own flag: both are gated until Ian opens them.
+    // CI dispatch) stays behind its own flag: both run only with --publish.
     if (targetType(target).publishes && !argv.publish) {
       console.log(chalk.yellow(`\n⊘ Deploy leg ${target}: publish leg gated — pass --publish to run it (releases/dispatches are gated)`));
       found.record.services.push({

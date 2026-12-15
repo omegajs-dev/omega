@@ -1,13 +1,10 @@
 ---
 layout: frontend/core/base
 
-# Alternative page defaults - shared content lives here so competitor pages only need competitor-specific data
-#
+# Alternative page defaults: shared content lives here, so competitor pages hold only their own data.
 # Trial copy DERIVES from the catalog and refund copy from the brand:
-# `resolved.pricing.trialDays` is the number the catalog's paid plans agree on
-# (0 = none) and `resolved.pricing.guarantee` is the brand's own refund words.
-# Neither is a framework default — an answer whose condition doesn't hold
-# renders empty and drops out of the accordion (and the FAQPage schema).
+# `resolved.pricing.trialDays` is the number the catalog's paid plans agree on (0 = none)
+# and `resolved.pricing.guarantee` the brand's own refund words; neither is a framework default.
 alternative:
   competitor:
     name: "Competitor"
@@ -133,10 +130,9 @@ alternative:
 {% endcapture %}
 
 <!-- ═══ Masthead ═══ -->
-{% comment %} This masthead IS the page's first viewport, so
-the band paints with the document — data-omega-first-paint on the section, no
-stagger container, and the masthead cluster on its first_paint switch. The
-bands below keep the reveal lane. {% endcomment %}
+{% comment %} This masthead IS the page's first viewport, so the band paints
+with the document: data-omega-first-paint on the section, no stagger container,
+the masthead cluster on its first_paint switch. Later bands keep the reveal lane. {% endcomment %}
 <section class="omega-dotgrid pb-4" data-omega-first-paint data-omega-dotfield data-competitor-name="{{ alt.competitor.name }}">
   <div class="container">
     <div class="omega-post-card__eyebrow mb-4">
@@ -300,11 +296,9 @@ bands below keep the reveal lane. {% endcomment %}
 
 {% section "marketing/stats", items: alt.stats %}{% slot after %}{{ section_cta_block }}{% endslot %}{% endsection %}
 <!-- ═══ FAQ ═══ -->
-{% comment %} An answerless item is a DERIVED one whose condition didn't hold
-(the trial FAQ on a catalog with no trial): it drops out of the
-accordion here and out of the FAQPage schema in core/foot.html. The test is
-`!= ''` on purpose — `!= blank` does not filter inside omega_where here.
-{% endcomment %}
+{% comment %} An answerless item is a DERIVED one whose condition didn't hold (the trial FAQ
+on a catalog with no trial): it drops out of the accordion here and out of the FAQPage schema
+in core/foot.html. `!= ''` on purpose: `!= blank` does not filter inside omega_where. {% endcomment %}
 {% assign _faqs = alt.faqs.items | omega_where: "faq", "faq.answer != ''" %}
 {% assign faqs_size = _faqs | size %}
 {% if faqs_size > 0 %}

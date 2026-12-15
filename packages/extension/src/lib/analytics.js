@@ -6,7 +6,7 @@
 
 // The page contexts that count as a launch. The OPTIONS page is not one:
 // opening settings is not launching the extension, and counting it would
-// inflate the launch count with a maintenance visit (Ian's ruling).
+// inflate the launch count with a maintenance visit.
 export const LAUNCH_CONTEXTS = ['popup', 'sidepanel', 'page'];
 
 /**

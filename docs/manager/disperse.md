@@ -1,13 +1,13 @@
 # The disperse service: registered, with no operations today
 
 The `disperse` service is what remains of legacy omega-manager's disperse. Everything it once
-moved now has a better home, and as of [#891](https://github.com/Omega-JS-Stack/omega/issues/891)
+moved now has a better home, and as of [#891](https://github.com/omegajs-dev/omega/issues/891)
 it moves nothing at all:
 
 - **config dispersal** dissolved into the hierarchy: targets read `config/omega.json5` directly,
   so there is no `.brands/` mirror and no per-repo config writes.
 - **`.env` composition** dissolved into the delivery step every verb runs
-  ([#678](https://github.com/Omega-JS-Stack/omega/issues/678)): the brand-root `.env` is the ONE
+  ([#678](https://github.com/omegajs-dev/omega/issues/678)): the brand-root `.env` is the ONE
   file humans and the manager edit, and each verb composes its target's runtime env from the
   cascade by schema. No machine writes a target `.env`.
 - **signing artifacts**, its last operation, are READ IN PLACE. The signing tree

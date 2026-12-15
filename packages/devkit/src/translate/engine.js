@@ -15,7 +15,7 @@ const CONTROL = 'OMEGA-TRANSLATION-CONTROL';
 const BATCH_SIZE = 25;
 const MAX_RETRIES = 2;
 
-// How many batches are in flight at once (#604). A batch is one model call and
+// How many batches are in flight at once. A batch is one model call and
 // the model's latency dominates it, so a serial pass paid that latency once per
 // 25 strings — a language took minutes it never needed to. Raise it only as far
 // as the providers' rate limits allow.
@@ -181,7 +181,7 @@ async function translateStrings(options) {
   const translated = [];
   const usage = { input: 0, output: 0 };
 
-  // Dedupe before batching (#529): a page sends its title and description once
+  // Dedupe before batching: a page sends its title and description once
   // per meta tag, so the same string rode a batch three times over — three
   // times the AI spend, and adjacent twins are exactly what a model merges.
   // Each unique string is translated ONCE and fanned back below.
@@ -199,8 +199,8 @@ async function translateStrings(options) {
     batches.push(unique.slice(i, i + BATCH_SIZE));
   }
 
-  // Batches fly CONCURRENCY-wide (#604) and are stitched back in BATCH order:
-  // the sentinel, the alignment checks, and the #523 split backstop all stay
+  // Batches fly CONCURRENCY-wide and are stitched back in BATCH order:
+  // the sentinel, the alignment checks, and the split backstop all stay
   // per batch, so what a batch does on its own is exactly what it always did.
   const outcomes = await mapLimited(batches, CONCURRENCY, (batch) => translateBatch(ctx, batch, 0));
 

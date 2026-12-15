@@ -87,7 +87,7 @@ async function providerSetupFlow(context, name) {
   const provider = PROVIDERS[name];
   // Where Disable lands `false`. The provider BLOCK is the switch for the ones
   // whose public data enables them; a provider carrying its own switch names it
-  // (coinbase's `enabled`, #642), so the off state is the one shape the schema
+  // (coinbase's `enabled`), so the off state is the one shape the schema
   // declares and every reader already gates on.
   const disablePath = provider.disablePath || `payment.providers.${name}`;
 

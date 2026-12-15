@@ -4,12 +4,10 @@
 // base.html (Google Fonts), NOT @import-ed here, to avoid render-blocking
 // duplicate loads.
 
-// NOTE: families, weights, and line-heights ship as Bootstrap vars in
-// _config.scss ($headings-*, $display-*, $lead-font-weight, $line-height-base)
-// — NOT as element rules here. Page bundles re-emit Bootstrap AFTER the main
-// bundle, so element-rule overrides of Bootstrap-owned props would silently
-// lose on any page that ships page CSS (the stock 300 display/lead weights
-// would come back). Only non-Bootstrap props live below.
+// NOTE: families, weights and line-heights ship as Bootstrap vars in _config.scss ($headings-*,
+// $display-*, $lead-font-weight, $line-height-base), NOT element rules: page bundles re-emit Bootstrap
+// AFTER the main bundle, so an element rule on a Bootstrap-owned prop loses on any page with page CSS
+// (the stock 300 display/lead weights come back). Only non-Bootstrap props live below.
 
 body {
   -webkit-font-smoothing: antialiased;

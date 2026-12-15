@@ -2,8 +2,8 @@
  * Brand-root package.json script healing — guarantees a `deploy` script, so
  * `npm run deploy` works in every brand, and migrates the legacy
  * `start: 'omega'` shape to the current convention (`npm start` boots the dev
- * stack, `npm run manage` runs the manage cycle — as the NAMED verb
- * `omega manage` since #229). Script VALUES only, and
+ * stack, `npm run manage` runs the manage cycle as the NAMED verb
+ * `omega manage`). Script VALUES only, and
  * only the ones named here: every other script, key, and ordering is untouched.
  */
 
@@ -15,7 +15,7 @@ const MANAGE_SCRIPT = 'omega manage';
 // The pre-migration `start` value: a bare manage cycle on `npm start`
 const LEGACY_START_SCRIPT = 'omega';
 
-// The pre-migration `manage` value: a bare `omega` prints help now (#229),
+// The pre-migration `manage` value: a bare `omega` prints help,
 // so a brand still carrying it would run nothing at all
 const LEGACY_MANAGE_SCRIPT = 'omega';
 
@@ -64,7 +64,7 @@ function healPackageScripts(pkg) {
 const RETIRED_SETUP_COMMAND = 'npx omega setup';
 
 /**
- * The pre-#675 residue check: does this script value still run the retired
+ * The retired-setup residue check: does this script value still run the retired
  * command as one leg of its `&&` chain?
  */
 function hasRetiredSetup(value) {

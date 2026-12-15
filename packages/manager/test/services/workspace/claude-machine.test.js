@@ -1,24 +1,29 @@
 // Tests for src/lib/claude-machine.js: the machine-wide half of the plugin
-// delivery. The published copy is installed for the user from GitHub, moved
-// there from an older folder record, updated when it falls behind the brand's
-// OMEGA, and an omega developer's machine defaults to the local copy. Every
-// call into `claude` goes through the injected execFn: here a fake machine in a
-// throwaway config folder (test/lib/fake-claude.js), never the real ~/.claude.
+// delivery. A machine with no `omega` marketplace gets it from GitHub and the
+// plugin installed for the user; a machine that has one keeps it, wherever it
+// points; an install behind the brand's OMEGA is updated. Every call into
+// `claude` goes through the injected execFn: a fake machine in a throwaway
+// config folder (test/lib/fake-claude.js), never the real ~/.claude.
 
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const path = require('node:path');
 
 // A call that missed its `env` writes the user settings to a temp folder, never the real ~/.claude
 require('../../lib/machine-floor.js');
 
-const { machinePluginState, ensureMachinePlugin, ensureLocalDefault } = require('../../../src/lib/claude-machine.js');
+const { machinePluginState, ensureMachinePlugin } = require('../../../src/lib/claude-machine.js');
 const { createMachine } = require('../../lib/fake-claude.js');
 
-const MONOREPO = path.join(__dirname, '..', '..', '..', '..', '..');
-const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.local.json');
-const PUBLISHED = { source: 'github', repo: 'Omega-JS-Stack/omega' };
+const PUBLISHED = { source: 'github', repo: 'omegajs-dev/omega' };
+
+// The records a machine may already hold under `omega`, none of them omega's to move
+const OTHER_SOURCES = {
+  'a directory source': { source: 'directory', path: '/Users/someone/omega' },
+  'the old-name GitHub source': { source: 'github', repo: 'Omega-JS-Stack/omega' },
+  'a file source': { source: 'file', path: '/Users/someone/omega/.claude-plugin/marketplace.json' },
+  'another GitHub fork': { source: 'github', repo: 'someone/omega' },
+};
 
 /** The options that point a call at `fake`: its runner and an env of its own. */
 const on = (fake) => ({ execFn: fake.exec, env: fake.claudeOnPath() });
@@ -35,37 +40,13 @@ const userScoped = (argv) => {
   return at === -1 || argv[at + 1] === 'user';
 };
 
-// ─── The developer switch ───────────────────────────────────────────
-
-/**
- * The local copy is registered for the user through the CLI (a source record a
- * session starts on), declared in the user settings, on, and the published copy off.
- */
-function assertLocalDefault(fake) {
-  const { records, settings } = fake.state();
-  const local = { source: 'file', path: LOCAL_MANIFEST_PATH };
-  assert.deepStrictEqual((records['omega-local'] || {}).source, local, `omega-local has a source record: ${JSON.stringify(fake.state())}`);
-  assert.deepStrictEqual(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, local, 'the user settings declare it');
-  assert.strictEqual(settings.enabledPlugins['omega@omega-local'], true);
-  assert.strictEqual(settings.enabledPlugins['omega@omega'], false);
-  assert.ok(ran(fake.mutations(), ['marketplace', 'add', LOCAL_MANIFEST_PATH]), 'registered through the CLI add');
-}
-
 describe('claude-machine', () => {
   // ─── machinePluginState ──────────────────────────────────────────────────────
-  test('machinePluginState: reads the installed version and whether the local copy is the default', async () => {
+  test('machinePluginState: reads the installed version of omega@omega', async () => {
     const consumer = createMachine({ marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
     const state = await machinePluginState(on(consumer));
     assert.strictEqual(state.claude, true);
     assert.strictEqual(state.version, '0.9.0');
-    assert.strictEqual(state.localDefault, false);
-
-    const developer = createMachine({
-      marketplaces: { omega: PUBLISHED, 'omega-local': { source: 'file', path: LOCAL_MANIFEST_PATH } },
-      installed: { 'omega@omega': '0.9.0', 'omega@omega-local': '0.9.0' },
-      enabled: { 'omega@omega': false },
-    });
-    assert.strictEqual((await machinePluginState(on(developer))).localDefault, true);
   });
 
   test('machinePluginState: a machine with claude and no plugin reports no version', async () => {
@@ -111,38 +92,28 @@ describe('claude-machine', () => {
     const given = on(none);
     assert.strictEqual((await machinePluginState(given)).claude, false);
     await ensureMachinePlugin({ ...given, familyVersion: '1.0.0' });
-    await ensureLocalDefault({ ...given, monorepoRoot: MONOREPO });
 
     assert.deepStrictEqual(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), [], 'nothing was written for a machine with no Claude Code');
   });
 
   // ─── Register and install ────────────────────────────────────────────
-  test('an omega record that points at a folder is moved to GitHub', async () => {
-    const old = createMachine({
-      marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
-      installed: { 'omega@omega': '1.0.0' },
-      published: '1.0.0',
-    });
-
-    await ensureMachinePlugin({ ...on(old), familyVersion: '1.0.0' });
-
-    const record = old.state().records.omega.source;
-    assert.strictEqual(record.source, 'github');
-    assert.strictEqual(record.repo, 'Omega-JS-Stack/omega');
-    assert.ok(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name');
-  });
-
-  test('a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user', async () => {
+  test('a machine with no omega marketplace gets one add from GitHub, then omega@omega installed for the user', async () => {
     const fresh = createMachine({ published: '1.0.0' });
 
     await ensureMachinePlugin({ ...on(fresh), familyVersion: '1.0.0' });
 
     const { records, installed, settings } = fresh.state();
-    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'omegajs-dev/omega']);
     assert.strictEqual(installed['omega@omega'][0].scope, 'user');
     assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
-    const install = fresh.mutations().find((argv) => ran([argv], ['install', 'omega@omega']));
-    assert.ok(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`);
+
+    const mutations = fresh.mutations();
+    const adds = mutations.flatMap((argv, at) => (ran([argv], ['marketplace', 'add']) ? [at] : []));
+    const install = mutations.findIndex((argv) => ran([argv], ['install', 'omega@omega']));
+    assert.strictEqual(adds.length, 1, `one add: ${JSON.stringify(mutations)}`);
+    assert.ok(ran([mutations[adds[0]]], ['marketplace', 'add', 'omegajs-dev/omega']), `the add names GitHub: ${JSON.stringify(mutations)}`);
+    assert.ok(install > adds[0], `the install follows the add: ${JSON.stringify(mutations)}`);
+    assert.ok(userScoped(mutations[install]), `installed for the user: ${JSON.stringify(mutations)}`);
   });
 
   test('a registered GitHub record with no install is installed, not re-added', async () => {
@@ -153,6 +124,19 @@ describe('claude-machine', () => {
     assert.strictEqual(half.state().installed['omega@omega'][0].scope, 'user');
     assert.strictEqual(ran(half.mutations(), ['marketplace', 'add']), false, 'a GitHub record is already right');
   });
+
+  for (const [label, source] of Object.entries(OTHER_SOURCES)) {
+    test(`a machine whose omega is ${label} keeps it: no add, no remove, no move, run after run`, async () => {
+      const own = createMachine({ marketplaces: { omega: source }, installed: { 'omega@omega': '1.0.0' }, published: '1.0.0' });
+      const before = JSON.stringify(own.state());
+
+      await ensureMachinePlugin({ ...on(own), familyVersion: '1.0.0' });
+      await ensureMachinePlugin({ ...on(own), familyVersion: '1.0.0' });
+
+      assert.deepStrictEqual(own.mutations(), [], 'nothing ran that changes the machine');
+      assert.strictEqual(JSON.stringify(own.state()), before, 'the record, the user settings and the install are as they were');
+    });
+  }
 
   // ─── Updates follow releases ────────────────────────────────────────
   test('an installed plugin older than the brand\'s OMEGA gets the two update commands', async () => {
@@ -176,60 +160,5 @@ describe('claude-machine', () => {
 
       assert.deepStrictEqual(current.mutations(), [], `installed ${installed}, family ${family}`);
     }
-  });
-
-  test('the developer switch turns the local copy on and the published one off, for the user', async () => {
-    const consumer = createMachine({ marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
-
-    await ensureLocalDefault({ ...on(consumer), monorepoRoot: MONOREPO });
-
-    assertLocalDefault(consumer);
-    assert.ok(consumer.mutations().every(userScoped), 'every change is for the user, never a project');
-  });
-
-  test('the developer switch makes the local copy the default on a machine with no plugin at all', async () => {
-    const bare = createMachine({});
-
-    await ensureLocalDefault({ ...on(bare), monorepoRoot: MONOREPO });
-
-    assertLocalDefault(bare);
-  });
-
-  test('a second developer switch on the same machine adds nothing and changes nothing', async () => {
-    const developer = createMachine({ marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
-    await ensureLocalDefault({ ...on(developer), monorepoRoot: MONOREPO });
-    const before = JSON.stringify(developer.state());
-    const settled = developer.mutations().length;
-
-    await ensureLocalDefault({ ...on(developer), monorepoRoot: MONOREPO });
-
-    assert.strictEqual(JSON.stringify(developer.state()), before);
-    assert.deepStrictEqual(developer.mutations().slice(settled), [], 'no add and no other command on a machine already switched');
-    assertLocalDefault(developer);
-  });
-
-  test('the developer switch heals an omega record that points at a folder: removed, then added from GitHub', async () => {
-    const old = createMachine({
-      marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
-      installed: { 'omega@omega': '1.0.0' },
-    });
-
-    await ensureLocalDefault({ ...on(old), monorepoRoot: MONOREPO });
-
-    // The fake refuses a GitHub add over a folder declaration, as the real CLI does, so this passing proves the remove
-    const { records, settings } = old.state();
-    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
-    assert.strictEqual(settings.extraKnownMarketplaces.omega.source.source, 'github');
-    assert.ok(ran(old.mutations(), ['marketplace', 'remove', 'omega']), 'the folder record is removed first');
-    assertLocalDefault(old);
-  });
-
-  test('a claude failure in the developer switch is a warning, never a throw', async (t) => {
-    const broken = createMachine({ failing: [['marketplace', 'add']] });
-    const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const result = await ensureLocalDefault({ ...on(broken), monorepoRoot: MONOREPO });
-
-    assert.ok(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried');
-    assert.match(`${lines.join('\n')}\n${JSON.stringify(result)}`, /fails "marketplace add"|warn/i, 'the failure is reported, not swallowed');
   });
 });

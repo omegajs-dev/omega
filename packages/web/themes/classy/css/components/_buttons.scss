@@ -39,9 +39,7 @@
 // ============================================
 // Accent bridge — .btn-primary follows brand.color at RUNTIME
 // ============================================
-// Bootstrap compiles $primary literals into the component vars; re-pointing
-// them at the accent tokens keeps every primary button on the brand ramp
-// (and its WCAG-picked ink) without recompiling.
+// Bootstrap's compiled $primary vars re-pointed at the accent tokens: the brand ramp, no recompile.
 .btn-primary {
   --bs-btn-color: var(--omega-accent-ink);
   --bs-btn-bg: var(--omega-accent);
@@ -74,14 +72,9 @@
 }
 
 // ============================================
-// Ghost — the hairline neutral (draft-2 secondary voice)
+// Ghost: the hairline neutral
 // ============================================
-// The shared adaptive layer loads AFTER the theme, and its
-// [data-bs-theme="dark"] block re-litigates these vars at (0,2,0) — it
-// wants the ghost to INVERT to paper on hover, which is unreadable
-// light-text-on-paper in dark mode. Double-scoping wins both modes; the omega tokens already flip with the theme.
-// No unconditional color/background here — they out-order .btn:hover and
-// freeze states (the earlier "Google button has no hover" bug).
+// Doubled to beat the later adaptive layer's unreadable dark hover; bare color/background freezes hover.
 .btn.btn-outline-adaptive,
 [data-bs-theme='dark'] .btn.btn-outline-adaptive {
   --bs-btn-color: var(--omega-ink);

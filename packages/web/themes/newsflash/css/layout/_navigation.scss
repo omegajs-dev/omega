@@ -1,12 +1,10 @@
 // Newsflash Theme — Navigation
-// The MASTHEAD, worn by the BASE nav include (header.omega-nav: the theme
-// forks no nav markup): a sticky, blurred-paper bar closed by a hairline ink
-// rule, serif brand on the left, uppercase pill links in the middle, actions
-// on the right. The ticker (core/base.html fork) sits above it in-flow and
-// scrolls away; the masthead stays. Scroll state comes from the shared
-// motion engine (data-omega-scroll-watch on the header → data-omega-scrolled).
-// Classy's _nav.scss (fixed glassy bar) is deliberately NOT imported: this
-// file owns the whole block.
+// The MASTHEAD, worn by the BASE nav include (header.omega-nav; the theme forks no nav markup): a
+// sticky blurred-paper bar closed by a hairline ink rule, serif brand left, uppercase pill links in the
+// middle, actions right. The ticker (core/base.html fork) sits above it in-flow and scrolls away; the
+// masthead stays. Scroll state comes from the shared motion engine (data-omega-scroll-watch on the
+// header stamps data-omega-scrolled). Classy's _nav.scss (fixed glassy bar) is deliberately NOT
+// imported: this file owns the whole block.
 
 .omega-nav {
   position: sticky;
@@ -123,9 +121,7 @@
 // ============================================
 // Dropdown menus: framed paper panels
 // ============================================
-// Doubled selector: page bundles re-emit Bootstrap's .dropdown-menu AFTER the
-// main bundle, and its `--bs-dropdown-padding-x: 0` strips the inset: the
-// highlighted item pills end up pressed edge-to-edge against the panel.
+// Doubled: page bundles re-emit Bootstrap's `--bs-dropdown-padding-x: 0` late: pills go edge-to-edge.
 .dropdown-menu.dropdown-menu {
   background: var(--bs-card-bg);
   border-radius: var(--bs-border-radius);

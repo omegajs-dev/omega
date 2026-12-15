@@ -209,7 +209,7 @@ function resolveNeededFiles(name, packageRoot, seeds) {
     const types = relative.replace(/\.mjs$/, '.d.mts');
     if (types !== relative && jetpack.exists(path.join(packageRoot, types))) queue.push(types);
 
-    // Comments never register as dependencies (#354) — the file is COPIED
+    // Comments never register as dependencies: the file is COPIED
     // verbatim, only the scan reads the stripped text.
     const contents = stripComments(jetpack.read(abs) || '');
     for (const pattern of RELATIVE_PATTERNS) {

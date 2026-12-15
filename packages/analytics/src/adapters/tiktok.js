@@ -18,7 +18,7 @@ const adapter = createAdapter({
   provider: 'tiktok',
   attach: (descriptor, attribution) => {
     Object.assign(descriptor.userData, pick(attribution, ATTRIBUTION_KEYS));
-    // The Events API 2.0 data item's `page` member (#497) — the transport's to place.
+    // The Events API 2.0 data item's `page` member: the transport's to place.
     attachPage(descriptor, attribution);
   },
 });

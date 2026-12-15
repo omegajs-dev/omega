@@ -25,7 +25,7 @@ const { resolvePathPrefix } = require('../path-prefix.js');
 const logger = new Logger('deploy');
 
 // The Pages custom domain is ONE derivation, shared with the manage walk that
-// sets it on the repo ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)):
+// sets it on the repo:
 // this lane writes the CNAME file the push publishes, and the two claiming
 // different domains for one site is the bug that pairing them prevents.
 const { pagesHost, pagesAddress, brandHost, repoMissing } = require('@omega.js/config');
@@ -97,7 +97,7 @@ function deployPathPrefix(config, { env = process.env, cwd = process.cwd() } = {
 
   if (pagesHost(config, targetName(cwd))) return '/';
 
-  // A `*.github.io` brand.url names its own mount (#366): the path it carries
+  // A `*.github.io` brand.url names its own mount: the path it carries
   // IS the base path, so the Pages address the loader fills an unset brand.url
   // with mounts where the website repo does. A bare Pages host names no
   // project and falls through to the slug.
@@ -178,7 +178,7 @@ function buildDirectPlan(config, options) {
   const cname = pagesHost(config, targetName(cwd));
   const pathPrefix = deployPathPrefix(config, { env, cwd });
   // A project site serves under the SAME base path the build mounts every URL
-  // under, so the two can never drift apart (#358 derives both). Its host comes
+  // under, so the two can never drift apart (one derivation sets both). Its host comes
   // from brand.url when that names the Pages address, else from the Pages
   // address the loader fills an unset brand.url with, never a second spelling.
   const projectHost = brandUrl.host || brandHost(pagesAddress(config, targetName(cwd)));
@@ -343,14 +343,14 @@ module.exports = async function (options) {
   const { env = process.env } = options;
   const dryRun = options.dryRun || options['dry-run'];
 
-  // The whole verb goes to the target's own deploy log, from its first line
-  // ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)): the scaffold,
+  // The whole verb goes to the target's own deploy log, from its first line:
+  // the scaffold,
   // the precheck's refusals and the followed run all land in one file instead
   // of scrollback. Tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(process.cwd(), 'logs', 'deploy.log'), { env });
 
-  // The local half of the retired `omega setup` (#675) — idempotent, offline,
-  // and quiet on a converged target. Runs before the manifest is read: it is
+  // The local scaffold every verb runs: idempotent, offline, and quiet on a
+  // converged target. Runs before the manifest is read: it is
   // what writes that manifest on a virgin target.
   ensureTarget({ projectDir: process.cwd(), env, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
@@ -387,7 +387,7 @@ module.exports = async function (options) {
     workflow: 'build.yml',
   });
   // Read BEFORE the dispatch: it is what tells the follower which run is this
-  // one rather than the run before it (#873).
+  // one rather than the run before it.
   const since = new Date();
   const { plan, dispatched, lane, sha } = await deployViaDispatch({
     workflow: WORKFLOW,
@@ -396,7 +396,7 @@ module.exports = async function (options) {
     dir: process.cwd(),
     dryRun,
     // The brand root's one snapshot for the whole fan-out, when a brand-root
-    // deploy spawned this verb (#901): the push is done, so this run
+    // deploy spawned this verb: the push is done, so this run
     // dispatches against that sha instead of pushing over it. Nobody types it.
     snapshot: options.snapshot,
     logger,

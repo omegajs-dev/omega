@@ -7,6 +7,8 @@ import {
   acquireRefreshLease,
   awaitRefreshedToken,
   clearRefreshLease,
+  holdsLease,
+  writeHeldConnection,
   LEASE_WAIT_MS,
 } from './_lease.js';
 
@@ -41,7 +43,7 @@ async function processTokenize({ ctx, data }) {
   // Tokenize builds no context (its provider and its user come from the
   // encrypted state), so it runs the same dropped-`uid` check itself: the code
   // belongs to the browser that carried it, and no admin can spend it for
-  // somebody else ([#782](https://github.com/Omega-JS-Stack/omega/issues/782))
+  // somebody else
   const dropped = droppedUidError(data);
 
   if (dropped) {
@@ -168,7 +170,6 @@ async function processTokenize({ ctx, data }) {
 
   // Who the fresh grant belongs to. `token` for THIS step is the exchange
   // response, not a stored record: nothing is stored yet
-  // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
   const identity = await Promise.resolve().then(() => runStep(connectionProvider, 'identity', { ...context, token: tokenResponse })).catch(e => e);
 
   if (identity instanceof Error) {
@@ -178,7 +179,6 @@ async function processTokenize({ ctx, data }) {
   // The lane matches accounts on `identity.id`, so a provider that answers
   // without one is a PROGRAMMER error, not a caller's: it throws naming the
   // file, the way a missing url does at load
-  // ([#793](https://github.com/Omega-JS-Stack/omega/issues/793))
   if (typeof identity?.id !== 'string' || !identity.id) {
     throw new Error(`Connection provider ${stateData.provider}.js answered an identity with no string id — that is what a connection is matched on`);
   }
@@ -285,7 +285,7 @@ async function storeConnection({ ctx, omega, admin, uid, provider, record }) {
 
 async function processRefresh({ ctx, user, data }) {
   // An admin may pass `uid`: a refresh happens AT THE PROVIDER, on the user's
-  // behalf, and needs no browser ([#782](https://github.com/Omega-JS-Stack/omega/issues/782))
+  // behalf, and needs no browser
   const context = await buildContext({ ctx, user, data, honorUid: true });
 
   if (context.error) {
@@ -313,8 +313,7 @@ async function processRefresh({ ctx, user, data }) {
     return ctx.respond('No refresh token found', { code: 400 });
   }
 
-  // The lease decides who talks to the provider
-  // ([#783](https://github.com/Omega-JS-Stack/omega/issues/783)): a refresh
+  // The lease decides who talks to the provider: a refresh
   // token is one-time at providers that rotate it (Twitch), so two instances
   // refreshing at once spend it twice and the loser stores a dead token.
   const { won, missing, lease, updatedUNIX, token: leasedToken } = await acquireRefreshLease({ admin, uid: targetUid, provider: data.provider, id });
@@ -396,26 +395,35 @@ async function processRefresh({ ctx, user, data }) {
       scope: refreshResponse.scope,
     };
 
-    // Update stored tokens — and drop the lease in the SAME write, so the record
-    // is never one write away from consistent
-    await admin.firestore().doc(`users/${targetUid}`).set({
-      connections: {
-        [data.provider]: {
-          [id]: {
-            type: 'oauth2',
-            token,
-            updated: {
-              timestamp: ctx.meta.startTime.timestamp,
-              timestampUNIX: ctx.meta.startTime.timestampUNIX,
-            },
-            refreshing: FieldValue.delete(),
-          },
+    // Store the token and drop the lease in ONE write, and only while the record
+    // still carries this lease: a disconnect or a reconnect meanwhile wins, and
+    // the token is dropped unrevoked (revoking could end a new link)
+    const stored = await writeHeldConnection({
+      admin,
+      uid: targetUid,
+      provider: data.provider,
+      id,
+      holds: holdsLease(lease),
+      record: {
+        type: 'oauth2',
+        token,
+        updated: {
+          timestamp: ctx.meta.startTime.timestamp,
+          timestampUNIX: ctx.meta.startTime.timestampUNIX,
         },
+        refreshing: FieldValue.delete(),
       },
       metadata: ctx.metadata({ tag: 'user/connections' }),
-    }, { merge: true });
+    });
 
     released = true;
+
+    if (!stored) {
+      return ctx.respond(
+        `The ${data.provider} connection changed while it was refreshing, so the new token was not stored. Try again.`,
+        { code: 409 },
+      );
+    }
 
     // The token rides the answer, so a trusted service refreshes and reads in
     // ONE call — and a loser answers the same shape
@@ -424,7 +432,7 @@ async function processRefresh({ ctx, user, data }) {
     if (!released) {
       // The lease expires on its own in 30 seconds; a clear that fails on the
       // way out of a failure must not replace the failure being reported
-      await clearRefreshLease({ admin, uid: targetUid, provider: data.provider, id })
+      await clearRefreshLease({ admin, uid: targetUid, provider: data.provider, id, lease })
         .catch((e) => ctx.log('Connections refresh lease clear failed', { provider: data.provider, message: e.message }));
     }
   }

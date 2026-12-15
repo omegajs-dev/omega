@@ -412,9 +412,39 @@ const SEGMENTS = {
   test_admin:                 { display: 'Test Admin', conditions: [{ type: 'contact', op: 'email_is', value: 'hello@itwcreativeworks.com' }] },
 };
 
+// The start every temporary campaign segment name shares, whatever its brand
+const TEMP_SEGMENT_START = '__temp_';
+
+/**
+ * The start of a brand's temporary campaign segment name, `__temp_<brandId>_`,
+ * followed by the send's timestamp. A campaign send names its segment with it,
+ * and the manager's segment sweep deletes only names of this brand's form.
+ *
+ * @param {string} brandId - The brand's id
+ * @returns {string}
+ */
+function tempSegmentPrefix(brandId) {
+  return `${TEMP_SEGMENT_START}${brandId}_`;
+}
+
+/**
+ * Whether a segment name is one of this brand's temporary campaign segments: its
+ * prefix, then only the send timestamp's digits. Another brand's never matches,
+ * nor one whose id merely starts with this one's.
+ *
+ * @param {string} name - The segment's name
+ * @param {string} brandId - The brand's id
+ * @returns {boolean}
+ */
+function isTempSegmentOf(name, brandId) {
+  const prefix = tempSegmentPrefix(brandId);
+
+  return name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length));
+}
+
 /**
  * The catalog's view of ONE provider: the field names it provisions, and so
- * the exact set its contact sync may write ([#695](https://github.com/Omega-JS-Stack/omega/issues/695)).
+ * the exact set its contact sync may write.
  *
  * Derived from the provider's row: every catalog field but its `nativeFields`.
  * OMEGA's custom-fields ensure provisions this list (through the manager's
@@ -504,6 +534,9 @@ module.exports = {
   senderFrom,
   FIELDS,
   SEGMENTS,
+  TEMP_SEGMENT_START,
+  tempSegmentPrefix,
+  isTempSegmentOf,
   SEND_AT_LIMIT,
   sanitizeImagesForEmail,
   encode,

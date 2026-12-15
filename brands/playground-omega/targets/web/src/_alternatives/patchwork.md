@@ -1,7 +1,7 @@
 ---
-# ═══ OMEGA Playground alternatives fixture (#609). The playground has no real
+# ═══ OMEGA Playground alternatives fixture. The playground has no real
 # competitors, so the four entries name the four things a team actually does
-# INSTEAD of one stack — wire tools together, buy an all-in-one, generate a
+# INSTEAD of one stack: wire tools together, buy an all-in-one, generate a
 # starter, or hand-roll it. Framework-facing purpose: give /alternatives a hub
 # with real rows and descriptions, and each comparison page a real table.
 layout: blueprint/alternatives/alternative

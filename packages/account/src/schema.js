@@ -13,8 +13,7 @@
 
 /**
  * One attribution TOUCH — a single visit's campaign context, shared by
- * `attribution.first` and `attribution.last`
- * ([#384](https://github.com/Omega-JS-Stack/omega/issues/384)). `tags` holds the
+ * `attribution.first` and `attribution.last`. `tags` holds the
  * utm set and `clickIds` the ad-platform click ids (fbclid/gclid/…), both
  * passthrough because the platforms keep adding params. The schema is read-only
  * to the engine, so one object serves both slots.
@@ -147,7 +146,7 @@ const USER_SCHEMA = {
       daily: { type: 'number', default: 0 },
       total: { type: 'number', default: 0 },
       // When the counter last moved. The old `id` field went with the retired
-      // `increment(name, value, { id })` option (#647): nothing writes it now,
+      // `increment(name, value, { id })` option: nothing writes it now,
       // and a schema field nothing fills reads as a fact that is always null.
       last: {
         timestamp: { type: 'string', default: '$oldDate' },

@@ -28,7 +28,7 @@ Every route, event and cron job runs with ONE `Context` (`src/omega/context.js`)
 
 The composed config a consumer reads (`omega.config`, the same object every
 route, hook and cron job reaches through `omega`) carries a `resolved` group of values the FRAMEWORK derives at
-boot ([#290](https://github.com/Omega-JS-Stack/omega/issues/290)). A brand target cannot
+boot ([#290](https://github.com/omegajs-dev/omega/issues/290)). A brand target cannot
 require `@omega.js/config` — it is a private package, vendored into the framework's dist
 — so a brand that needed a derived value used to re-implement the derivation and drift
 from the real merge rules. The framework runs the recipe once; brands read the answer.
@@ -41,7 +41,7 @@ from the real merge rules. The framework runs the recipe once; brands read the a
 | `config.resolved.github.name` | The same answer's bare repo name |
 
 The GitHub value is the brand's SOURCE repo, `<brand.id>-omega` under the one
-`repo: { provider, owner }` block ([#883](https://github.com/Omega-JS-Stack/omega/issues/883)).
+`repo: { provider, owner }` block ([#883](https://github.com/omegajs-dev/omega/issues/883)).
 No repo name is configurable anywhere: the per-target `github` override, the top-level
 `github` block and the `repo.providers.*` keys are all retired, and a config still
 carrying one fails validation. `null` is the honest answer for a brand that declares no

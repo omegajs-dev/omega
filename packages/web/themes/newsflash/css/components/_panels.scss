@@ -9,8 +9,7 @@
 // ============================================
 // Ink panel: the dark slab (big-read CTA, newsletter band)
 // ============================================
-// The floor's panel re-values its local tokens to classy grays; restamp them
-// from the newsflash panel palette so everything inside paints editorial.
+// The floor's panel re-values its local tokens to classy grays; this restamps them newsflash.
 .omega-ink-panel {
   --omega-surface: var(--nf-panel-bg);
   --omega-surface-2: color-mix(in srgb, var(--nf-panel-color) 8%, var(--nf-panel-bg));
@@ -105,11 +104,9 @@
 }
 
 // ============================================
-// Plan cards (marketing/pricing-cards + /pricing): framed paper with the
-// vermilion Editor's pick
+// Plan cards (marketing/pricing-cards + /pricing): framed paper with the vermilion Editor's pick
 // ============================================
-// In the MAIN bundle, not the pricing page sheet: the homepage plan
-// band composes the same cards, and a page-scoped skin left them bare there.
+// In the MAIN bundle, not the pricing sheet: the homepage plan band composes the same cards.
 .omega-price-card {
   // The frame comes from the theme's .card treatment; prices go serif.
   .omega-price-card__price {

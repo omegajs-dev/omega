@@ -71,7 +71,7 @@ function filesUnder(dir) {
 
 /**
  * Delete the files inside the assets operations' output dirs that the brand's
- * current sources no longer derive. Runs AFTER the write operations, so a file
+ * current sources do not derive. Runs AFTER the write operations, so a file
  * this same walk just generated (or a PSD it just seeded) is already derived.
  *
  * @param {object} args

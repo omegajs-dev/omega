@@ -29,10 +29,9 @@ module.exports = async function (options) {
   // and tees STACK, so a brand fan-out's log gets the same lines.
   attachLogFile(path.join(projectDir, 'logs', 'deploy.log'), { env });
 
-  // The local half of the retired `omega setup` (#675). Idempotent and quiet on
-  // a converged target. Nothing COPIES signing material any more: the tree is
-  // read in place and the env load derived the paths to it
-  // ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)).
+  // The local scaffold, idempotent and quiet on a converged target. Nothing
+  // COPIES signing material: the tree is read in place and the env load derived
+  // the paths to it.
   await ensureTarget({ projectDir, log: (line) => logger.log(line), warn: (line) => logger.warn(line), env });
 
   // A target whose version drifted from the brand root's is refused BEFORE the
@@ -83,13 +82,12 @@ module.exports = async function (options) {
 
   // The dispatch lane, dry or not, is `omega release`: ONE call site on this
   // target, so the previewed plan is the very one a real run sends, with the
-  // ref and the snapshot sha threaded exactly the same way. The preview used to
-  // build a second `deployViaDispatch` call here, which named neither.
+  // ref and the snapshot sha threaded exactly the same way.
   return require('./release.js')(options);
 };
 
 // What a `--platforms` value may say for each host, in OMEGA's own vocabulary
-// (#867): the platform NAME comes from the one translation point, and these are
+// the platform NAME comes from the one translation point, and these are
 // the spellings the flag accepts for it. The workflow's `platforms` input speaks
 // the same three words.
 const HOST_PLATFORMS = {

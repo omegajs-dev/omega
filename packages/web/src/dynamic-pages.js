@@ -204,12 +204,12 @@ function collectionBlock(collection) {
 }
 
 /**
- * What a collection DOCUMENT gets for free (#317). A document is a consumer
+ * What a collection DOCUMENT gets for free. A document is a consumer
  * FILE, not a generated page, so its facts are filled into the data cascade
  * instead of into generated frontmatter: the collection block its layout
  * renders from, and its OWN meta. Without the meta every document of every
- * collection ships the site-wide title and description — the indexable
- * duplication #312 fixed one layer up, on the category pages. The document's
+ * collection ships the site-wide title and description: the indexable
+ * duplication the category pages avoid one layer up. The document's
  * own values always win; this only fills what it left unset.
  * @param {object} collection - a readCollections entry
  * @param {object} data - the document's data cascade (mutated in place)
@@ -303,7 +303,7 @@ function collectionPages(collection) {
         `  title: "{{ resolved.category.name | omega_title_case }} - ${escapeYaml(collection.title)} - {{ resolved.config.brand.name }}"`,
         `  description: "Browse all ${escapeYaml(collection.title)} in the {{ resolved.category.name | omega_title_case }} category."`,
         '  breadcrumb: "{{ resolved.category.name | omega_title_case }}"',
-        // The index posture (#564): a category page is a list of links to
+        // The index posture: a category page is a list of links to
         // pages that are themselves indexed, so it is noindex AND out of
         // sitemap.xml — one flag, both signals. Same as the blog taxonomy.
         '  index: false',
